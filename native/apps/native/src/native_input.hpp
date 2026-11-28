@@ -148,6 +148,10 @@ uint32_t null_bind_buttons(const Timeline &timeline, const NullBindPresses &lega
         if (count == presses.size()) break;
         presses[count++] = timeline.binds().of(code);
     }
+    for (const auto &code : timeline.queue().taps) {
+        if (count == presses.size()) break;
+        presses[count++] = timeline.binds().of(code);
+    }
     return resolve_null_binds(std::span(presses.data(), count));
 }
 

@@ -78,9 +78,13 @@ function clampPitch(pitch: number): number {
   return Math.max(-89, Math.min(89, pitch));
 }
 
-function heldBits(keys: Set<string>): number {
+// A tick holds the keys down at its cutoff and the ones tapped within it (TimedInput.taps).
+function heldBits(keys: Iterable<string>, taps: Iterable<string>): number {
   let bits = 0;
   for (const code of keys) {
+    bits |= KEY_BITS[code] ?? 0;
+  }
+  for (const code of taps) {
     bits |= KEY_BITS[code] ?? 0;
   }
   return bits;
@@ -187,7 +191,13 @@ class Runner {
     this.motion.takeUntil(cut);
     this.edges.takeUntil(cut);
     this.lastCut = Math.max(this.lastCut, cut);
-    this.ticks.push({ boundary, counts, pitch: this.pitch, held: heldBits(this.timed.keys), reports: taken.reports });
+    this.ticks.push({
+      boundary,
+      counts,
+      pitch: this.pitch,
+      held: heldBits(this.timed.keys, this.timed.taps),
+      reports: taken.reports,
+    });
   }
 
   // With a nonzero holdback the web compares milliseconds after a float subtraction and native compares integer
