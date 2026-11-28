@@ -253,4 +253,15 @@ select_route_slot(const GhostOptions &options, std::span<const GhostPath> paths,
     }
     return selected;
 }
+
+// Route only hides the routed ghost's kind, as the website's routeOnlyKind does. A board has one PB and one WR, so
+// another slot holding the same kind is the same run; custom ghosts can be different runs and hide only on the route.
+inline bool
+route_only_hides(const GhostOptions &options, std::span<const GhostPath> paths, int route_slot, size_t slot) {
+    if (!options.route_only || route_slot < 0 || size_t(route_slot) >= paths.size() || slot >= paths.size())
+        return false;
+    if (slot == size_t(route_slot)) return true;
+    const auto routed = paths[size_t(route_slot)].source;
+    return routed != GhostSource::custom && paths[slot].source == routed;
+}
 }  // namespace native_render

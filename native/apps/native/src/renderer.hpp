@@ -1829,7 +1829,7 @@ class Renderer {
 
     void draw_ghost_trail(const native_render::Actor &actor, const float eye[3]) {
         if (actor.ghost_slot < 0 || actor.ghost_slot >= int(ghostPaths.size())) return;
-        if (ghostOptions.route_only && actor.ghost_slot == selected_route_slot()) return;
+        if (route_only_hides(unsigned(actor.ghost_slot))) return;
         const auto &path = ghostPaths[size_t(actor.ghost_slot)];
         if (!path.enabled || !ghostOptions.visible(path.source)) return;
         const auto points = ghostTrails.recorded(path, actor.frame.tick);
@@ -2072,6 +2072,10 @@ public:
     }
 
     int route_slot() const { return selected_route_slot(); }
+
+    bool route_only_hides(unsigned slot) const {
+        return native_render::route_only_hides(ghostOptions, ghostPaths, selected_route_slot(), slot);
+    }
 
     const native_render::GhostOptions &ghost_options() const { return ghostOptions; }
 

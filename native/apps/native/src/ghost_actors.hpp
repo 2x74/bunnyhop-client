@@ -64,7 +64,6 @@ inline PrimaryGhost append_ghost_actors(
     PrimaryGhost primary;
     const auto elapsed =
             native_render::ghost_elapsed_ticks(context.run.status, context.tick, context.run.start_tick, context.blend);
-    const int route_only_slot = renderer.ghost_options().route_only ? renderer.route_slot() : -1;
     for (unsigned index = 0; index < GhostSlots::slot_count; ++index) {
         const auto &slot = ghosts.slots[index];
         if (!ghost_slot_races(slot, renderer, index, context)) {
@@ -79,7 +78,7 @@ inline PrimaryGhost append_ghost_actors(
             if (actor.frame.tick <= renderer.ghost_path(0).end)
                 slot.command(context.core, actor.frame.tick, primary.command);
         }
-        if (int(index) == route_only_slot) continue;
+        if (renderer.route_only_hides(index)) continue;
         actor.name = renderer.ghost_name(index);
         actor.outfit = context.outfit;
         actor.loadout = renderer.ghost_loadout(index);
