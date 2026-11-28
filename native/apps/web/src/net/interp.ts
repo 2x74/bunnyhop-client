@@ -120,6 +120,14 @@ export class RemoteTrack {
   private batch = BATCH_START_MS;
   private batchMeasured = false;
   private lastRendered: NetSample | null = null;
+  /**
+   * The span the last sample() drew: from `spanFrom` to `spanTo` at `spanAt` (0..1), and the sample after it if it has
+   * arrived. Null ends when it held, extrapolated or cut across a teleport (the stair smoothing, mp.ts, reads it).
+   */
+  spanFrom: NetSample | null = null;
+  spanTo: NetSample | null = null;
+  spanNext: NetSample | null = null;
+  spanAt = 0;
   private lastJump = -1;
   private lastAttack = -1;
   private lastInspect = -1;
@@ -266,12 +274,17 @@ export class RemoteTrack {
     const s0 = b[0];
     const s1 = b[1];
     let src: NetSample = s0;
+    this.spanFrom = this.spanTo = this.spanNext = null;
     if (s1 && t >= s0.tick) {
       const f = Math.min(1, (t - s0.tick) / (s1.tick - s0.tick));
       if (s1.flags & SF_TELEPORT) {
         src = f >= 1 ? s1 : s0;
         this.write(out, src, 0);
       } else {
+        this.spanFrom = s0;
+        this.spanTo = s1;
+        this.spanNext = b[2] ?? null;
+        this.spanAt = f;
         curve(out.pos, s0, s1, f);
         out.vel[0] = s0.vx + (s1.vx - s0.vx) * f;
         out.vel[1] = s0.vy + (s1.vy - s0.vy) * f;

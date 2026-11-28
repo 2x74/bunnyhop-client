@@ -73,6 +73,11 @@ export interface ExportOptions {
    * the dialog starts from the viewer's toggle for the chosen camera.
    */
   weapon?: boolean;
+  /**
+   * cl_smoothstairs in first-person shots (stair-smooth.ts StairReplay). Missing (automation: Discord and WR renders): on.
+   * Never saved: the dialog takes the exporting player's own setting.
+   */
+  smoothStairs?: boolean;
   keys: boolean;
   graph: boolean;
   intro: boolean;
@@ -108,6 +113,8 @@ export function normalizeExportOptions(value: unknown, defaults: ExportOptions):
   o.crosshair = o.crosshair === true;
   if (typeof v.weapon === "boolean") o.weapon = v.weapon;
   else delete o.weapon;
+  if (typeof v.smoothStairs === "boolean") o.smoothStairs = v.smoothStairs;
+  else delete o.smoothStairs;
   if (v.preset !== undefined) o.preset = graphicsPreset(v.preset);
   if (v.supersample === 1 || v.supersample === 2) o.supersample = v.supersample;
   if ([1, 2, 4, 8].includes(v.temporalSamples as number)) o.temporalSamples = v.temporalSamples as ExportOptions["temporalSamples"];
@@ -159,9 +166,12 @@ export function exportCost(o: ExportOptions): number {
   return (w * h * o.fps * samples * ss) / (1920 * 1080 * 60);
 }
 
-/** Settings kept by "Save as my settings": everything but this clip's range and caption, and the weapon (viewer's toggle). */
+/**
+ * Settings kept by "Save as my settings": everything but this clip's range and caption, the weapon (viewer's toggle) and
+ * the stair smoothing (your cl_smoothstairs).
+ */
 export function savedSettings(o: ExportOptions): Partial<ExportOptions> {
-  const { clipStart: _s, clipEnd: _e, caption: _c, weapon: _w, ...rest } = o;
+  const { clipStart: _s, clipEnd: _e, caption: _c, weapon: _w, smoothStairs: _st, ...rest } = o;
   return rest;
 }
 

@@ -233,3 +233,145 @@ export class StairCamera {
     return stairDraw(this.state, alpha, eye, tick);
   }
 }
+
+// ---------------------------------------------------------------------------------------------
+// Recorded ticks: the replay viewer's eye camera, exports, and spectating in a room.
+
+/**
+ * How much recorded run a jump (a seek, a scrub, a loop, playing backwards, an export's first frame) replays to rebuild
+ * the stair state: the cameras' pre-roll (cameras.ts PREROLL, the desktop client's replay_preroll_seconds). Enough
+ * because the state forgets its past: any span that isn't smoothed (in the air, a ladder, a duck, a teleport, a lift)
+ * leaves it exactly as a fresh start would, and so do 0.13 s of standing or walking on flat ground (the chase closes
+ * the largest offset, a whole step, in 0.12 s). Only a walk that keeps climbing or descending without a break for the
+ * whole window could remember more, and then by less than the offset at the window's start.
+ */
+export const STAIR_REBUILD_SECONDS = 0.6;
+
+/** Ticks in STAIR_REBUILD_SECONDS (rounded like the desktop client's replay_preroll_start). */
+export const stairRebuildTicks = (tick: number): number => Math.max(1, Math.round(STAIR_REBUILD_SECONDS / tick));
+
+/** A player's recorded ticks 0..n, as stairTick reads them (viewer/player.ts stairTrackOf for a replay). */
+export interface StairTrack {
+  readonly n: number;
+  /** Seconds per tick. */
+  readonly tick: number;
+  at(k: number, out: StairTickIn): void;
+}
+
+/**
+ * The stair offset for a recorded player's first-person eye at display tick `t` (fractional). The span drawn is
+ * (ceil(t) - 1 -> ceil(t)) at `t - (ceil(t) - 1)`, so a whole tick shows the end of the span arriving at it, as the
+ * live eye does. Playing forward feeds each new tick once; any other move rebuilds from STAIR_REBUILD_SECONDS earlier,
+ * so the offset depends on the ticks only: the same after a seek as in playback, frame for frame in an export, on the
+ * website and the desktop client.
+ */
+export class StairReplay {
+  readonly state = stairState();
+  private readonly input: StairTickIn = { z: 0, grounded: false, viewZ: 0, riding: false, cut: false };
+  private track: StairTrack | null = null;
+  /** The newest tick fed (-1: none). */
+  private fed = -1;
+
+  /** Forget everything: the next offset() rebuilds. */
+  reset(): void {
+    this.track = null;
+    this.fed = -1;
+    stairReset(this.state);
+  }
+
+  offset(track: StairTrack, t: number): number {
+    if (track.n < 1) return 0;
+    const end = Math.min(track.n, Math.max(1, Math.ceil(t)));
+    this.feedTo(track, end);
+    return stairDraw(this.state, t - (end - 1), true, track.tick);
+  }
+
+  /** Brings the state to the span ending at `end`: forward one tick at a time, or rebuilt. */
+  private feedTo(track: StairTrack, end: number): void {
+    const window = stairRebuildTicks(track.tick);
+    if (track !== this.track || end < this.fed || end - this.fed > window) {
+      this.track = track;
+      stairReset(this.state);
+      this.fed = Math.max(0, end - window) - 1;
+    }
+    while (this.fed < end) {
+      track.at(++this.fed, this.input);
+      stairTick(this.state, this.input, track.tick);
+    }
+  }
+}
+
+/** One sample of a player in a room (net/interp.ts NetSample), as the stair smoothing reads it. */
+export interface StairSample {
+  /** The sender's tick (100 per second). */
+  tick: number;
+  z: number;
+  grounded: boolean;
+  viewZ: number;
+  /** A teleport (SF_TELEPORT): the span ending here is a cut. */
+  cut: boolean;
+}
+
+/** Two spans' feet moves this close are one motion (StairSamples' ride check), as RideCheck's brush match. */
+const SAMPLE_RIDE_MATCH = 0.1;
+const SAMPLE_RIDE_MOVED = 0.01;
+
+/**
+ * Spectating a player in a room: their samples arrive a few ticks apart (25 a second from current clients), and each
+ * span between two of them is a stair span of that length. There are no brushes on the sender's clock to ride-check,
+ * so a span counts as riding when its feet move matches the span before or after it (a lift or a ramp moves the feet
+ * steadily; a stair moves them once and stops): those draw as before. A change of cadence or a skipped sample starts
+ * over from the span being drawn.
+ */
+export class StairSamples {
+  readonly state = stairState();
+  private readonly input: StairTickIn = { z: 0, grounded: false, viewZ: 0, riding: false, cut: false };
+  /** The span fed last: its first and last tick, and its feet move when both ends were on the ground (else NaN). */
+  private from = NaN;
+  private to = NaN;
+  private move = NaN;
+
+  reset(): void {
+    this.from = this.to = this.move = NaN;
+    stairReset(this.state);
+  }
+
+  /**
+   * The offset for the eye drawn `f` of the way from sample `a` to sample `b`. `next`: the sample after `b` when it has
+   * arrived (the ride check looks ahead to it). `tick`: seconds per sender tick.
+   */
+  offset(a: StairSample, b: StairSample, next: StairSample | null, f: number, tick: number): number {
+    const ticks = b.tick - a.tick;
+    if (!(ticks > 0)) return 0;
+    if (b.tick !== this.to || a.tick !== this.from) {
+      const continues = a.tick === this.to && ticks === this.to - this.from;
+      if (!continues) {
+        this.reset();
+        this.feed(a, NaN, null, tick * ticks);
+      }
+      this.feed(b, this.move, { a, next }, tick * ticks);
+      this.from = a.tick;
+      this.to = b.tick;
+    }
+    return stairDraw(this.state, f, true, tick * ticks);
+  }
+
+  private feed(s: StairSample, before: number, span: { a: StairSample; next: StairSample | null } | null, seconds: number): void {
+    const t = this.input;
+    t.z = s.z;
+    t.grounded = s.grounded;
+    t.viewZ = s.viewZ;
+    t.cut = s.cut;
+    t.riding = false;
+    this.move = NaN;
+    if (span && span.a.grounded && s.grounded) {
+      const dz = s.z - span.a.z;
+      this.move = dz;
+      const next = span.next;
+      const after = next && next.grounded && !next.cut && next.tick - s.tick === s.tick - span.a.tick ? next.z - s.z : NaN;
+      const same = (m: number) => Math.abs(m - dz) < SAMPLE_RIDE_MATCH;
+      t.riding = Math.abs(dz) > SAMPLE_RIDE_MOVED && (same(before) || same(after));
+    }
+    stairTick(this.state, t, seconds);
+  }
+}
