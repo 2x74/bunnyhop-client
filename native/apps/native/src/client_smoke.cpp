@@ -5,6 +5,7 @@
 #include "hud.hpp"
 #include "online.hpp"
 #include "menu_backdrop.hpp"
+#include "still_encoder.hpp"
 #include "presentation_smoke.hpp"
 #include "hud_smoke.hpp"
 #include "replay_player.hpp"
@@ -212,15 +213,17 @@ void MenuSmoke::frame(Clock::time_point now, Clock::time_point started) {
     auto &context = *context_;
     if (!opt.menu_smoke.empty() && !opt.online_map.empty() && context.menu && context.menu_ready && !map_requested)
         request_map();
-    const bool smoke_backdrop = opt.menu_home_smoke
-                                        ? !context.game.renderer && context.backdrop
-                                                  && ((context.backdrop->status() == MenuBackdrop::Status::ready
-                                                       && !context.backdrop_shown.empty()
-                                                       && context.backdrop_shown == context.backdrop->map())
-                                                      || context.backdrop->status() == MenuBackdrop::Status::failed)
-                                        : context.game.renderer && !context.game.map_id.empty()
-                                                  && context.backdrop_shown == context.game.map_id
-                                                  && !context.gameplay_backdrop_due;
+    const bool scene_shown = opt.menu_home_smoke
+                                     ? !context.game.renderer && context.backdrop
+                                               && ((context.backdrop->status() == MenuBackdrop::Status::ready
+                                                    && !context.backdrop_shown.empty()
+                                                    && context.backdrop_shown == context.backdrop->map())
+                                                   || context.backdrop->status() == MenuBackdrop::Status::failed)
+                                     : context.game.renderer && !context.game.map_id.empty()
+                                               && context.backdrop_shown == context.game.map_id
+                                               && !context.gameplay_backdrop_due;
+    // A still backdrop counts once the menu has been handed it.
+    const bool smoke_backdrop = scene_shown && !context.still_encoder.waiting(StillEncoder::Purpose::backdrop);
     if (context.menu && context.menu_ready && smoke_backdrop && !context.download.valid() && !opt.menu_smoke.empty()
         && !requested) {
         requested = true;

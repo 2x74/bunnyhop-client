@@ -444,9 +444,15 @@ private:
         const double share = double(window_late_) / window_seen_;
         window_seen_ = 0;
         window_late_ = 0;
+        // Unreliable stamps fall back to arrival time, which is never late, so a holdback would only delay input.
+        if (unreliable) {
+            return;
+        }
         if (holdback_ms >= holdback_max_ms && share > give_up_share) {
             if (++stuck_ >= stuck_windows) {
                 unreliable = true;
+                holdback_ms = 0;
+                return;
             }
         } else {
             stuck_ = 0;

@@ -21,6 +21,8 @@
 #include "json_file_writer.hpp"
 #include "diagnostics_report.hpp"
 #include "frame_pacing.hpp"
+#include "gl_error_check.hpp"
+#include "still_encoder.hpp"
 #include "native_math.hpp"
 #include "menu_webview.hpp"
 #include "online.hpp"
@@ -274,6 +276,7 @@ int run(const native::Options &opt) {
     // What the menu was last told: the backdrop source and the map it shows.
     bool menu_reduced_motion = true, backdrop_cut = false, gameplay_backdrop_due = false;
     std::string backdrop_source, backdrop_shown, backdrop_failed, backdrop_png;
+    native::StillEncoder still_encoder;
     auto backdrop_clock = std::chrono::steady_clock::now();
     native::MenuSmoke menu_smoke(opt);
     auto &smoke_requested = menu_smoke.requested;
@@ -399,6 +402,7 @@ int run(const native::Options &opt) {
     auto &replay_timeline = game.replay_timeline;
     auto &replay_compare_import = game.replay_compare_import;
     native::GraphicsMenuPacer graphics_menu_pacer;
+    native::GlErrorCheck gl_error_check;
     auto &video = game.video;
     native::ReplayCamera third_camera;
     auto &video_music_catalog = video.music_catalog;
@@ -1351,6 +1355,7 @@ int run(const native::Options &opt) {
              backdrop_source,
              backdrop_shown,
              backdrop_png,
+             still_encoder,
              gameplay_backdrop_due,
              menu_ready,
              download,
@@ -3653,8 +3658,9 @@ int run(const native::Options &opt) {
                 const bool turns_allowed = captured
                                            && native::turn_binds_allowed(
                                                    active_style,
-                                                   (tutorial_runner.lesson && tutorial_runner.lesson->is_active())
-                                                           || practice.active || feedback.ssj_was_noclip
+                                                   practice.active,
+                                                   tutorial_runner.lesson && tutorial_runner.lesson->is_active(),
+                                                   feedback.ssj_was_noclip
                                            );
                 const auto &turns = recorder.input.active() ? recorder.input.turns : configured_turns;
                 const double rate = turns.apply(input, input_timeline.held(held_codes), dt, turns_allowed);
@@ -4154,7 +4160,13 @@ int run(const native::Options &opt) {
             // Show turnbind motion between ticks too, so turning is smooth at any frame rate.
             if (simulation_active && !viewer.active && !spectator) {
                 const auto &turns = recorder.input.active() ? recorder.input.turns : configured_turns;
-                const bool allowed = captured && native::turn_binds_allowed(active_style, practice.active);
+                const bool allowed = captured
+                                     && native::turn_binds_allowed(
+                                             active_style,
+                                             practice.active,
+                                             tutorial_runner.lesson && tutorial_runner.lesson->is_active(),
+                                             feedback.ssj_was_noclip
+                                     );
                 turns.apply(
                         camera_input,
                         input_timeline.binds().held(held_codes),
@@ -4483,8 +4495,8 @@ int run(const native::Options &opt) {
                     race_picker,
                     leave_hold,
                     curr,
-                    float(input.pitch),
-                    float(input.yaw()),
+                    float(camera_input.pitch),
+                    float(camera_input.yaw()),
                     state,
                     display_run,
                     run_state,
@@ -4524,12 +4536,19 @@ int run(const native::Options &opt) {
             const auto pending = *recorder.pending_capture;
             recorder.pending_capture.reset();
             if (renderer && pending.second == map_id && width > 0 && height > 0) {
-                try {
-                    replay_library.attach(pending.first, backbuffer_png(gl, width, height));
-                } catch (const std::exception &e) {
-                    std::cerr << "Local PB screenshot: " << e.what() << '\n';
-                    score_notice = "Replay saved; optional screenshot could not be saved";
-                }
+                still_encoder.submit(
+                        native::StillEncoder::Purpose::screenshot,
+                        native::read_backbuffer(gl, width, height),
+                        pending.first
+                );
+            }
+        }
+        if (auto screenshot = still_encoder.take(native::StillEncoder::Purpose::screenshot)) {
+            if (screenshot->error.empty()) {
+                replay_library.attach(std::move(screenshot->tag), std::move(screenshot->png));
+            } else {
+                std::cerr << "Local PB screenshot: " << screenshot->error << '\n';
+                score_notice = "Replay saved; optional screenshot could not be saved";
             }
         }
         // Separate GTK windows and screenshot runs cannot show the SDL layer:
@@ -4551,7 +4570,8 @@ int run(const native::Options &opt) {
         }
         // Tell the menu what it is drawn over: the home tour (once per map,
         // then fade cuts), or the paused gameplay map. "native" waits for the
-        // frame to be presented; a PNG is read back from this frame first.
+        // frame to be presented; a PNG is read back from this frame and sent
+        // once the encoder has it, if the menu still shows that map.
         std::string backdrop_call;
         bool backdrop_log = false;
         if (menu && menu_ready && width > 0 && height > 0) try {
@@ -4559,22 +4579,24 @@ int run(const native::Options &opt) {
                     return "window.bunnyhopNativeBackdrop?.(" + nlohmann::json(source).dump() + ","
                            + nlohmann::json(id).dump() + ")";
                 };
-                auto png_source = [&] {
-                    backdrop_png = backbuffer_png(gl, width, height);
-                    return "data:image/png;base64," + native::base64(backdrop_png);
-                };
-                if (renderer && gameplay_backdrop_due && menu->visible()) {
-                    gameplay_backdrop_due = false;
+                const bool pause_scene = renderer && gameplay_backdrop_due && menu->visible();
+                const bool home_scene = !renderer && backdrop_drawn && backdrop_shown != backdrop->map();
+                if (pause_scene || home_scene) {
+                    if (pause_scene) {
+                        gameplay_backdrop_due = false;
+                        backdrop_shown = map_id;
+                    } else {
+                        backdrop_shown = backdrop->map();
+                        backdrop_cut = false;
+                    }
                     backdrop_source = backdrop_live ? "native" : "png";
-                    backdrop_shown = map_id;
-                    backdrop_call = call(backdrop_live ? std::string("native") : png_source(), map_id);
-                    backdrop_log = true;
-                } else if (!renderer && backdrop_drawn && backdrop_shown != backdrop->map()) {
-                    backdrop_source = backdrop_live ? "native" : "png";
-                    backdrop_shown = backdrop->map();
-                    backdrop_cut = false;
-                    backdrop_call = call(backdrop_live ? std::string("native") : png_source(), backdrop_shown);
-                    backdrop_log = true;
+                    if (backdrop_live) {
+                        backdrop_call = call("native", backdrop_shown);
+                        backdrop_log = true;
+                    } else {
+                        const auto purpose = native::StillEncoder::Purpose::backdrop;
+                        still_encoder.submit(purpose, native::read_backbuffer(gl, width, height), backdrop_shown);
+                    }
                 } else if (!renderer && backdrop_drawn && backdrop_live
                            && backdrop->cut(backdrop_still) != backdrop_cut) {
                     backdrop_cut = !backdrop_cut;
@@ -4584,6 +4606,17 @@ int run(const native::Options &opt) {
                     backdrop_failed = backdrop->map();
                     std::cerr << "Menu backdrop " << backdrop_failed << ": " << backdrop->error() << '\n';
                     backdrop_call = call("none", backdrop_failed);
+                }
+                if (backdrop_call.empty()) {
+                    if (auto still = still_encoder.take(native::StillEncoder::Purpose::backdrop)) {
+                        if (!still->error.empty()) throw std::runtime_error(still->error);
+                        // A still that finished after the menu closed or moved to another map is stale.
+                        if (menu->visible() && backdrop_source == "png" && still->tag == backdrop_shown) {
+                            backdrop_png = std::move(still->png);
+                            backdrop_call = call(still->data_uri, still->tag);
+                            backdrop_log = true;
+                        }
+                    }
                 }
             } catch (const std::exception &e) {
                 std::cerr << "Menu backdrop: " << e.what() << '\n';
@@ -4599,8 +4632,10 @@ int run(const native::Options &opt) {
             renderer->screenshot(opt.screenshot, width, height);
         }
         display_tryout.draw(hud, width, height, SDL_GetTicksNS());
-        const GLenum gl_error = gl.GetError();
-        if (gl_error != GL_NO_ERROR) throw std::runtime_error("OpenGL error " + std::to_string(gl_error));
+        if (gl_error_check.due(opt.frames || !opt.runtime_smoke.empty())) {
+            const GLenum gl_error = gl.GetError();
+            if (gl_error != GL_NO_ERROR) throw std::runtime_error("OpenGL error " + std::to_string(gl_error));
+        }
         const uint64_t swap_start_ns = SDL_GetTicksNS();
         frame_diagnostics.mark(native::FrameDiagnostics::kRender, swap_start_ns);
         bool swapped = true;
@@ -4923,6 +4958,7 @@ int run(const native::Options &opt) {
                 download.valid(),
                 bool(opt.frames),
                 captured,
+                viewer.active && simulation_active,
                 menu && menu->visible(),
                 std::chrono::duration<double>(Clock::now() - frame_started).count(),
                 SDL_DelayNS,

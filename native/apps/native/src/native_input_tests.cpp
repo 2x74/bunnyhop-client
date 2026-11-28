@@ -416,6 +416,9 @@ int main() {
         assert(in.yaw() == yaw && in.command().buttons == 0);
         assert(!native::turn_binds_allowed("scroll", false));
         assert(native::turn_binds_allowed("scroll", true) && native::turn_binds_allowed("wonly", false));
+        assert(native::turn_binds_allowed("scroll", false, true, false));
+        assert(native::turn_binds_allowed("scroll", false, false, true));
+        assert(!native::turn_binds_allowed("scroll", false, false, false));
         native::TurnAdmission admission;
         assert(!admission.observe(210) && !admission.observe(-210) && !admission.observe(0));
         // Default turn binds are the web's fixed 210 deg/s turn: ranked, like the web's +left / +right.

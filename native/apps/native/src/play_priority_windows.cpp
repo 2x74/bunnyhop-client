@@ -18,14 +18,23 @@ constexpr ULONG PROCESS_POWER_THROTTLING_IGNORE_TIMER_RESOLUTION = 0x4;
 #endif
 
 // ControlMask names the policies set; a zero bit in StateMask turns that policy off for this process. An empty
-// ControlMask hands both back to the system.
-bool set_power_throttling(bool allowed) {
+// ControlMask hands every policy back to the system, whichever ones were set.
+bool apply_power_throttling(ULONG control_mask) {
     PROCESS_POWER_THROTTLING_STATE state{};
     state.Version = PROCESS_POWER_THROTTLING_CURRENT_VERSION;
-    state.ControlMask =
-            allowed ? 0 : PROCESS_POWER_THROTTLING_EXECUTION_SPEED | PROCESS_POWER_THROTTLING_IGNORE_TIMER_RESOLUTION;
+    state.ControlMask = control_mask;
     state.StateMask = 0;
     return SetProcessInformation(GetCurrentProcess(), ProcessPowerThrottling, &state, sizeof(state)) != 0;
+}
+
+// Windows 10 doesn't know the timer-resolution policy and refuses the whole call, so it gets execution speed alone.
+bool set_power_throttling(bool allowed) {
+    if (allowed) {
+        return apply_power_throttling(0);
+    }
+    constexpr ULONG all_policies =
+            PROCESS_POWER_THROTTLING_EXECUTION_SPEED | PROCESS_POWER_THROTTLING_IGNORE_TIMER_RESOLUTION;
+    return apply_power_throttling(all_policies) || apply_power_throttling(PROCESS_POWER_THROTTLING_EXECUTION_SPEED);
 }
 
 }  // namespace
