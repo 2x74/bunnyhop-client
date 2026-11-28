@@ -134,9 +134,20 @@ void focus_loss_releases_modifiers() {
         assert(keyboard.presses == 2);
     }
 }
+
+void shift_wheel_counts_as_a_scroll() {
+    // Vertical wheels count as before; a horizontal one only with Shift held (macOS turns Shift+wheel sideways).
+    assert(native::wheel_bind_amount(1, 0, false) == 1);
+    assert(native::wheel_bind_amount(-2, 1, true) == -2);
+    assert(native::wheel_bind_amount(0, 1, true) == -1);
+    assert(native::wheel_bind_amount(0, -1, true) == 1);
+    assert(native::wheel_bind_amount(0, 1, false) == 0);
+    assert(native::wheel_bind_amount(0, 0, true) == 0);
+}
 }  // namespace
 
 int main() {
+    shift_wheel_counts_as_a_scroll();
     focus_loss_releases_modifiers();
     menu_repeat_does_not_poison_gameplay();
     captured_switches_keep_subframe_edges();

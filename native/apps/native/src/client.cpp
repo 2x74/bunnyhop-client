@@ -2409,7 +2409,7 @@ int run(const native::Options &opt) {
                     }
                     break;
                 }
-                case SDL_EVENT_MOUSE_WHEEL:
+                case SDL_EVENT_MOUSE_WHEEL: {
                     if (chat.active) {
                         chat.scroll(event.wheel.y > 0 ? 3 : event.wheel.y < 0 ? -3 : 0);
                         break;
@@ -2418,14 +2418,15 @@ int run(const native::Options &opt) {
                         viewer.camera.zoom_by(std::pow(1.12, -event.wheel.y));
                         break;
                     }
-                    if (captured && !chat.active && event.wheel.y != 0
-                        && free_cameras.wheel(event.wheel.y, room.spectator_target.has_value()))
+                    const bool shift_held = (SDL_GetModState() & SDL_KMOD_SHIFT) != 0;
+                    const float wheel = native::wheel_bind_amount(event.wheel.y, event.wheel.x, shift_held);
+                    if (captured && !chat.active && wheel != 0
+                        && free_cameras.wheel(wheel, room.spectator_target.has_value()))
                         break;
-                    if (captured && !chat.active && event.wheel.y != 0)
-                        handle_code(
-                                event.wheel.y > 0 ? "MWheelUp" : "MWheelDown", true, false, true, event.wheel.timestamp
-                        );
+                    if (captured && !chat.active && wheel != 0)
+                        handle_code(wheel > 0 ? "MWheelUp" : "MWheelDown", true, false, true, event.wheel.timestamp);
                     break;
+                }
                 default:
                     break;
             }
