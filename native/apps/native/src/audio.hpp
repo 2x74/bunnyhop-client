@@ -3,6 +3,7 @@
 #include "settings.hpp"
 #include "bunnyhop_native.h"
 #include "audio_pack.hpp"
+#include "audio_voice.hpp"
 #include "map_audio_mix.hpp"
 #include "movement_audio.hpp"
 #include "announcer.hpp"
@@ -29,17 +30,7 @@ namespace native {
 enum class AudioMode { disabled, live, offline };
 
 class Audio {
-    struct Voice {
-        const std::vector<float> *samples = nullptr;
-        double cursor = 0;
-        float gain = 0;
-        bool loop = false;
-        double rate = 1;
-        int bus = 0;
-        float pan = 0;
-        std::string id;
-        float cutoff = 0, filtered = 0;
-    };
+    using Voice = AudioVoice;
 
     // The mixer runs mono at this rate and SDL converts to whatever the device
     // wants, so anything a player supplies has to be brought here first.
@@ -223,36 +214,17 @@ class Audio {
         return float(double(random_seed) / 4294967296.);
     }
 
+    float bus_volume(int bus) const {
+        if (bus == 1) return ui_volume;
+        if (bus == 2) return ambience_volume;
+        if (bus == 3) return 1;
+        return sfx_volume;
+    }
+
     void mix_samples(float *output, size_t count) {
         std::fill(output, output + count * 2, 0.f);
         for (auto &v : voices)
-            if (v.samples && !v.samples->empty())
-                for (size_t i = 0; i < count; ++i) {
-                    if (v.cursor >= v.samples->size()) {
-                        if (v.loop)
-                            v.cursor = std::fmod(v.cursor, double(v.samples->size()));
-                        else {
-                            v.samples = nullptr;
-                            break;
-                        }
-                    }
-                    const size_t at = size_t(v.cursor), next = at + 1 < v.samples->size() ? at + 1 : v.loop ? 0 : at;
-                    float sample = (*v.samples)[at] + ((*v.samples)[next] - (*v.samples)[at]) * float(v.cursor - at);
-                    if (v.cutoff > 0) {
-                        const float a = 1 - std::exp(-6.2831853f * v.cutoff / mixer_rate);
-                        v.filtered += a * (sample - v.filtered);
-                        sample = v.filtered;
-                    }
-                    sample *= v.gain * volume
-                              * (v.bus == 1   ? ui_volume
-                                 : v.bus == 2 ? ambience_volume
-                                 : v.bus == 3 ? 1.f
-                                              : sfx_volume);
-                    const auto pan = pan_gains(v.pan);
-                    output[2 * i] += sample * pan[0];
-                    output[2 * i + 1] += sample * pan[1];
-                    v.cursor += v.rate;
-                }
+            mix_voice(v, output, count, volume, bus_volume(v.bus), mixer_rate);
         if (map_mixer) map_mixer->mix(output, count, volume);
         for (size_t i = 0; i < count * 2; ++i)
             output[i] = std::clamp(output[i], -.98f, .98f);
