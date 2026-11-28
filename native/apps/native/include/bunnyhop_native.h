@@ -178,6 +178,8 @@ int bh_record_loadout_ext(BhContext *ctx, const char *packed_loadout_ext);
 int bh_record_identity(BhContext *ctx, const char *client_build);
 /* Writes a new gzip .bhr from retained native commands/checkpoints. Requires an ended, valid, finished run. */
 int bh_record_write_bhr(BhContext *ctx, const char *path);
+/* bh_record_write_bhr, and the bytes it wrote, valid until the next call on this context. */
+int bh_record_write_bhr_bytes(BhContext *ctx, const char *path, const uint8_t **bytes, size_t *byte_count);
 /* A recording stopped at the length cap (summary reason "command_limit"): every tick played, no finish. Released
    once written. */
 int bh_record_write_capped_bhr(BhContext *ctx, const char *path);

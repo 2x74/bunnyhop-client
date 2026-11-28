@@ -91,10 +91,12 @@ void recording(const std::filesystem::path &root) {
         assert(!heartbeat.paused);
     }
     assert(run.status == 2);
-    recorder.write(core.get());
+    const auto written = recorder.write(core.get());
     const auto direct = root / "direct.bhr";
     assert(bh_record_write_bhr(core.get(), native::data_location::utf8(direct).c_str()));
     assert(read(native::data_location::from_utf8(recorder.path)) == read(direct));
+    // The finish event sends the bytes the recorder wrote, exactly as they are on disk.
+    assert(!written.empty() && written == read(direct));
     assert(recorder.finish_event(1, 1.234, "M").at("replayBase64") == "TQ==");
     assert(recorder.finish_event(1, 1.234, "Ma").at("replayBase64") == "TWE=");
     const auto event = recorder.finish_event(1, 1.234, "Man");

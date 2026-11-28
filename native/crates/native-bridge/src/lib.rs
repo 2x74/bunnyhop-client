@@ -335,6 +335,8 @@ struct Map {
     /// recording::MAX_COMMANDS; tests lower it to reach the limit quickly.
     record_command_limit: u64,
     completed_record: Option<recording::ReplayData>,
+    /// The last replay bh_record_write_bhr_bytes wrote.
+    written_replay: Vec<u8>,
     /// A recording stopped at record_command_limit, until bh_record_write_capped_bhr writes it.
     capped_record: Option<recording::ReplayData>,
     assets: assets::Assets,
@@ -727,6 +729,7 @@ impl Map {
             record_valid: false,
             record_command_limit: recording::MAX_COMMANDS,
             completed_record: None,
+            written_replay: Vec::new(),
             capped_record: None,
             assets,
             filter: styles::Filter::new("autohop", settings.physics),
@@ -1514,16 +1517,36 @@ pub unsafe extern "C" fn bh_record_identity(
 pub unsafe extern "C" fn bh_record_write_bhr(ctx: *mut BhContext, path: *const c_char) -> c_int {
     unsafe {
         call(ctx, |c| {
-            let m = c.map()?;
-            let retained_segment = m.filter.id == "segmented" && m.completed_record.is_some();
-            if (m.recorder.is_some() && !retained_segment) || !m.record_valid {
-                return Err("end a valid native recording before writing BHR".into());
-            }
-            m.completed_record
-                .as_ref()
-                .ok_or("native recording did not finish a run")?
-                .write_bhr(Path::new(string(path)?))
+            c.map()?.record_to_write()?.write_bhr(Path::new(string(path)?))
         })
+    }
+}
+/// bh_record_write_bhr, also handing back the bytes written (valid until the next call), so the caller can send them
+/// without reading the file back.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn bh_record_write_bhr_bytes(
+    ctx: *mut BhContext,
+    path: *const c_char,
+    bytes: *mut *const u8,
+    byte_count: *mut usize,
+) -> c_int {
+    unsafe {
+        call(ctx, |c| {
+            let m = c.map()?;
+            m.written_replay = m.record_to_write()?.write_bhr_bytes(Path::new(string(path)?))?;
+            output(bytes, m.written_replay.as_ptr())?;
+            output(byte_count, m.written_replay.len())
+        })
+    }
+}
+impl Map {
+    /// The finished recording, once a valid one has ended.
+    fn record_to_write(&self) -> Result<&recording::ReplayData, String> {
+        let retained_segment = self.filter.id == "segmented" && self.completed_record.is_some();
+        if (self.recorder.is_some() && !retained_segment) || !self.record_valid {
+            return Err("end a valid native recording before writing BHR".into());
+        }
+        self.completed_record.as_ref().ok_or_else(|| "native recording did not finish a run".into())
     }
 }
 /// Writes a recording stopped at the command cap (summary reason `command_limit`): every tick played, with no finish.

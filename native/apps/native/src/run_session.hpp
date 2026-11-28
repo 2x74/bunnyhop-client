@@ -49,7 +49,8 @@ struct RunRecorder {
           const std::string &loadout,
           const std::string &charm = {});
     void resume_segment(BhContext *core);
-    void write(BhContext *core);
+    // Writes the finished replay to `path` and returns the bytes written.
+    std::string write(BhContext *core);
     nlohmann::json finish_event(
             uint32_t track,
             double seconds,

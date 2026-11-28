@@ -4051,7 +4051,7 @@ int run(const native::Options &opt) {
                 recorder.ended = true;
                 if (!recorder.path.empty()) {
                     try {
-                        recorder.write(core.get());
+                        const auto replay_bytes = recorder.write(core.get());
                         // The runner's shape, fit and FOV, so a replay can be watched as it was played.
                         const auto runner_view = native::runner_view_json(
                                 native::runner_view(
@@ -4106,7 +4106,7 @@ int run(const native::Options &opt) {
                             run_event(recorder.finish_event(
                                     run_state.track,
                                     run_state.seconds,
-                                    native::read_text(data_location::from_utf8(recorder.path)),
+                                    replay_bytes,
                                     play,
                                     {{"sensitivity", prefs.sensitivity * prefs.m_yaw / .022}}
                             ));
