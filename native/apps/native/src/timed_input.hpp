@@ -26,13 +26,15 @@ namespace native {
 //
 // Holdback: a report reaches the queue a little after its stamp. The holdback makes each tick wait that long in
 // command time, adapted from the share of reports that arrive late. SDL's raw thread shares the pump's clock, so
-// native starts at 1 ms with a 4 ms ceiling (the web uses 2 / 8 ms for browser pipelines).
+// native starts at 0 ms with a 4 ms ceiling (the web uses 0 / 8 ms for browser pipelines). A 1 ms start put 18% of
+// the presses made in the first seconds of a launch a tick late; a machine that needs a holdback reaches one within
+// a window of late reports.
 //
 // Clocks: see stamp(). If reports are still late at the largest holdback for several windows, the stamps are no use
 // on this machine and the session falls back to arrival times.
 class TimedInput {
 public:
-    static constexpr double holdback_start_ms = 1;
+    static constexpr double holdback_start_ms = 0;
     static constexpr double holdback_limit_ms = 4;
     static constexpr uint32_t window = 400;
     static constexpr uint32_t lower_after = 4;
