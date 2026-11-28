@@ -1,0 +1,37 @@
+/* Input check (input-check/screen.ts). The dialog shell is account.css's dialog.acct-dialog; only the steps, the bar and
+   the result rows are new, in the existing tokens. */
+
+dialog.acct-dialog.ic-dialog { width: min(38rem, 94vw); }
+.ic-body { gap: var(--sp-3); }
+.ic-text { margin: 0; line-height: 1.45; }
+.ic-head { font-weight: 650; }
+.ic-small { margin: 0; color: var(--dim); font-size: var(--fs-sm); }
+.ic-title { margin: 0; font-size: var(--fs-lg); }
+.ic-steps { margin: 0; padding-left: 1.3rem; display: flex; flex-direction: column; gap: 0.2rem; }
+.ic-actions { margin-top: var(--sp-1); }
+.ic-live { color: var(--dim); font-variant-numeric: tabular-nums; min-height: 1.2em; }
+.ic-bar { height: 4px; border-radius: 2px; background: var(--raise-2); overflow: hidden; }
+.ic-bar i { display: block; height: 100%; background: var(--accent); transform: scaleX(0); transform-origin: left; transition: transform 0.15s linear; }
+@media (prefers-reduced-motion: reduce) { .ic-bar i { transition: none; } }
+
+/* The pointer lock target: in the dialog (the lock needs an element in the page), never seen. */
+.ic-lock { position: absolute; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
+
+.ic-results { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
+.ic-row { padding: var(--sp-2) 0; border-top: 1px solid var(--line); display: flex; flex-direction: column; gap: 0.2rem; }
+.ic-row:first-child { border-top: 0; }
+.ic-row-head { display: flex; align-items: baseline; gap: var(--sp-2); flex-wrap: wrap; }
+.ic-state { font-size: var(--fs-xs); font-weight: 700; letter-spacing: 0.02em; text-transform: uppercase; color: var(--faint); min-width: 9.5em; }
+.ic-row[data-state="note"] .ic-state { color: var(--amber); }
+.ic-row[data-state="problem"] .ic-state { color: var(--loss); }
+.ic-row-text, .ic-row-advice { margin: 0; line-height: 1.4; }
+.ic-row-advice { color: var(--dim); font-size: var(--fs-sm); }
+.ic-row-fix { display: flex; align-items: center; gap: var(--sp-2); flex-wrap: wrap; margin-top: 0.15rem; }
+.ic-fixed, .ic-copied { color: var(--dim); }
+.ic-details summary { cursor: pointer; color: var(--dim); font-size: var(--fs-sm); }
+.ic-report { width: 100%; box-sizing: border-box; margin-top: var(--sp-2); font: var(--fs-xs) / 1.4 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; color: var(--text); background: var(--raise); border: 1px solid var(--line); border-radius: var(--radius-sm); padding: var(--sp-2); resize: vertical; }
+
+@media (max-width: 480px) {
+  .ic-state { min-width: 0; }
+}
+.ic-fine > .ic-results { margin-top: var(--sp-1); }

@@ -57,6 +57,12 @@ export const PRESET_FROST: Record<GraphicsPreset, boolean> = { lowest: false, lo
  * Medium before (v0.0.45). Not part of matching them either, like snow: saved settings from before it still match.
  */
 export const PRESET_MAX_PIXEL_RATIO: Record<GraphicsPreset, number> = { lowest: 1, low: 1, medium: 1, high: 2 };
+/**
+ * What each Quality preset sets HDR antialiasing to (graphics.hdrMsaa): 2x on Medium (v0.0.45), 4x on High. Lowest and
+ * Low leave it as it is (null). Not part of matching them either, like Pixel density. It only applies with Antialiasing
+ * on (the HDR scene target is antialiased only on an antialiased canvas, graphics/source-hdr.ts).
+ */
+export const PRESET_HDR_MSAA: Record<GraphicsPreset, number | null> = { lowest: null, low: null, medium: 2, high: 4 };
 /** Pixel density's choices (Settings → Graphics, r_pixeldensity). */
 export const MAX_PIXEL_RATIOS = [1, 1.5, 2] as const;
 /** HDR antialiasing's choices (graphics.hdrMsaa: MSAA samples of the HDR scene target; 0 none). */
@@ -1151,6 +1157,8 @@ export function applyGraphicsPreset(g: Prefs["graphics"], preset: GraphicsPreset
   g.precipitation = PRESET_PRECIPITATION[preset];
   g.frost = PRESET_FROST[preset];
   g.maxPixelRatio = PRESET_MAX_PIXEL_RATIO[preset];
+  const hdrMsaa = PRESET_HDR_MSAA[preset];
+  if (hdrMsaa !== null) g.hdrMsaa = hdrMsaa;
 }
 
 const ASPECTS: Record<Exclude<AspectRatio, "native">, number> = { "4:3": 4 / 3, "5:4": 5 / 4, "16:10": 16 / 10, "16:9": 16 / 9 };

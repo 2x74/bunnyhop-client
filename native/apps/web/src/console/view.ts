@@ -39,6 +39,8 @@ export interface ConsoleHooks {
   menu?(): boolean;
   /** Map names for `map`'s completion and checks (loaded when the console first opens). */
   maps?(): Promise<string[]>;
+  /** `inputcheck`: opens the input check (input-check/screen.ts); why it can't, or null. */
+  inputCheck?(): string | null;
 }
 
 let hooks: ConsoleHooks = {};
@@ -168,6 +170,11 @@ class ConsoleView {
       notice: (t) => hooks.notice?.(t),
       retry: () => hooks.retry?.() ?? false,
       menu: () => hooks.menu?.() ?? false,
+      inputCheck: () => this.openInputCheck(),
+      benchmark: () => {
+        this.close();
+        void import("../bench/view").then((m) => m.openBenchmark());
+      },
       configs: localConfigs,
       openMap: (name) => {
         const m = name.trim().toLowerCase();
@@ -239,6 +246,14 @@ class ConsoleView {
       this.fromGame = false;
       hooks.resume?.();
     }
+  }
+
+  /** `inputcheck`: the console goes away without resuming the game (the check captures the mouse itself). */
+  private openInputCheck(): string | null {
+    if (!hooks.inputCheck) return "The input check is on the website only.";
+    this.fromGame = false;
+    this.close();
+    return hooks.inputCheck();
   }
 
   private focusSoon(): void {

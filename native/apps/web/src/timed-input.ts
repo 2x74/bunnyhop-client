@@ -47,15 +47,15 @@ export const HOLDBACK_MAX = 8;
 /** Reports per adaptation window. */
 const WINDOW = 400;
 /** Late share over a window that raises the holdback, and the share under which LOWER_AFTER calm windows lower it. */
-const LATE_HIGH = 0.01;
+export const LATE_HIGH = 0.01;
 const LATE_LOW = 0.001;
 const LOWER_AFTER = 4;
 const RAISE_MS = 0.5;
 const LOWER_MS = 0.25;
 /** A timestamp older than this (ms before it was received) is treated as received now: a clock that isn't the page's. */
-const MAX_AGE_MS = 250;
+export const MAX_AGE_MS = 250;
 /** Late share at HOLDBACK_MAX, over this many windows in a row, that gives timed input up for the session. */
-const GIVE_UP_SHARE = 0.05;
+export const GIVE_UP_SHARE = 0.05;
 const STUCK_WINDOWS = 3;
 
 interface Motion {
@@ -122,6 +122,9 @@ export class TimedInput {
   /** Diagnostics: pulses (wheel notches) received, and how many were stamped at or before a command that already ran. */
   pulseCount = 0;
   latePulses = 0;
+  /** Diagnostics: key and button presses received, and how many were stamped at or before a command that already ran. */
+  pressCount = 0;
+  latePresses = 0;
   private motion: Motion[] = [];
   private head = 0;
   private edges: Edge[] = [];
@@ -167,6 +170,10 @@ export class TimedInput {
    * leave the key stuck down.
    */
   addEdge(t: number, code: string, down: boolean): void {
+    if (down) {
+      this.pressCount++;
+      if (t <= this.cut) this.latePresses++;
+    }
     t = Math.max(t, this.lastEdge.get(code) ?? -Infinity);
     this.lastEdge.set(code, t);
     insert(this.edges, this.edgeHead, { t, code, down });

@@ -1,4 +1,4 @@
-import { applyGraphicsPreset, DEFAULT_PREFS, graphicsPreset, prefs, PRESET_MAX_PIXEL_RATIO, type GraphicsPreset, type Prefs } from "./ui/settings";
+import { applyGraphicsPreset, DEFAULT_PREFS, graphicsPreset, prefs, PRESET_HDR_MSAA, PRESET_MAX_PIXEL_RATIO, type GraphicsPreset, type Prefs } from "./ui/settings";
 
 // Software rendering (no GPU: "Microsoft Basic Render Driver", SwiftShader, llvmpipe). School and office PCs often have
 // the browser's hardware acceleration off or blocked, and then every pixel is drawn by the CPU: 5–20 fps at 1080p on
@@ -13,7 +13,8 @@ import { applyGraphicsPreset, DEFAULT_PREFS, graphicsPreset, prefs, PRESET_MAX_P
 //
 // v0.0.45 gave the presets a Pixel density (graphics.maxPixelRatio): 1 on Medium and below, so a laptop scaled 125-150%
 // no longer draws 1.56-2.25x the pixels on an integrated GPU. Once per browser, settings the auto-pick left exactly as
-// it made them (pixelDensityMigration) get their preset's density; any other settings keep the 2 they had.
+// it made them (pixelDensityMigration) get their preset's density; any other settings keep the 2 they had. The same
+// move gives an untouched Medium its HDR antialiasing 2x (PRESET_HDR_MSAA, also v0.0.45); everyone else keeps theirs.
 
 const KEY = "bunnyhop:gfx-detect";
 /** Set once the pixel-density move has been decided for this browser (the preset moved, or "kept"). */
@@ -53,6 +54,25 @@ export function firstLoadPreset(renderer: string, deviceMemory?: number): Graphi
   return null;
 }
 
+/** Why bestPreset chose what it did (Settings → Graphics → Detect best settings says it in words). */
+export type DetectReason = "software" | "weak" | "memory2" | "integrated" | "memory4" | "capable" | "unknown" | "no-webgl";
+
+/**
+ * The first visit's auto-pick on demand (Settings → Graphics → Detect best settings): the same rule as a first load
+ * (detectedPreset), with High where a first load leaves the defaults, and the reason.
+ */
+export function bestPreset(renderer: string, deviceMemory?: number): { preset: GraphicsPreset; reason: DetectReason } {
+  if (!renderer) return { preset: "high", reason: "no-webgl" };
+  const c = gpuClass(renderer);
+  if (c === "software") return { preset: "lowest", reason: "software" };
+  if (!DEVICE_CLASS_PRESETS) return { preset: "high", reason: c === "unknown" ? "unknown" : "capable" };
+  if (c === "weak") return { preset: "low", reason: "weak" };
+  if (deviceMemory !== undefined && deviceMemory <= 2) return { preset: "low", reason: "memory2" };
+  if (c === "integrated") return { preset: "medium", reason: "integrated" };
+  if (deviceMemory !== undefined && deviceMemory <= 4) return { preset: "medium", reason: "memory4" };
+  return { preset: "high", reason: c === "unknown" ? "unknown" : "capable" };
+}
+
 /** What a first load on this renderer picks (autoTuneGraphics): Lowest on software, else firstLoadPreset's choice. */
 function detectedPreset(renderer: string, deviceMemory?: number): GraphicsPreset | null {
   if (!renderer) return null;
@@ -67,19 +87,29 @@ function autoPicked(preset: GraphicsPreset): Prefs["graphics"] {
   return g;
 }
 
+/** The settings v0.0.45's presets gave new values (and what every save before it has for them). */
+const MOVED_IN_0045: Partial<Record<keyof Prefs["graphics"], unknown>> = { maxPixelRatio: 2, hdrMsaa: 4 };
+
 /**
  * The preset whose auto-pick these graphics settings still are, untouched since: every graphics setting equals what
- * the first load's auto-pick of it gives, except Pixel density, which must still be the 2 every save before v0.0.45
- * has (and the session-only flashlight). High is not an auto-pick (it is the defaults). null: anything else.
+ * the first load's auto-pick of it gives, except Pixel density and HDR antialiasing, which must still be the 2 and 4
+ * every save before v0.0.45 has (and the session-only flashlight). High is not an auto-pick (it is the defaults).
+ * null: anything else.
  */
 export function untouchedAutoPreset(g: Prefs["graphics"]): GraphicsPreset | null {
-  if (g.maxPixelRatio !== 2) return null;
+  const have = g as unknown as Record<string, unknown>;
+  if (Object.entries(MOVED_IN_0045).some(([k, v]) => have[k] !== v)) return null;
   for (const preset of ["lowest", "low", "medium"] as const) {
     const want = autoPicked(preset) as unknown as Record<string, unknown>;
-    const have = g as unknown as Record<string, unknown>;
-    if (Object.keys(want).every((k) => k === "maxPixelRatio" || k === "flashlight" || have[k] === want[k])) return preset;
+    if (Object.keys(want).every((k) => k in MOVED_IN_0045 || k === "flashlight" || have[k] === want[k])) return preset;
   }
   return null;
+}
+
+/** What the v0.0.45 move sets on settings still `preset`'s untouched auto-pick: its Pixel density and HDR antialiasing. */
+export function presetMovePatch(preset: GraphicsPreset): Pick<Prefs["graphics"], "maxPixelRatio"> & Partial<Pick<Prefs["graphics"], "hdrMsaa">> {
+  const hdrMsaa = PRESET_HDR_MSAA[preset];
+  return { maxPixelRatio: PRESET_MAX_PIXEL_RATIO[preset], ...(hdrMsaa === null ? {} : { hdrMsaa }) };
 }
 
 /**
@@ -166,10 +196,10 @@ export function autoTuneGraphics(): { software: boolean; tuned: boolean } {
   return { software, tuned };
 }
 
-/** Once per browser seen before v0.0.45: pixelDensityMigration, then never again whatever it decided. */
+/** Once per browser seen before v0.0.45: pixelDensityMigration (and presetMovePatch), then never again whatever it decided. */
 function migratePixelDensity(memory?: number): void {
   const preset = pixelDensityMigration(prefs.get().graphics, probeRenderer, memory);
-  if (preset) prefs.update((p) => (p.graphics.maxPixelRatio = PRESET_MAX_PIXEL_RATIO[preset]));
+  if (preset) prefs.update((p) => void Object.assign(p.graphics, presetMovePatch(preset)));
   try {
     localStorage.setItem(DENSITY_KEY, preset ?? "kept");
   } catch {

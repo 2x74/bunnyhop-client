@@ -50,14 +50,14 @@ interface RunDiagnostics {
   /** v0.0.44: frames over 250 ms on the page and what had just happened (stall-log.ts). */
   stalls?: StallSummary;
   /** v0.0.45: the graphics settings the run was played with (apps/api src/diagnostics.ts PlayGraphics). */
-  play?: { gfx?: { look: string; quality: string; msaa: number; pixelRatio: number; water: boolean } };
+  play?: { gfx?: { look: string; quality: string; msaa: number; hdrMsaa?: number; pixelRatio: number; water: boolean } };
 }
 
 const LOOK_WORD: Record<string, string> = { source: "Source", classic: "Classic", enhanced: "Enhanced", cinematic: "Cinematic" };
 /** "Source look, High, MSAA 4x, 1.5x pixels, water reflections". */
 export function gfxText(g: NonNullable<NonNullable<RunDiagnostics["play"]>["gfx"]>): string {
   const quality = g.quality === "custom" ? "custom quality" : `${g.quality[0].toUpperCase()}${g.quality.slice(1)}`;
-  return `${LOOK_WORD[g.look] ?? g.look} look, ${quality}, ${g.msaa ? `MSAA ${g.msaa}x` : "no MSAA"}, ${g.pixelRatio}x pixels, ${g.water ? "water reflections" : "no water reflections"}`;
+  return `${LOOK_WORD[g.look] ?? g.look} look, ${quality}, ${g.msaa ? `MSAA ${g.msaa}x` : "no MSAA"}${g.hdrMsaa === undefined || g.hdrMsaa === g.msaa ? "" : `, HDR ${g.hdrMsaa ? `${g.hdrMsaa}x` : "off"}`}, ${g.pixelRatio}x pixels, ${g.water ? "water reflections" : "no water reflections"}`;
 }
 
 const STYLE_WORD: Record<string, string> = Object.fromEntries(STYLE_DEFS.map((d) => [d.id, d.name]));

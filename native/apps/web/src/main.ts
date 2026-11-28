@@ -29,7 +29,11 @@ import { hasRawUpdate, IN_FORWARD, Input, isTextField, type UserCmd } from "./in
 import { ExperimentWeapons, LiveInputCapture, InputExperimentCapture, experimentRejection, localInputExperimentAllowed, pumpInputExperiment } from "./input-experiment";
 import type { SampledInput, SamplerSource } from "./input-sampler";
 import { InputDebug, summary as inputSummary } from "./input-debug";
-import { allowLeave, initPlayLock, resumePlay, setPlayAttempt, showStartPrompt } from "./play-lock";
+import { initInputCheck, openInputCheck } from "./input-check/screen";
+import { allowLeave, attemptInProgress, initPlayLock, resumePlay, setPlayAttempt, showStartPrompt } from "./play-lock";
+import { setBenchLeave, setWebBenchRunner, takeBenchParam } from "./bench/runner";
+import { webBenchRunner } from "./bench/web-runner";
+import { describeHere } from "./bench/env";
 import { initConsole, runBoundCommand, setConsoleHooks } from "./console/view";
 import { jumpHoldRefusal } from "./jump-toggle";
 import { ShowPos, type ShowPosState } from "./hud/showpos";
@@ -301,7 +305,10 @@ setConsoleHooks({
   openMap: (name) => openMap(name),
   menu: () => (run ? (goToMainMenu(), true) : false),
   maps: () => fetchMapIndex().then((m) => m.map((x) => x.name)),
+  inputCheck: () => openInputCheck(),
 });
+// Settings → Mouse & view → Input check: its report carries this page load's input numbers (input-check/screen.ts).
+initInputCheck(input);
 initMenu({
   resume: () => void resumePlay(),
   restart: () => run && !viewer?.active && restart(),
@@ -475,6 +482,37 @@ const queued = settleQueue(gauntletStart || params.get("server") || params.get("
 
 // Main menu: the featured map plays in the background (attract.ts) until the chosen map is built.
 let attract: Attract | null = params.get("map") || replayMap ? null : Attract.start(renderer, wasmBytesP, (name) => downloadMap(name, () => {}), (s, c, t) => graphicsPipeline.render(s, c, t));
+// Settings → Graphics → Run benchmark (bench/): on the main-menu page the web runner plays its scenes through this
+// renderer and pipeline, in place of the menu background (no run, room or replay exists on this page). A map page
+// sends the player here first (bench/view.ts), with ?benchmark=1 to start on arrival.
+if (!params.get("map") && !replayMap) {
+  let benchUncapped = false;
+  watchClientSettings((s) => void (benchUncapped = s.browserUncapped === true));
+  setWebBenchRunner(webBenchRunner({
+    renderer, pipeline: graphicsPipeline, gpuFence, wasm: wasmBytesP, canvasSamples,
+    download: (name, sha, progress) =>
+      downloadMap(name, (got, total) => progress(`Downloading map ${total ? `${fmtBytes(got)} / ${fmtBytes(total)}` : fmtBytes(got)}`), (attempt, why) => progress(`${why}: retrying (${attempt}/4)…`), sha),
+    browserUncapped: () => benchUncapped,
+    takeCanvas: () => {
+      attract?.stop();
+      attract = null;
+      resize();
+    },
+    giveBack: () => {
+      if (!attract && !params.get("map")) attract = Attract.start(renderer, wasmBytesP, (name) => downloadMap(name, () => {}), (s, c, t) => graphicsPipeline.render(s, c, t));
+    },
+    anisotropy: (root) => applyAnisotropy(root, prefs.get().graphics.anisotropy),
+    describe: describeHere,
+  }));
+  const bench = takeBenchParam(appLocation());
+  if (bench) {
+    const url = appLocation();
+    url.searchParams.delete("benchmark");
+    url.searchParams.delete("keep");
+    history.replaceState(history.state, "", url.pathname + url.search + url.hash);
+    setTimeout(() => void import("./bench/view").then((m) => m.startBenchmarkNow(bench.keepFpsLimit)), 300);
+  }
+}
 // /?apply=moderator (the static /about and /changelog pages' "apply in Feedback"): the form on a moderator application.
 if (params.get("apply") === "moderator" && api.available()) {
   history.replaceState(null, "", appLocation().pathname + appLocation().search.replace(/([?&])apply=moderator(&|$)/, (_m, a: string, b: string) => (b ? a : "")) + appLocation().hash);
@@ -1008,6 +1046,8 @@ setConsoleHooks({
   action: (a) => (input.onAction?.(a, "console"), true),
   notice: (t) => whisper(t),
 });
+// Run benchmark from this map: what going to the main menu for it would end (bench/view.ts asks first).
+setBenchLeave(() => ({ room: !!mp, run: attemptInProgress() }));
 // A command bind's once-commands (`say gg`, `slot1`, `toggle cl_showpos 0 1`; console/bind-run.ts) run in the console.
 input.onCommand = (c) => runBoundCommand(c);
 const desktopClient = nativeClient();
@@ -1026,7 +1066,8 @@ session.uncappedFrames = () => frameLoop.uncappedActive;
 // The run's diagnostics carry the graphics it was played with (staff: slow frames by setting; canvasSamples above).
 session.graphics = () => {
   const g = prefs.get().graphics;
-  return { look: g.preset, quality: graphicsPreset(g) ?? "custom", msaa: canvasSamples, pixelRatio: Math.round(renderPixelRatio * 100) / 100, water: g.waterReflections };
+  // hdrMsaa: the HDR scene target's samples, where an HDR map's antialiasing cost is (none without canvas antialiasing).
+  return { look: g.preset, quality: graphicsPreset(g) ?? "custom", msaa: canvasSamples, hdrMsaa: canvasSamples ? g.hdrMsaa : 0, pixelRatio: Math.round(renderPixelRatio * 100) / 100, water: g.waterReflections };
 };
 // F10 → Benchmark: frame times over 30 s of play (benchmark.ts).
 const benchmark = desktopClient?.onBenchmark

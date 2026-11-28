@@ -139,6 +139,8 @@ export interface RunGraphics {
   look: string;
   quality: string;
   msaa: number;
+  /** MSAA samples of the HDR scene target (HDR antialiasing). */
+  hdrMsaa?: number;
   pixelRatio: number;
   water: boolean;
 }

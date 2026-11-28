@@ -35,6 +35,7 @@ import { TutorialMarks } from "./marks";
 import { drawWhileHidden, warmPrograms } from "../graphics/warm-programs";
 import "./tutorial.css";
 import { celebrate, celebrating, PRIORITY, whisper, type CelebrationSpec } from "../notify";
+import { inputCheckHoldsLock } from "../input-check/active";
 
 export interface TutorialHost {
   session: RunSession;
@@ -115,6 +116,8 @@ export class TutorialMode {
    */
   private retired: DemoGhost | null = null;
   private demoLoading = false;
+  /** A demo asked for while another was still loading (a lesson finished mid-compile): started when that one lands. */
+  private demoWanted: { loop: boolean } | null = null;
   private autoPlayed = new Set<LessonId>();
   private aux: Core | null = null;
   private pos: readonly number[] = [0, 0, 0];
@@ -158,7 +161,7 @@ export class TutorialMode {
 
   /** Play starts (the first pointer lock, after "Click to start"): the instruction gets its full time from here. */
   private onLock = (): void => {
-    if (this.started || !document.pointerLockElement) return;
+    if (this.started || !document.pointerLockElement || inputCheckHoldsLock()) return;
     this.started = true;
     this.showUntil = this.hintUntil = performance.now() + INSTRUCTION_MS;
   };
@@ -405,7 +408,11 @@ export class TutorialMode {
   // ------------------------------------------------------------------------------------------- demo
 
   private async startDemo(loop: boolean): Promise<void> {
-    if (this.demoLoading) return;
+    if (this.demoLoading) {
+      this.demoWanted = { loop };
+      return;
+    }
+    this.demoWanted = null;
     const l = this.lesson;
     const src = this.legit && l.demoLegit ? l.demoLegit : l.demo;
     if (!src) return;
@@ -428,10 +435,15 @@ export class TutorialMode {
       console.warn("tutorial demo:", e);
     } finally {
       this.demoLoading = false;
+      // (Set by a startDemo call during the awaits above; the compiler only sees this call's own assignments.)
+      const wanted = this.demoWanted as { loop: boolean } | null;
+      this.demoWanted = null;
+      if (wanted && !this.disposed && !this.demo) void this.startDemo(wanted.loop);
     }
   }
 
   private stopDemo(): void {
+    this.demoWanted = null;
     if (this.demo) this.retire(this.demo);
     this.demo = null;
   }

@@ -29,7 +29,7 @@ import { stalls } from "./stall-log";
  * macOS, ChromeOS; Linux refuses it and the lock falls back). Firefox before 152 has it pref-gated, so the option is
  * silently ignored and the lock "succeeds" without it; Safari doesn't have it.
  */
-function rawHonoured(): boolean {
+export function rawHonoured(): boolean {
   if (typeof navigator === "undefined") return false;
   const ff = /\bFirefox\/(\d+)/.exec(navigator.userAgent);
   if (ff) return Number(ff[1]) >= 152;
@@ -45,9 +45,11 @@ export const hasRawUpdate = (): boolean => HAS_RAW_UPDATE;
  * RAW_MAX_HZ): an 8 kHz mouse dispatches 8,000 events a second on the main thread for frames that can't use them all.
  * Headroom over 2,000 so a 2 kHz mouse's jitter across a second boundary doesn't trip it (4 kHz and up still do).
  */
-const RAW_MAX_HZ = 2500;
+export const RAW_MAX_HZ = 2500;
 /** Raw updates silent this long while pointermove still carries motion: the raw stream stalled, pointermove takes over. */
 const RAW_STALL_MS = 250;
+/** Raw updates moving again after a stall take back over this many times a lock; past that pointermove keeps it. */
+export const RAW_RETRIES = 3;
 /** Modifier keys the free camera reads whether or not they are bound (Input.freeIntent). */
 const MOD_CODES = new Set(["ShiftLeft", "ShiftRight", "AltLeft", "AltRight"]);
 /** A refused pointer lock request's reason: the DOMException's name. */
@@ -324,6 +326,10 @@ export class Input {
     const ti = this.ti;
     return { holdbackMs: ti.holdbackMs, reports: ti.reports, late: ti.late, pending: ti.pending, unreliable: ti.unreliable, pulses: ti.pulseCount, latePulses: ti.latePulses };
   }
+  /** Timed key and button presses, and those stamped before a command that had already run (the input check). */
+  get pressStats(): { presses: number; late: number } {
+    return { presses: this.ti.pressCount, late: this.ti.latePresses };
+  }
   /** Everything pending goes into the next command (timed input turned off, keys released, a sensitivity change). */
   private commitPending(): void {
     const t = this.ti.flushMotion((_x, p) => (this.cmdPitch = Math.max(-89, Math.min(89, this.cmdPitch + p))));
@@ -441,6 +447,19 @@ export class Input {
   private lastRawT = 0;
   private rawSecond = 0;
   private rawInSecond = 0;
+  /**
+   * Newest report time (event clock) pointermove put into the view this lock, while raw updates may take over: a raw
+   * update taking over leaves out its reports stamped up to here (pointermove counted them).
+   */
+  private moveT = -Infinity;
+  /** Raw stalls this lock (RAW_RETRIES). */
+  private rawStalls = 0;
+  /**
+   * After raw updates take over from pointermove: the reports stamped between gapT (pointermove's last) and gapEnd (the
+   * raw updates' first) reached neither; the next pointermove brings them. Empty (gapEnd <= gapT) otherwise.
+   */
+  private gapT = -Infinity;
+  private gapEnd = -Infinity;
   /** The first pointermove after leaving raw updates mid-lock: its motion was already counted from the raw updates. */
   private skipNextMove = false;
   /** Non-movement bound action pressed (restart, practice tools, weapon slots); `code` is the key that fired it. */
@@ -517,6 +536,9 @@ export class Input {
         this.motionSource = 0;
         this.useRaw = this.rawUpdates && HAS_RAW_UPDATE && !this.rawTripped;
         this.skipNextMove = false;
+        this.moveT = -Infinity;
+        this.rawStalls = 0;
+        this.gapT = this.gapEnd = -Infinity;
         this.filter.rearm(performance.now());
         this.resetSampler(performance.now(), "lock");
         this.restoreDown();
@@ -628,6 +650,14 @@ export class Input {
     }
   }
 
+  /**
+   * Why motion comes from the event it does (Settings → Mouse & view → Input check): raw updates asked for (Exceed
+   * monitor FPS), this lock reading them, the session gone back to pointermove (RAW_MAX_HZ), raw stalls this lock.
+   */
+  get rawSource(): { available: boolean; asked: boolean; reading: boolean; tripped: boolean; stalls: number } {
+    return { available: HAS_RAW_UPDATE, asked: this.rawUpdates, reading: this.useRaw, tripped: this.rawTripped, stalls: this.rawStalls };
+  }
+
   /** Which event carries motion during this lock (diagnostics). */
   get motionEvent(): "pointermove" | "mousemove" | "pointerrawupdate" | "none" {
     return this.motionSource === 1 ? "pointermove" : this.motionSource === 2 ? "mousemove" : this.motionSource === 3 ? "pointerrawupdate" : "none";
@@ -637,9 +667,14 @@ export class Input {
   private motion(e: MouseEvent, source: 1 | 2 | 3): void {
     if (!this.pointerLocked) return;
     if (this.sampler) { this.samplerMotionEvent(e, source); return; }
-    const dx = e.movementX || 0;
-    const dy = e.movementY || 0;
+    let dx = e.movementX || 0;
+    let dy = e.movementY || 0;
     if (!(dx || dy)) return;
+    // A switch between pointermove and raw updates: only this event's reports stamped after `cut` (and before `until`)
+    // count, the other source had the rest.
+    let cut = -Infinity;
+    let until = Infinity;
+    let fill = false;
     if (source === 3) {
       // RAW_MAX_HZ: back to pointermove for the session; its next event overlaps what the raw updates counted.
       const sec = Math.floor(e.timeStamp / 1000);
@@ -655,22 +690,68 @@ export class Input {
         return;
       }
       this.lastRawT = e.timeStamp;
+      if (this.motionSource === 1) {
+        // Pointermove has the motion (it came first after the lock, or took over from a stall) and raw updates move: they
+        // take over from this one, less its reports pointermove already counted (stamped up to moveT). A raw clock far
+        // behind pointermove's would read as nothing new: pointermove keeps the lock then, as it did before.
+        if (e.timeStamp < this.moveT - RAW_STALL_MS) return;
+        this.motionSource = 3;
+        cut = this.gapT = this.moveT;
+        this.gapEnd = this.moveT;
+      }
     } else if (source === 1 && this.motionSource === 3) {
-      // Raw updates stalled while pointermove still moves: pointermove takes over (this event included).
-      if (e.timeStamp - this.lastRawT < RAW_STALL_MS) return;
-      this.useRaw = false;
-      this.motionSource = 1;
+      if (e.timeStamp - this.lastRawT < RAW_STALL_MS) {
+        // The first pointermove after raw updates took over brings the reports stamped between pointermove's last one and
+        // the raw updates' first (none, unless the raw updates dropped them in a stall); later ones only repeat them.
+        if (!(this.gapEnd > this.gapT)) return;
+        cut = this.gapT;
+        until = this.gapEnd;
+        this.gapEnd = this.gapT;
+        fill = true;
+      } else {
+        // Raw updates stalled while pointermove still moves: pointermove takes over (this event included, less any
+        // report the raw updates counted). Raw updates moving again take back over, RAW_RETRIES times a lock.
+        if (++this.rawStalls > RAW_RETRIES) this.useRaw = false;
+        this.motionSource = 1;
+        this.gapEnd = this.gapT;
+        cut = this.lastRawT;
+      }
     }
     if (source === 1 && this.skipNextMove) {
       this.skipNextMove = false;
       return;
     }
-    if (this.motionSource !== source) {
+    if (this.motionSource !== source && !fill) {
       if (this.motionSource !== 0) return;
       this.motionSource = source;
     }
+    let reports = source !== 2 ? reportsOf(e) : null;
+    if (cut > -Infinity) {
+      const part = reports && reports.length ? this.within(reports, dx, dy, cut, until) : null;
+      if (part === null) {
+        // No reports to split (or they don't add up to the event): the event counts whole by its own time, except a
+        // gap fill, which can't tell its part.
+        if (fill || e.timeStamp <= cut) return;
+      } else if (part !== reports) {
+        if (!part.length) return;
+        reports = part;
+        dx = this.partX;
+        dy = this.partY;
+        if (!(dx || dy)) return;
+      }
+      // Raw updates' first counted report closes the gap the next pointermove fills (cut === gapT: a takeover).
+      if (source === 3) this.gapEnd = reports && reports.length ? reports[0].timeStamp : e.timeStamp;
+    }
+    if (source === 1 && this.useRaw && !fill) {
+      // The newest report pointermove counts, for a raw update taking over.
+      let t = e.timeStamp;
+      if (reports && reports.length) {
+        t = -Infinity;
+        for (let i = 0; i < reports.length; i++) t = Math.max(t, reports[i].timeStamp);
+      }
+      this.moveT = Math.max(this.moveT, t);
+    }
     const f = this.filter;
-    const reports = source !== 2 ? reportsOf(e) : null;
     const timed = this.timedActive;
     f.push(dx, dy, e.timeStamp, source !== 2 && (f.enabled || this.collectReports || timed) ? reports : null, performance.now());
     if (this.lookSink) {
@@ -683,11 +764,38 @@ export class Input {
     this.eventsSince++;
     this.reportsSince += reports ? reports.length : 1;
     this.look(f.outX, f.outY);
-    if (timed && (f.outX || f.outY)) this.timedMotion(e, reports);
+    if (timed && (f.outX || f.outY)) this.timedMotion(e, dx, dy, reports);
+  }
+
+  /** within(): the motion of the reports it kept. */
+  private partX = 0;
+  private partY = 0;
+  /**
+   * An event's reports stamped after `cut` and before `until` (the same array when that's all of them; partX / partY
+   * their motion), or null when the reports don't add up to the event's motion.
+   */
+  private within(reports: ArrayLike<MotionSample>, dx: number, dy: number, cut: number, until: number): ArrayLike<MotionSample> | null {
+    let sx = 0, sy = 0, kx = 0, ky = 0, kept = 0;
+    for (let i = 0; i < reports.length; i++) {
+      const x = reports[i].movementX || 0;
+      const y = reports[i].movementY || 0;
+      sx += x;
+      sy += y;
+      if (reports[i].timeStamp > cut && reports[i].timeStamp < until) {
+        kx += x;
+        ky += y;
+        kept++;
+      }
+    }
+    if (sx !== dx || sy !== dy) return null;
+    this.partX = kx;
+    this.partY = ky;
+    if (kept === reports.length) return reports;
+    return Array.from(reports).filter((r) => r.timeStamp > cut && r.timeStamp < until);
   }
 
   /** Timed input: the event's accepted motion, per report at the report's own time where the browser gives them. */
-  private timedMotion(e: MouseEvent, reports: ArrayLike<MotionSample> | null): void {
+  private timedMotion(e: MouseEvent, dx: number, dy: number, reports: ArrayLike<MotionSample> | null): void {
     const f = this.filter;
     const s = this.settings;
     const pk = (s.verticalSensitivityEnabled ? (s.verticalSensitivity ?? s.sensitivity) : s.sensitivity) * s.m_pitch;
@@ -704,7 +812,7 @@ export class Input {
     }
     // Unfiltered (the filter off or nothing dropped from a single-report judgement): the reports as they came, if they
     // add up to what was accepted.
-    if (reports && reports.length > 1 && f.outX === (e.movementX || 0) && f.outY === (e.movementY || 0)) {
+    if (reports && reports.length > 1 && f.outX === dx && f.outY === dy) {
       let sx = 0;
       let sy = 0;
       for (let i = 0; i < reports.length; i++) {

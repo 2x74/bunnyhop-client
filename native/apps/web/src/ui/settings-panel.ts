@@ -29,7 +29,8 @@ import { importSkyFile, skyFileKind, skyGroup } from "../sky-packs/settings";
 import { DEFAULT_PREFS, gameView, horizontalFovAt, HDR_MSAA_LEVELS, MAX_PIXEL_RATIOS, keyLabel, prefs, ACTIONS, assignBindSlot, bindIsDefault, resetBind, type Action, type CrosshairStyle, applyGraphicsPreset, graphicsPreset, applyTrainerPreset, pickTrainerStyle, trainerPreset, type TrainerPreset, type TrainerStyle, type AspectFit, type AspectRatio, type GraphicsPreset, type MenuBackground, type PlaceReadout, type PrecipitationLevel, type Prefs } from "./settings";
 import { arrowNav, h } from "./dom";
 import * as ui from "./controls";
-import { group, range, rowDesc, segmented, select, toggle, check, color, row, button, syncSwitches, SWATCHES } from "./controls";
+import { actions, group, range, rowDesc, segmented, select, toggle, check, color, row, button, syncSwitches, SWATCHES } from "./controls";
+import { loadRuns } from "../bench/store";
 import { pushToTalkRow } from "../voice/settings";
 import { DEFAULT_LANDING_COLOR, LANDING_MODES, type LandingMode } from "../landing/prefs";
 import { DEFAULT_TRIGGER_PREFS, KINDS, TRIGGER_OPACITY, TRIGGER_STYLES, TRIGGER_THICKNESS, type TriggerStyle } from "../triggers/volumes";
@@ -63,6 +64,7 @@ import { chatMessageOf, sayCommand } from "../console/bind-store";
 import "./settings.css";
 import { nativeClient, openClientSettings } from "../client-bridge";
 import { lockPathText } from "../lock-path";
+import { openInputCheck } from "../input-check/screen";
 import { TIMED_PRESSES } from "../timed-input";
 import { GHOST_CSS, type GhostKind } from "../player/colors";
 import type { GhostRouteMode, GhostRouteSource } from "../ghost-route-data";
@@ -246,6 +248,10 @@ function mouseSection(): SettingsContent {
           range("Vertical sensitivity", () => P().verticalSensitivity, (v) => up((p) => (p.verticalSensitivity = Math.round(v * 1000) / 1000)), { min: 0.1, max: 10, step: 0.01, inputRange: [0.01, 100], when: () => P().verticalSensitivityEnabled, desc: "Same CS:S units as Sensitivity. Invert mouse Y still applies.", keywords: "mouse pitch y axis vertical sensitivity" }),
           toggle("Invert mouse Y", () => P().invertY, (v) => up((p) => (p.invertY = v)), { desc: "Moving the mouse up looks down.", keywords: "pitch invert flip" }),
           toggle("Raw input", () => P().rawInput, (v) => up((p) => (p.rawInput = v)), { desc: "Pointer lock with unadjusted movement (Chromium browsers): the OS pointer speed and acceleration don't touch your aim. Applies the next time you click into the game.", keywords: "acceleration accel unadjusted", readout: lockPathText() ? h("small.set-readout", null, lockPathText()) : undefined }),
+          ui.actions("Input check", [button("Start", () => void openInputCheck())], {
+            desc: "Half a minute of moving the mouse, tapping keys and scrolling, then what it found: your mouse's report rate, raw input, late or thrown-away input, the scroll wheel and frame pacing, with what to change. Copy the report into a bug report.",
+            keywords: "mouse feels off test check diagnose diagnostics polling hz rate raw acceleration lag delay late input wheel scroll latency report",
+          }),
         ),
       ],
       [
@@ -1112,6 +1118,10 @@ function graphicsSection(ctx: Ctx): SettingsContent {
         group(
           "Quality",
           presetRow,
+          actions("Detect best settings", [button("Detect", () => void import("./detect-settings").then((m) => m.openDetectSettings()))], {
+            desc: "Picks a preset for this computer the way a first visit does, by graphics chip and memory, says why, and asks before changing anything.",
+            keywords: "detect auto automatic best recommended settings preset gpu graphics card integrated",
+          }),
           select("Look", () => G().preset, (v) => void chooseGraphicsPreset(v), [
             ["source", "Source"], ["classic", "Plain"], ["enhanced", "Enhanced"], ["cinematic", "Cinematic · experimental"],
           ], { hint: G().potato ? "Potato mode overrides this" : undefined, desc: "Source draws maps the way CS:S does: reflective water, and auto exposure and bloom on maps with HDR lighting. Plain is the fastest. Enhanced and Cinematic add effects CS:S doesn't have (their settings are under Advanced); Cinematic downloads its sky and materials once (about 23 MB).", keywords: "look source css cs:s hdr bloom exposure water reflections plain classic enhanced cinematic graphics" }),
@@ -1128,7 +1138,7 @@ function graphicsSection(ctx: Ctx): SettingsContent {
           }),
           select("HDR antialiasing", () => G().hdrMsaa, (v) => up((p) => (p.graphics.hdrMsaa = v)), HDR_MSAA_LEVELS.map((n) => [n, n ? `${n}×` : "Off"] as [number, string]), {
             hint: G().antialias ? undefined : "Needs Antialiasing on",
-            desc: "On maps with HDR lighting the Source look draws the scene into its own target first, and antialiasing it costs the most there: 4× takes about half the GPU time of those frames, 2× less, Off none (jagged edges). Other maps and the HUD keep the browser's antialiasing.",
+            desc: "On maps with HDR lighting the Source look draws the scene into its own target first, and antialiasing it costs the most there: 4× takes about half the GPU time of those frames, 2× less, Off none (jagged edges). Other maps and the HUD keep the browser's antialiasing. The Medium preset sets 2×, High 4×.",
             keywords: "hdr antialiasing anti-aliasing aa msaa 2x 4x samples jagged edges performance fps gpu",
           }),
           toggle("Water reflections", () => G().waterReflections, (v) => (up((p) => (p.graphics.waterReflections = v)), repaintPreset()), {
@@ -1274,6 +1284,16 @@ function graphicsSection(ctx: Ctx): SettingsContent {
             [60, "60"],
             [120, "120"],
           ], { desc: "Replays play at the FPS limit above.", keywords: "menu fps cap battery power pause replay" }),
+        ),
+        group(
+          "Benchmark",
+          actions("Benchmark", [
+            button("Run benchmark", () => void import("../bench/view").then((m) => m.openBenchmark()), { primary: true }),
+            button("Results", () => void import("../bench/view").then((m) => { const last = m.benchRuns()[0]; if (last) m.showResults(last); }), { disabled: !loadRuns().length }),
+          ], {
+            desc: "Plays fixed scenes on the game's own maps at your settings and shows average FPS, 1% and 0.1% lows, stutters and a frame-time graph. Results stay in this browser, so you can compare before and after a change.",
+            keywords: "benchmark test fps performance 1% low stutter frame time graph compare gpu",
+          }),
         ),
       ],
     ],
