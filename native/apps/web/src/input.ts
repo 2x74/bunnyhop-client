@@ -1132,20 +1132,22 @@ export class Input {
   private readonly wRelease = new WRelease();
 
   /**
-   * Timed input's command buttons: the timed keys as of the command's cutoff (in press order, for null binds), every
-   * other bound key as held now (frame-sampled: jump, duck, use without timed presses), plus the wheel pulse (`pulse`,
-   * this command's own, with timed presses; else the frame's). `acts`: the attack and turn-bind buttons the timed keys
-   * hold (timed presses), which sample() adds by its own rules.
+   * Timed input's command buttons: the timed keys as of the command's cutoff (in press order, for null binds) and the
+   * ones tapped within the command, every other bound key as held now (frame-sampled: jump, duck, use without timed
+   * presses), plus the wheel pulse (`pulse`, this command's own, with timed presses; else the frame's). `acts`: the
+   * attack and turn-bind buttons the timed keys hold (timed presses), which sample() adds by its own rules.
    */
   private timedHeld(pulse: number): { held: number; acts: number } {
     const pressed: number[] = [];
     for (const c of this.heldCodes) if (!this.timedBitsOf(c)) pressed.push(this.codeBits.get(c) ?? 0);
     let acts = 0;
-    for (const c of this.ti.keys) {
+    const press = (c: string) => {
       const b = this.pressBits.get(c) ?? this.codeBits.get(c) ?? 0;
       acts |= b & ACTION_PRESS_MASK;
       pressed.push(b & ~ACTION_PRESS_MASK);
-    }
+    };
+    for (const c of this.ti.keys) press(c);
+    for (const c of this.ti.taps) press(c); // pressed and released within this command: held for it alone
     pressed.push(this.timedPresses ? pulse : this.wheelBits);
     if (this.jumpLatched) pressed.push(IN_JUMP); // (no movement axis: null binds pass it through)
     if (this.nullBinds) return { held: resolveNullBinds(pressed), acts };

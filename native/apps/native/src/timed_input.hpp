@@ -77,6 +77,10 @@ public:
     double pending_p = 0;
     // Movement-key codes held as of the last tick, in press order.
     std::vector<std::string> keys;
+    // Codes pressed and released again before the last tick's cutoff: a tap shorter than a tick. They hold that one
+    // tick, as CS:S's "impulse down" does (a key pressed since the last usercmd counts for it even if it is up again).
+    // In press order, after |keys|; the website's TimedInput.taps.
+    std::vector<std::string> taps;
     // Pulse bits the last take() gave its command alone.
     uint32_t pulse = 0;
     // Since the session began.
@@ -93,6 +97,8 @@ public:
         edges_.reserve(storage_limit);
         pulses_.reserve(storage_limit);
         keys.reserve(128);
+        taps.reserve(128);
+        pressed_since_take_.reserve(128);
     }
 
     void begin_pump(int64_t first_boundary, int64_t tick_ns, bool capped, double pitch = 0) {
@@ -218,6 +224,7 @@ public:
             apply_edge(edges_[edge_head_++]);
         }
         compact(edges_, edge_head_);
+        take_taps();
         pulse = take_pulses(until);
         return taken;
     }
@@ -265,6 +272,8 @@ public:
     void release_keys() {
         folded_edges_ = false;
         keys.clear();
+        taps.clear();
+        pressed_since_take_.clear();
         edges_.clear();
         edge_head_ = 0;
     }
@@ -313,6 +322,8 @@ private:
     size_t edge_head_ = 0;
     std::vector<Pulse> pulses_;
     size_t pulse_head_ = 0;
+    // Codes with a press applied since the last tick (take_taps).
+    std::vector<std::string> pressed_since_take_;
     // The newest cutoff: a report stamped at or before it is late.
     int64_t cut_ = 0;
     bool have_cut_ = false;
@@ -437,9 +448,24 @@ private:
     // A press moves the key to the newest.
     void apply_edge(const Edge &edge) {
         keys.erase(std::remove(keys.begin(), keys.end(), edge.code), keys.end());
-        if (edge.down) {
-            keys.push_back(edge.code);
+        if (!edge.down) {
+            return;
         }
+        keys.push_back(edge.code);
+        if (std::find(pressed_since_take_.begin(), pressed_since_take_.end(), edge.code) == pressed_since_take_.end()) {
+            pressed_since_take_.push_back(edge.code);
+        }
+    }
+
+    // This tick's taps: keys pressed since the last tick (folded edges included) that are already up again.
+    void take_taps() {
+        taps.clear();
+        for (const auto &code : pressed_since_take_) {
+            if (std::find(keys.begin(), keys.end(), code) == keys.end()) {
+                taps.push_back(code);
+            }
+        }
+        pressed_since_take_.clear();
     }
 
     void adapt() {

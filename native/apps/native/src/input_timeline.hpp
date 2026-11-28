@@ -158,12 +158,15 @@ public:
 
     bool tick_contributed() const { return tick_contributed_; }
 
-    // The movement buttons a tick holds: its own key state, or (legacy) the keys as last polled.
+    // The movement buttons a tick holds: its own key state and taps, or (legacy) the keys as last polled.
     uint32_t held(const std::set<std::string> &held_codes) const {
         if (camera_) {
             return 0;
         }
-        return (timed_ ? binds_.held(queue_.keys) : binds_.held(held_codes)) | command_held_;
+        if (!timed_) {
+            return binds_.held(held_codes) | command_held_;
+        }
+        return binds_.held(queue_.keys) | binds_.held(queue_.taps) | command_held_;
     }
 
     // ---- free cameras (freecam, spectator free look) ----------------------------------------------------------
