@@ -597,6 +597,13 @@ if(BUILD_TESTING)
     add_executable(bunnyhop-native-eye-clearance-tests src/eye_clearance_tests.cpp)
     target_include_directories(bunnyhop-native-eye-clearance-tests PRIVATE include vendor src)
     add_test(NAME native_eye_clearance COMMAND bunnyhop-native-eye-clearance-tests)
+    # cl_smoothstairs against the website's vectors, vendored with its source (apps/web/src/viewer).
+    add_executable(bunnyhop-native-stair-smooth-tests src/stair_smooth_tests.cpp)
+    target_include_directories(bunnyhop-native-stair-smooth-tests PRIVATE include vendor src)
+    target_compile_options(bunnyhop-native-stair-smooth-tests PRIVATE
+        $<$<CXX_COMPILER_ID:MSVC>:/UNDEBUG> $<$<NOT:$<CXX_COMPILER_ID:MSVC>>:-UNDEBUG>)
+    add_test(NAME native_stair_smooth COMMAND bunnyhop-native-stair-smooth-tests
+        "${BUNNYHOP_ROOT}/apps/web/src/viewer/stair-smooth-vectors.json")
     add_executable(bunnyhop-native-room-race-tests src/room_race_tests.cpp)
     target_include_directories(bunnyhop-native-room-race-tests PRIVATE vendor)
     add_test(NAME native_room_race COMMAND bunnyhop-native-room-race-tests
