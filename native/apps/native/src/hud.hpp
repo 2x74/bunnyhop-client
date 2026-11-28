@@ -27,6 +27,7 @@ namespace native {
 class NativeHud {
     Gl &gl;
     GLuint program = 0, vao = 0, vbo = 0, atlas = 0;
+    GLint viewport_location = -1, font_location = -1;
     GLuint glyph_atlas_ = 0;
     native::NameFontSheet name_fonts_;
     std::array<GLuint, native::name_font_ids.size()> name_font_textures_{};
@@ -1504,6 +1505,8 @@ in vec2 uv;in vec4 ink;uniform sampler2D font;out vec4 color;
 void main(){if(uv.y>2.){color=texture(font,vec2(uv.x,uv.y-3.))*ink;}
 else{color=vec4(ink.rgb,ink.a*(uv.x<-1.?1.:texture(font,uv).a));}})"
         );
+        viewport_location = gl.GetUniformLocation(program, "viewport");
+        font_location = gl.GetUniformLocation(program, "font");
         gl.GenVertexArrays(1, &vao);
         gl.BindVertexArray(vao);
         gl.GenBuffers(1, &vbo);
@@ -2212,8 +2215,8 @@ private:
         gl.BlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
         gl.UseProgram(program);
         const float viewport[3] = {float(width), float(height), 0};
-        gl.Uniform3fv(gl.GetUniformLocation(program, "viewport"), 1, viewport);
-        gl.Uniform1i(gl.GetUniformLocation(program, "font"), 0);
+        gl.Uniform3fv(viewport_location, 1, viewport);
+        gl.Uniform1i(font_location, 0);
         gl.ActiveTexture(GL_TEXTURE0);
         gl.BindTexture(GL_TEXTURE_2D, atlas);
         gl.BindVertexArray(vao);
