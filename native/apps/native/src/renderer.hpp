@@ -454,6 +454,8 @@ class Renderer {
     native_render::WaterCapturePlan waterPlan;
     std::unique_ptr<WaterReflectionTarget> waterReflection;
     bool reflectionDrawn = false, sceneCaptured = false;
+    // The map's first frame draws everything once before the real picture (warm_scene).
+    bool sceneWarmed = false, warmingScene = false, warmRefraction = false;
     static constexpr float no_clip_height = -1e30f;
     float clipHeight = no_clip_height;
     GLuint program = 0, skyProgram = 0, depthProgram = 0, emptyVao = 0, lightmap = 0, white = 0, checker = 0,
@@ -1413,7 +1415,7 @@ class Renderer {
             const auto &g = groups[i];
             if (bool(g.sky3d) != sky) continue;
             native_render::SceneDraw draw{g.material, g.first_index, g.index_count, false, -1, g.model};
-            if (worldCells.split(i)) draw.cell_group = uint32_t(i) + 1;
+            if (worldCells.split(i) && !warmingScene) draw.cell_group = uint32_t(i) + 1;
             sceneDrawList.add(draw);
         }
         for (const auto &g : propGroups)
@@ -1432,6 +1434,7 @@ class Renderer {
                         [&](native_render::SceneDraw &d) {
                             const auto &transform = scene_transform(d.prop, d.entity, d.model);
                             if (!transform.visible) return true;
+                            if (warmingScene) return false;
                             if (d.skinned) return !map_prop_in_view(d, transform, vp, eye, reflection);
                             const auto model = scene_model(d.prop, d.entity, d.model);
                             const uint64_t key = (uint64_t(d.prop) << 63) | d.first;
@@ -1470,7 +1473,8 @@ class Renderer {
                 if (skinnedBound) gl.Uniform1i(materialUniforms.skinned, 0);
                 skinnedBound = false;
                 draw_dressing(false, sky);
-                if (!sky && !reflection && waterPlan.refract && visibleWater) {
+                const bool refracts = warmingScene ? warmRefraction : waterPlan.refract && visibleWater;
+                if (!sky && !reflection && refracts) {
                     capture_refraction();
                     sceneCaptured = true;
                 }
@@ -1531,7 +1535,71 @@ class Renderer {
         gl.DepthMask(GL_TRUE);
         gl.Disable(GL_POLYGON_OFFSET_FILL);
         gl.Disable(GL_BLEND);
-        if (!sky && !reflection) draw_glows(vp, eye, time);
+        if (!sky && !reflection && !warmingScene) draw_glows(vp, eye, time);
+    }
+
+    // A driver compiles a pipeline the first time a surface is drawn in a new state, which can stall one frame for
+    // tens of milliseconds when an animated prop or an unusual material first comes into view mid-run. The state
+    // includes the textures bound on every unit, so the map's first frame draws every world, prop and posed-prop group
+    // unculled, with the units bound as a frame binds them: the sky's faces (on units the refraction capture takes
+    // over), with and without a refraction capture, with and without the water reflection. It then clears its targets.
+    void warm_scene(const native::Matrix &vp, const float eye[3], float aspect, double seconds) {
+        const uint64_t captures = refractionCaptures;
+        sceneWarmed = true;
+        warmingScene = true;
+        if (hasSky) warm_pass(vp, eye, aspect, seconds, true);
+        warm_world(vp, eye, aspect, seconds, false);
+        if (water_captures_enabled()) warm_world(vp, eye, aspect, seconds, true);
+        warmingScene = false;
+        refractionCaptures = captures;
+    }
+
+    void warm_world(const native::Matrix &vp, const float eye[3], float aspect, double seconds, bool refracting) {
+        warmRefraction = refracting;
+        const bool reflected = reflectionDrawn;
+        reflectionDrawn = false;
+        warm_pass(vp, eye, aspect, seconds);
+        if (waterReflection) {
+            reflectionDrawn = true;
+            warm_pass(vp, eye, aspect, seconds);
+        }
+        reflectionDrawn = reflected;
+    }
+
+    void warm_pass(const native::Matrix &vp, const float eye[3], float aspect, double seconds, bool sky = false) {
+        draw_sky_backdrop(eye, vp, aspect, false);
+        gl.ActiveTexture(GL_TEXTURE7);
+        gl.BindTexture(GL_TEXTURE_2D, white);
+        draw_scene(vp, eye, sky, seconds);
+    }
+
+    // The water reflection's target has its own format, winding and clip plane. It is warmed the way
+    // draw_water_reflection draws, before this frame's reflection is drawn there (begin() clears it).
+    void warm_reflection(const float eye[3], float aspect, int width, int height, double seconds) {
+        if (!hasWaterMaterials || !water_reflections_enabled()) return;
+        if (!waterReflection) waterReflection = std::make_unique<WaterReflectionTarget>(gl);
+        GLint drawTarget = 0, readTarget = 0;
+        gl.GetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &drawTarget);
+        gl.GetIntegerv(GL_READ_FRAMEBUFFER_BINDING, &readTarget);
+        const auto vp = camera(eye, lastYaw, lastPitch, aspect);
+        waterReflection->begin(width, height);
+        viewportWidth = waterReflection->width();
+        viewportHeight = waterReflection->height();
+        gl.FrontFace(GL_CW);
+        draw_sky_backdrop(eye, vp, aspect, true);
+        gl.Enable(GL_CLIP_DISTANCE0);
+        gl.ActiveTexture(GL_TEXTURE7);
+        gl.BindTexture(GL_TEXTURE_2D, white);
+        warmingScene = true;
+        draw_scene(vp, eye, false, seconds, true);
+        warmingScene = false;
+        gl.Disable(GL_CLIP_DISTANCE0);
+        gl.FrontFace(GL_CCW);
+        viewportWidth = width;
+        viewportHeight = height;
+        gl.BindFramebuffer(GL_DRAW_FRAMEBUFFER, GLuint(drawTarget));
+        gl.BindFramebuffer(GL_READ_FRAMEBUFFER, GLuint(readTarget));
+        gl.Viewport(0, 0, width, height);
     }
 
     double lastYaw = 0, lastPitch = 0;
@@ -3939,6 +4007,7 @@ public:
         if (viewmodel) viewmodel->world_look(frame_world_look(eye));
         gl.Viewport(0, 0, width, height);
         plan_water(eye, vp);
+        if (!sceneWarmed) warm_reflection(eye, aspect, width, height, seconds);
         if (waterPlan.reflection_height) draw_water_reflection(eye, aspect, width, height, seconds);
         GLint frameTarget = 0;
         gl.GetIntegerv(GL_FRAMEBUFFER_BINDING, &frameTarget);
@@ -3960,6 +4029,7 @@ public:
             gl.ClearColor(.616f, .733f, .847f, 1);
         else
             gl.ClearColor(.24, .34, .45, 1);
+        if (!sceneWarmed) warm_scene(vp, eye, aspect, seconds);
         gl.Clear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
         draw_sky_backdrop(eye, vp, aspect, false);
         const double skySceneBefore = frameProfile.buildCull + frameProfile.sort + frameProfile.submit;
