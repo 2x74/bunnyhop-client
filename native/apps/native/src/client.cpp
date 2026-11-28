@@ -53,6 +53,7 @@
 #include "run_timing.hpp"
 #include "weapon_commands.hpp"
 #include "eye_clearance.hpp"
+#include "stair_camera.hpp"
 #include "replay_camera.hpp"
 #include "third_person_events.hpp"
 #include "replay_controls.hpp"
@@ -466,11 +467,14 @@ int run(const native::Options &opt) {
     }
     // Settings, Viewmodel, Movement feel: the optional hard-landing camera settle and speed FOV (live play only).
     native_vm::EyeCamera eye_camera;
+    // cl_smoothstairs, same section: the eye glides over walked steps (live play only).
+    native::StairCamera stair_camera;
     auto apply_preferences = [&]() {
         prefs = native::Preferences::from_settings(preferences);
         eye_camera.configure(
                 preferences.at("viewmodelLandSettle").get<bool>(), preferences.at("viewmodelSpeedFov").get<bool>()
         );
+        stair_camera.configure(preferences.at("viewmodelSmoothStairs").get<bool>());
         discord_settings = native::discord::settings_from(preferences);
         room_bridge.voice().settings(preferences);
         menu_state.settings_changed();
@@ -777,6 +781,7 @@ int run(const native::Options &opt) {
         gun_menu.close();
         trigger_menu.close();
         eye_camera.reset();
+        stair_camera.reset();
         bh_record_end(core.get());
         room_events |= 8;
         practice.restart();
@@ -965,6 +970,7 @@ int run(const native::Options &opt) {
                     active_track = cp.track;
                     curr = practice.restore_velocity(core.get(), prefs.practice_keep_velocity);
                     prev = curr;
+                    stair_camera.reset();
                     // The replay explains a Segmented load by its loads trailer; a practice teleport is a spawn set.
                     input.set_angles(
                             view.pitch, view.yaw, practice.segmented ? native::yaw_set_teleport : native::yaw_set_spawn
@@ -1093,6 +1099,7 @@ int run(const native::Options &opt) {
         const bool keeps_paint = !opt.frames && opt.runtime_smoke.empty() && detail.is_object();
         paint_store.load(id, keeps_paint ? detail.value("sha256", std::string()) : "", renderer->paint_marks());
         map_audio.start(core.get(), data_location::from_utf8(path), data_location::from_utf8(content));
+        stair_camera.load(core.get());
         // The pause screen shows this map itself, never the home tour.
         if (backdrop) backdrop->release();
         backdrop_shown.clear();
@@ -3736,6 +3743,7 @@ int run(const native::Options &opt) {
             }
             renderer->simulation_tick();
             eye_camera.tick(curr.grounded != 0, curr.velocity[2]);
+            stair_camera.tick(core.get(), prev, curr, !viewer.active && !practice.noclip, step_dt);
             // Infinite's flight ticks feed no jump stats, SSJ, sync or announcer, as practice noclip.
             const bool flight_tick = (curr.events & native::event_flight) != 0;
             if (flight_tick)
@@ -4264,11 +4272,17 @@ int run(const native::Options &opt) {
                 external_camera |=
                         free_cameras.place(spectator.has_value(), eye, camera_input, keys, input, frame_seconds);
             }
+            const bool own_eyes = !viewer.active && !external_camera && !spectator && !opt.camera;
+            // Stair smoothing goes on before the ceiling clearance, so a ceiling still caps the eye.
+            const bool walking_eye = own_eyes && !practice.noclip && !practice.infinite_flight.flying();
+            if (viewer.active)
+                stair_camera.reset();
+            else
+                eye[2] += float(stair_camera.frame(core.get(), curr, blend, walking_eye, step_dt));
             // The replay camera does this itself for its in-eye view; flying in noclip there is nothing to stay under.
             if (!viewer.active && !external_camera && (spectator || !practice.noclip))
                 eye[2] = native::clear_eye_z(core.get(), eye[0], eye[1], eye_hull_top, eye[2]);
             // Only ever down from the eye, so it can't lift the camera into a ceiling.
-            const bool own_eyes = !viewer.active && !external_camera && !spectator && !opt.camera;
             if (own_eyes) {
                 const bool flying = practice.noclip || practice.infinite_flight.on();
                 const double motion = native::motion_scale(menu_reduced_motion);

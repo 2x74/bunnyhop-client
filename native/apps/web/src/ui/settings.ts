@@ -494,6 +494,8 @@ export interface Prefs {
     landSettle: boolean;
     /** In first person, a tiny FOV ease at bhop speeds, with hysteresis (off by default). */
     speedFov: boolean;
+    /** cl_smoothstairs: in first person the eye glides over steps you walk instead of jumping (CS:S; on by default). */
+    smoothStairs: boolean;
     /**
      * Revision of the defaults these values were saved under (VIEWMODEL_REV): migrateViewmodel moves players who never
      * changed them to the current defaults once (v0.0.6: lower and smaller; v0.0.29: wider, hands and sleeves in view;
@@ -711,7 +713,7 @@ export const DEFAULT_PREFS: Prefs = {
   firstPersonRobe: true,
   mapLooks: {},
   graphics: { preset: "source", waterReflections: true, mapFog: true, mapDetails: true, precipitation: "full", frost: true, modelLighting: "subtle", propLighting: true, bloom: true, mapProfiles: false, ambienceShowcase: false, lightingProfile: "map", skyMode: "map", skyPackId: null, skyRotation: 0, skyExposure: 0, lightingSource: "map", directContribution: 1, ambientContribution: 1, clouds: false, cloudQuality: "low", cloudCoverage: .45, cloudDensity: 1, contactShading: false, atmosphere: false, sunShafts: false, materialResponse: true, volumetric: false, spatialAA: true, localLights: false, localQuality: "medium", localBudget: 1, localStrength: .2, dynamicGI: false, tracedGI: false, giQuality: "low", giStrength: .25, giRange: 256, dynamicShadows: false, shadowQuality: "medium", shadowDistance: 1024, shadowStrength: .18, resolutionScale: 1, antialias: true, aspect: "native", aspectFit: "stretch", pixelated: false, anisotropy: 8, brightness: 1, gamma: 1, vibrance: 1, fullbright: false, menuBackground: "live", fullscreen: true, potato: false, flashlight: false, fpsLimit: 1000, uncapped: false, lowLatency: false, menuFps: 0 },
-  viewmodel: { show: true, ...VIEWMODEL_POS, bob: VIEWMODEL_BOB, sway: 1, hand: "right", inspect: "tricks", landSettle: false, speedFov: false, rev: VIEWMODEL_REV },
+  viewmodel: { show: true, ...VIEWMODEL_POS, bob: VIEWMODEL_BOB, sway: 1, hand: "right", inspect: "tricks", landSettle: false, speedFov: false, smoothStairs: true, rev: VIEWMODEL_REV },
   binds: DEFAULT_BINDS,
   cmdBinds: {},
   aliases: {},

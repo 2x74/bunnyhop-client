@@ -205,6 +205,7 @@ export const CVARS: readonly Cvar[] = [
   sw("cl_righthand", "Viewmodel in the right hand (0: left).", (p) => p.viewmodel.hand === "right", (p, v) => (p.viewmodel.hand = v ? "right" : "left")),
   sw("cl_landsettle", "A short camera settle after a hard landing.", (p) => p.viewmodel.landSettle, (p, v) => (p.viewmodel.landSettle = v)),
   sw("cl_speedfov", "A tiny FOV ease at bhop speeds.", (p) => p.viewmodel.speedFov, (p, v) => (p.viewmodel.speedFov = v)),
+  sw("cl_smoothstairs", "The view glides over steps you walk instead of jumping (CS:S).", (p) => p.viewmodel.smoothStairs, (p, v) => (p.viewmodel.smoothStairs = v)),
   // ---- crosshair (cl_crosshair* names; sizes in pixels, alpha 0-255 as in CS:GO)
   { name: "crosshair", help: "Show the crosshair.", bool: true, derived: true, get: (p) => b(p.crosshair.style !== "none"), set: (p, v) => (p.crosshair.style = n(v) ? (p.crosshair.style === "none" ? "cross" : p.crosshair.style) : "none") },
   pick("cl_crosshairstyle", "Crosshair shape: cross, cross-dot, dot, t, circle or none.", CROSSHAIR_STYLES, (p) => p.crosshair.style, (p, v) => (p.crosshair.style = v)),

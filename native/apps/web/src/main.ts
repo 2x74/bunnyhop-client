@@ -63,6 +63,7 @@ import { api, ApiError } from "./api";
 import { goToLobby, lobbyIdFromParam } from "./net/lobby";
 import { decodeReplay, sha256Hex, INSPECT_HOLD, INSPECT_RELEASE, YAW_SET_PUSHER, YAW_SET_SPAWN, YAW_SET_TELEPORT } from "./replay";
 import { clearEyeZ, hullTop, type TraceFn } from "./viewer/cameras";
+import { StairCamera } from "./viewer/stair-smooth";
 import { ReplayViewer } from "./viewer/viewer";
 import { watchFromUrl } from "./gauntlet/watch";
 import { preloadedViewerRequest, onViewerRequest, openReplayViewer, takePending, viewerTargetFromUrl, type ViewerRequest } from "./viewer/request";
@@ -650,6 +651,7 @@ function restart(track?: number, at?: RestartPoint | null, canonical = false) {
   practice?.onRestart();
   thirdPerson.snap();
   eyeFeel.reset();
+  stairs.reset();
   viewmodel?.draw();
   weapons?.reset(curr);
   guns?.reset(weaponReport(core));
@@ -695,6 +697,9 @@ let weapons: WeaponPresenter | null = null;
 let guns: GunPresenter | null = null;
 // Optional in-eye camera feel (Settings -> Viewmodel: hard landing settle, speed FOV; both off by default; render only).
 const eyeFeel = new EyeFeel();
+// cl_smoothstairs (Settings -> Viewmodel; viewer/stair-smooth.ts): the eye glides over steps instead of jumping a step per
+// tick, as in CS:S. Render only: fed each tick's state after the step, read when the camera is placed.
+const stairs = new StairCamera();
 // Practice mode (practice-mode/): noclip, checkpoints, +left / +right. Solo and in rooms, not on the tutorial.
 let practice: Practice | null = null;
 /** The zone editor (Z) is a dev tool: the dev server, or ?debug=1 / the debug opt-in. Players have no key for it. */
@@ -710,7 +715,7 @@ run = await RunSession.create({
   mainTrackOnly: !!gauntletStart,
   zoneWarning: (await withTimeout(fetchMapIndex(), 1500, [])).find((m) => m.name === mapName)?.zoneWarning ?? null,
   practiceSpawns: !practiceUnavailable({ inRoom: !!params.get("server"), tutorial: mapName === TUTORIAL_MAP, gauntlet: !!gauntletStart }),
-  onResync: () => { prev = curr = core.state(); input.resetSampler(performance.now(), "session-resync"); },
+  onResync: () => { prev = curr = core.state(); stairs.reset(); input.resetSampler(performance.now(), "session-resync"); },
   restart,
   tick,
 });
@@ -792,6 +797,7 @@ practice = new Practice({
     }
     input.resetSampler(performance.now(), "practice-resync");
     thirdPerson.snap();
+    stairs.reset();
     playerAudio.reset();
     arms.reset(curr);
     gunView.reset(weaponReport(core));
@@ -1352,6 +1358,7 @@ function applyTick(sample: UserCmd, diagnostic?: SampledInput, generatedGive = 0
     const r = practiceMode.noclipStep(sample);
     prev = curr;
     curr = r.state;
+    stairs.reset();
     playerAudio.tick(session.settings.tickInterval, curr, r.events);
     // Rooms: the others see you fly (with the practice tag; net/mp.ts sends it), not a frozen player.
     const held = mp ? weaponReport(core) : null;
@@ -1393,6 +1400,8 @@ function applyTick(sample: UserCmd, diagnostic?: SampledInput, generatedGive = 0
   lastCmd = { forward: cmd.forwardmove, side: cmd.sidemove };
   if (!prev.grounded && curr.grounded) landVz = Math.min(landVz, prev.velocity[2]);
   if (events & EVENT_JUMPED && !session.practicing) countJump(); // (practice doesn't count towards your stats)
+  // Stair smoothing: this tick as drawn (a teleport is a cut; the brushes only read when the feet moved on the ground).
+  stairs.tick(curr, (events & EVENT_TELEPORTED) !== 0, () => core.brushOrigins(), session.settings.tickInterval);
   if (events & EVENT_TELEPORTED) {
     prev = curr; // don't interpolate across teleports
     applyTeleportAngles(curr, YAW_SET_TELEPORT);
@@ -1445,6 +1454,7 @@ function frame(now: number) {
     playerAudio.frame(0, true, false);
     showPos.update(0, null); // (the viewer shows the replay's own cl_showpos)
     replayViewer.frame(now);
+    stairs.reset(); // (back in your eyes, the live stair smoothing starts over)
     // The whole-browser uncap gates rAF on the GPU fence (frame-loop.ts gateRaf): without a mark the GPU queue fills.
     if (browserUncapped) gpuFence.mark();
     drawn(now);
@@ -1525,19 +1535,25 @@ function frame(now: number) {
   }
   showPos.update(showPosMode, showPosState);
   session.camera(camera);
+  // Brush transforms at the newest tick: the stair smoothing's ride check below, then the world's update.
+  const origins = core.brushOrigins();
   if (!thirdPerson.frame(camera, prev, curr, alpha, viewYaw, input.pitch, lastCmd, frameDt, (curr.tick + alpha) * session.settings.tickInterval, graphicsPipeline.drawsShadowProxies())) {
     // Source (x, y, z) -> three (x, z, -y). Under a ceiling the eye stays below it, as in CS:S (clearEyeZ); flying in
     // practice noclip it has nothing to stay below.
     const top = lerp(prev.position[2] + hullTop(prev.crouched), curr.position[2] + hullTop(curr.crouched));
-    camera.position.set(x, practiceMode.noclipping || session.flying ? z : clearEyeZ(eyeTrace, x, y, top, z), -y);
     const vf = prefs.get().viewmodel;
+    // Stair smoothing (stair-smooth.ts): only between two ground ticks, so bhops draw exactly as without it; only in your
+    // own walking eyes (not flying, freecam, spectating or the arrival swoop).
+    const inEye = vf.smoothStairs && !practiceMode.noclipping && !session.flying && !freecam.active && !mp?.isSpectating && !arrival.active;
+    const eyeZ = z + stairs.frame(curr, origins, alpha, inEye, session.settings.tickInterval);
+    camera.position.set(x, practiceMode.noclipping || session.flying ? eyeZ : clearEyeZ(eyeTrace, x, y, top, eyeZ), -y);
     eyeFeel.update(frameDt, landVz, Math.hypot(curr.velocity[0], curr.velocity[1]), vf.landSettle && !session.flying, vf.speedFov);
     // (Only ever down from the eye: it can't lift the camera into a ceiling.)
     camera.position.y += eyeFeel.z;
     camera.rotation.y = ((viewYaw - 90) * Math.PI) / 180;
     camera.rotation.x = (-input.pitch * Math.PI) / 180;
     camera.rotation.z = 0;
-  }
+  } else stairs.frame(curr, origins, alpha, false, session.settings.tickInterval); // (third person: the chase cam's own)
   // Freecam: the camera flies on from wherever the view above put it (your eyes, or the chase cam).
   if (freecam.active) {
     if (freecamUnavailable(freecamContext())) setFreecam(false);
@@ -1552,7 +1568,6 @@ function frame(now: number) {
   const p = prefs.get();
   // Zone boxes go with the rest of the UI when it's hidden (ui/hide-ui.ts).
   session.view.root.visible = (p.showZones && !uiHidden()) || !!session.editor?.active;
-  const origins = core.brushOrigins();
   w.update(origins, (curr.tick + alpha) * session.settings.tickInterval, core.effectStates(), core.propAnims());
   paintVisible(!(mp?.isSpectating ?? false));
   paintFrame(now, input.pointerLocked && !isTextField(document.activeElement) && input.actionHeld("paint"));
