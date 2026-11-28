@@ -325,10 +325,13 @@ pub unsafe extern "C" fn bh_weapon_report(ctx: *mut BhContext, out: *mut BhWeapo
 }
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn bh_attack_report(ctx: *mut BhContext, out: *mut BhAttackReport) -> c_int {
-    unsafe {
+    // Most ticks have no attack: that is an answer, not an error, so it doesn't build an error message every frame.
+    let mut attacked = false;
+    let status = unsafe {
         call(ctx, |c| {
             output(out, BhAttackReport::default())?;
-            let a = c.map()?.game.attack.ok_or("no attack this tick")?;
+            let Some(a) = c.map()?.game.attack else { return Ok(()) };
+            attacked = true;
             output(
                 out,
                 BhAttackReport {
@@ -342,7 +345,8 @@ pub unsafe extern "C" fn bh_attack_report(ctx: *mut BhContext, out: *mut BhAttac
                 },
             )
         })
-    }
+    };
+    c_int::from(status != 0 && attacked)
 }
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn bh_studio_load(ctx: *mut BhContext, path: *const c_char) -> u32 {

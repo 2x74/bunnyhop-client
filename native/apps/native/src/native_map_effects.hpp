@@ -24,6 +24,32 @@ class NativeMapEffects {
     };
 
     std::vector<Emitter> emitters;
+    // Where each emitter's entity sits in bh_effect_states' (entity, enabled) list, found again only when the list
+    // changes, so a frame reads the states without building a lookup.
+    static constexpr size_t no_state = std::numeric_limits<size_t>::max();
+    std::vector<size_t> statePositions;
+    size_t stateValueCount = no_state;
+
+    void find_states(const uint32_t *pairs, size_t value_count) {
+        statePositions.assign(emitters.size(), no_state);
+        for (size_t e = 0; e < emitters.size(); ++e)
+            for (size_t i = 0; pairs && i + 1 < value_count; i += 2)
+                if (pairs[i] == emitters[e].entity) statePositions[e] = i;
+        stateValueCount = value_count;
+    }
+
+    bool states_moved(const uint32_t *pairs, size_t value_count) const {
+        if (value_count != stateValueCount || statePositions.size() != emitters.size()) return true;
+        for (size_t e = 0; e < emitters.size(); ++e)
+            if (statePositions[e] != no_state && pairs[statePositions[e]] != emitters[e].entity) return true;
+        return false;
+    }
+
+    // An emitter the simulation doesn't report keeps its spawn state.
+    bool emitter_on(size_t e, const uint32_t *pairs) const {
+        const size_t at = statePositions[e];
+        return at == no_state ? emitters[e].initial : pairs[at + 1] != 0;
+    }
 
     static std::string value(const nlohmann::json &e, const std::string &key, const std::string &fallback = "") {
         for (auto it = e.begin(); it != e.end(); ++it) {
@@ -185,15 +211,14 @@ public:
          const native_render::Vec3 &right,
          const native_render::Vec3 &up,
          bool visible) {
-        if (!visible) return 0;
+        if (!visible || emitters.empty()) return 0;
         size_t stateCount = 0;
         const auto *rawStates = bh_effect_states(core, &stateCount);
-        std::unordered_map<uint32_t, bool> states;
-        for (size_t i = 0; rawStates && i + 1 < stateCount; i += 2)
-            states[rawStates[i]] = rawStates[i + 1] != 0;
+        if (states_moved(rawStates, stateCount)) find_states(rawStates, stateCount);
         size_t budget = 4096, drawn = 0;
-        for (auto &a : emitters) {
-            if (!(states.count(a.entity) ? states[a.entity] : a.initial) || !budget) continue;
+        for (size_t index = 0; index < emitters.size(); ++index) {
+            auto &a = emitters[index];
+            if (!emitter_on(index, rawStates) || !budget) continue;
             auto origin = a.origin;
             native::Matrix transform = native::identity();
             BhTransform t{};
