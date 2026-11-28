@@ -5,6 +5,7 @@
 #include <map>
 #include <optional>
 #include <deque>
+#include <tuple>
 #include "settings.hpp"
 #include "strafe_trainer.hpp"
 #include "practice.hpp"
@@ -26,6 +27,7 @@ namespace native {
 class NativeHud {
     Gl &gl;
     GLuint program = 0, vao = 0, vbo = 0, atlas = 0;
+    GLint viewport_location = -1, font_location = -1;
     GLuint glyph_atlas_ = 0;
     native::NameFontSheet name_fonts_;
     std::array<GLuint, native::name_font_ids.size()> name_font_textures_{};
@@ -49,7 +51,37 @@ class NativeHud {
         float baseline;
     };
 
-    std::map<std::string, Raster> raster_cache;
+    // Shaped text is cached by its size in pixels, digit style and text; lookups take a view, so a hit copies nothing.
+    struct RasterKey {
+        int pixels;
+        bool tabular;
+        std::string text;
+    };
+
+    struct RasterKeyView {
+        int pixels;
+        bool tabular;
+        std::string_view text;
+    };
+
+    struct RasterKeyLess {
+        using is_transparent = void;
+
+        static std::tuple<int, bool, std::string_view> order(const RasterKey &key) {
+            return {key.pixels, key.tabular, key.text};
+        }
+
+        static std::tuple<int, bool, std::string_view> order(const RasterKeyView &key) {
+            return {key.pixels, key.tabular, key.text};
+        }
+
+        template <class Left, class Right>
+        bool operator()(const Left &left, const Right &right) const {
+            return order(left) < order(right);
+        }
+    };
+
+    std::map<RasterKey, Raster, RasterKeyLess> raster_cache;
 
     struct CaretEntry {
         std::string value;
@@ -116,15 +148,11 @@ class NativeHud {
     const Raster *raster(std::string_view value, float size, bool tabular = false) {
         if (value.empty()) return nullptr;
         const int pixels = std::max(1, int(std::round(size * shaped_em_per_size * scale * element_scale)));
-        for (auto &[key, cached] : raster_cache) {
-            const auto separator = key.find(':');
-            if (cached.pixels == pixels && cached.tabular == tabular
-                && std::string_view(key).substr(separator + 1) == value) {
-                cached.batch = raster_batch_;
-                return &cached;
-            }
+        const auto cached = raster_cache.find(RasterKeyView{pixels, tabular, value});
+        if (cached != raster_cache.end()) {
+            cached->second.batch = raster_batch_;
+            return &cached->second;
         }
-        const auto key = std::to_string(pixels) + (tabular ? "t:" : "p:") + std::string(value);
         if (raster_cache.size() >= 256 && !evict_raster()) return nullptr;
         ++rasterizations_;
         const auto bitmap = native::raster_text(std::string(value), float(pixels), tabular);
@@ -165,7 +193,7 @@ class NativeHud {
                 GL_UNSIGNED_BYTE,
                 bitmap.rgba.data()
         );
-        return &raster_cache.emplace(key, result).first->second;
+        return &raster_cache.emplace(RasterKey{pixels, tabular, std::string(value)}, result).first->second;
     }
 
     const std::vector<native::TextCaret> &carets(const std::string &value, float pixels) {
@@ -1477,6 +1505,8 @@ in vec2 uv;in vec4 ink;uniform sampler2D font;out vec4 color;
 void main(){if(uv.y>2.){color=texture(font,vec2(uv.x,uv.y-3.))*ink;}
 else{color=vec4(ink.rgb,ink.a*(uv.x<-1.?1.:texture(font,uv).a));}})"
         );
+        viewport_location = gl.GetUniformLocation(program, "viewport");
+        font_location = gl.GetUniformLocation(program, "font");
         gl.GenVertexArrays(1, &vao);
         gl.BindVertexArray(vao);
         gl.GenBuffers(1, &vbo);
@@ -1645,8 +1675,10 @@ else{color=vec4(ink.rgb,ink.a*(uv.x<-1.?1.:texture(font,uv).a));}})"
             );
             constexpr float panel_width = 224;
             constexpr float panel_height = 54;
-            const float x = width / scale - panel_width;
+            // The panel is its own batch at 100% HUD size; starting it would drop the HUD queued so far.
+            flush(width, height);
             overlay_begin(width, height, 100);
+            const float x = width / scale - panel_width;
             overlay_rect(x, 0, panel_width, panel_height, {.015f, .018f, .025f, .78f});
             const std::array<float, 4> ink{.96f, .95f, .90f, 1};
             for (int i = 0; i < 3; ++i)
@@ -2183,8 +2215,8 @@ private:
         gl.BlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
         gl.UseProgram(program);
         const float viewport[3] = {float(width), float(height), 0};
-        gl.Uniform3fv(gl.GetUniformLocation(program, "viewport"), 1, viewport);
-        gl.Uniform1i(gl.GetUniformLocation(program, "font"), 0);
+        gl.Uniform3fv(viewport_location, 1, viewport);
+        gl.Uniform1i(font_location, 0);
         gl.ActiveTexture(GL_TEXTURE0);
         gl.BindTexture(GL_TEXTURE_2D, atlas);
         gl.BindVertexArray(vao);

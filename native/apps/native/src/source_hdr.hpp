@@ -67,12 +67,35 @@ class SourceHdr {
         GLuint fbo = 0, texture = 0;
     };
 
+    // Each pass's uniform locations, looked up once after its program links.
+    struct DownsampleUniforms {
+        GLint scene, exposure, texel;
+    };
+
+    struct BlurUniforms {
+        GLint source, stepSize, scale;
+    };
+
+    struct CompositeUniforms {
+        GLint scene, exposure, bloom, hasBloom;
+    };
+
+    struct LuminanceUniforms {
+        GLint scene, exposure;
+    };
+
     Gl &gl;
     GLuint emptyVao;
     GLuint downsample = 0, blur = 0, composite = 0, luminance = 0;
+    DownsampleUniforms downsampleUniforms{};
+    BlurUniforms blurUniforms{};
+    CompositeUniforms compositeUniforms{};
+    LuminanceUniforms luminanceUniforms{};
     GLuint sceneFbo = 0, sceneColor = 0, sceneDepth = 0;
     GLuint multisampleFbo = 0, multisampleColor = 0, multisampleDepth = 0;
     int requestedSamples = 0, currentSamples = -1;
+    // The context's limit, read once: a glGet can stall a threaded driver.
+    GLint maximumSamples = 0;
     Target quarter[2], lum;
     int quarterWidth = 0, quarterHeight = 0;
     GLuint pbo = 0;
@@ -83,6 +106,15 @@ class SourceHdr {
     double sinceMeasure = 0;
 
     GLint loc(GLuint program, const char *name) { return gl.GetUniformLocation(program, name); }
+
+    void find_uniforms() {
+        downsampleUniforms = {loc(downsample, "scene"), loc(downsample, "exposure"), loc(downsample, "texel")};
+        blurUniforms = {loc(blur, "source"), loc(blur, "stepSize"), loc(blur, "scale")};
+        compositeUniforms = {
+                loc(composite, "scene"), loc(composite, "exposure"), loc(composite, "bloom"), loc(composite, "hasBloom")
+        };
+        luminanceUniforms = {loc(luminance, "scene"), loc(luminance, "exposure")};
+    }
 
     Target make_target(int w, int h, GLenum format, GLenum type, GLint internal) {
         Target t;
@@ -175,9 +207,9 @@ class SourceHdr {
         gl.UseProgram(blur);
         gl.ActiveTexture(GL_TEXTURE0);
         gl.BindTexture(GL_TEXTURE_2D, from.texture);
-        gl.Uniform1i(loc(blur, "source"), 0);
-        gl.Uniform2f(loc(blur, "stepSize"), sx, sy);
-        gl.Uniform1f(loc(blur, "scale"), scale);
+        gl.Uniform1i(blurUniforms.source, 0);
+        gl.Uniform2f(blurUniforms.stepSize, sx, sy);
+        gl.Uniform1f(blurUniforms.scale, scale);
         fullscreen(blur);
     }
 
@@ -215,8 +247,8 @@ class SourceHdr {
             gl.UseProgram(luminance);
             gl.ActiveTexture(GL_TEXTURE0);
             gl.BindTexture(GL_TEXTURE_2D, scene);
-            gl.Uniform1i(loc(luminance, "scene"), 0);
-            gl.Uniform1f(loc(luminance, "exposure"), exposure);
+            gl.Uniform1i(luminanceUniforms.scene, 0);
+            gl.Uniform1f(luminanceUniforms.exposure, exposure);
             fullscreen(luminance);
             gl.BindBuffer(GL_PIXEL_PACK_BUFFER, pbo);
             gl.PixelStorei(GL_PACK_ALIGNMENT, 1);
@@ -235,14 +267,11 @@ public:
     bool bloom = true;
     float bloomScale = 1;
 
-    void samples(int count) {
-        GLint maximum = 0;
-        gl.GetIntegerv(GL_MAX_SAMPLES, &maximum);
-        requestedSamples = std::clamp(count, 0, maximum);
-    }
+    void samples(int count) { requestedSamples = std::clamp(count, 0, maximumSamples); }
 
     SourceHdr(Gl &g, GLuint vao) : gl(g), emptyVao(vao) {
         using namespace native_hdr;
+        gl.GetIntegerv(GL_MAX_SAMPLES, &maximumSamples);
         // Created mid-frame: the frame's own target (DXGI's shared frame on Windows) stays bound afterwards.
         GLint frameTarget = 0;
         gl.GetIntegerv(GL_FRAMEBUFFER_BINDING, &frameTarget);
@@ -250,6 +279,7 @@ public:
         blur = link_program(gl, hdr_vertex, hdr_blur);
         composite = link_program(gl, hdr_vertex, hdr_composite.c_str());
         luminance = link_program(gl, hdr_vertex, hdr_luminance.c_str());
+        find_uniforms();
         lum = make_target(lumWidth, lumHeight, GL_RGBA, GL_UNSIGNED_BYTE, GL_RGBA8);
         gl.GenBuffers(1, &pbo);
         gl.BindBuffer(GL_PIXEL_PACK_BUFFER, pbo);
@@ -323,9 +353,9 @@ public:
             gl.UseProgram(downsample);
             gl.ActiveTexture(GL_TEXTURE0);
             gl.BindTexture(GL_TEXTURE_2D, scene);
-            gl.Uniform1i(loc(downsample, "scene"), 0);
-            gl.Uniform1f(loc(downsample, "exposure"), exposure);
-            gl.Uniform2f(loc(downsample, "texel"), 1.f / w, 1.f / h);
+            gl.Uniform1i(downsampleUniforms.scene, 0);
+            gl.Uniform1f(downsampleUniforms.exposure, exposure);
+            gl.Uniform2f(downsampleUniforms.texel, 1.f / w, 1.f / h);
             fullscreen(downsample);
             blur_into(a, b, 1.f / quarterWidth, 0, 1);
             blur_into(b, a, 0, 1.f / quarterHeight, bloomScale);
@@ -335,12 +365,12 @@ public:
         gl.UseProgram(composite);
         gl.ActiveTexture(GL_TEXTURE0);
         gl.BindTexture(GL_TEXTURE_2D, scene);
-        gl.Uniform1i(loc(composite, "scene"), 0);
-        gl.Uniform1f(loc(composite, "exposure"), exposure);
+        gl.Uniform1i(compositeUniforms.scene, 0);
+        gl.Uniform1f(compositeUniforms.exposure, exposure);
         gl.ActiveTexture(GL_TEXTURE1);
         gl.BindTexture(GL_TEXTURE_2D, quarter[0].texture);
-        gl.Uniform1i(loc(composite, "bloom"), 1);
-        gl.Uniform1i(loc(composite, "hasBloom"), withBloom);
+        gl.Uniform1i(compositeUniforms.bloom, 1);
+        gl.Uniform1i(compositeUniforms.hasBloom, withBloom);
         fullscreen(composite);
         meter(scene, std::clamp(dt, 0., .25));
         gl.BindFramebuffer(GL_FRAMEBUFFER, targetFbo);
@@ -356,6 +386,7 @@ class GraphicsTarget {
     GLuint multisample_framebuffer = 0, multisample_color = 0, multisample_depth = 0;
     int width = 0, height = 0, samples = -1;
     GLint brightness_location = -1, gamma_location = -1, vibrance_location = -1;
+    GLint maximum_samples = 0;
 
     void storage(GLuint renderbuffer, GLenum format, int count, int w, int h) {
         gl.BindRenderbuffer(GL_RENDERBUFFER, renderbuffer);
@@ -398,6 +429,7 @@ class GraphicsTarget {
 
 public:
     GraphicsTarget(Gl &api, GLuint empty_vao) : gl(api), vao(empty_vao) {
+        gl.GetIntegerv(GL_MAX_SAMPLES, &maximum_samples);
         const char *fragment = R"(#version 330 core
 in vec2 uv;out vec4 color;uniform sampler2D scene;uniform float brightness,gamma,vibrance;
 void main(){
@@ -434,8 +466,6 @@ void main(){
     }
 
     void begin(const native::GraphicsView &view, int requested_samples) {
-        GLint maximum_samples = 0;
-        gl.GetIntegerv(GL_MAX_SAMPLES, &maximum_samples);
         resize(view.width, view.height, std::min(requested_samples, maximum_samples));
         gl.BindFramebuffer(GL_FRAMEBUFFER, samples ? multisample_framebuffer : framebuffer);
     }

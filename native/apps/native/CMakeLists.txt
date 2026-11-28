@@ -155,6 +155,15 @@ if(BUNNYHOP_BUILD_CLIENT)
         add_test(NAME native_paint_render COMMAND bunnyhop-native-paint-render-smoke)
         set_tests_properties(native_paint_render PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 30)
     endif()
+    if(BUILD_TESTING)
+        add_executable(bunnyhop-native-hud-render-smoke src/hud_render_smoke.cpp)
+        target_include_directories(bunnyhop-native-hud-render-smoke PRIVATE include vendor src)
+        target_link_libraries(bunnyhop-native-hud-render-smoke PRIVATE
+            bunnyhop_core_native bunnyhop-native-text SDL3::SDL3 OpenGL::GL ZLIB::ZLIB)
+        add_test(NAME native_hud_render COMMAND bunnyhop-native-hud-render-smoke
+            "${CMAKE_CURRENT_SOURCE_DIR}/../../target/native-assets")
+        set_tests_properties(native_hud_render PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 30)
+    endif()
     add_executable(bunnyhop-native
         src/client.cpp
         src/input_backend.cpp
@@ -869,6 +878,17 @@ if(BUILD_TESTING)
     add_executable(bunnyhop-native-audio-tests src/audio_pack_tests.cpp src/audio_pack.cpp)
     target_include_directories(bunnyhop-native-audio-tests PRIVATE vendor src)
     add_test(NAME native_audio_pack COMMAND bunnyhop-native-audio-tests)
+    add_executable(bunnyhop-native-audio-voice-tests src/audio_voice_tests.cpp)
+    target_include_directories(bunnyhop-native-audio-voice-tests PRIVATE src)
+    if(CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
+        # The client is built this way; the comparison holds for the arithmetic it ships with.
+        target_compile_options(bunnyhop-native-audio-voice-tests PRIVATE -ffp-contract=off)
+    endif()
+    add_test(NAME native_audio_voice COMMAND bunnyhop-native-audio-voice-tests)
+    add_executable(bunnyhop-native-audio-cue-mix-tests src/audio_cue_mix_tests.cpp)
+    target_include_directories(bunnyhop-native-audio-cue-mix-tests PRIVATE vendor src)
+    add_test(NAME native_audio_cue_mix
+        COMMAND bunnyhop-native-audio-cue-mix-tests "${BUNNYHOP_ROOT}/target/native-assets")
     add_executable(bunnyhop-native-input-tests src/native_input_tests.cpp)
     target_include_directories(bunnyhop-native-input-tests PRIVATE include vendor)
     if(CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")

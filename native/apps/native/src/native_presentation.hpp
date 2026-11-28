@@ -22,6 +22,7 @@ public:
 private:
     Gl &gl;
     GLuint program = 0, vao = 0, vbo = 0;
+    GLint viewProjectionLocation = -1;
     std::vector<Quad> quads;
     std::vector<Vertex> vertices;
 
@@ -44,6 +45,7 @@ void main(){float a=vColor.a;if(uv.y>=paintUvOffset){
 }else if(uv.y>=4.){float h=1.-(uv.y-4.);a*=h*h;}else if(uv.x>=0.){bool smoke=uv.y>1.;vec2 st=vec2(uv.x,smoke?uv.y-2.:uv.y);vec2 p=st*2.-1.;float r=dot(p,p);a*=pow(max(0.,1.-r),smoke?1.2:2.);if(smoke){float n=noise(st*5.)*.6+noise(st*11.+3.)*.3+noise(st*23.+7.)*.1;a*=smoothstep(.18,.65,n);}if(a<.003)discard;}color=vec4(waterFog(vColor.rgb,world),a);}
 )";
         program = link_program(gl, vs, fs.c_str());
+        viewProjectionLocation = gl.GetUniformLocation(program, "viewProjection");
         gl.GenVertexArrays(1, &vao);
         gl.GenBuffers(1, &vbo);
         gl.BindVertexArray(vao);
@@ -163,7 +165,7 @@ void main(){float a=vColor.a;if(uv.y>=paintUvOffset){
                 vertices.push_back(v);
             }
         gl.UseProgram(program);
-        gl.UniformMatrix4fv(gl.GetUniformLocation(program, "viewProjection"), 1, GL_FALSE, vp.data());
+        gl.UniformMatrix4fv(viewProjectionLocation, 1, GL_FALSE, vp.data());
         gl.BindVertexArray(vao);
         gl.BindBuffer(GL_ARRAY_BUFFER, vbo);
         gl.BufferData(GL_ARRAY_BUFFER, vertices.size() * sizeof(Vertex), vertices.data(), GL_STREAM_DRAW);

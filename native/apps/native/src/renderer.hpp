@@ -476,6 +476,8 @@ class Renderer {
     std::vector<BhMaterialExtra> extras;
     std::vector<Volume> volumes;
     std::array<int32_t, 6> skyMaterials{-1, -1, -1, -1, -1, -1};
+    // The texture each sky face last set to clamp. Textures live as long as the renderer, so an id is never reused.
+    std::array<GLuint, 6> skyClampedTextures{};
     BhSkyInfo skyInfo{};
     bool hasSky = false;
     // The map's own fog and its light on props (map_light.hpp).
@@ -1093,16 +1095,20 @@ class Renderer {
             graphicsTarget->refraction_source();
         for (int i = 0; i < 2; i++) {
             GLuint &id = i ? refractDepth : refractColor;
-            if (!id) {
+            const bool created = !id;
+            if (created) {
                 gl.GenTextures(1, &id);
                 ownedTextures.push_back(id);
             }
             gl.ActiveTexture(GL_TEXTURE4 + i);
             gl.BindTexture(GL_TEXTURE_2D, id);
-            gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, i ? GL_NEAREST : GL_LINEAR);
-            gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, i ? GL_NEAREST : GL_LINEAR);
-            gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-            gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+            // Nothing else sets these textures' sampling, so it is set once.
+            if (created) {
+                gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, i ? GL_NEAREST : GL_LINEAR);
+                gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, i ? GL_NEAREST : GL_LINEAR);
+                gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+                gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+            }
             if (refractWidth != viewportWidth || refractHeight != viewportHeight)
                 gl.CopyTexImage2D(
                         GL_TEXTURE_2D, 0, i ? GL_DEPTH_COMPONENT24 : GL_RGBA16F, 0, 0, viewportWidth, viewportHeight, 0
@@ -3403,8 +3409,11 @@ public:
             }
             gl.ActiveTexture(GL_TEXTURE0 + i);
             gl.BindTexture(GL_TEXTURE_2D, id);
-            gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-            gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+            if (skyClampedTextures[size_t(i)] != id) {
+                gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+                gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+                skyClampedTextures[size_t(i)] = id;
+            }
             gl.Uniform1i(loc(skyProgram, face_uniforms[i]), i);
         }
         gl.Uniform1iv(loc(skyProgram, "skyPresent"), 6, present);

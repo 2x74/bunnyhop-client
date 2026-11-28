@@ -88,6 +88,8 @@ class NativeViewmodel {
     std::array<CachedLook, 128> lookCache;
     size_t nextLook = 0;
     native_vm::KnifeRig previewKnifeRig;
+    // previewKnifeRig.knife as a set, for the first-person charm's fit.
+    std::set<int> previewKnifeBones;
     std::vector<float> basePose;
     std::unique_ptr<NativePresentation> gunFx;
     double gunFlashStarted = -100;
@@ -1358,6 +1360,7 @@ public:
         }
 
         previewKnifeRig = native_vm::KnifeRig::from_json(metadata.at("knifeRig"));
+        previewKnifeBones = std::set<int>(previewKnifeRig.knife.begin(), previewKnifeRig.knife.end());
         firstPerson = std::make_unique<native_vm::FirstPersonWeapons>(
                 native_vm::FirstPersonConfig::from_metadata(metadata), data
         );
@@ -2520,7 +2523,6 @@ private:
             BindOptions options
     ) {
         if (!firstPersonCharm || !firstPersonCharm->charm_def()) return;
-        const std::set<int> knife_bones(previewKnifeRig.knife.begin(), previewKnifeRig.knife.end());
         firstPersonCharm->hold(
                 equipped.knife,
                 equipped.hiltId,
@@ -2528,7 +2530,7 @@ private:
                 rest_skins(*layer.entry),
                 previewKnifeRig.bind,
                 previewKnifeRig.knife_handle,
-                knife_bones,
+                previewKnifeBones,
                 [&](const std::string &name) { return charm_mesh_view(name); },
                 [&](const std::string &hilt, const std::string &knife) {
                     return liveHilt ? liveHilt->lit_corners(hilt, knife) : std::vector<float>{};
