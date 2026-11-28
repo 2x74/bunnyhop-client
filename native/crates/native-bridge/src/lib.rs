@@ -20,6 +20,9 @@ pub use map_load::{bh_load_map_begin, bh_load_map_poll, bh_load_map_cancel};
 mod material_overrides;
 mod release_crypto;
 mod assets;
+mod light_switches;
+#[cfg(test)]
+mod light_switches_tests;
 mod map_motion;
 pub use map_motion::{
     BhMaterialMotion, BhMaterialWireframe, bh_material_motion, bh_material_wireframes, bh_texture_flipbook,
@@ -621,6 +624,7 @@ impl Map {
             overlay_states: Vec::new(),
             effect_states: Vec::new(),
             light_styles: bunnyhop_core::lightmap::StyleAtlas::new(&bsp),
+            light_switches: None,
             material_names: CString::new(serde_json::to_string(&names).map_err(|e| e.to_string())?)
                 .map_err(|e| e.to_string())?,
             floor: Vec::new(),
@@ -1202,7 +1206,7 @@ pub unsafe extern "C" fn bh_lightmap(ctx: *mut BhContext, out: *mut BhImage) -> 
     unsafe {
         call(ctx, |c| {
             output(out, BhImage::default())?;
-            let m=c.map()?;m.refresh_light_styles();let a = &m.mesh.lightmap;
+            let m=c.map()?;m.refresh_light_styles();m.hand_out_lightmap();let a = &m.mesh.lightmap;
             output(
                 out,
                 BhImage {

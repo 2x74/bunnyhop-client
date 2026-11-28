@@ -276,6 +276,10 @@ const BhMaterial *bh_materials(const BhContext *ctx, size_t *material_count);
 int bh_lightmap(BhContext *ctx, BhImage *out);
 /* 1 updated, 0 unchanged; errors are available through bh_last_error. */
 int bh_lightmap_update(BhContext *ctx, BhImage *out);
+/* bh_lightmap_update, plus where the atlas differs from what bh_lightmap or an earlier update handed out: rect_count
+ * rectangles of four values (x, y, width, height in texels), valid until the next call. The rest is unchanged.
+ * An update can have none (a switched style that lights only models). */
+int bh_lightmap_update_rects(BhContext *ctx, BhImage *out, const uint32_t **rects, size_t *rect_count);
 int bh_lightmap_info(BhContext *ctx, BhLightmapInfo *out);
 int bh_texture(BhContext *ctx, uint32_t index, BhImage *out);
 int bh_model_transform(BhContext *ctx, uint32_t model, BhTransform *out);

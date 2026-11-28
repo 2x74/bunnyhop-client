@@ -3795,6 +3795,36 @@ public:
         }
     }
 
+    // Uploads the changed rectangles (x, y, width, height texels) of the light style atlas; returns the bytes sent.
+    uint64_t upload_lightmap_rects(const BhImage &atlas, const uint32_t *rects, size_t rect_count) {
+        constexpr size_t values_per_rect = 4, bytes_per_texel = 4;
+        if (!rect_count) return 0;
+        uint64_t bytes = 0;
+        gl.ActiveTexture(GL_TEXTURE1);
+        gl.BindTexture(GL_TEXTURE_2D, lightmap);
+        gl.PixelStorei(GL_UNPACK_ALIGNMENT, 1);
+        gl.PixelStorei(GL_UNPACK_ROW_LENGTH, GLint(atlas.width));
+        for (size_t index = 0; index < rect_count; ++index) {
+            const uint32_t *rect = rects + index * values_per_rect;
+            const uint32_t x = rect[0], y = rect[1], width = rect[2], height = rect[3];
+            const auto *first = atlas.rgba + (size_t(y) * atlas.width + x) * bytes_per_texel;
+            gl.TexSubImage2D(
+                    GL_TEXTURE_2D,
+                    0,
+                    GLint(x),
+                    GLint(y),
+                    GLsizei(width),
+                    GLsizei(height),
+                    GL_RGBA,
+                    GL_UNSIGNED_BYTE,
+                    first
+            );
+            bytes += uint64_t(width) * height * bytes_per_texel;
+        }
+        gl.PixelStorei(GL_UNPACK_ROW_LENGTH, 0);
+        return bytes;
+    }
+
     void
     draw(int width,
          int height,
@@ -3834,27 +3864,17 @@ public:
         }
         auto phaseStart = profile_now();
         BhImage changedLightmap{};
-        const int lightmapChanged = bh_lightmap_update(core, &changedLightmap);
+        const uint32_t *changedRects = nullptr;
+        size_t changedRectCount = 0;
+        const int lightmapChanged = bh_lightmap_update_rects(core, &changedLightmap, &changedRects, &changedRectCount);
         profile_elapsed(frameProfile.lightmapRefresh, phaseStart);
         phaseStart = profile_now();
         if (lightmapChanged > 0) {
-            if (profiling) frameProfile.atlasUpdateBytes = changedLightmap.byte_count;
             // Models and animated props take the switched lights too (core light_cube styles).
             if (viewmodel) viewmodel->relight_models();
             propCubes.relight();
-            gl.ActiveTexture(GL_TEXTURE1);
-            gl.BindTexture(GL_TEXTURE_2D, lightmap);
-            gl.TexImage2D(
-                    GL_TEXTURE_2D,
-                    0,
-                    GL_SRGB8_ALPHA8,
-                    changedLightmap.width,
-                    changedLightmap.height,
-                    0,
-                    GL_RGBA,
-                    GL_UNSIGNED_BYTE,
-                    changedLightmap.rgba
-            );
+            const auto uploaded = upload_lightmap_rects(changedLightmap, changedRects, changedRectCount);
+            if (profiling) frameProfile.atlasUpdateBytes = uploaded;
         }
         profile_elapsed(frameProfile.lightmapUpload, phaseStart);
         const double dt = lastSeconds < 0 ? 0 : std::max(0., seconds - lastSeconds);

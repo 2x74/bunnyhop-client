@@ -1,6 +1,7 @@
 //! Existing Source render/content builders exposed without a browser-owned renderer.
 use super::*;
 use bunnyhop_core::{props, studio};
+use crate::light_switches::LightSwitches;
 /// An overlay or infodecal group (core dressing.rs DressGroup), its material an index into bh_materials.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default)]
@@ -122,6 +123,7 @@ pub struct Assets {
     pub overlay_states: Vec<u32>,
     pub effect_states: Vec<u32>,
     pub light_styles: Option<bunnyhop_core::lightmap::StyleAtlas>,
+    pub light_switches: Option<LightSwitches>,
     pub floor: Vec<BhFloorWeapon>,
     pub props: props::PropMesh,
     /// The map's light on each prop vertex (core prop_light.rs), linear RGB; -1 where there is none. Empty on maps
@@ -611,50 +613,82 @@ pub unsafe extern "C" fn bh_effect_states(ctx: *mut BhContext, count: *mut usize
     result
 }
 
-/// A switchable light style's values (lightstyles.ts): now, at spawn, and with its lights on. A style is lit while any
-/// of its lights is.
-#[derive(Clone, Copy, Default)]
-struct StyleLevels {
-    now: f32,
-    spawn: f32,
-    on: f32,
-}
-
 impl Map {
+    /// Recomposes the atlas when a switchable light's style changed value; true when the atlas changed.
     pub(super) fn refresh_light_styles(&mut self) -> bool {
-        let Some(styles)=self.assets.light_styles.as_mut() else {return false};
-        let mut values=[256.0/264.0;64];
-        for (i,p) in bunnyhop_core::lightmap::LIGHT_STYLE_PATTERNS.iter().enumerate(){values[i]=bunnyhop_core::lightmap::light_style_pattern(p);}
-        values[63]=0.;
-        let enabled=self.game.effect_states().into_iter().collect::<HashMap<_,_>>();
-        let mut levels: HashMap<usize, StyleLevels> = HashMap::new();
-        for (index,e) in self.game.entities.iter().enumerate(){
-            if !matches!(e.classname().to_ascii_lowercase().as_str(),"light"|"light_spot") {continue;}
-            let style=e.int("style");if !(32..64).contains(&style)||e.get("targetname").is_none(){continue;}
-            let preset=e.int("defaultstyle");let pattern=e.get("pattern").filter(|p|!p.is_empty()).unwrap_or_else(||bunnyhop_core::lightmap::LIGHT_STYLE_PATTERNS.get(preset.max(0) as usize).copied().unwrap_or("m"));
-            let lit=bunnyhop_core::lightmap::light_style_pattern(pattern);
-            let starts_on=e.int("spawnflags")&1==0;
-            let on=enabled.get(&index).copied().unwrap_or(starts_on);
-            let level=levels.entry(style as usize).or_default();
-            level.now=level.now.max(if on {lit} else {0.});
-            level.spawn=level.spawn.max(if starts_on {lit} else {0.});
-            level.on=level.on.max(lit);
+        let Some(styles) = self.assets.light_styles.as_mut() else { return false };
+        let switches = self.assets.light_switches.get_or_insert_with(|| LightSwitches::new(&self.game));
+        let now = switches.read(&self.game);
+        if !switches.take(&now.values) {
+            return false;
         }
         // Models take the switched lights too (core lighting.rs style_light / style_full): how far each style is above
         // its spawn value now, and with its lights on.
-        let lighting=self.mesh.lighting.as_mut();
-        if let Some(lighting)=lighting {
-            for (&style,level) in &levels {
-                lighting.style_light[style]=(level.now-level.spawn).max(0.);
-                lighting.style_full[style]=(level.on-level.spawn).max(0.);
+        if let Some(lighting) = self.mesh.lighting.as_mut() {
+            for (style, level) in now.levels.iter().enumerate() {
+                if let Some(level) = level {
+                    lighting.style_light[style] = (level.now - level.spawn).max(0.);
+                    lighting.style_full[style] = (level.on - level.spawn).max(0.);
+                }
             }
         }
-        for (&style,level) in &levels { values[style]=level.now; }
-        styles.apply(&mut self.mesh.lightmap,&values)
+        styles.apply(&mut self.mesh.lightmap, &now.values)
+    }
+
+    /// The whole atlas goes to the renderer.
+    pub(super) fn hand_out_lightmap(&mut self) {
+        if let Some(switches) = self.assets.light_switches.as_mut() {
+            switches.handed_out.hand_out(&self.mesh.lightmap.rgba);
+        }
+    }
+
+    /// Where the atlas changed since the renderer last received it, as (x, y, width, height) rectangles.
+    fn hand_out_changed_lightmap_rects(&mut self) -> &[u32] {
+        let atlas = &self.mesh.lightmap;
+        match self.assets.light_switches.as_mut() {
+            Some(switches) => {
+                switches.handed_out.hand_out_changed_rects(&atlas.rgba, atlas.width);
+                &switches.handed_out.rects
+            }
+            None => &[],
+        }
     }
 }
 /// Returns an updated atlas only when a switchable light changed. Zero means the caller keeps its texture.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn bh_lightmap_update(ctx:*mut BhContext,out:*mut BhImage)->c_int {
-    let mut changed=0;let status=unsafe { call(ctx,|c|{let m=c.map()?;if !m.refresh_light_styles(){return Ok(())}let a=&m.mesh.lightmap;output(out,BhImage{rgba:a.rgba.as_ptr(),byte_count:a.rgba.len(),width:a.width,height:a.height})?;changed=1;Ok(())}) };if status==0 {-1} else {changed}
+    unsafe { bh_lightmap_update_rects(ctx, out, ptr::null_mut(), ptr::null_mut()) }
+}
+/// bh_lightmap_update, plus the rectangles that differ from what bh_lightmap or an earlier update handed out, as
+/// (x, y, width, height) texels, valid until the next call. A change can have none (a style that lights only models).
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn bh_lightmap_update_rects(
+    ctx: *mut BhContext,
+    out: *mut BhImage,
+    rects: *mut *const u32,
+    rect_count: *mut usize,
+) -> c_int {
+    let mut changed = 0;
+    let status = unsafe {
+        call(ctx, |c| {
+            let m = c.map()?;
+            if !m.refresh_light_styles() {
+                return Ok(());
+            }
+            let changed_rects = m.hand_out_changed_lightmap_rects();
+            let (first, count) = (changed_rects.as_ptr(), changed_rects.len() / 4);
+            if !rects.is_null() {
+                output(rects, first)?;
+            }
+            if !rect_count.is_null() {
+                output(rect_count, count)?;
+            }
+            let a = &m.mesh.lightmap;
+            let image = BhImage { rgba: a.rgba.as_ptr(), byte_count: a.rgba.len(), width: a.width, height: a.height };
+            output(out, image)?;
+            changed = 1;
+            Ok(())
+        })
+    };
+    if status == 0 { -1 } else { changed }
 }
