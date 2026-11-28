@@ -109,6 +109,13 @@ inline void graphics_number(const nlohmann::json &value, double low, double high
     }
 }
 
+// The numeric settings that take one of a few values: the menu FPS cap, the HDR target's MSAA samples, anisotropy.
+inline bool graphics_number_choice(const std::string &key, double number) {
+    if (key == "graphicsMenuFps") return number == 0 || number == 30 || number == 60 || number == 120;
+    if (key == "graphicsHdrMsaa") return number == 0 || number == 2 || number == 4;
+    return number == 1 || number == 2 || number == 4 || number == 8 || number == 16;
+}
+
 inline void apply_graphics_quality(nlohmann::json &settings, const std::string &quality) {
     settings["graphicsPotato"] = quality == "lowest" || quality == "low";
     settings["graphicsAntialias"] = quality == "high";
@@ -165,11 +172,7 @@ inline bool patch_graphics_setting(nlohmann::json &out, const std::string &key, 
     else if (key == "graphicsAnisotropy" || key == "graphicsMenuFps" || key == "graphicsHdrMsaa") {
         if (!value.is_number()) throw std::runtime_error("Graphics choice must be numeric");
         const double number = value.get<double>();
-        const bool valid = key == "graphicsMenuFps"   ? (number == 0 || number == 30 || number == 60 || number == 120)
-                           : key == "graphicsHdrMsaa" ? (number == 0 || number == 2 || number == 4)
-                                                      : (number == 1 || number == 2 || number == 4 || number == 8
-                                                         || number == 16);
-        if (!valid) throw std::runtime_error("Unsupported graphics choice");
+        if (!graphics_number_choice(key, number)) throw std::runtime_error("Unsupported graphics choice");
     } else {
         const double low = key == "graphicsSkyExposure"       ? -4
                            : key == "graphicsResolutionScale" ? .25
