@@ -1,6 +1,7 @@
-// cl_showpos draws its panel over the gameplay HUD, not instead of it, flush with the top-right corner at every HUD
-// scale. Renders offscreen in a hidden window and exits 77 where no OpenGL 3.3 context is available. A second
-// argument writes each frame there as a PPM.
+// The HUD drawn offscreen in a hidden window: cl_showpos draws its panel over the gameplay HUD, not instead of it,
+// flush with the top-right corner at every HUD scale, and shaped text is rasterized once per size and kept until it
+// is the oldest of a full cache. Exits 77 where no OpenGL 3.3 context is available. A second argument writes each
+// showpos frame there as a PPM.
 #include "hud.hpp"
 #include "settings.hpp"
 #include <cmath>
@@ -8,6 +9,8 @@
 #include <fstream>
 #include <memory>
 #include <stdexcept>
+#include <string>
+#include <string_view>
 #include <vector>
 
 namespace {
@@ -182,18 +185,59 @@ void check_scale(native::Gl &gl, native::NativeHud &hud, float hud_percent, cons
     expect(lit(with, panel.left + panel_edge_margin_px, middle_row), "the panel's left side is missing", hud_percent);
 }
 
+// How many times measuring `value` in a new batch made the HUD rasterize it. The texts are Japanese so that they
+// can't fold into the bitmap font.
+uint64_t rasterizations_for(native::NativeHud &hud, std::string_view value, float size) {
+    const uint64_t before = hud.rasterizations();
+    hud.overlay_begin(frame_width, frame_height, 100);
+    hud.overlay_text_width(value, size);
+    return hud.rasterizations() - before;
+}
+
+void require(bool condition, const char *message) {
+    if (!condition) throw std::runtime_error(message);
+}
+
+std::string numbered_text(int number) {
+    return "\u89b3\u6226\u8005 " + std::to_string(number);
+}
+
+// The cache holds 256 shaped texts and drops the one least recently used when a new one needs room.
+void check_raster_cache(native::Gl &gl, const std::filesystem::path &assets) {
+    constexpr int raster_cache_entries = 256;
+    constexpr float text_size = 12;
+    native::NativeHud hud(gl, assets);
+    hud.preferences(native::default_settings());
+    if (rasterizations_for(hud, numbered_text(0), text_size) == 1
+        && rasterizations_for(hud, numbered_text(0), text_size) == 1) {
+        std::printf("No system font draws shaped text here: raster cache check skipped\n");
+        return;
+    }
+    require(rasterizations_for(hud, numbered_text(0), text_size) == 0, "a cached text was rasterized again");
+    require(rasterizations_for(hud, numbered_text(0), text_size + 1) == 1, "another size reused the cached text");
+    for (int number = 1; number < raster_cache_entries - 1; ++number)
+        require(rasterizations_for(hud, numbered_text(number), text_size) == 1, "a new text was not rasterized");
+    // Full: text 0 at two sizes and texts 1-254. Using text 1 again leaves text 0 the oldest.
+    require(rasterizations_for(hud, numbered_text(1), text_size) == 0, "a cached text was rasterized again");
+    require(rasterizations_for(hud, "\u65b0\u3057\u3044", text_size) == 1, "a new text was not rasterized");
+    require(rasterizations_for(hud, numbered_text(1), text_size) == 0, "the cache dropped a recently used text");
+    require(rasterizations_for(hud, numbered_text(0), text_size) == 1, "the cache kept its oldest text");
+    std::printf("Raster cache: hits, sizes and least-recently-used eviction as expected\n");
+}
+
 void run_checks(native::Gl &gl, const std::filesystem::path &assets, const std::filesystem::path &output) {
     Target target(gl);
     native::NativeHud hud(gl, assets);
     hud.preferences(native::default_settings());
     for (const float hud_percent : {100.f, 75.f, 150.f})
         check_scale(gl, hud, hud_percent, output);
+    check_raster_cache(gl, assets);
 }
 }  // namespace
 
 int main(int argc, char **argv) {
     if (argc != 2 && argc != 3) {
-        std::fprintf(stderr, "usage: hud-showpos-smoke ASSETS [OUTPUT_DIR]\n");
+        std::fprintf(stderr, "usage: hud-render-smoke ASSETS [OUTPUT_DIR]\n");
         return 2;
     }
     SDL_SetHint(SDL_HINT_MAC_BACKGROUND_APP, "1");

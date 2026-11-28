@@ -156,13 +156,13 @@ if(BUNNYHOP_BUILD_CLIENT)
         set_tests_properties(native_paint_render PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 30)
     endif()
     if(BUILD_TESTING)
-        add_executable(bunnyhop-native-hud-showpos-smoke src/hud_showpos_smoke.cpp)
-        target_include_directories(bunnyhop-native-hud-showpos-smoke PRIVATE include vendor src)
-        target_link_libraries(bunnyhop-native-hud-showpos-smoke PRIVATE
+        add_executable(bunnyhop-native-hud-render-smoke src/hud_render_smoke.cpp)
+        target_include_directories(bunnyhop-native-hud-render-smoke PRIVATE include vendor src)
+        target_link_libraries(bunnyhop-native-hud-render-smoke PRIVATE
             bunnyhop_core_native bunnyhop-native-text SDL3::SDL3 OpenGL::GL ZLIB::ZLIB)
-        add_test(NAME native_hud_showpos COMMAND bunnyhop-native-hud-showpos-smoke
+        add_test(NAME native_hud_render COMMAND bunnyhop-native-hud-render-smoke
             "${CMAKE_CURRENT_SOURCE_DIR}/../../target/native-assets")
-        set_tests_properties(native_hud_showpos PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 30)
+        set_tests_properties(native_hud_render PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 30)
     endif()
     add_executable(bunnyhop-native
         src/client.cpp

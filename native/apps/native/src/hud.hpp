@@ -5,6 +5,7 @@
 #include <map>
 #include <optional>
 #include <deque>
+#include <tuple>
 #include "settings.hpp"
 #include "strafe_trainer.hpp"
 #include "practice.hpp"
@@ -49,7 +50,37 @@ class NativeHud {
         float baseline;
     };
 
-    std::map<std::string, Raster> raster_cache;
+    // Shaped text is cached by its size in pixels, digit style and text; lookups take a view, so a hit copies nothing.
+    struct RasterKey {
+        int pixels;
+        bool tabular;
+        std::string text;
+    };
+
+    struct RasterKeyView {
+        int pixels;
+        bool tabular;
+        std::string_view text;
+    };
+
+    struct RasterKeyLess {
+        using is_transparent = void;
+
+        static std::tuple<int, bool, std::string_view> order(const RasterKey &key) {
+            return {key.pixels, key.tabular, key.text};
+        }
+
+        static std::tuple<int, bool, std::string_view> order(const RasterKeyView &key) {
+            return {key.pixels, key.tabular, key.text};
+        }
+
+        template <class Left, class Right>
+        bool operator()(const Left &left, const Right &right) const {
+            return order(left) < order(right);
+        }
+    };
+
+    std::map<RasterKey, Raster, RasterKeyLess> raster_cache;
 
     struct CaretEntry {
         std::string value;
@@ -116,15 +147,11 @@ class NativeHud {
     const Raster *raster(std::string_view value, float size, bool tabular = false) {
         if (value.empty()) return nullptr;
         const int pixels = std::max(1, int(std::round(size * shaped_em_per_size * scale * element_scale)));
-        for (auto &[key, cached] : raster_cache) {
-            const auto separator = key.find(':');
-            if (cached.pixels == pixels && cached.tabular == tabular
-                && std::string_view(key).substr(separator + 1) == value) {
-                cached.batch = raster_batch_;
-                return &cached;
-            }
+        const auto cached = raster_cache.find(RasterKeyView{pixels, tabular, value});
+        if (cached != raster_cache.end()) {
+            cached->second.batch = raster_batch_;
+            return &cached->second;
         }
-        const auto key = std::to_string(pixels) + (tabular ? "t:" : "p:") + std::string(value);
         if (raster_cache.size() >= 256 && !evict_raster()) return nullptr;
         ++rasterizations_;
         const auto bitmap = native::raster_text(std::string(value), float(pixels), tabular);
@@ -165,7 +192,7 @@ class NativeHud {
                 GL_UNSIGNED_BYTE,
                 bitmap.rgba.data()
         );
-        return &raster_cache.emplace(key, result).first->second;
+        return &raster_cache.emplace(RasterKey{pixels, tabular, std::string(value)}, result).first->second;
     }
 
     const std::vector<native::TextCaret> &carets(const std::string &value, float pixels) {
