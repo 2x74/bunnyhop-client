@@ -166,6 +166,10 @@ registerSettingsSection(
             desc: "Widens your FOV by 3° once you're going faster than 750 u/s, easing back below 550, so it doesn't pump hop to hop. Off by default, and off with reduced motion.",
             keywords: "fov speed zoom fast velocity feedback",
           }),
+          ui.toggle("Smooth stairs", () => P().viewmodel.smoothStairs, set("smoothStairs"), {
+            desc: "Walking up or down steps, your view glides instead of jumping a step at a time, as in CS:S (cl_smoothstairs). Only while you walk on the ground: bhops, jumps and teleports look exactly the same either way. Only the picture moves: your aim, movement and replays are untouched. On by default.",
+            keywords: "cl_smoothstairs stairs steps smooth camera view height glide",
+          }),
         ),
       ],
     };

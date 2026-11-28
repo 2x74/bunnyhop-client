@@ -302,6 +302,7 @@ const ROWS: Record<string, Gate> = {
   "viewmodel/Movement feel/Sway": needs("viewmodelSway"),
   "viewmodel/Movement feel/Hard landing settle": needs("viewmodelLandSettle"),
   "viewmodel/Movement feel/Speed FOV": needs("viewmodelSpeedFov"),
+  "viewmodel/Movement feel/Smooth stairs": needs("viewmodelSmoothStairs"),
 
   "audio/Volume/Master volume": needs("volume"),
   "audio/Volume/Mute all": needs("muted"),
