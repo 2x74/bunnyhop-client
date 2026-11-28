@@ -1645,7 +1645,9 @@ else{color=vec4(ink.rgb,ink.a*(uv.x<-1.?1.:texture(font,uv).a));}})"
             );
             constexpr float panel_width = 224;
             constexpr float panel_height = 54;
+            // The panel is its own batch at 100% HUD size; starting it would drop the HUD queued so far.
             const float x = width / scale - panel_width;
+            flush(width, height);
             overlay_begin(width, height, 100);
             overlay_rect(x, 0, panel_width, panel_height, {.015f, .018f, .025f, .78f});
             const std::array<float, 4> ink{.96f, .95f, .90f, 1};
