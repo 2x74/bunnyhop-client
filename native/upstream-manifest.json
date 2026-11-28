@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "repository": "https://github.com/2x74/bunnyhop",
-  "commit": "126e6cb35c2a51be16e8be7aaef2a9a4758701a7",
+  "commit": "948483669757c836efc7c689c7d4d17f13c4f7a8",
   "areas": [
     "crates/core",
     "crates/vendor",
@@ -19,7 +19,7 @@
     "native-core.patch": "302d020b28d4b24c4e5d8717afed8dd47ed66a8047e0666652e6667818a2ac61",
     "native-web.patch": "41df4221e4b4080cf0e7ca722d5a738da210b3172fcbe276913c67a9db0eff8a"
   },
-  "sourceTreeSha256": "e83f4482a837527e50ae16a47f492c27667263fb09ca110b5b90c3f24ee3b9c4",
+  "sourceTreeSha256": "e116b5798d6a1ce8f37a7ef6f72e20718a6bda508788e4ee4701209470a02e05",
   "sources": {
     "apps/web/src/about/about.css": "1a89ee791a663ae8e00840bf284cca40c5dfd3d1786e7808ac57a2fce6a88742",
     "apps/web/src/about/changelog-page.ts": "bfbe95c9fcb55ff795edc5aab6fc52081c9ed401f160cdf0f3af91d96fa9f1c7",
@@ -1090,7 +1090,7 @@
     "apps/web/src/viewer/replay-ssj.ts": "97e8a64cbcacc7049ea658f837965d2386ee2f0d4f37ea156a72cc918b70d091",
     "apps/web/src/viewer/request.ts": "43ba28710a313db81717b154c498d15371eb023e7fc9db2a316a98003c0a377b",
     "apps/web/src/viewer/solo-panel.ts": "01152dc6ba39fe5c3e0a29910c7ecabd42aed53f00efa5f61338dbbd26f02e81",
-    "apps/web/src/viewer/stair-replay-vectors.json": "046b3819040c1deb1993509d9bb1b01e6774f36b9f310b67f51e3b8f5de95f3e",
+    "apps/web/src/viewer/stair-replay-vectors.json": "b7087419e228b57d6296f120995ff2d8531e4bbc61fae4090e8bec42669079ba",
     "apps/web/src/viewer/stair-smooth-vectors.json": "036b4aba89d2f8e11bfa0d65787ce9064a4078303248829baaae8ba70e10e3cb",
     "apps/web/src/viewer/stair-smooth.ts": "490a800d81deb35de94f356d17b9f40099f621a6e8f337ac7400010080482fe2",
     "apps/web/src/viewer/thirdperson.ts": "92d41efaa864dabddd47cf5372b8da3d2c799744848f481b74eac7f1b65dbce6",
@@ -2530,7 +2530,7 @@
     "apps/web/src/viewer/replay-ssj.ts": "97e8a64cbcacc7049ea658f837965d2386ee2f0d4f37ea156a72cc918b70d091",
     "apps/web/src/viewer/request.ts": "43ba28710a313db81717b154c498d15371eb023e7fc9db2a316a98003c0a377b",
     "apps/web/src/viewer/solo-panel.ts": "01152dc6ba39fe5c3e0a29910c7ecabd42aed53f00efa5f61338dbbd26f02e81",
-    "apps/web/src/viewer/stair-replay-vectors.json": "046b3819040c1deb1993509d9bb1b01e6774f36b9f310b67f51e3b8f5de95f3e",
+    "apps/web/src/viewer/stair-replay-vectors.json": "b7087419e228b57d6296f120995ff2d8531e4bbc61fae4090e8bec42669079ba",
     "apps/web/src/viewer/stair-smooth-vectors.json": "036b4aba89d2f8e11bfa0d65787ce9064a4078303248829baaae8ba70e10e3cb",
     "apps/web/src/viewer/stair-smooth.ts": "490a800d81deb35de94f356d17b9f40099f621a6e8f337ac7400010080482fe2",
     "apps/web/src/viewer/thirdperson.ts": "92d41efaa864dabddd47cf5372b8da3d2c799744848f481b74eac7f1b65dbce6",
