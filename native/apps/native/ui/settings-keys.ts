@@ -118,6 +118,7 @@ export const REQUESTED_KEYS: readonly RequestedKey[] = [
   render("tags.throughWalls", boolean),
   render("graphics.potato", boolean),
   render("graphics.antialias", boolean),
+  render("graphics.hdrMsaa", choice(4, 2, 0)),
   render("graphics.waterReflections", boolean),
   render("graphics.anisotropy", choice(1, 2, 4, 8, 16)),
   render("graphics.flashlight", boolean),

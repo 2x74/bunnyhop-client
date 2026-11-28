@@ -4037,7 +4037,7 @@ public:
             frameLook->samples(graphics.samples);
             frameLook->begin(width, height);
         } else if (pass) {
-            pass->samples(graphics.samples);
+            pass->samples(graphics.hdr_samples);
             pass->begin(width, height);
         }
         phaseStart = profile_now();

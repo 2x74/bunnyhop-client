@@ -235,6 +235,7 @@ const ROWS: Record<string, Gate> = {
   "graphics/Quality/Look": needs("sourceLook"),
   "graphics/Quality/Potato mode": needs("graphicsPotato"),
   "graphics/Quality/Antialiasing": needs("graphicsAntialias"),
+  "graphics/Quality/HDR antialiasing": needs("graphicsHdrMsaa"),
   "graphics/Quality/Water reflections": needs("graphicsWaterReflections"),
   "graphics/Quality/Anisotropic filtering": needs("graphicsAnisotropy"),
   "graphics/Colour & visibility/Brightness": needs("graphicsBrightness"),
@@ -252,6 +253,9 @@ const ROWS: Record<string, Gate> = {
   "graphics/Colour & visibility/Flashlight": needs("graphicsFlashlight"),
   "graphics/Display/Fullscreen when playing": excluded("Display → Window mode: windowed, borderless or fullscreen."),
   "graphics/Display/Resolution": needs("graphicsResolutionScale"),
+  "graphics/Display/Pixel density": excluded(
+    "The browser's CSS pixel ratio. The desktop client draws at the window's own pixels; Resolution scales them.",
+  ),
   "graphics/Display/Aspect ratio": needs("graphicsAspect"),
   "graphics/Display/Fit": needs("graphicsAspect", "graphicsAspectFit"),
   "graphics/Display/Sharp pixels": needs("graphicsPixelated"),

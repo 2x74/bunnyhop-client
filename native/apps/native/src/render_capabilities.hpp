@@ -20,6 +20,7 @@ inline void append_render_capabilities(nlohmann::json &capabilities) {
           "tagsThroughWalls",
           "graphicsPotato",
           "graphicsAntialias",
+          "graphicsHdrMsaa",
           "graphicsAnisotropy",
           "graphicsFlashlight",
           "graphicsMenuBackground",
