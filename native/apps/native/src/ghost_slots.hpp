@@ -35,13 +35,20 @@ struct GhostSlot {
 struct GhostSlots {
     static constexpr unsigned slot_count = 4;
     std::array<GhostSlot, slot_count> slots;
+    // The source of the ghost each slot holds, set when it loads; the menu finds its PB and WR ghosts by it.
     std::array<native_render::GhostSource, slot_count> sources{};
+    // The source each slot's last replay request named. Kept apart from `sources`: watching a replay or a race ghost
+    // that fails to load must not relabel the loaded ghost, or the menu loads a second copy of it into another slot.
+    std::array<native_render::GhostSource, slot_count> requested_sources{};
     uint32_t handle = 0;
     std::string id;
     bool enabled = false;
     nlohmann::json info;
 
     void load(BhContext *core, const std::filesystem::path &path, unsigned slot);
+    void request_source(const nlohmann::json &message);
+    // The loaded ghosts for the menu, which finds its PB and WR race ghosts here (race-ghosts.ts).
+    nlohmann::json report(const std::string &map) const;
     void select_primary();
     void clear_for_tutorial(BhContext *core);
     bool control(BhContext *core, const nlohmann::json &message);

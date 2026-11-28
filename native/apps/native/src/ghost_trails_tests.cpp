@@ -120,6 +120,16 @@ int main() {
     assert(select_route_slot(options, paths, available) == 1);
     available.fill(false);
     assert(select_route_slot(options, paths, available) == -1);
+    // Route only hides every ghost of the routed PB or WR kind; a custom ghost hides only on the route.
+    std::array<GhostPath, 4> copies = {recorded_path(), recorded_path(), recorded_path(), recorded_path()};
+    copies[0].source = copies[1].source = GhostSource::wr;
+    copies[2].source = copies[3].source = GhostSource::custom;
+    options.read({{"ghostRoute", true}, {"ghostRouteOnly", true}});
+    assert(route_only_hides(options, copies, 0, 0) && route_only_hides(options, copies, 0, 1));
+    assert(!route_only_hides(options, copies, 0, 2) && !route_only_hides(options, copies, -1, 0));
+    assert(route_only_hides(options, copies, 2, 2) && !route_only_hides(options, copies, 2, 3));
+    options.read({{"ghostRoute", true}});
+    assert(!route_only_hides(options, copies, 0, 0));
     const auto wr = ghost_source_color(GhostSource::wr);
     const auto custom = ghost_source_color(GhostSource::custom);
     assert(wr[0] == 79.f / 255 && wr[1] == 168.f / 255 && wr[2] == 1);

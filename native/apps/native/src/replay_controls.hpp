@@ -508,13 +508,4 @@ void sync_ghost_visibility(auto &renderer, const Slots &slots) {
         renderer.ghost_enabled(slot, slots[slot].enabled);
 }
 
-inline void
-set_requested_ghost_source(std::array<native_render::GhostSource, 4> &sources, const nlohmann::json &message) {
-    const unsigned slot = message.value("ghostSlot", 0u);
-    if (slot >= sources.size()) throw std::runtime_error("Invalid ghost slot");
-    const auto source = message.value("source", std::string("custom"));
-    if (source != "pb" && source != "wr" && source != "custom") throw std::runtime_error("Invalid ghost source");
-    sources[slot] = native_render::ghost_source(source);
-}
-
 }  // namespace native

@@ -101,13 +101,14 @@ int main(int argc, char **argv) {
         preferences["ghostNearFade"] = false;
         preferences["ghostTrail"] = false;
         const uint32_t route_track = path.track;
-        auto capture = [&](const std::string &name) {
+        // viewing: a replay plays, so the client shows no ghosts and no route (client.cpp route_context).
+        auto capture = [&](const std::string &name, bool viewing = false) {
             auto &renderer = *owned_renderer;
             renderer.graphics_settings(preferences);
-            renderer.route_context(route_track, style, true);
+            renderer.route_context(route_track, style, !viewing);
             std::vector<native_render::Actor> actors;
             native::GhostFrameContext frame{core.get(), run, 0, 1, route_track, style, outfit, .55f};
-            native::append_ghost_actors(ghosts, renderer, frame, actors);
+            if (!viewing) native::append_ghost_actors(ghosts, renderer, frame, actors);
             renderer.set_room_actors(actors);
             const auto deadline = SDL_GetTicks() + 10'000;
             do {
@@ -163,6 +164,26 @@ int main(int argc, char **argv) {
             renderer.set_ghost_path(slot, std::move(path));
         }
         capture("map-reloaded");
+        // Route only around watching a replay: the WR ghost races from slot 0, a replay plays, and back in the run a
+        // second copy of the WR sits in slot 1 (the menu loaded one when watching relabelled slot 0).
+        const auto load_wr = [&](unsigned slot) {
+            ghosts.load(core.get(), argv[2], slot);
+            native_render::GhostPath path;
+            path.load(core.get(), ghosts.slots[slot].handle, ghosts.slots[slot].info, native_render::GhostSource::wr);
+            native_render::load_route_events(path, core.get(), argv[2]);
+            renderer.set_ghost_path(slot, std::move(path));
+        };
+        renderer.clear_ghosts();
+        for (unsigned slot = 1; slot < sources.size(); ++slot)
+            ghosts.control(core.get(), {{"action", "remove"}, {"slot", slot}});
+        load_wr(0);
+        preferences.update({{"ghostRoute", true}, {"ghostRouteOnly", true}, {"ghostRouteSource", "auto"}});
+        capture("watch-1-before");
+        capture("watch-2-viewing", true);
+        load_wr(1);
+        capture("watch-3-returned");
+        preferences["ghostRouteOnly"] = false;
+        capture("watch-4-route-only-off");
         if (argc == 5) {
             owned_renderer.reset();
             if (!bh_load_map(core.get(), argv[4], nullptr)) throw std::runtime_error(bh_last_error(core.get()));

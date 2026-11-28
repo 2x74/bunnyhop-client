@@ -1263,7 +1263,7 @@ int run(const native::Options &opt) {
             const auto info = replay_metadata.read(path);
             active_track = info.value("track", 0u);
             selected_style = info.value("style", std::string("autohop"));
-            const auto source = ghosts.sources[ghost_slot];
+            const auto source = ghosts.requested_sources[ghost_slot];
             const nlohmann::json request = {
                     {"ghostSlot", ghost_slot},
                     {"source",
@@ -3026,7 +3026,7 @@ int run(const native::Options &opt) {
                         const auto path = native::replay_file(cache / "replays", message.at("id").get<std::string>());
                         const auto action = message.at("action").get<std::string>();
                         if (action == "play" || action == "ghost") {
-                            native::set_requested_ghost_source(ghosts.sources, message);
+                            ghosts.request_source(message);
                             request_replay(
                                     path, action, message.value("ghostSlot", 0u), message.value("fullRecording", false)
                             );
@@ -3082,7 +3082,7 @@ int run(const native::Options &opt) {
                         const auto action = message.at("action").get<std::string>();
                         if (action != "play" && action != "ghost")
                             throw std::runtime_error("Invalid replay import action");
-                        native::set_requested_ghost_source(ghosts.sources, message);
+                        ghosts.request_source(message);
                         request_replay(
                                 path, action, message.value("ghostSlot", 0u), message.value("fullRecording", false)
                         );
@@ -4815,24 +4815,7 @@ int run(const native::Options &opt) {
                 };
                 native::render_playback_state(state, replay_compare, viewer.session.range.tick_interval, curr);
                 state["ghostGeneration"] = race_ghost_imports.generation();
-                state["ghosts"] = nlohmann::json::array();
-                for (unsigned slot = 0; slot < 4; slot++) {
-                    const auto &g = ghosts.slots[slot];
-                    if (g.loaded())
-                        state["ghosts"].push_back(
-                                {{"slot", slot},
-                                 {"source",
-                                  ghosts.sources[slot] == native_render::GhostSource::pb   ? "pb"
-                                  : ghosts.sources[slot] == native_render::GhostSource::wr ? "wr"
-                                                                                           : "custom"},
-                                 {"id", g.id},
-                                 {"name", g.info.value("player", std::string("Ghost"))},
-                                 {"enabled", g.enabled},
-                                 {"map", map_id},
-                                 {"style", g.info.value("style", std::string("autohop"))},
-                                 {"track", g.info.value("track", 0u)}}
-                        );
-                }
+                state["ghosts"] = ghosts.report(map_id);
                 const auto &m = mouse_diagnostics.last;
                 const int sdl_version = SDL_GetVersion();
                 const nlohmann::json mouse_state = {
