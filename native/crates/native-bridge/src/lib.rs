@@ -1209,7 +1209,7 @@ pub unsafe extern "C" fn bh_lightmap(ctx: *mut BhContext, out: *mut BhImage) -> 
     unsafe {
         call(ctx, |c| {
             output(out, BhImage::default())?;
-            let m=c.map()?;m.refresh_light_styles();m.hand_out_lightmap();let a = &m.mesh.lightmap;
+            let m=c.map()?;m.refresh_light_styles();let a = &m.mesh.lightmap;
             output(
                 out,
                 BhImage {

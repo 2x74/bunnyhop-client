@@ -1,9 +1,9 @@
-//! Switchable lights through bh_lightmap_update_rows: a texture kept up to date from only the changed rows holds the
-//! same bytes, and models the same style levels, as recomposing the whole atlas from every entity each frame did.
-//! The map is bhop_mist_4, whose logic blinks a light about twice a second, from BH_LIGHT_STYLE_MAP or maps/.
+//! Switchable lights through bh_lightmap_update_rects: a texture kept up to date from only the reported rectangles
+//! holds the same bytes, and models the same style levels, as recomposing the whole atlas from every entity each
+//! frame did. The map is bhop_mist_4, whose logic blinks a light about twice a second, from BH_LIGHT_STYLE_MAP or
+//! maps/; bhop_asylum and kz_bhop_indiana blink theirs more often over more faces.
 use super::*;
 use crate::assets::bh_lightmap_update_rects;
-use crate::light_switches::HandedOutAtlas;
 use bunnyhop_core::lightmap::{Atlas, LIGHT_STYLE_PATTERNS, StyleAtlas, light_style_pattern};
 
 const TICKS: usize = 3000;
@@ -83,7 +83,7 @@ fn switched_lights_leave_the_same_lightmap_bytes() {
         let mut image = BhImage::default();
         assert_eq!(bh_lightmap(c, &mut image), 1);
         let mut texture = std::slice::from_raw_parts(image.rgba, image.byte_count).to_vec();
-        reference_styles.apply(&mut reference, &reference_levels(&(*c).map.as_ref().unwrap().game).0);
+        reference_styles.recompose_all(&mut reference, &reference_levels(&(*c).map.as_ref().unwrap().game).0);
         assert!(texture == reference.rgba);
         let (mut updates, mut partial, mut model_only, mut upload_texels, mut upload_calls) = (0, 0, 0, 0, 0);
         let mut seen_values = Vec::<[f32; 64]>::new();
@@ -98,7 +98,7 @@ fn switched_lights_leave_the_same_lightmap_bytes() {
             assert!(changed >= 0);
             let map = (*c).map.as_ref().unwrap();
             let (values, levels) = reference_levels(&map.game);
-            let recomposed = reference_styles.apply(&mut reference, &values);
+            let recomposed = reference_styles.recompose_all(&mut reference, &values);
             assert_eq!(changed == 1, recomposed, "tick {tick}: update and full recompose disagree");
             if changed == 1 {
                 updates += 1;
@@ -143,45 +143,5 @@ fn switched_lights_leave_the_same_lightmap_bytes() {
         assert!(seen_values.len() >= 2);
         assert!(partial > 0, "a switch should touch only part of the atlas");
         bh_destroy(c);
-    }
-}
-
-#[test]
-fn changed_rects_bring_a_copy_up_to_date() {
-    const WIDTH: u32 = 6;
-    const HEIGHT: usize = 40;
-    let stride = WIDTH as usize * 4;
-    let mut atlas: Vec<u8> = (0..stride * HEIGHT).map(|i| i as u8).collect();
-    let mut handed_out = HandedOutAtlas::default();
-    handed_out.hand_out_changed_rects(&atlas, WIDTH);
-    assert_eq!(handed_out.rects, [0, 0, WIDTH, HEIGHT as u32]);
-    handed_out.hand_out_changed_rects(&atlas, WIDTH);
-    assert!(handed_out.rects.is_empty());
-    let mut texture = atlas.clone();
-    // (row, texel) pairs changed together, and the rectangles that should come out.
-    let changes: [&[(usize, usize)]; 5] = [
-        &[(2, 1)],
-        &[(6, 0), (11, 5)],
-        &[(0, 3), (39, 2)],
-        &[(3, 4), (30, 1), (31, 2), (33, 2)],
-        &[(20, 5), (25, 5)],
-    ];
-    let expected: [&[u32]; 5] = [
-        &[1, 2, 1, 1],
-        &[0, 6, 6, 6],
-        &[3, 0, 1, 1, 2, 39, 1, 1],
-        &[4, 3, 1, 1, 1, 30, 2, 4],
-        &[5, 20, 1, 6],
-    ];
-    for (texels, rects) in changes.iter().zip(expected) {
-        for &(row, texel) in texels.iter() {
-            atlas[row * stride + texel * 4 + 1] ^= 0x5a;
-        }
-        handed_out.hand_out_changed_rects(&atlas, WIDTH);
-        assert_eq!(handed_out.rects, rects);
-        for rect in handed_out.rects.chunks_exact(4) {
-            copy_rect(&mut texture, &atlas, WIDTH, [rect[0], rect[1], rect[2], rect[3]]);
-        }
-        assert_eq!(texture, atlas);
     }
 }

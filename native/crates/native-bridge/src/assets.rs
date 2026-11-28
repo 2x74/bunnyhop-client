@@ -639,21 +639,10 @@ impl Map {
         styles.apply(&mut self.mesh.lightmap, &now.values)
     }
 
-    /// The whole atlas goes to the renderer.
-    pub(super) fn hand_out_lightmap(&mut self) {
-        if let Some(switches) = self.assets.light_switches.as_mut() {
-            switches.handed_out.hand_out(&self.mesh.lightmap.rgba);
-        }
-    }
-
-    /// Where the atlas changed since the renderer last received it, as (x, y, width, height) rectangles.
-    fn hand_out_changed_lightmap_rects(&mut self) -> &[u32] {
-        let atlas = &self.mesh.lightmap;
-        match self.assets.light_switches.as_mut() {
-            Some(switches) => {
-                switches.handed_out.hand_out_changed_rects(&atlas.rgba, atlas.width);
-                &switches.handed_out.rects
-            }
+    /// Where the last recompose rewrote the atlas, as (x, y, width, height) rectangles.
+    fn changed_lightmap_rects(&self) -> &[u32] {
+        match self.assets.light_styles.as_ref() {
+            Some(styles) => styles.changed_rects().as_flattened(),
             None => &[],
         }
     }
@@ -663,8 +652,8 @@ impl Map {
 pub unsafe extern "C" fn bh_lightmap_update(ctx:*mut BhContext,out:*mut BhImage)->c_int {
     unsafe { bh_lightmap_update_rects(ctx, out, ptr::null_mut(), ptr::null_mut()) }
 }
-/// bh_lightmap_update, plus the rectangles that differ from what bh_lightmap or an earlier update handed out, as
-/// (x, y, width, height) texels, valid until the next call. A change can have none (a style that lights only models).
+/// bh_lightmap_update, plus the rectangles that changed since bh_lightmap or the previous update, as (x, y, width,
+/// height) texels, valid until the next call. A change can have none (a style that lights only models).
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn bh_lightmap_update_rects(
     ctx: *mut BhContext,
@@ -679,7 +668,7 @@ pub unsafe extern "C" fn bh_lightmap_update_rects(
             if !m.refresh_light_styles() {
                 return Ok(());
             }
-            let changed_rects = m.hand_out_changed_lightmap_rects();
+            let changed_rects = m.changed_lightmap_rects();
             let (first, count) = (changed_rects.as_ptr(), changed_rects.len() / 4);
             if !rects.is_null() {
                 output(rects, first)?;

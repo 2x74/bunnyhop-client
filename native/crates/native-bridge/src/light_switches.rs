@@ -1,7 +1,8 @@
 //! Switchable light styles (lightstyles.ts). A map's logic turns named lights on and off, which rescales the lightmap
 //! pages of their style and the light that models take. The lights and every style's fixed value are found once per
 //! map; each frame only those lights' on/off states are read, without allocating, and the atlas is recomposed only
-//! when a style's value changed. The renderer then uploads only the atlas rows that differ from what it holds.
+//! when a style's value changed. The core rewrites only the faces of the styles that changed and says where, so the
+//! renderer uploads only those blocks.
 use bunnyhop_core::game::Game;
 use bunnyhop_core::lightmap::{LIGHT_STYLE_PATTERNS, light_style_pattern};
 
@@ -37,7 +38,6 @@ pub(crate) struct LightSwitches {
     lights: Vec<SwitchableLight>,
     fixed: [f32; STYLE_COUNT],
     applied: Option<[f32; STYLE_COUNT]>,
-    pub handed_out: HandedOutAtlas,
 }
 
 impl LightSwitches {
@@ -69,7 +69,7 @@ impl LightSwitches {
                 switches: reported.contains(&entity),
             });
         }
-        Self { lights, fixed, applied: None, handed_out: HandedOutAtlas::default() }
+        Self { lights, fixed, applied: None }
     }
 
     /// Every style's value now, and the levels of the styles that have switchable lights.
@@ -99,93 +99,4 @@ impl LightSwitches {
         self.applied = Some(*values);
         true
     }
-}
-
-/// The atlas as the renderer last received it, and the rectangles where the latest atlas differed from it.
-#[derive(Default)]
-pub(crate) struct HandedOutAtlas {
-    rgba: Vec<u8>,
-    /// (x, y, width, height) in texels, flattened for the C ABI.
-    pub rects: Vec<u32>,
-}
-
-/// Changed rows closer than this go up as one rectangle; the unchanged texels inside it are already equal.
-const MERGE_GAP_ROWS: usize = 8;
-
-/// Changed rows being gathered into one rectangle: rows first..=last, texels left..=right.
-struct Run {
-    first: usize,
-    last: usize,
-    left: usize,
-    right: usize,
-}
-
-impl HandedOutAtlas {
-    /// The renderer received the whole atlas.
-    pub fn hand_out(&mut self, rgba: &[u8]) {
-        self.rgba.clear();
-        self.rgba.extend_from_slice(rgba);
-    }
-
-    /// Fills `rects` with where `rgba` differs from what the renderer holds; it now holds them.
-    pub fn hand_out_changed_rects(&mut self, rgba: &[u8], width: u32) {
-        self.rects.clear();
-        let stride = width as usize * 4;
-        if stride == 0 || rgba.len() % stride != 0 {
-            return;
-        }
-        let rows = rgba.len() / stride;
-        if self.rgba.len() != rgba.len() {
-            self.hand_out(rgba);
-            self.rects.extend([0, 0, width, rows as u32]);
-            return;
-        }
-        let mut run: Option<Run> = None;
-        for row in 0..rows {
-            let span = row * stride..(row + 1) * stride;
-            let (now, held) = (&rgba[span.clone()], &mut self.rgba[span]);
-            if now == &held[..] {
-                continue;
-            }
-            let (left, right) = differing_bytes(now, held);
-            held.copy_from_slice(now);
-            let (left, right) = (left / 4, right / 4);
-            run = match run {
-                Some(r) if row - r.last <= MERGE_GAP_ROWS => {
-                    Some(Run { first: r.first, last: row, left: r.left.min(left), right: r.right.max(right) })
-                }
-                Some(r) => {
-                    self.push(&r);
-                    Some(Run { first: row, last: row, left, right })
-                }
-                None => Some(Run { first: row, last: row, left, right }),
-            };
-        }
-        if let Some(r) = run {
-            self.push(&r);
-        }
-    }
-
-    fn push(&mut self, run: &Run) {
-        self.rects.extend([
-            run.left as u32,
-            run.first as u32,
-            (run.right + 1 - run.left) as u32,
-            (run.last + 1 - run.first) as u32,
-        ]);
-    }
-}
-
-/// The first and last byte where two equal-length rows differ (they do differ), comparing a block at a time.
-fn differing_bytes(a: &[u8], b: &[u8]) -> (usize, usize) {
-    const BLOCK: usize = 64;
-    let blocks = a.len().div_ceil(BLOCK);
-    let block = |i: usize| i * BLOCK..((i + 1) * BLOCK).min(a.len());
-    let differs = |i: &usize| a[block(*i)] != b[block(*i)];
-    let first_block = (0..blocks).find(differs).unwrap_or(0);
-    let last_block = (first_block..blocks).rev().find(differs).unwrap_or(first_block);
-    let (first, last) = (block(first_block), block(last_block));
-    let left = first.clone().find(|&i| a[i] != b[i]).unwrap_or(first.start);
-    let right = last.clone().rev().find(|&i| a[i] != b[i]).unwrap_or(last.end - 1);
-    (left, right)
 }
