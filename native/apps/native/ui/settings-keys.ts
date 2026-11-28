@@ -160,6 +160,7 @@ export const REQUESTED_KEYS: readonly RequestedKey[] = [
   render("viewmodel.inspect", choice("tricks", "quiet")),
   render("viewmodel.landSettle", boolean),
   render("viewmodel.speedFov", boolean),
+  render("viewmodel.smoothStairs", boolean),
 ];
 
 export const REQUESTED_BY_KEY = new Map(REQUESTED_KEYS.map((entry) => [entry.key, entry]));

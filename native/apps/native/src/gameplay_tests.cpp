@@ -72,7 +72,7 @@ void test_viewmodel_migration() {
     assert(defaults["viewmodelFov"] == 64 && defaults["viewmodelX"] == .5 && defaults["viewmodelZ"] == 0);
     assert(defaults["viewmodelBob"] == .5 && defaults["viewmodelRev"] == 4);
     assert(defaults["viewmodelInspect"] == "tricks" && defaults["viewmodelLandSettle"] == false);
-    assert(defaults["viewmodelSpeedFov"] == false);
+    assert(defaults["viewmodelSpeedFov"] == false && defaults["viewmodelSmoothStairs"] == true);
     // v0.0.29's wider viewmodel: an untouched old framing moves to it, a player's own framing stays.
     native::Json untouched = {{"viewmodelFov", 54}, {"viewmodelX", .6}, {"viewmodelZ", -.9}, {"viewmodelBob", 1}};
     native::migrate_viewmodel(untouched);
@@ -95,6 +95,8 @@ void test_viewmodel_migration() {
     assert(native::patch_settings(defaults, {{"viewmodelInspect", "quiet"}})["viewmodelInspect"] == "quiet");
     rejects([&] { native::patch_settings(defaults, {{"viewmodelInspect", "fancy"}}); });
     rejects([&] { native::patch_settings(defaults, {{"viewmodelSpeedFov", 1}}); });
+    rejects([&] { native::patch_settings(defaults, {{"viewmodelSmoothStairs", 0}}); });
+    assert(native::patch_settings(defaults, {{"viewmodelSmoothStairs", false}})["viewmodelSmoothStairs"] == false);
 }
 
 int main() {
