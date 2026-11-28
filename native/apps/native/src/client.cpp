@@ -21,6 +21,7 @@
 #include "json_file_writer.hpp"
 #include "diagnostics_report.hpp"
 #include "frame_pacing.hpp"
+#include "gl_error_check.hpp"
 #include "native_math.hpp"
 #include "menu_webview.hpp"
 #include "online.hpp"
@@ -399,6 +400,7 @@ int run(const native::Options &opt) {
     auto &replay_timeline = game.replay_timeline;
     auto &replay_compare_import = game.replay_compare_import;
     native::GraphicsMenuPacer graphics_menu_pacer;
+    native::GlErrorCheck gl_error_check;
     auto &video = game.video;
     native::ReplayCamera third_camera;
     auto &video_music_catalog = video.music_catalog;
@@ -4606,8 +4608,10 @@ int run(const native::Options &opt) {
             renderer->screenshot(opt.screenshot, width, height);
         }
         display_tryout.draw(hud, width, height, SDL_GetTicksNS());
-        const GLenum gl_error = gl.GetError();
-        if (gl_error != GL_NO_ERROR) throw std::runtime_error("OpenGL error " + std::to_string(gl_error));
+        if (gl_error_check.due(opt.frames || !opt.runtime_smoke.empty())) {
+            const GLenum gl_error = gl.GetError();
+            if (gl_error != GL_NO_ERROR) throw std::runtime_error("OpenGL error " + std::to_string(gl_error));
+        }
         const uint64_t swap_start_ns = SDL_GetTicksNS();
         frame_diagnostics.mark(native::FrameDiagnostics::kRender, swap_start_ns);
         bool swapped = true;

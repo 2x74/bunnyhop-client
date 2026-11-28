@@ -3,6 +3,7 @@
 #include "display_defaults.hpp"
 #include "frame_diagnostics.hpp"
 #include "frame_pacing.hpp"
+#include "gl_error_check.hpp"
 #include "json_file_writer.hpp"
 #include "recoverable_action.hpp"
 #include "menu_state.hpp"
@@ -129,6 +130,16 @@ void test_game_cap_uses_precise_sleep_only_while_playing() {
     // Unfocused, it idles like any other background frame.
     pacer.frame(true, false, false, false, false, false, true, false, .001, delay, precise_delay);
     assert(ordinary == 10000000 && precise == 0);
+}
+
+void test_gl_errors_are_checked_once_per_interval() {
+    native::GlErrorCheck check;
+    int checks = 0;
+    for (uint32_t frame = 0; frame < 3 * native::GlErrorCheck::frames_between_checks; ++frame) {
+        checks += check.due(false);
+    }
+    assert(checks == 3);
+    assert(check.due(true) && check.due(true));
 }
 
 struct FakeGl {
@@ -356,6 +367,7 @@ void test_settings_replace_has_no_missing_destination() {
 int main() {
     test_frame_phases_and_stalls();
     test_game_cap_uses_precise_sleep_only_while_playing();
+    test_gl_errors_are_checked_once_per_interval();
     test_input_window_counts();
     test_disabled_diagnostics_record_nothing();
     test_frame_pacer_waits_for_the_previous_frame();
