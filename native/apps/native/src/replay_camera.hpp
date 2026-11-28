@@ -393,7 +393,8 @@ public:
     }
 
     // Explicit frame_dt makes offline renders deterministic. Existing callers
-    // can derive dt from their presentation clock by leaving it at -1.
+    // can derive dt from their presentation clock by leaving it at -1. `stair_offset`: cl_smoothstairs for the
+    // runner's eyes (replay_stairs.hpp), added in-eye after the duck smoothing and before the ceiling clearance.
     void
     sample(BhContext *core,
            const BhState &s,
@@ -402,7 +403,8 @@ public:
            double seconds,
            float eye[3],
            Input &view,
-           double frame_dt = -1) {
+           double frame_dt = -1,
+           double stair_offset = 0) {
         double dt = frame_dt >= 0                 ? frame_dt
                     : std::isfinite(last_seconds) ? std::clamp(seconds - last_seconds, 0., .1)
                                                   : 0;
@@ -441,7 +443,7 @@ public:
         eye_last_view = s.view_offset_z;
         eye_last_crouch = s.crouched;
         if (active_mode == "eye") {
-            const float eye_z = float(s.position[2] + s.view_offset_z + eye_error);
+            const float eye_z = float(s.position[2] + s.view_offset_z + eye_error + stair_offset);
             const float top_z = s.position[2] + hull_top_units(s.crouched);
             position = {s.position[0], s.position[1], clear_eye_z(core, s.position[0], s.position[1], top_z, eye_z)};
             yaw = view_yaw;

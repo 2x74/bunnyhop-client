@@ -144,6 +144,9 @@ private:
     native_render::ThirdPersonEvents actor_events_;
     // What came before the clip's first frame, played by the cameras and the bunny on it (replay_preroll.hpp).
     std::vector<PrerollFrame> preroll_;
+    // cl_smoothstairs in first-person shots: rebuilt over the pre-roll, fed every tick the clip steps.
+    ReplayStairs stairs_;
+    bool smooth_stairs_ = true;
     bool done_ = false;
     BhSnapshot previous_{}, next_{};
     BhCmd prior_command_{}, next_command_{};

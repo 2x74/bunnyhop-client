@@ -220,6 +220,24 @@ void camera_lands_where_playback_has_it(BhContext *core, uint32_t start) {
               << " without the pre-roll)\n";
 }
 
+// A seek rebuilds the stair smoothing over the same ticks the cameras pre-roll, reading the replay's own brushes: it
+// ends on the cut and draws what playing up to it draws.
+void stairs_rebuild_with_the_seek(BhContext *core, uint32_t start) {
+    const uint32_t cut = start + seek_after_ticks;
+    native::ReplayStairs playing, seeked;
+    playing.load(core);
+    seeked.load(core);
+    for (uint32_t tick = start; tick <= cut; tick++)
+        playing.feed(core, frame_at(core, tick).snapshot.player, tick_seconds);
+    native::gather_replay_preroll(core, cut, tick_seconds, &seeked);
+    check(seeked.fed() == cut, "the seek's pre-roll doesn't feed the stairs up to the cut");
+    for (const double blend : {0., .5, 1.})
+        check(seeked.offset(blend, tick_seconds) == playing.offset(blend, tick_seconds),
+              "the stairs after a seek differ from playback");
+    check(native::gather_replay_preroll(core, 0, tick_seconds, &seeked).empty() && !seeked.fed(),
+          "a cut at the first tick keeps an old stair state");
+}
+
 native_actor_anim::Input bunny_input(const native::PrerollFrame &frame) {
     const auto actor = native_render::prerolled_actor({}, frame);
     native_actor_anim::Input input;
@@ -263,6 +281,7 @@ int main(int argc, char **argv) {
         seeks_in_slices_land_where_a_seek_does(fixture, start);
         opening_defers_the_start_seek(fixture);
         camera_lands_where_playback_has_it(core.get(), start);
+        stairs_rebuild_with_the_seek(core.get(), start);
         if (!std::filesystem::exists(std::filesystem::path(argv[1]) / "actor-animations.json")) {
             std::cout << "Hosted actor assets absent; run bun run models first\n";
             return missing_assets_exit;

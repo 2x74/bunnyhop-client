@@ -9,6 +9,7 @@
 #include <deque>
 #include <filesystem>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <thread>
 #include <vector>
@@ -29,6 +30,8 @@ struct VideoOptions {
     uint32_t from = 0, to = 0;
     double tick_interval = .01;
     bool full_recording = false;
+    // cl_smoothstairs in first-person shots; unset: the exporting player's own setting.
+    std::optional<bool> smooth_stairs;
     std::string music = "none";
     double music_offset = 0;
     float music_level = 1;

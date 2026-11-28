@@ -475,6 +475,7 @@ int run(const native::Options &opt) {
                 preferences.at("viewmodelLandSettle").get<bool>(), preferences.at("viewmodelSpeedFov").get<bool>()
         );
         stair_camera.configure(preferences.at("viewmodelSmoothStairs").get<bool>());
+        viewer.smooth_stairs = preferences.at("viewmodelSmoothStairs").get<bool>();
         discord_settings = native::discord::settings_from(preferences);
         room_bridge.voice().settings(preferences);
         menu_state.settings_changed();
@@ -1100,6 +1101,7 @@ int run(const native::Options &opt) {
         paint_store.load(id, keeps_paint ? detail.value("sha256", std::string()) : "", renderer->paint_marks());
         map_audio.start(core.get(), data_location::from_utf8(path), data_location::from_utf8(content));
         stair_camera.load(core.get());
+        viewer.stairs.load(core.get());
         // The pause screen shows this map itself, never the home tour.
         if (backdrop) backdrop->release();
         backdrop_shown.clear();
@@ -1328,7 +1330,7 @@ int run(const native::Options &opt) {
         std::vector<native::PrerollFrame> preroll;
         try {
             preroll = native::gather_replay_preroll(
-                    core.get(), viewer.session.range.clamp(tick), viewer.session.range.tick_interval
+                    core.get(), viewer.session.range.clamp(tick), viewer.session.range.tick_interval, &viewer.stairs
             );
             pose = viewer.session.seek(core.get(), tick);
         } catch (const std::exception &failure) {
@@ -3662,6 +3664,7 @@ int run(const native::Options &opt) {
                 bh_last_command(core.get(), &cmd);
                 input.set_angles(cmd.pitch, cmd.yaw, 5);
                 viewer.record_view(cmd, curr.tick);
+                viewer.stairs.feed(core.get(), curr, step_dt);
             } else if (!track_switch) {
                 const bool turns_allowed = captured
                                            && native::turn_binds_allowed(
@@ -4251,7 +4254,8 @@ int run(const native::Options &opt) {
                         curr.tick * step_dt,
                         eye,
                         camera_input,
-                        frame_seconds
+                        frame_seconds,
+                        viewer.stair_offset(core.get(), curr, blend)
                 );
                 external_camera = viewer.camera.third_person();
             } else if (spectator ? free_cameras.spectator.chase() : third_person) {

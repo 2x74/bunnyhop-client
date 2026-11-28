@@ -388,8 +388,21 @@ static void default_export_range() {
     assert(native::VideoTimeline::make(options, 5000).frames == 3000);
 }
 
+// The export request: the dialog may say, otherwise the exporting player's setting decides (video_capture.cpp).
+static void stair_smoothing_option() {
+    nlohmann::json request = {
+            {"width", 1280}, {"height", 720}, {"fps", 60}, {"quality", "high"}, {"camera", "eye"}, {"hud", true}
+    };
+    assert(!native::parse_video_options(request).smooth_stairs);
+    request["smoothStairs"] = false;
+    const auto options = native::parse_video_options(request);
+    assert(options.smooth_stairs == false);
+    assert(native::video_options_json(options).at("smoothStairs") == false);
+}
+
 int main(int argc, char **argv) {
     default_export_range();
+    stair_smoothing_option();
     native::VideoOptions options;
     options.from = 10;
     options.to = 110;
