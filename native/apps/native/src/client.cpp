@@ -4930,6 +4930,7 @@ int run(const native::Options &opt) {
                 download.valid(),
                 bool(opt.frames),
                 captured,
+                viewer.active && simulation_active,
                 menu && menu->visible(),
                 std::chrono::duration<double>(Clock::now() - frame_started).count(),
                 SDL_DelayNS,

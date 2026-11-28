@@ -103,23 +103,32 @@ void test_game_cap_uses_precise_sleep_only_while_playing() {
         precise += ns;
     };
     // The caller includes pump, menu, simulation and rendering in the spent time.
-    pacer.frame(true, false, true, false, false, true, false, .0008, delay, precise_delay);
+    pacer.frame(true, false, true, false, false, true, false, false, .0008, delay, precise_delay);
     assert(precise >= 199999 && precise <= 200001 && ordinary == 0);
     precise = 0;
-    pacer.frame(true, false, true, false, false, true, false, .0011, delay, precise_delay);
+    pacer.frame(true, false, true, false, false, true, false, false, .0011, delay, precise_delay);
     assert(precise == 0 && ordinary == 0);
-    pacer.frame(true, false, false, false, false, false, false, 0, delay, precise_delay);
+    pacer.frame(true, false, false, false, false, false, false, false, 0, delay, precise_delay);
     assert(ordinary == 10000000 && precise == 0);
     ordinary = 0;
     pacer.limit = 30;
-    pacer.frame(true, false, true, false, false, false, true, 0, delay, precise_delay);
+    pacer.frame(true, false, true, false, false, false, false, true, 0, delay, precise_delay);
     assert(ordinary > 33000000 && precise == 0);
     ordinary = 0;
-    pacer.frame(true, false, true, false, true, true, false, 0, delay, precise_delay);
+    pacer.frame(true, false, true, false, true, true, false, false, 0, delay, precise_delay);
     assert(ordinary == 0 && precise == 0);
     pacer.game_limit = 0;
-    pacer.frame(true, false, true, false, false, true, false, 0, delay, precise_delay);
+    pacer.frame(true, false, true, false, false, true, false, false, 0, delay, precise_delay);
     assert(ordinary == 0 && precise == 0);
+    pacer.game_limit = 240;
+    pacer.limit = 0;
+    // A replay playing with its controls showing: not captured, but paced like play.
+    pacer.frame(true, false, true, false, false, false, true, false, .001, delay, precise_delay);
+    assert(ordinary == 0 && precise > 3166000 && precise < 3167000);
+    precise = 0;
+    // Unfocused, it idles like any other background frame.
+    pacer.frame(true, false, false, false, false, false, true, false, .001, delay, precise_delay);
+    assert(ordinary == 10000000 && precise == 0);
 }
 
 struct FakeGl {

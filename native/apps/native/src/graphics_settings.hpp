@@ -289,6 +289,8 @@ struct GraphicsMenuPacer {
           bool loading,
           bool scripted,
           bool captured,
+          // A playing replay is paced like play; the idle sleep would hold it under 100 FPS while the cursor shows.
+          bool watching,
           bool menu_visible,
           double spent,
           Delay delay,
@@ -298,7 +300,7 @@ struct GraphicsMenuPacer {
         constexpr uint64_t idle_delay_ns = 10000000;
         if (!has_core && live_backdrop && focused && !loading) {
             if (spent < home_frame_seconds) delay(uint64_t((home_frame_seconds - spent) * 1e9));
-        } else if (!has_core || loading || (!scripted && (!focused || !captured)))
+        } else if (!has_core || loading || (!scripted && (!focused || !(captured || watching))))
             delay(idle_delay_ns);
         else if (!scripted && game_limit > 0) {
             const double target = 1. / game_limit;
