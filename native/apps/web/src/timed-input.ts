@@ -108,6 +108,14 @@ export class TimedInput {
   pendingP = 0;
   /** Movement-key codes held as of the last command, in press order (null binds keep the newest). */
   readonly keys = new Set<string>();
+  /**
+   * Codes pressed and released again before the last command's cutoff: a tap shorter than a tick. They hold that one
+   * command, as CS:S's "impulse down" does (a kbutton pressed since the last usercmd counts for it even if it is up
+   * again); before, both edges applied at once and the press never reached a command. In press order, after `keys`.
+   */
+  readonly taps: string[] = [];
+  /** Codes with a press applied since the last command (taps are the ones not held at its cutoff). */
+  private readonly pressedSinceTake: string[] = [];
   /** Diagnostics: reports received and how many arrived after their tick had run, since the session began. */
   reports = 0;
   late = 0;
@@ -245,14 +253,24 @@ export class TimedInput {
     while (this.edgeHead < e.length && e[this.edgeHead].t <= cut) {
       const k = e[this.edgeHead++];
       this.keys.delete(k.code); // a press moves the key to the newest
-      if (k.down) this.keys.add(k.code);
+      if (!k.down) continue;
+      this.keys.add(k.code);
+      if (!this.pressedSinceTake.includes(k.code)) this.pressedSinceTake.push(k.code);
     }
     if (this.edgeHead === e.length) e.length = this.edgeHead = 0;
+    this.takeTaps();
     let pulse = 0;
     const ps = this.pulses;
     while (this.pulseHead < ps.length && ps[this.pulseHead].t <= cut) pulse |= ps[this.pulseHead++].bits;
     if (this.pulseHead === ps.length) ps.length = this.pulseHead = 0;
     return { events, reports, pulse };
+  }
+
+  /** This command's taps: keys pressed since the last command that are already up again. */
+  private takeTaps(): void {
+    this.taps.length = 0;
+    for (const code of this.pressedSinceTake) if (!this.keys.has(code)) this.taps.push(code);
+    this.pressedSinceTake.length = 0;
   }
 
   /** Everything pending into the next command now (`onMotion` per report): a sensitivity change, a release. */
@@ -287,6 +305,7 @@ export class TimedInput {
   /** Keys released (blur, unlock, rebinding): no held keys and no pending edges. Pending pulses stay (clearPulses). */
   releaseKeys(): void {
     this.keys.clear();
+    this.taps.length = this.pressedSinceTake.length = 0;
     this.edges.length = this.edgeHead = 0;
   }
 

@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "repository": "https://github.com/2x74/bunnyhop",
-  "commit": "ab22b6c6460f61fe3b35d28214a9eaf68322e5c5",
+  "commit": "aea9794e31b89b4a1009bdda9050226305854c56",
   "areas": [
     "crates/core",
     "crates/vendor",
@@ -19,7 +19,7 @@
     "native-core.patch": "3a94c5465a5afe9bcad822214ef411341bead1caf850a8f39242c5da0854e906",
     "native-web.patch": "41df4221e4b4080cf0e7ca722d5a738da210b3172fcbe276913c67a9db0eff8a"
   },
-  "sourceTreeSha256": "dec353f33cbffe6e1c3d3ca409121c44b16571992a1f6adf02128c56078ff23d",
+  "sourceTreeSha256": "483e78e35b933ed74efa323586380349c032b3c7e8b2a711d74f459240fac25e",
   "sources": {
     "apps/web/src/about/about.css": "1a89ee791a663ae8e00840bf284cca40c5dfd3d1786e7808ac57a2fce6a88742",
     "apps/web/src/about/changelog-page.ts": "bfbe95c9fcb55ff795edc5aab6fc52081c9ed401f160cdf0f3af91d96fa9f1c7",
@@ -632,7 +632,7 @@
     "apps/web/src/input-sampler.ts": "8a7d0948807f47c8284dd38f11aa344a85912a93866c4e1c4ffb004c49ca3779",
     "apps/web/src/input-trust.ts": "9f5b48b087c1b5cb97215606538d7fa2d672c1f9e25bfdafb5d21a7a9a199ab4",
     "apps/web/src/input-view.ts": "ba0290b4ef2af1ca11e79256f504dca8ac3e374df2fc5ce57684c7cae9dd5c54",
-    "apps/web/src/input.ts": "c9addeb156c8d149272ee20bb4cca589a5947a9b86101c7bd1dad67912d3196e",
+    "apps/web/src/input.ts": "bffafa4f43edec42cafb221667d2240e2d1f48961ea42fe3d735bfa624eeaa92",
     "apps/web/src/jump-toggle.ts": "5fb0730ebe4983ebe7fb4052f3260119e1e4edc5fa3db14d96a1a91ae53a8737",
     "apps/web/src/landing/index.ts": "2548904624d607b596f3fd2c2f88913ad3863559f1eace3f43c2e6149b1f3114",
     "apps/web/src/landing/marker.ts": "2ec7a65faa34326e622179e8d9a474c24e97d054b7f1ebdc8f9ed83d2bedcaf5",
@@ -884,7 +884,7 @@
     "apps/web/src/texture-scroll.ts": "6e547ebead49ffd865b60226e2dd79236c4c3f8332d1ea72b0c45ed0a0893ea5",
     "apps/web/src/thumb/main.ts": "cfb29892887e0cd93887a23e9ed13b917d75ad01ac60374e34c9cc33d95b7f95",
     "apps/web/src/tiers.ts": "2a6e024816dc7902d0e3414937c52081addc8b3549a24c94d15aaf004721d731",
-    "apps/web/src/timed-input.ts": "0d48402effc4a7917bec5b1def778e0bbb9e800d460fba8334dac345af9bc1d1",
+    "apps/web/src/timed-input.ts": "7bdb89f9856d29374db0540f458ff6fe581f7139589a17f273cd1013a0851098",
     "apps/web/src/timer.ts": "6e7e4ab22fdda2a274f95b62575a174db8409a06d5f70131976e8d606f0451f7",
     "apps/web/src/timing-shadow.ts": "b7036747de8fb302ff214bdc4f4d6f0aae15804f9f641128f2d9639fb0c2dab0",
     "apps/web/src/timing-trace.ts": "cbf8f67da12b0f83536f7693e448fa17a2a9544b69b1f3c67e4521ecfeda831b",
@@ -2066,7 +2066,7 @@
     "apps/web/src/input-sampler.ts": "8a7d0948807f47c8284dd38f11aa344a85912a93866c4e1c4ffb004c49ca3779",
     "apps/web/src/input-trust.ts": "9f5b48b087c1b5cb97215606538d7fa2d672c1f9e25bfdafb5d21a7a9a199ab4",
     "apps/web/src/input-view.ts": "ba0290b4ef2af1ca11e79256f504dca8ac3e374df2fc5ce57684c7cae9dd5c54",
-    "apps/web/src/input.ts": "c9addeb156c8d149272ee20bb4cca589a5947a9b86101c7bd1dad67912d3196e",
+    "apps/web/src/input.ts": "bffafa4f43edec42cafb221667d2240e2d1f48961ea42fe3d735bfa624eeaa92",
     "apps/web/src/jump-toggle.ts": "5fb0730ebe4983ebe7fb4052f3260119e1e4edc5fa3db14d96a1a91ae53a8737",
     "apps/web/src/landing/index.ts": "2548904624d607b596f3fd2c2f88913ad3863559f1eace3f43c2e6149b1f3114",
     "apps/web/src/landing/marker.ts": "2ec7a65faa34326e622179e8d9a474c24e97d054b7f1ebdc8f9ed83d2bedcaf5",
@@ -2322,7 +2322,7 @@
     "apps/web/src/texture-scroll.ts": "6e547ebead49ffd865b60226e2dd79236c4c3f8332d1ea72b0c45ed0a0893ea5",
     "apps/web/src/thumb/main.ts": "cfb29892887e0cd93887a23e9ed13b917d75ad01ac60374e34c9cc33d95b7f95",
     "apps/web/src/tiers.ts": "2a6e024816dc7902d0e3414937c52081addc8b3549a24c94d15aaf004721d731",
-    "apps/web/src/timed-input.ts": "0d48402effc4a7917bec5b1def778e0bbb9e800d460fba8334dac345af9bc1d1",
+    "apps/web/src/timed-input.ts": "7bdb89f9856d29374db0540f458ff6fe581f7139589a17f273cd1013a0851098",
     "apps/web/src/timer.ts": "6e7e4ab22fdda2a274f95b62575a174db8409a06d5f70131976e8d606f0451f7",
     "apps/web/src/timing-shadow.ts": "b7036747de8fb302ff214bdc4f4d6f0aae15804f9f641128f2d9639fb0c2dab0",
     "apps/web/src/timing-trace.ts": "cbf8f67da12b0f83536f7693e448fa17a2a9544b69b1f3c67e4521ecfeda831b",
