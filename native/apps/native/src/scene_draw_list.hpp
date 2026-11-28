@@ -14,6 +14,9 @@ struct SceneDraw {
     size_t order = 0;
     // An animated map prop's posed mesh (map_prop_meshes.hpp): its instance + 1, or 0.
     uint32_t skinned = 0;
+    // A world group split into cells (world_cells.hpp): its group index + 1, or 0. The pass draws its visible ranges,
+    // range_count of them from range_first.
+    uint32_t cell_group = 0, range_first = 0, range_count = 0;
 };
 
 // Scene lists keep their allocation across frames. Order breaks distance ties exactly like stable_sort,
