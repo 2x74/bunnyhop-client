@@ -9,6 +9,7 @@
 #include "hop_layer.hpp"
 #include "live_hilt_layer.hpp"
 #include "first_person_charm.hpp"
+#include "bones_ring.hpp"
 #include <charconv>
 #include <chrono>
 #include <iostream>
@@ -104,7 +105,8 @@ class NativeViewmodel {
     static constexpr size_t vertex_floats = 26;
     // The metals' scene reflection sampler: a black cube on its own unit, read only when a look turns reflections on.
     static constexpr GLint reflection_unit = 9;
-    GLuint bonesTexture = 0, identityBonesTexture = 0, reflectionCube = 0;
+    GLuint identityBonesTexture = 0, reflectionCube = 0;
+    std::optional<BonesRing<Gl>> bones;
     std::unordered_map<int, PlayerProgram> programs;
     std::unique_ptr<native_render::PlayerShaderSources> shaders;
     // Detail by graphics look (finishes/detail.ts tierOf, player/look-tier.ts lookTierOf): Potato, Plain, Source.
@@ -971,9 +973,7 @@ class NativeViewmodel {
         advance_back(state.back, actor, look.back, dt, pulses.snapped || fresh, feetYaw);
         hop_update(actor, look, seconds, pulses.snapped);
         gun_layer(actor, pulses, dt, feetYaw, acting);
-        gl.ActiveTexture(GL_TEXTURE0);
-        gl.BindTexture(GL_TEXTURE_2D, bonesTexture);
-        gl.TexImage2D(GL_TEXTURE_2D, 0, GL_RGBA32F, 3, pose.size() / 12, 0, GL_RGBA, GL_FLOAT, pose.data());
+        bones->upload(pose.data(), pose.size());
         if (actorActions.size() > 256) {
             for (auto &[id, hop] : actorHops)
                 release_hop(hop);
@@ -1258,7 +1258,7 @@ class NativeViewmodel {
         gl.ActiveTexture(GL_TEXTURE0 + reflection_unit);
         gl.BindTexture(GL_TEXTURE_CUBE_MAP, reflectionCube);
         gl.ActiveTexture(GL_TEXTURE0);
-        gl.BindTexture(GL_TEXTURE_2D, options.poseTexture ? options.poseTexture : bonesTexture);
+        gl.BindTexture(GL_TEXTURE_2D, options.poseTexture ? options.poseTexture : bones->current());
         const auto &p = program(look, options.material, options.detail);
         gl.UseProgram(p.id);
         const auto webModel = native_render::web_model(model), webView = native_render::web_view(projection);
@@ -1387,10 +1387,7 @@ public:
             gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
             gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
         }
-        gl.GenTextures(1, &bonesTexture);
-        gl.BindTexture(GL_TEXTURE_2D, bonesTexture);
-        gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
-        gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+        bones.emplace(gl);
         // Floor weapons share a rigid identity pose. Keep it separate from the mutable animated rig
         // so drawing each weapon does not redefine a texture still in use by earlier draws.
         const float identity[12] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0};
@@ -1399,7 +1396,7 @@ public:
         gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
         gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
         gl.TexImage2D(GL_TEXTURE_2D, 0, GL_RGBA32F, 3, 1, 0, GL_RGBA, GL_FLOAT, identity);
-        gl.BindTexture(GL_TEXTURE_2D, bonesTexture);
+        gl.BindTexture(GL_TEXTURE_2D, bones->current());
         pose.reserve(256 * 12);
         basePose.reserve(256 * 12);
         equipped = look("outfit-cream", "");
@@ -1432,7 +1429,7 @@ public:
         for (const auto &[key, program] : handedOffPrograms)
             gl.DeleteProgram(program.id);
         if (reflectionCube) gl.DeleteTextures(1, &reflectionCube);
-        if (bonesTexture) gl.DeleteTextures(1, &bonesTexture);
+        bones.reset();
         if (identityBonesTexture) gl.DeleteTextures(1, &identityBonesTexture);
     }
 
@@ -1921,7 +1918,7 @@ public:
         gl.Disable(GL_CULL_FACE);
         mesh("worldgun:" + weapons[weapon.weapon]);
         gl.ActiveTexture(GL_TEXTURE0);
-        gl.BindTexture(GL_TEXTURE_2D, bonesTexture);
+        gl.BindTexture(GL_TEXTURE_2D, bones->current());
     }
 
     // A world bunny's body axis (the near fade measures to it, the distance contour from its middle) and its distance
@@ -2041,11 +2038,14 @@ public:
 
     const std::vector<float> &actor_pose() const { return pose; }
 
-    void upload_actor_pose(const std::vector<float> &bones) {
-        pose = bones;
-        gl.ActiveTexture(GL_TEXTURE0);
-        gl.BindTexture(GL_TEXTURE_2D, bonesTexture);
-        gl.TexImage2D(GL_TEXTURE_2D, 0, GL_RGBA32F, 3, GLsizei(pose.size() / 12), 0, GL_RGBA, GL_FLOAT, pose.data());
+    // Lets the bones ring size itself to what a frame uploads.
+    void begin_frame() {
+        if (bones) bones->begin_frame();
+    }
+
+    void upload_actor_pose(const std::vector<float> &actor_bones) {
+        pose = actor_bones;
+        bones->upload(pose.data(), pose.size());
     }
 
     int actor_bone(const std::string &name) const {
@@ -2374,10 +2374,8 @@ private:
         return {m[0], m[4], m[8], 0, m[1], m[5], m[9], 0, m[2], m[6], m[10], 0, m[3], m[7], m[11], 1};
     }
 
-    void upload_pose(size_t bones) {
-        gl.ActiveTexture(GL_TEXTURE0);
-        gl.BindTexture(GL_TEXTURE_2D, bonesTexture);
-        gl.TexImage2D(GL_TEXTURE_2D, 0, GL_RGBA32F, 3, GLsizei(bones), 0, GL_RGBA, GL_FLOAT, layerPose.data());
+    void upload_pose(size_t bone_count) {
+        bones->upload(layerPose.data(), bone_count * BonesRing<Gl>::floats_per_bone);
     }
 
     void draw_layer(const native_vm::ViewmodelLayer &layer, int width, int height, double seconds, bool flash) {
@@ -2548,7 +2546,7 @@ private:
         mesh(firstPersonCharm->charm_def()->mesh);
         if (!firstPersonCharm->mount_mesh().empty()) mesh(firstPersonCharm->mount_mesh());
         gl.ActiveTexture(GL_TEXTURE0);
-        gl.BindTexture(GL_TEXTURE_2D, bonesTexture);
+        gl.BindTexture(GL_TEXTURE_2D, bones->current());
     }
 
     void step_first_person_charm(const native_vm::ViewmodelLayer &layer) {

@@ -57,6 +57,7 @@
 #include "hair_motion.hpp"
 #include "reduced_motion.hpp"
 #include "actor_volumes.hpp"
+#include "bones_ring.hpp"
 #include <algorithm>
 #include <cmath>
 #include <deque>
@@ -3818,6 +3819,7 @@ public:
         if (seconds < 0) seconds = SDL_GetTicks() / 1000.;
         lastYaw = input.yaw();
         lastPitch = input.pitch;
+        if (viewmodel) viewmodel->begin_frame();
         if (viewmodel) viewmodel->view_angles(float(lastYaw), float(lastPitch));
         if (viewmodel) viewmodel->set_actor_context(core, reducedMotion);
         if (actorWarmup && viewmodel) actorWarmup->frame(roomActors, *viewmodel);
