@@ -10,6 +10,7 @@ import { installPrefsBridge, sendNativeSettings } from "./prefs-bridge";
 import { splitCommands } from "../../web/src/console/parse";
 import { nativeVoiceHost, runVoiceLine, takeVoiceLines, unbindVoice, voiceConfigLines } from "./voice-console";
 import { isQuitCommand } from "./exit-game";
+import { BENCHMARK_WEBSITE_ONLY } from "./benchmark";
 import "./native-console.css";
 
 export interface NativeConsoleHooks {
@@ -120,6 +121,7 @@ class NativeConsole {
       notice: (text) => hooks?.notice(text),
       retry: () => (state.map ? (send({ type: "mapLoad", action: "retry" }), true) : false),
       menu: () => hooks?.menu() ?? false,
+      benchmark: () => this.print(BENCHMARK_WEBSITE_ONLY, "err"),
       configs,
       openMap: (name) => hooks?.map(name) ?? "Maps open from the game.",
     });

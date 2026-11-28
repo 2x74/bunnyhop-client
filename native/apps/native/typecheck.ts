@@ -35,6 +35,8 @@ const adapters: Record<string, string> = {
   "notify/item3d": "item-emblem",
   "voice/client": "voice-web",
   "voice/settings": "voice-web-settings",
+  "input-check/screen": "input-check",
+  "bench/view": "benchmark",
 };
 async function walk(path: string): Promise<string[]> {
   const out: string[] = [];

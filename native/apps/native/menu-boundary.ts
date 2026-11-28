@@ -57,6 +57,10 @@ const adapters: Record<string, string> = {
   // Voice runs in the game; the menu's voice controls are native (voice-web.ts).
   "voice/client": "voice-web.ts",
   "voice/settings": "voice-web-settings.ts",
+  // The input check runs on the web game's Input; the desktop client has no source for it yet.
+  "input-check/screen": "input-check.ts",
+  // The benchmark plays its scenes through a host runner, which the desktop client doesn't have yet.
+  "bench/view": "benchmark.ts",
 };
 // Checked after the adapters: input stays forbidden apart from its command bits.
 const forbiddenGameModules = ["main", "render", "session", "attract", "input"];

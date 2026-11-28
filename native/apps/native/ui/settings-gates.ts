@@ -20,6 +20,12 @@ const ownVersion = (note: string, ...keys: string[]): Gate => ({ needs: keys, un
 
 const RAW_INPUT = "The desktop client always reads raw mouse motion; there's no browser pointer lock to adjust.";
 const SPIKES = "It drops browser pointer-lock jumps, which the desktop client never gets.";
+const INPUT_CHECK = "The desktop client reads the mouse itself; this check measures the browser's input path.";
+const BENCHMARK =
+  "The website's benchmark plays its scenes in the browser's renderer. The desktop client has no benchmark runner yet.";
+const DETECT_SETTINGS =
+  "It picks a preset from the browser's graphics chip report, as the website's first visit does. The desktop " +
+  "client doesn't pass its graphics chip to the menu or pick a preset on first launch.";
 const BROWSER_FRAMES =
   "A browser frame-loop option. The desktop client paces frames with FPS limit and Display → VSync.";
 const NEARBY_LIGHTS =
@@ -50,6 +56,7 @@ const ROWS: Record<string, Gate> = {
   "mouse/Mouse/Vertical sensitivity": needs("verticalSensitivity"),
   "mouse/Mouse/Invert mouse Y": needs("invertY"),
   "mouse/Mouse/Raw input": excluded(RAW_INPUT),
+  "mouse/Mouse/Input check": excluded(INPUT_CHECK),
   "mouse/View/Field of view": needs("fov"),
   "mouse/Mouse input/Spike filter": excluded(SPIKES),
   "mouse/Mouse input/Timestamped input": needs("timedInput"),
@@ -232,6 +239,7 @@ const ROWS: Record<string, Gate> = {
     "graphicsResolutionScale",
     "graphicsWaterReflections",
   ),
+  "graphics/Quality/Detect best settings": excluded(DETECT_SETTINGS),
   "graphics/Quality/Look": needs("sourceLook"),
   "graphics/Quality/Potato mode": needs("graphicsPotato"),
   "graphics/Quality/Antialiasing": needs("graphicsAntialias"),
@@ -264,6 +272,7 @@ const ROWS: Record<string, Gate> = {
   "graphics/Frame rate/Exceed monitor FPS": excluded(BROWSER_FRAMES),
   "graphics/Frame rate/Low-latency canvas": excluded("A browser canvas mode. The desktop client draws to its window."),
   "graphics/Frame rate/FPS limit in menus": needs("graphicsMenuFps"),
+  "graphics/Benchmark/Benchmark": excluded(BENCHMARK),
   "graphics/Effects/Bloom": needs("graphicsBloom"),
   "graphics/Effects/Map visual profiles": needs("graphicsMapProfiles"),
   "graphics/Effects/Material detail": needs("graphicsMaterialResponse"),
