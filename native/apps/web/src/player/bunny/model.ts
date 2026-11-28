@@ -469,13 +469,15 @@ export class BunnyModel implements PlayerModelImpl {
       }
       this.headBones = set;
     }
-    const P = this.mesh.geometry.getAttribute("position"), SI = this.mesh.geometry.getAttribute("skinIndex");
+    const P = this.mesh.geometry.getAttribute("position"), SI = this.mesh.geometry.getAttribute("skinIndex"), I = this.mesh.geometry.index;
     const head: number[] = [], knife: number[] = [];
     const at = (i: number, b: number, out: number[]) => {
       const o = b * 12, x = P.getX(i), y = P.getY(i), z = P.getZ(i);
       out.push(S[o] * x + S[o + 1] * y + S[o + 2] * z + S[o + 3], S[o + 4] * x + S[o + 5] * y + S[o + 6] * z + S[o + 7], S[o + 8] * x + S[o + 9] * y + S[o + 10] * z + S[o + 11]);
     };
-    for (let i = 0; i < P.count; i += 3) {
+    // Each triangle's first corner (on the indexed body: through the index, the same vertices as non-indexed).
+    for (let t = 0, n = I ? I.count : P.count; t < n; t += 3) {
+      const i = I ? I.getX(t) : t;
       const b = SI.getX(i);
       if (b === this.knifeBone) at(i, b, knife);
       else if (this.headBones.has(b)) at(i, b, head);
@@ -506,8 +508,10 @@ export class BunnyModel implements PlayerModelImpl {
     const S = this.S;
     for (const m of [this.mesh, this.crown, this.back]) {
       if (!m) continue;
-      const P = m.geometry.getAttribute("position"), SI = m.geometry.getAttribute("skinIndex"), HW = m.geometry.getAttribute("headwear");
-      for (let i = 0; i < P.count; i += 5) {
+      const P = m.geometry.getAttribute("position"), SI = m.geometry.getAttribute("skinIndex"), HW = m.geometry.getAttribute("headwear"), I = m.geometry.index;
+      // Every fifth corner of the triangle list (through the index on an indexed geometry: the same sample as before).
+      for (let c = 0, n = I ? I.count : P.count; c < n; c += 5) {
+        const i = I ? I.getX(c) : c;
         const b = SI.getX(i);
         if ((this.gun || this.knifeHidden) && b === this.knifeBone) continue;
         const o = b * 12;

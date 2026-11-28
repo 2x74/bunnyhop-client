@@ -5,7 +5,7 @@
 // sharing the bunny's skeleton and material (one extra draw call, only for crowned players).
 
 import * as THREE from "three";
-import { Builder, ring, type Paint, type Wt } from "./builder";
+import { Builder, indexExact, ring, type Paint, type Wt } from "./builder";
 import { rig, type V3 } from "./rig";
 
 const TIERS: Record<1 | 2 | 3, { metal: number; dark: number; gem: number }> = {
@@ -47,12 +47,15 @@ function build(tier: 1 | 2 | 3): THREE.BufferGeometry {
 
 const cache = new Map<number, THREE.BufferGeometry>();
 
-/** The crown geometry for a place (built once each). */
+/** The crown geometry for a place (built once each, indexed: builder.ts indexExact). */
 export function crownGeometry(tier: 1 | 2 | 3): THREE.BufferGeometry {
   let g = cache.get(tier);
-  if (!g) cache.set(tier, (g = build(tier)));
+  if (!g) cache.set(tier, (g = indexExact(build(tier))));
   return g;
 }
+
+/** A crown's triangles as built: non-indexed (what crownGeometry indexes), not cached. */
+export const crownTriangles = (tier: 1 | 2 | 3): THREE.BufferGeometry => build(tier);
 
 /** Already built (or seeded) for this tier. */
 export const hasCrownGeometry = (tier: 1 | 2 | 3): boolean => cache.has(tier);

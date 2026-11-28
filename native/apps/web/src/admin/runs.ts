@@ -49,6 +49,15 @@ interface RunDiagnostics {
   visibility?: { hidden: number; hiddenMs: number; blurs: number };
   /** v0.0.44: frames over 250 ms on the page and what had just happened (stall-log.ts). */
   stalls?: StallSummary;
+  /** v0.0.45: the graphics settings the run was played with (apps/api src/diagnostics.ts PlayGraphics). */
+  play?: { gfx?: { look: string; quality: string; msaa: number; pixelRatio: number; water: boolean } };
+}
+
+const LOOK_WORD: Record<string, string> = { source: "Source", classic: "Classic", enhanced: "Enhanced", cinematic: "Cinematic" };
+/** "Source look, High, MSAA 4x, 1.5x pixels, water reflections". */
+export function gfxText(g: NonNullable<NonNullable<RunDiagnostics["play"]>["gfx"]>): string {
+  const quality = g.quality === "custom" ? "custom quality" : `${g.quality[0].toUpperCase()}${g.quality.slice(1)}`;
+  return `${LOOK_WORD[g.look] ?? g.look} look, ${quality}, ${g.msaa ? `MSAA ${g.msaa}x` : "no MSAA"}, ${g.pixelRatio}x pixels, ${g.water ? "water reflections" : "no water reflections"}`;
 }
 
 const STYLE_WORD: Record<string, string> = Object.fromEntries(STYLE_DEFS.map((d) => [d.id, d.name]));
@@ -80,6 +89,7 @@ function clientCell(d: RunDiagnostics | null | undefined, client: RunClient | un
     ["FPS", d.fps !== undefined ? `${d.fps} average, frame p99 ${i.frameP99 ?? "?"} ms, worst ${i.worstFrame ?? "?"} ms` : null],
     ["Long tasks", i.longTasks !== undefined ? String(i.longTasks) : null],
     ["Stalls", d.stalls?.n ? stallText(d.stalls) : null],
+    ["Graphics", d.play?.gfx ? gfxText(d.play.gfx) : null],
     ["Mouse", i.lock !== undefined ? `${i.lock}, ${i.pollHz ?? "?"} Hz, ${i.spikes ?? 0} spikes, ${i.discards ?? 0} discards${i.filter === false ? ", filter off" : ""}` : null],
     ["Tab", v ? `hidden ${v.hidden}× (${(v.hiddenMs / 1000).toFixed(1)} s), ${v.blurs} blurs` : null],
   ];

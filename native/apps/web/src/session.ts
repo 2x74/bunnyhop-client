@@ -47,7 +47,7 @@ import { getGhostCosmetics, getHeldLoadout, getOutfit, knownOutfitUnlocks } from
 import { cosmetic } from "./progression";
 import { HOP_TRAIL_DEFAULT, type CosmeticLoadout } from "./loadout";
 import { withTimeout } from "./content/fetch";
-import { pitchPlay, reportRun, RunWatch, type RunPlay } from "./selfcheck";
+import { pitchPlay, reportRun, RunWatch, type RunGraphics, type RunPlay } from "./selfcheck";
 import { MapPhysics } from "./map-physics";
 import type { MapFile } from "./content/map-file";
 import { bigForDevice } from "./low-memory";
@@ -265,6 +265,8 @@ export class RunSession {
   private runAttempt: AttemptClaim | null = null;
   /** The FPS limit setting and whether frames wait for the display (main.ts sets it): for the run's stats card. */
   frameCap: () => { limit: number; vsync: boolean } | null = () => null;
+  /** The graphics settings in effect (main.ts sets it): the run's diagnostics, for staff. */
+  graphics: () => RunGraphics | null = () => null;
   /** Frames come from the uncapped loop (main.ts sets it): the HUD is then drawn once per display frame, not per frame. */
   uncappedFrames: () => boolean = () => false;
   /** The map's off-thread physics core: the self-check of submitted runs and the race ghosts (map-physics.ts). */
@@ -1085,12 +1087,13 @@ export class RunSession {
   /**
    * The player's side of the finished run for its stats card (selfcheck.ts RunPlay): its attempt on the map on this
    * device (the start was counted already) and the time played there, its attempt on the board this session, the frame
-   * cap, the turn speed when it isn't the default, and the mouse's polling rate over the run.
+   * cap, the turn speed when it isn't the default, the mouse's polling rate over the run and the graphics settings.
    */
   private runPlay(pollHz?: number): RunPlay {
     const on = this.onMap();
     const a = this.runAttempt;
     const cap = this.frameCap();
+    const gfx = this.graphics();
     const t = this.recorder.turnSpeed;
     const turned = t && (t.yawSpeed !== DEFAULT_TURN_SPEED.yawSpeed || t.angleSpeedKey !== DEFAULT_TURN_SPEED.angleSpeedKey);
     return {
@@ -1100,6 +1103,7 @@ export class RunSession {
       ...(turned ? { turn: { yawSpeed: t.yawSpeed, angleSpeedKey: t.angleSpeedKey } } : {}),
       ...(pollHz ? { pollHz } : {}),
       ...pitchPlay(this.o.input.settings),
+      ...(gfx ? { gfx } : {}),
     };
   }
 

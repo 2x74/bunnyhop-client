@@ -112,7 +112,8 @@ export class RunWatch {
 /**
  * The player's side of a run, for its stats card on the boards (apps/api src/diagnostics.ts `play`, src/run-stats.ts):
  * the run's attempt on the map on this device and the time played there (map-time.ts), its attempt on the board this
- * session (attempts.ts), the frame cap, the turn speed and the mouse's polling rate over the run (RunWatch).
+ * session (attempts.ts), the frame cap, the turn speed and the mouse's polling rate over the run (RunWatch). The
+ * graphics settings (`gfx`) are for staff only (run-stats.ts never shows them).
  */
 export interface RunPlay {
   attempt?: number;
@@ -126,6 +127,20 @@ export interface RunPlay {
   vsens?: number;
   /** Mouse Y inverted (m_pitch < 0). */
   invertY?: boolean;
+  /** The graphics the run was played with (v0.0.45; apps/api src/diagnostics.ts PlayGraphics). */
+  gfx?: RunGraphics;
+}
+
+/**
+ * RunPlay.gfx: the look, the Quality preset the settings match ("custom": none), the canvas's MSAA samples (0 = off),
+ * the render pixel ratio in effect and water reflections, so slow frames can be tied to settings (staff only).
+ */
+export interface RunGraphics {
+  look: string;
+  quality: string;
+  msaa: number;
+  pixelRatio: number;
+  water: boolean;
 }
 
 /** RunPlay's vertical look (mouse-settings.ts, DOM-free so it can be tested). */

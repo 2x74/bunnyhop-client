@@ -149,6 +149,7 @@ export class GraphicsPipeline {
     }
     const size = this.renderer.getDrawingBufferSize(this.drawSize);
     hdr.setSize(size.x, size.y);
+    hdr.setMsaa(this.options.hdrMsaa ?? 4);
     hdr.bloom = this.options.bloom !== false;
     // Glass and other blended surfaces go on after the composite, in gamma space like CS:S's LDR path (gamma-blend.ts).
     const blend = (this.gammaBlend ??= new GammaBlend(this.renderer));
@@ -201,6 +202,7 @@ export class GraphicsPipeline {
     if (hdr.active(scene)) {
       const size = this.renderer.getDrawingBufferSize(new THREE.Vector2());
       hdr.setSize(size.x, size.y);
+      hdr.setMsaa(this.options.hdrMsaa ?? 4);
       hdr.drawScene(scene, overview);
     }
     return gpuIdle(this.renderer);

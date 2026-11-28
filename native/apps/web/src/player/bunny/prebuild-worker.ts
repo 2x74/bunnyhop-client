@@ -1,6 +1,6 @@
-// Prebuild worker (prebuild.ts): builds a remote player's bunny geometry (mesh.ts bunnyGeometry, ~30k vertices, tens of
+// Prebuild worker (prebuild.ts): builds a remote player's bunny geometry (mesh.ts bunnyGeometry, ~11k triangles, tens of
 // ms, several times that on slow PCs) and headwear off the main thread, so a player joining never stalls the game.
-// The same code as on the main thread; the attribute arrays are transferred back and seeded into the caches there.
+// The same code as on the main thread; the attribute arrays (and index) are transferred back and seeded into the caches.
 //
 // In:  { id, outfit, loadout, body, hat, crown }   the flags: which parts the main thread still needs
 // Out: { id, key, body, hat, crown } (geometries as PlainGeometry, null when not asked for) | { id, error }
@@ -40,6 +40,12 @@ function plain(g: THREE.BufferGeometry, transfer: Transferable[], glow = false):
     transfer.push(array.buffer);
     attributes[name] = { array, itemSize: a.itemSize, normalized: a.normalized };
   }
+  // The index too (the bunny body is indexed, mesh.ts): without it the vertices would be drawn as a triangle list.
+  let index: PlainGeometry["index"];
+  if (g.index) {
+    index = g.index.array.slice() as NonNullable<PlainGeometry["index"]>;
+    transfer.push(index.buffer);
+  }
   const b = g.boundingBox, s = g.boundingSphere;
   let glowNormals: Float32Array | undefined;
   if (glow) {
@@ -49,6 +55,7 @@ function plain(g: THREE.BufferGeometry, transfer: Transferable[], glow = false):
   return {
     glowNormals,
     attributes,
+    index,
     box: b ? [b.min.x, b.min.y, b.min.z, b.max.x, b.max.y, b.max.z] : null,
     sphere: s ? [s.center.x, s.center.y, s.center.z, s.radius] : null,
   };

@@ -140,6 +140,23 @@ export class HitEffects {
   constructor() {
     this.root.name = "hit-effects";
     this.root.rotation.x = -Math.PI / 2;
+    // One hidden mark, puff and tracer that are never dropped: each effect gets its own material (its own fade), and
+    // three frees a program with its last material, so every hit after the last puff faded linked the puff's program
+    // again inside a frame (and the first hit, the mark's two). These keep the programs, and being in the scene at map
+    // load, they are compiled with it (main.ts warm-up). Never drawn.
+    const t = tex();
+    const markKeeper = new THREE.Mesh(this.markGeo, new THREE.MeshBasicMaterial({ map: t.cut, transparent: true, depthWrite: false, side: THREE.DoubleSide }));
+    const dot = new THREE.BufferGeometry();
+    dot.setAttribute("position", new THREE.BufferAttribute(new Float32Array(3), 3));
+    const puffKeeper = new THREE.Points(dot, new THREE.PointsMaterial({ map: t.dot, sizeAttenuation: true, transparent: true, depthWrite: false }));
+    const line = new THREE.BufferGeometry();
+    line.setAttribute("position", new THREE.BufferAttribute(new Float32Array(6), 3));
+    const tracerKeeper = new THREE.Line(line, new THREE.LineBasicMaterial({ transparent: true, depthWrite: false, blending: THREE.AdditiveBlending }));
+    for (const k of [markKeeper, puffKeeper, tracerKeeper]) {
+      k.visible = false;
+      k.name = "hit-effects-keeper";
+      this.root.add(k);
+    }
   }
 
   /** An anchor that follows brush model `model` (null without a transform: the world). */

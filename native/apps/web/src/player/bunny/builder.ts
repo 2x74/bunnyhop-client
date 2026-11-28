@@ -305,3 +305,65 @@ export class Builder {
     return g;
   }
 }
+
+/**
+ * The same triangles drawn from shared vertices: a non-indexed geometry (Builder.geometry) indexed, merging only
+ * vertices whose every attribute is bit-equal (each value's bytes, so -0 and 0 stay apart). Triangle i is still made of
+ * the same three vertex values in the same order (index[3i..3i+2]), so it rasterizes the same, provoking vertex
+ * included; the vertex shader runs once per distinct vertex instead of three times a triangle (a bunny body: 33.9k ->
+ * 7.4k). Vertices keep the order of their first use. Bounds are kept (the same points). Anything that reads vertex i as
+ * corner i % 3 of triangle i / 3 reads index.getX(i) instead (model.ts bodyPoints, glow-geometry.ts shellGeometry).
+ * In place: the same geometry object comes back, its attributes replaced. (A new BufferGeometry would take a uuid, four
+ * Math.random() calls, and shift every seeded random after it: the replay exporter seeds Math.random so an export is
+ * the same every time, and the bunnies' animation phases come from it.) Left as it is when it is indexed already or has
+ * interleaved / morph attributes.
+ */
+export function indexExact(g: THREE.BufferGeometry): THREE.BufferGeometry {
+  if (g.index || Object.keys(g.morphAttributes).length) return g;
+  const attrs = Object.entries(g.attributes) as [string, THREE.BufferAttribute][];
+  if (attrs.some(([, a]) => !(a instanceof THREE.BufferAttribute) || a.array.length !== a.count * a.itemSize)) return g;
+  const n = g.getAttribute("position").count;
+  // Each attribute as unsigned words (4-byte types by their bits, 2- and 1-byte types widened): a vertex's key.
+  const words = attrs.map(([, a]) => {
+    const arr = a.array as THREE.TypedArray;
+    const w = arr.BYTES_PER_ELEMENT === 4 ? new Uint32Array(arr.buffer, arr.byteOffset, arr.length) : arr;
+    return { w, k: a.itemSize };
+  });
+  const same = (i: number, j: number): boolean => {
+    for (const { w, k } of words) for (let c = 0; c < k; c++) if (w[i * k + c] !== w[j * k + c]) return false;
+    return true;
+  };
+  let size = 1;
+  while (size < n * 2) size <<= 1;
+  const table = new Int32Array(size).fill(-1);
+  const remap = new Uint32Array(n);
+  const first: number[] = [];
+  for (let i = 0; i < n; i++) {
+    let h = 0x811c9dc5;
+    for (const { w, k } of words) for (let c = 0; c < k; c++) h = Math.imul(h ^ w[i * k + c], 0x01000193);
+    h = (h ^ (h >>> 15)) >>> 0;
+    let s = h & (size - 1);
+    for (;;) {
+      const u = table[s];
+      if (u < 0) {
+        table[s] = first.length;
+        remap[i] = first.length;
+        first.push(i);
+        break;
+      }
+      if (same(first[u], i)) {
+        remap[i] = u;
+        break;
+      }
+      s = (s + 1) & (size - 1);
+    }
+  }
+  for (const [name, a] of attrs) {
+    const src = a.array as THREE.TypedArray, k = a.itemSize;
+    const dst = new (src.constructor as new (n: number) => THREE.TypedArray)(first.length * k);
+    for (let u = 0; u < first.length; u++) for (let c = 0; c < k; c++) dst[u * k + c] = src[first[u] * k + c];
+    g.setAttribute(name, new THREE.BufferAttribute(dst, k, a.normalized));
+  }
+  g.setIndex(new THREE.BufferAttribute(first.length <= 65536 ? new Uint16Array(remap) : remap, 1));
+  return g;
+}

@@ -26,7 +26,7 @@ import { cinematicSettings } from "../graphics/cinematic-preset";
 import { composerPreset } from "../graphics/presets";
 import { hybridStatusNode } from "../graphics/hybrid-status";
 import { importSkyFile, skyFileKind, skyGroup } from "../sky-packs/settings";
-import { DEFAULT_PREFS, gameView, horizontalFovAt, keyLabel, prefs, ACTIONS, assignBindSlot, bindIsDefault, resetBind, type Action, type CrosshairStyle, applyGraphicsPreset, graphicsPreset, applyTrainerPreset, pickTrainerStyle, trainerPreset, type TrainerPreset, type TrainerStyle, type AspectFit, type AspectRatio, type GraphicsPreset, type MenuBackground, type PlaceReadout, type PrecipitationLevel, type Prefs } from "./settings";
+import { DEFAULT_PREFS, gameView, horizontalFovAt, HDR_MSAA_LEVELS, MAX_PIXEL_RATIOS, keyLabel, prefs, ACTIONS, assignBindSlot, bindIsDefault, resetBind, type Action, type CrosshairStyle, applyGraphicsPreset, graphicsPreset, applyTrainerPreset, pickTrainerStyle, trainerPreset, type TrainerPreset, type TrainerStyle, type AspectFit, type AspectRatio, type GraphicsPreset, type MenuBackground, type PlaceReadout, type PrecipitationLevel, type Prefs } from "./settings";
 import { arrowNav, h } from "./dom";
 import * as ui from "./controls";
 import { group, range, rowDesc, segmented, select, toggle, check, color, row, button, syncSwitches, SWATCHES } from "./controls";
@@ -1091,14 +1091,15 @@ function graphicsSection(ctx: Ctx): SettingsContent {
   ], { desc: "Stretched fills your screen with the fixed aspect ratio. Black bars keeps its shape.", keywords: "stretched black bars letterbox pillarbox fit aspect" });
   fitRow.hidden = G().aspect === "native";
   // Quality presets set Potato mode, antialiasing, anisotropic filtering, resolution and water reflections together;
-  // changing any of them by hand shows no preset lit (custom).
+  // changing any of them by hand shows no preset lit (custom). They also set snow, frost and pixel density, which can
+  // change without unlighting it.
   const presetRow = segmented<GraphicsPreset>("Preset", () => graphicsPreset(G()) as GraphicsPreset, (v) => (up((p) => applyGraphicsPreset(p.graphics, v)), ctx.refresh()), [
     ["lowest", "Lowest"],
     ["low", "Low"],
     ["medium", "Medium"],
     ["high", "High"],
   ], {
-    desc: "Lowest: Potato mode at half resolution, for PCs without a real graphics card. Low: Potato mode. Medium: full textures without antialiasing or water reflections. High: everything on. Antialiasing changes apply after a reload.",
+    desc: "Lowest: Potato mode at half resolution, for PCs without a real graphics card. Low: Potato mode. Medium: full textures without antialiasing or water reflections, at 1× pixel density. High: everything on. Antialiasing changes apply after a reload.",
     keywords: "preset quality low medium high lowest potato performance fps lag laptop school chromebook integrated",
   });
   const repaintPreset = () => (presetRow as HTMLElement & { repaint?: () => void }).repaint?.();
@@ -1124,6 +1125,11 @@ function graphicsSection(ctx: Ctx): SettingsContent {
             hint: "Applies after a reload",
             desc: "Smooths jagged edges (MSAA). Turning it off is one of the biggest FPS gains on integrated graphics and slow PCs.",
             keywords: "antialiasing anti-aliasing aa msaa jagged edges smooth performance fps",
+          }),
+          select("HDR antialiasing", () => G().hdrMsaa, (v) => up((p) => (p.graphics.hdrMsaa = v)), HDR_MSAA_LEVELS.map((n) => [n, n ? `${n}×` : "Off"] as [number, string]), {
+            hint: G().antialias ? undefined : "Needs Antialiasing on",
+            desc: "On maps with HDR lighting the Source look draws the scene into its own target first, and antialiasing it costs the most there: 4× takes about half the GPU time of those frames, 2× less, Off none (jagged edges). Other maps and the HUD keep the browser's antialiasing.",
+            keywords: "hdr antialiasing anti-aliasing aa msaa 2x 4x samples jagged edges performance fps gpu",
           }),
           toggle("Water reflections", () => G().waterReflections, (v) => (up((p) => (p.graphics.waterReflections = v)), repaintPreset()), {
             desc: "Water reflects the map, like CS:S. Draws the scene again wherever water is in view, so it costs FPS near water. Source look only.",
@@ -1209,8 +1215,13 @@ function graphicsSection(ctx: Ctx): SettingsContent {
           }),
           range("Resolution", () => G().resolutionScale, (v) => (up((p) => (p.graphics.resolutionScale = v)), paintRes(), repaintPreset()), {
             min: 0.25, max: 2, step: 0.05, scale: 100, unit: "%", readout: res, peek: true,
-            desc: "The game's render resolution. Lower it for more FPS on slow GPUs and laptops; above 100% sharpens edges and costs a lot. 100% = your screen (capped at 2× pixel density).",
+            desc: "The game's render resolution. Lower it for more FPS on slow GPUs and laptops; above 100% sharpens edges and costs a lot. 100% = your screen, up to the Pixel density below.",
             keywords: "fps performance render quality resolution scale scaling low res upscale downscale",
+          }),
+          select("Pixel density", () => G().maxPixelRatio, (v) => (up((p) => (p.graphics.maxPixelRatio = v)), paintRes()), MAX_PIXEL_RATIOS.map((r) => [r, `${r}×`] as [number, string]), {
+            hint: G().potato ? "Potato mode draws 1×" : undefined,
+            desc: "On a HiDPI screen, or a laptop scaled above 100%, the game can draw more than one pixel per point of the screen. 1× is the fastest and 2× the sharpest; the HUD and menus stay sharp either way. Medium, Low and Lowest set 1×, High 2×.",
+            keywords: "pixel density dpi hidpi retina scaling 125% 150% device pixel ratio dpr resolution sharp blurry fps performance laptop integrated",
           }),
           select<AspectRatio>("Aspect ratio", () => G().aspect, (v) => (up((p) => (p.graphics.aspect = v)), paintRes(), fitRow.hidden = v === "native"), [
             ["native", "Screen"],

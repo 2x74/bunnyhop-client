@@ -51,6 +51,16 @@ export const PRESET_ORDER: GraphicsPreset[] = ["lowest", "low", "medium", "high"
 export const PRESET_PRECIPITATION: Record<GraphicsPreset, PrecipitationLevel> = { lowest: "off", low: "off", medium: "light", high: "full" };
 /** What each Quality preset sets Frost on players to: with snow, off on Lowest and Low. Not part of matching them either. */
 export const PRESET_FROST: Record<GraphicsPreset, boolean> = { lowest: false, low: false, medium: true, high: true };
+/**
+ * What each Quality preset sets Pixel density to (graphics.maxPixelRatio): one game pixel per CSS pixel on Medium and
+ * below, the screen's own up to 2 on High. Integrated GPUs on a laptop scaled 125-150% drew 1.56-2.25x the pixels on
+ * Medium before (v0.0.45). Not part of matching them either, like snow: saved settings from before it still match.
+ */
+export const PRESET_MAX_PIXEL_RATIO: Record<GraphicsPreset, number> = { lowest: 1, low: 1, medium: 1, high: 2 };
+/** Pixel density's choices (Settings → Graphics, r_pixeldensity). */
+export const MAX_PIXEL_RATIOS = [1, 1.5, 2] as const;
+/** HDR antialiasing's choices (graphics.hdrMsaa: MSAA samples of the HDR scene target; 0 none). */
+export const HDR_MSAA_LEVELS = [4, 2, 0] as const;
 
 export type Action =
   | "forward"
@@ -419,12 +429,22 @@ export interface Prefs {
     shadowDistance: number;
     shadowStrength: number;
     /**
-     * Render resolution as a fraction of the screen's (its pixel ratio capped at 2x, 1x in Potato mode): 0.25 to 2,
-     * above 1 supersamples.
+     * Render resolution as a fraction of the screen's (its pixel ratio capped at maxPixelRatio, 1x in Potato mode): 0.25
+     * to 2, above 1 supersamples.
      */
     resolutionScale: number;
+    /**
+     * Pixel density: the most device pixels per CSS pixel the game draws (1, 1.5 or 2; the screen's own when it is
+     * lower). The Quality preset sets it (PRESET_MAX_PIXEL_RATIO). The HUD and menus are DOM and keep the screen's.
+     */
+    maxPixelRatio: number;
     /** MSAA on the game's canvas. From the next page load (a WebGL context can't change it). */
     antialias: boolean;
+    /**
+     * With antialias on: the MSAA samples of the Source look's HDR scene target (maps with HDR lighting; 4, 2 or 0).
+     * The canvas's own MSAA is the browser's. 4 is what it always was; on those maps 4x costs about half the GPU frame.
+     */
+    hdrMsaa: number;
     /** The 3D view's aspect ratio while playing (`gameView`). */
     aspect: AspectRatio;
     aspectFit: AspectFit;
@@ -712,7 +732,7 @@ export const DEFAULT_PREFS: Prefs = {
   firstPersonGlow: true,
   firstPersonRobe: true,
   mapLooks: {},
-  graphics: { preset: "source", waterReflections: true, mapFog: true, mapDetails: true, precipitation: "full", frost: true, modelLighting: "subtle", propLighting: true, bloom: true, mapProfiles: false, ambienceShowcase: false, lightingProfile: "map", skyMode: "map", skyPackId: null, skyRotation: 0, skyExposure: 0, lightingSource: "map", directContribution: 1, ambientContribution: 1, clouds: false, cloudQuality: "low", cloudCoverage: .45, cloudDensity: 1, contactShading: false, atmosphere: false, sunShafts: false, materialResponse: true, volumetric: false, spatialAA: true, localLights: false, localQuality: "medium", localBudget: 1, localStrength: .2, dynamicGI: false, tracedGI: false, giQuality: "low", giStrength: .25, giRange: 256, dynamicShadows: false, shadowQuality: "medium", shadowDistance: 1024, shadowStrength: .18, resolutionScale: 1, antialias: true, aspect: "native", aspectFit: "stretch", pixelated: false, anisotropy: 8, brightness: 1, gamma: 1, vibrance: 1, fullbright: false, menuBackground: "live", fullscreen: true, potato: false, flashlight: false, fpsLimit: 1000, uncapped: false, lowLatency: false, menuFps: 0 },
+  graphics: { preset: "source", waterReflections: true, mapFog: true, mapDetails: true, precipitation: "full", frost: true, modelLighting: "subtle", propLighting: true, bloom: true, mapProfiles: false, ambienceShowcase: false, lightingProfile: "map", skyMode: "map", skyPackId: null, skyRotation: 0, skyExposure: 0, lightingSource: "map", directContribution: 1, ambientContribution: 1, clouds: false, cloudQuality: "low", cloudCoverage: .45, cloudDensity: 1, contactShading: false, atmosphere: false, sunShafts: false, materialResponse: true, volumetric: false, spatialAA: true, localLights: false, localQuality: "medium", localBudget: 1, localStrength: .2, dynamicGI: false, tracedGI: false, giQuality: "low", giStrength: .25, giRange: 256, dynamicShadows: false, shadowQuality: "medium", shadowDistance: 1024, shadowStrength: .18, resolutionScale: 1, maxPixelRatio: 2, antialias: true, hdrMsaa: 4, aspect: "native", aspectFit: "stretch", pixelated: false, anisotropy: 8, brightness: 1, gamma: 1, vibrance: 1, fullbright: false, menuBackground: "live", fullscreen: true, potato: false, flashlight: false, fpsLimit: 1000, uncapped: false, lowLatency: false, menuFps: 0 },
   viewmodel: { show: true, ...VIEWMODEL_POS, bob: VIEWMODEL_BOB, sway: 1, hand: "right", inspect: "tricks", landSettle: false, speedFov: false, smoothStairs: true, rev: VIEWMODEL_REV },
   binds: DEFAULT_BINDS,
   cmdBinds: {},
@@ -783,6 +803,10 @@ function migrate(raw: Record<string, unknown>, partial = false): Record<string, 
     // One Sky picker since 0.0.29 (Sky background + the sky packs' own picker before): "Selected sky pack" with no pack
     // picked drew the map's sky, and now says so.
     if (g.skyMode === "pack" && typeof g.skyPackId !== "string") g.skyMode = "map";
+    // Pixel density: one of its choices. Absent (saved before v0.0.45) or broken, the default fills it in: 2, what the
+    // game drew before, so nobody's resolution changes here (gfx-auto.ts moves untouched auto-picked presets once).
+    if ("maxPixelRatio" in g && !MAX_PIXEL_RATIOS.includes(g.maxPixelRatio as 1)) delete g.maxPixelRatio;
+    if ("hdrMsaa" in g && !HDR_MSAA_LEVELS.includes(g.hdrMsaa as 4)) delete g.hdrMsaa;
   }
   migrateAntialias(raw);
   migrateModels(raw);
@@ -1109,9 +1133,12 @@ export function bindLabel(action: Action): string | null {
   return c ? keyLabel(c) : null;
 }
 
-/** The game's render pixel ratio: the screen's (capped at 2x, 1x in potato mode) times the resolution scale. */
+/**
+ * The game's render pixel ratio: the screen's, capped at Pixel density (maxPixelRatio, 1x in Potato mode), times the
+ * resolution scale.
+ */
 export function gamePixelRatio(g: Prefs["graphics"]): number {
-  return Math.min(devicePixelRatio, g.potato ? 1 : 2) * g.resolutionScale;
+  return Math.min(devicePixelRatio, g.potato ? 1 : g.maxPixelRatio) * g.resolutionScale;
 }
 
 /** The preset these graphics settings match, or null (custom). */
@@ -1123,6 +1150,7 @@ export function applyGraphicsPreset(g: Prefs["graphics"], preset: GraphicsPreset
   Object.assign(g, GRAPHICS_PRESETS[preset]);
   g.precipitation = PRESET_PRECIPITATION[preset];
   g.frost = PRESET_FROST[preset];
+  g.maxPixelRatio = PRESET_MAX_PIXEL_RATIO[preset];
 }
 
 const ASPECTS: Record<Exclude<AspectRatio, "native">, number> = { "4:3": 4 / 3, "5:4": 5 / 4, "16:10": 16 / 10, "16:9": 16 / 9 };

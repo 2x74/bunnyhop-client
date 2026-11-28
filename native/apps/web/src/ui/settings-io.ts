@@ -221,6 +221,8 @@ const RULES: [string, Rule][] = [
   ["graphics.gamma", { range: [0.5, 2.5] }],
   ["graphics.vibrance", { range: [0, 2] }],
   ["graphics.resolutionScale", { range: [0.25, 2] }],
+  ["graphics.maxPixelRatio", { oneOf: [1, 1.5, 2] }],
+  ["graphics.hdrMsaa", { oneOf: [0, 2, 4] }],
   ["graphics.aspect", { oneOf: ["native", "4:3", "5:4", "16:10", "16:9"] }],
   ["graphics.aspectFit", { oneOf: ["stretch", "bars"] }],
   ["graphics.anisotropy", { oneOf: [1, 2, 4, 8, 16] }],

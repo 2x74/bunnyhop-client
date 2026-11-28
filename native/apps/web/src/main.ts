@@ -37,7 +37,7 @@ import { buildWorld, type WorldView } from "./render";
 import { setMapVolumes, volumesOf } from "./player/map-volumes";
 import { debugHookOptIn, RunSession } from "./session";
 import { fetchMapIndex, goToMainMenu, initMenu, openMap, revealGame, showError, showHome, showLoading, showReady } from "./menu";
-import { gameView, keyLabel, PRECIPITATION_DENSITY, prefs, verticalFov } from "./ui/settings";
+import { gameView, graphicsPreset, keyLabel, PRECIPITATION_DENSITY, prefs, verticalFov } from "./ui/settings";
 import { applyPalette } from "./palette";
 import { setUiHidden, uiHidden } from "./ui/hide-ui";
 import { isSegmented, isStyleId, styleDef, styleLabel, styleSettings, type StyleId } from "./styles";
@@ -160,6 +160,16 @@ const gfxAuto = autoTuneGraphics();
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: prefs.get().graphics.antialias, powerPreference: "high-performance", context: lowLatencyContext() });
 // A stalled frame says how many shader programs it made (stall-log.ts).
 stalls.programs = () => renderer.info.programs?.length ?? 0;
+// The canvas's MSAA samples (0 = off), for run diagnostics (session.graphics): fixed when the context is made
+// (antialiasing applies on reload), read now while the canvas's own framebuffer is bound.
+const canvasSamples = (() => {
+  const gl = renderer.getContext();
+  try {
+    return Number(gl.getParameter(gl.SAMPLES)) || 0;
+  } catch {
+    return 0;
+  }
+})();
 const graphicsPipeline = new GraphicsPipeline(renderer);
 function lowLatencyContext(): WebGL2RenderingContext | undefined {
   if (!prefs.get().graphics.lowLatency) return undefined;
@@ -186,6 +196,8 @@ let viewHeightCache = -1;
 const viewHeight = () => (viewHeightCache >= 0 ? viewHeightCache : (viewHeightCache = canvas.clientHeight));
 if (typeof ResizeObserver !== "undefined") new ResizeObserver(() => (viewHeightCache = -1)).observe(canvas);
 
+/** Drawing-buffer pixels per CSS pixel of the game view (run diagnostics, session.graphics). */
+let renderPixelRatio = 1;
 function resize() {
   // Source is Hor+: vertical FOV stays fixed (fov_desired is horizontal at 4:3). A fixed aspect ratio (Settings →
   // Graphics) draws at that ratio, stretched over the window or between black bars (style.css body.game-bars).
@@ -194,6 +206,7 @@ function resize() {
   const v = gameView(p.graphics, innerWidth, innerHeight);
   renderer.setPixelRatio(1);
   renderer.setSize(v.bufW, v.bufH, false);
+  renderPixelRatio = v.bufH / Math.max(1, v.cssH);
   canvas.style.setProperty("--game-w", `${v.cssW}px`);
   canvas.style.setProperty("--game-h", `${v.cssH}px`);
   document.body.classList.toggle("game-bars", v.cssW < innerWidth - 0.5 || v.cssH < innerHeight - 0.5);
@@ -827,7 +840,8 @@ else if (mapName !== TUTORIAL_MAP && !viewerStart && !replayMap) startDailyMode(
 // A set played in order: the next map after a finish (queue-mode.ts).
 startQueueMode({ session, map: mapName, arrived: queued, gauntlet: !!gauntletStart });
 // Tutorial mode on the tutorial map: lessons, strafe guide, demos (tutorial/mode.ts, loaded on demand).
-const tutorial = mapName === TUTORIAL_MAP ? await (await import("./tutorial/mode")).startTutorialMode({ session, core, input, scene, bsp: mapFile!, wasmBytes, restart }) : null;
+const tutorial = mapName === TUTORIAL_MAP ? await (await import("./tutorial/mode")).startTutorialMode({ session, core, input, scene, bsp: mapFile!, wasmBytes, renderer, camera, restart }) : null;
+if (import.meta.env.DEV && tutorial) Object.assign(window, { __tutorial: tutorial });
 // The rest of the scene (your own bunny, zones, floor guns) joins the world's programs (warmed at build, so skipped
 // here), so no part of the map, its water or its HDR target compiles a program inside a frame. A slow driver gets 10 s;
 // the rest finishes in the background.
@@ -857,8 +871,9 @@ const hopWarm = prewarmHopLayer(scene, hopWanted(), hopWarmSteps)
 const hopLayerMesh = hopLayerOf(scene)?.mesh;
 if (hopLayerMesh) worldWarmed.add(hopLayerMesh);
 await Promise.race([
-  // (The gun viewmodel is its own scene, drawn over this one: warmed here on a map with floor guns.)
-  Promise.all([worldPrograms, warmPrograms(renderer, scene, camera, scene, true, worldWarmed).catch(() => {}), gunView.warm(renderer).catch(() => {}), hopWarm])
+  // (The gun viewmodel is its own scene, drawn over this one: warmed here on a map with floor guns. So is the knife
+  // viewmodel, every map: its program linked in the first frame after Ready.)
+  Promise.all([worldPrograms, warmPrograms(renderer, scene, camera, scene, true, worldWarmed).catch(() => {}), gunView.warm(renderer).catch(() => {}), warmPrograms(renderer, vm.scene, vm.camera, vm.scene).catch(() => {}), hopWarm])
     .then(() => graphicsPipeline.warmDraw(scene, camera))
     .catch((e) => console.warn("warm draw:", e)),
   new Promise((r) => setTimeout(r, 10_000)),
@@ -1008,6 +1023,11 @@ session.frameCap = () => {
   return { limit: g.fpsLimit, vsync: !(g.uncapped || browserUncapped) };
 };
 session.uncappedFrames = () => frameLoop.uncappedActive;
+// The run's diagnostics carry the graphics it was played with (staff: slow frames by setting; canvasSamples above).
+session.graphics = () => {
+  const g = prefs.get().graphics;
+  return { look: g.preset, quality: graphicsPreset(g) ?? "custom", msaa: canvasSamples, pixelRatio: Math.round(renderPixelRatio * 100) / 100, water: g.waterReflections };
+};
 // F10 → Benchmark: frame times over 30 s of play (benchmark.ts).
 const benchmark = desktopClient?.onBenchmark
   ? new FrameBenchmark({

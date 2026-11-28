@@ -23,7 +23,7 @@
 // as uniforms by BunnyModel.
 
 import * as THREE from "three";
-import { add, Builder, cross, dot, frame, hat, len, lerp3, mixW, norm, ring, scale, smoothstep, sub, type Paint, type Wt } from "./builder";
+import { add, Builder, cross, dot, frame, hat, indexExact, len, lerp3, mixW, norm, ring, scale, smoothstep, sub, type Paint, type Wt } from "./builder";
 import { rig, type V3 } from "./rig";
 import { torsoFacePointFor, torsoPointFor, torsoProfile, type BunnyBody, type BunnyHood } from "./mesh";
 import type { BunnyLook } from "./look";
@@ -1320,16 +1320,19 @@ function keepCape(key: string): void {
   while (capes.length > CAPE_KEEP) cache.delete(capes.shift()!);
 }
 
-/** A back item's geometry for a fit (built once each); null for an unknown id. */
+/** A back item's geometry for a fit (built once each, indexed: builder.ts indexExact); null for an unknown id. */
 export function backGeometry(id: string, f: BackFit): THREE.BufferGeometry | null {
   const make = BUILD[id];
   if (!make) return null;
   const key = backKey(id, f);
   let g = cache.get(key);
-  if (!g) cache.set(key, (g = make(f)));
+  if (!g) cache.set(key, (g = indexExact(make(f))));
   if (f.len && id === CAPE_ITEM) keepCape(key);
   return g;
 }
+
+/** A back item's triangles as built: non-indexed (what backGeometry indexes), not cached. */
+export const backTriangles = (id: string, f: BackFit): THREE.BufferGeometry | null => BUILD[id]?.(f) ?? null;
 
 /** Already built (or seeded) for this key (backKey). */
 export const hasBackGeometry = (key: string): boolean => cache.has(key);

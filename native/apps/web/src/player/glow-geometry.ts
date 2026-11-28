@@ -20,8 +20,12 @@ export function shellGeometry(source: THREE.BufferGeometry): THREE.BufferGeometr
     if (id === undefined) ids.set(k, (id = ids.size));
     group[i] = id;
   }
+  // Summed per triangle corner, in triangle order: on an indexed body (mesh.ts) through its index, so a vertex shared
+  // by six triangles still counts six times and the sums are the same additions in the same order as non-indexed.
   const sums = new Float64Array(ids.size * 3);
-  for (let i = 0; i < n; i++) {
+  const index = source.index;
+  for (let c = 0, corners = index ? index.count : n; c < corners; c++) {
+    const i = index ? index.getX(c) : c;
     const g = group[i] * 3;
     sums[g] += normals.getX(i);
     sums[g + 1] += normals.getY(i);

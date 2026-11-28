@@ -1,4 +1,4 @@
-import { applyGraphicsPreset, graphicsPreset, prefs, type GraphicsPreset } from "./ui/settings";
+import { applyGraphicsPreset, DEFAULT_PREFS, graphicsPreset, prefs, PRESET_MAX_PIXEL_RATIO, type GraphicsPreset, type Prefs } from "./ui/settings";
 
 // Software rendering (no GPU: "Microsoft Basic Render Driver", SwiftShader, llvmpipe). School and office PCs often have
 // the browser's hardware acceleration off or blocked, and then every pixel is drawn by the CPU: 5–20 fps at 1080p on
@@ -10,8 +10,14 @@ import { applyGraphicsPreset, graphicsPreset, prefs, type GraphicsPreset } from 
 // integrated graphics or a 4 GB device on Medium (no MSAA, no water reflections), clearly weak mobile and Chromebook GPUs
 // or a 2 GB device on Low. Discrete cards, Apple silicon and anything not recognised stay on High. Only untouched
 // defaults on a browser's first visit change; saved settings never do.
+//
+// v0.0.45 gave the presets a Pixel density (graphics.maxPixelRatio): 1 on Medium and below, so a laptop scaled 125-150%
+// no longer draws 1.56-2.25x the pixels on an integrated GPU. Once per browser, settings the auto-pick left exactly as
+// it made them (pixelDensityMigration) get their preset's density; any other settings keep the 2 they had.
 
 const KEY = "bunnyhop:gfx-detect";
+/** Set once the pixel-density move has been decided for this browser (the preset moved, or "kept"). */
+const DENSITY_KEY = "bunnyhop:gfx-density";
 
 /** First-load preset by GPU class and device memory (firstLoadPreset). Off: only software rendering is tuned. */
 export const DEVICE_CLASS_PRESETS = true;
@@ -45,6 +51,46 @@ export function firstLoadPreset(renderer: string, deviceMemory?: number): Graphi
   if (c === "weak" || (deviceMemory !== undefined && deviceMemory <= 2)) return "low";
   if (c === "integrated" || (deviceMemory !== undefined && deviceMemory <= 4)) return "medium";
   return null;
+}
+
+/** What a first load on this renderer picks (autoTuneGraphics): Lowest on software, else firstLoadPreset's choice. */
+function detectedPreset(renderer: string, deviceMemory?: number): GraphicsPreset | null {
+  if (!renderer) return null;
+  if (softwareRenderer(renderer)) return "lowest";
+  return DEVICE_CLASS_PRESETS ? firstLoadPreset(renderer, deviceMemory) : null;
+}
+
+/** Graphics settings the auto-pick of `preset` gives: the defaults with the preset applied. */
+function autoPicked(preset: GraphicsPreset): Prefs["graphics"] {
+  const g = structuredClone(DEFAULT_PREFS.graphics);
+  applyGraphicsPreset(g, preset);
+  return g;
+}
+
+/**
+ * The preset whose auto-pick these graphics settings still are, untouched since: every graphics setting equals what
+ * the first load's auto-pick of it gives, except Pixel density, which must still be the 2 every save before v0.0.45
+ * has (and the session-only flashlight). High is not an auto-pick (it is the defaults). null: anything else.
+ */
+export function untouchedAutoPreset(g: Prefs["graphics"]): GraphicsPreset | null {
+  if (g.maxPixelRatio !== 2) return null;
+  for (const preset of ["lowest", "low", "medium"] as const) {
+    const want = autoPicked(preset) as unknown as Record<string, unknown>;
+    const have = g as unknown as Record<string, unknown>;
+    if (Object.keys(want).every((k) => k === "maxPixelRatio" || k === "flashlight" || have[k] === want[k])) return preset;
+  }
+  return null;
+}
+
+/**
+ * The preset whose Pixel density these settings should move to once (v0.0.45), or null to keep theirs: only settings
+ * still exactly a Lowest / Low / Medium auto-pick, on a machine a first load would put on that same preset (a capable
+ * GPU's player who chose Medium by hand keeps 2). `renderer` is asked only when the settings qualify.
+ */
+export function pixelDensityMigration(g: Prefs["graphics"], renderer: () => string, deviceMemory?: number): GraphicsPreset | null {
+  const preset = untouchedAutoPreset(g);
+  if (!preset) return null;
+  return detectedPreset(renderer(), deviceMemory) === preset ? preset : null;
 }
 
 /** Whether a WebGL renderer string is a software rasterizer. */
@@ -92,23 +138,41 @@ function probeRenderer(): string {
  */
 export function autoTuneGraphics(): { software: boolean; tuned: boolean } {
   let seen = false;
+  let densityDone = false;
   try {
     seen = localStorage.getItem(KEY) !== null;
+    densityDone = localStorage.getItem(DENSITY_KEY) !== null;
   } catch {
     return { software: false, tuned: false };
   }
-  if (seen) return { software: false, tuned: false };
+  const memory = (navigator as { deviceMemory?: number }).deviceMemory;
+  if (seen) {
+    if (!densityDone) migratePixelDensity(memory);
+    return { software: false, tuned: false };
+  }
   const name = probeRenderer();
   const software = !!name && softwareRenderer(name);
-  const memory = (navigator as { deviceMemory?: number }).deviceMemory;
-  const preset = software ? "lowest" : DEVICE_CLASS_PRESETS && name ? firstLoadPreset(name, memory) : null;
+  const preset = detectedPreset(name, memory);
   const untouched = graphicsPreset(prefs.get().graphics) === "high";
   if (preset && untouched) prefs.update((p) => applyGraphicsPreset(p.graphics, preset));
   const tuned = software && untouched;
   try {
     localStorage.setItem(KEY, software ? "software" : "gpu");
+    // (A first load's preset already has its density.)
+    localStorage.setItem(DENSITY_KEY, "new");
   } catch {
     /* storage blocked: nothing persists anyway */
   }
   return { software, tuned };
+}
+
+/** Once per browser seen before v0.0.45: pixelDensityMigration, then never again whatever it decided. */
+function migratePixelDensity(memory?: number): void {
+  const preset = pixelDensityMigration(prefs.get().graphics, probeRenderer, memory);
+  if (preset) prefs.update((p) => (p.graphics.maxPixelRatio = PRESET_MAX_PIXEL_RATIO[preset]));
+  try {
+    localStorage.setItem(DENSITY_KEY, preset ?? "kept");
+  } catch {
+    /* storage blocked: decided again next load, the same way */
+  }
 }
