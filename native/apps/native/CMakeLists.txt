@@ -630,6 +630,13 @@ if(BUILD_TESTING)
         $<$<CXX_COMPILER_ID:MSVC>:/UNDEBUG> $<$<NOT:$<CXX_COMPILER_ID:MSVC>>:-UNDEBUG>)
     add_test(NAME native_stair_smooth COMMAND bunnyhop-native-stair-smooth-tests
         "${BUNNYHOP_ROOT}/apps/web/src/viewer/stair-smooth-vectors.json")
+    # The same smoothing for replays and exports: seeks, scrubs, loops and exports against the website's vectors.
+    add_executable(bunnyhop-native-replay-stairs-tests src/replay_stairs_tests.cpp)
+    target_include_directories(bunnyhop-native-replay-stairs-tests PRIVATE include vendor src)
+    target_compile_options(bunnyhop-native-replay-stairs-tests PRIVATE
+        $<$<CXX_COMPILER_ID:MSVC>:/UNDEBUG> $<$<NOT:$<CXX_COMPILER_ID:MSVC>>:-UNDEBUG>)
+    add_test(NAME native_replay_stairs COMMAND bunnyhop-native-replay-stairs-tests
+        "${BUNNYHOP_ROOT}/apps/web/src/viewer/stair-replay-vectors.json")
     add_executable(bunnyhop-native-room-race-tests src/room_race_tests.cpp)
     target_include_directories(bunnyhop-native-room-race-tests PRIVATE vendor)
     add_test(NAME native_room_race COMMAND bunnyhop-native-room-race-tests

@@ -39,6 +39,10 @@ struct ReplayPlayer {
     std::optional<RunnerView> runner_view;
     // The run's last moments before a seek, for the third-person bunny to pre-roll on the next drawn frame.
     std::vector<PrerollFrame> preroll;
+    // cl_smoothstairs in the runner's eyes: fed every replay tick played, rebuilt by a seek's pre-roll. The watching
+    // player's setting decides.
+    ReplayStairs stairs;
+    bool smooth_stairs = true;
 
     void begin(const std::filesystem::path &file);
     // After ReplaySession::Seek::later: playback reaches the shown range's start over the next frames.
@@ -58,6 +62,8 @@ struct ReplayPlayer {
     // The runner's position and view drawn `blend` of the way from the previous tick to the current one, so the
     // camera moves smoothly at any frame rate and playback speed.
     void smooth(BhState &shown, const BhState &previous, const BhState &current, float blend, Input &view) const;
+    // The stair offset for the runner's eye drawn `blend` of the way to `current` (the core at `current`).
+    double stair_offset(BhContext *core, const BhState &current, double blend);
     // The menu's viewer message: open or closed, and the space its bars take.
     void viewer_ui(const nlohmann::json &message);
 

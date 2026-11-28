@@ -32,11 +32,14 @@ inline VideoOptions parse_video_options(const nlohmann::json &value) {
     options.from = value.value("from", 0u);
     options.to = value.value("to", 0u);
     options.full_recording = value.value("fullRecording", false);
+    if (const auto smooth = value.find("smoothStairs"); smooth != value.end() && smooth->is_boolean())
+        options.smooth_stairs = smooth->get<bool>();
     return options;
 }
 
 inline nlohmann::json video_options_json(const VideoOptions &options) {
-    return {{"width", options.width},
+    nlohmann::json json = {
+            {"width", options.width},
             {"height", options.height},
             {"fps", options.fps},
             {"quality", options.quality},
@@ -62,7 +65,10 @@ inline nlohmann::json video_options_json(const VideoOptions &options) {
             {"musicDuck", options.music_duck},
             {"from", options.from},
             {"to", options.to},
-            {"fullRecording", options.full_recording}};
+            {"fullRecording", options.full_recording}
+    };
+    if (options.smooth_stairs) json["smoothStairs"] = *options.smooth_stairs;
+    return json;
 }
 
 }  // namespace native

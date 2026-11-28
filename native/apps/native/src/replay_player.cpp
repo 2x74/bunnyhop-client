@@ -9,6 +9,7 @@ namespace native {
 void ReplayPlayer::begin(const std::filesystem::path &file) {
     runner_view.reset();
     preroll.clear();
+    stairs.reset();
     seeker.cancel();
     active = true;
     paused = false;
@@ -52,6 +53,12 @@ void ReplayPlayer::set_loop(const nlohmann::json &value) {
     if (next.from < range.from || next.to > range.to || next.to <= next.from)
         throw std::runtime_error("Replay loop outside playback range");
     loop = next;
+}
+
+double ReplayPlayer::stair_offset(BhContext *core, const BhState &current, double blend) {
+    // Normally already fed as it was stepped; a pose placed some other way starts over here.
+    stairs.feed(core, current, session.range.tick_interval);
+    return smooth_stairs ? stairs.offset(blend, session.range.tick_interval) : 0;
 }
 
 void ReplayPlayer::wrap_loop(uint32_t tick) {

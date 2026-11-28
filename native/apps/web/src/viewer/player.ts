@@ -20,6 +20,7 @@ import { waterLevelAt } from "../player/map-volumes";
 import type { TickSource } from "../player/tick-stepper";
 import { replayStep, simulate } from "../sim";
 import type { StyleFilter } from "../styles";
+import { RideCheck, type StairTickIn, type StairTrack } from "./stair-smooth";
 import type { RunTimer, Split } from "../timer";
 
 export const F_CROUCHED = 1;
@@ -30,6 +31,11 @@ export const F_LANDED = 16;
 export const F_RESTARTED = 32;
 /** On a ladder after the tick (jump stats skip ladder ticks, ssj/stats.ts). */
 export const F_LADDER = 64;
+/**
+ * Walked on the ground into this tick on something that carried the feet (a lift, a train): the stair smoothing's
+ * ride check (stair-smooth.ts RideCheck) against the replay's own brushes at every ground tick.
+ */
+export const F_RIDING = 128;
 
 export const STATUS_IDLE = 0;
 export const STATUS_RUNNING = 1;
@@ -201,9 +207,23 @@ export class ReplayPlayer {
       d.splitCount[t] = timer.splits.length;
     };
 
+    // The stair smoothing's ride check looks at the brushes at every tick spent on the ground (as the live camera does
+    // while you walk), so a step onto a lift is told from a stair.
+    const ride = new RideCheck();
+    const rideAt = (t: number) => {
+      const f = d.flags[t];
+      if (!(f & F_GROUNDED) || f & F_LADDER) return;
+      const z = d.pos[t * 3 + 2];
+      const riding = ride.update(t, z, core.brushOrigins());
+      const before = t > 0 ? d.flags[t - 1] : 0;
+      const walked = t > 0 && !(f & F_TELEPORTED) && before & F_GROUNDED && !(before & F_LADDER) && z !== d.pos[t * 3 - 1];
+      if (walked && riding) d.flags[t] |= F_RIDING;
+    };
+
     // Tick 0 (reset + start-zone restart point): simulate's own prologue.
     const zero = simulate(core, replay, h.zones, { untilTick: 0 });
     put(0, zero.final, 0, zero.timer);
+    rideAt(0);
     d.view[0] = n > 0 ? replay.yaw[0] : zero.final.teleportAngles[1];
     d.view[1] = n > 0 ? replay.pitch[0] : zero.final.teleportAngles[0];
 
@@ -220,6 +240,7 @@ export class ReplayPlayer {
         if (events & EVENT_JUMPED) d.jumpTicks.push(t);
         if (ctx.update.started) (d.starts.push(t), (runSplits = []));
         if (ctx.update.restarted) (d.flags[t] |= F_RESTARTED), (runSplits = []);
+        rideAt(t);
         if (ctx.update.split) runSplits.push({ ...ctx.update.split, tick: t });
         if (snapshots && t % every === 0 && t < n) {
           const handle = snapshotState(core);
@@ -395,6 +416,30 @@ export function groundedAt(d: RunData, t: number): boolean {
 export function tickPose(d: RunData, k: number): PlayerPose {
   const s = sampleAt(d, k);
   return { visualTime: k * d.interval, position: [...s.pos], velocity: [...s.vel], yaw: s.yaw, pitch: s.pitch, crouched: s.crouched, grounded: groundedAt(d, k), forwardmove: s.forward, sidemove: s.side, ladder: ladderAt(d, k), water: waterLevelAt(s.pos, s.viewZ, s.crouched) };
+}
+
+const stairTracks = new WeakMap<RunData, StairTrack>();
+
+/** A replay's ticks as the stair smoothing reads them (stair-smooth.ts StairReplay): the same object per replay. */
+export function stairTrackOf(d: RunData): StairTrack {
+  let track = stairTracks.get(d);
+  if (!track) {
+    track = {
+      n: d.n,
+      // The recorded interval as the desktop client reads it (not the f32 one the viewer steps time with).
+      tick: d.replay?.header.settings.tickInterval ?? d.interval,
+      at: (k: number, out: StairTickIn) => {
+        const f = d.flags[k];
+        out.z = d.pos[k * 3 + 2];
+        out.grounded = (f & F_GROUNDED) !== 0 && (f & F_LADDER) === 0;
+        out.viewZ = d.viewZ[k];
+        out.riding = (f & F_RIDING) !== 0;
+        out.cut = (f & F_TELEPORTED) !== 0;
+      },
+    };
+    stairTracks.set(d, track);
+  }
+  return track;
 }
 
 /** A replay as a TickSource. */

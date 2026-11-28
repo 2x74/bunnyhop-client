@@ -3,6 +3,7 @@
 #include "hud_scoreboard.hpp"
 #include "room_styles.hpp"
 #include "spectate_input.hpp"
+#include "spectate_stairs.hpp"
 #include "render_shaders.hpp"
 #include <nlohmann/json.hpp>
 #include <algorithm>
@@ -94,6 +95,8 @@ class RoomState {
 
     struct Peer {
         native_render::Actor actor;
+        // The span of their samples drawn last (spectate_stairs.hpp reads the watched player's).
+        std::optional<StairSpan> span;
         WireMeta wire;
         std::deque<Sample> samples;
         double arrived = 0, offset = 0, batch = .1, jitter = 0, meta_at = 0;
@@ -645,6 +648,7 @@ public:
             const double delay = std::clamp(p.batch + p.jitter, .1, .52);
             const double target = playback_tick(p, (now - p.offset - delay) * 100, now) + 1e-7;
             auto frame = p.samples.front().frame;
+            p.span.reset();
             for (size_t i = 1; i < p.samples.size(); i++) {
                 const auto &a = p.samples[i - 1].frame, &b = p.samples[i].frame;
                 if (target >= b.tick) {
@@ -653,6 +657,7 @@ public:
                 }
                 if (target < a.tick) break;
                 const float t = float(std::clamp((target - a.tick) / double(b.tick - a.tick), 0., 1.));
+                p.span = sample_span(p.samples, i, t);
                 frame = b;
                 const float dt = float(b.tick - a.tick) * .01f;
                 bool smooth = dt > 0 && dt <= .12f;
@@ -789,6 +794,35 @@ public:
                 return true;
         }
         return false;
+    }
+
+    static StairSample stair_sample(const Sample &sample) {
+        constexpr unsigned grounded_flag = 2;
+        StairSample out;
+        out.tick = sample.frame.tick;
+        out.z = sample.frame.position[2];
+        out.grounded = (sample.frame.flags & grounded_flag) != 0;
+        out.view_z = sample.frame.view_offset_z;
+        out.cut = sample.teleport;
+        return out;
+    }
+
+    // None across a teleport: the website draws the sample before it, then jumps (net/interp.ts).
+    static std::optional<StairSpan> sample_span(const std::deque<Sample> &samples, size_t to, double fraction) {
+        if (samples[to].teleport) return std::nullopt;
+        StairSpan span;
+        span.from = stair_sample(samples[to - 1]);
+        span.to = stair_sample(samples[to]);
+        if (to + 1 < samples.size()) span.next = stair_sample(samples[to + 1]);
+        span.fraction = fraction;
+        return span;
+    }
+
+    // The span of the watched player's samples the last actors() drew; none while holding or extrapolating.
+    std::optional<StairSpan> spectated_span() const {
+        if (!spectator_target) return std::nullopt;
+        const auto found = peers.find(*spectator_target);
+        return found == peers.end() ? std::nullopt : found->second.span;
     }
 
     std::optional<native_render::Actor> spectated(double now) {

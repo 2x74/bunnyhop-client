@@ -469,12 +469,15 @@ int run(const native::Options &opt) {
     native_vm::EyeCamera eye_camera;
     // cl_smoothstairs, same section: the eye glides over walked steps (live play only).
     native::StairCamera stair_camera;
+    native::SpectateStairs spectate_stairs;
     auto apply_preferences = [&]() {
         prefs = native::Preferences::from_settings(preferences);
         eye_camera.configure(
                 preferences.at("viewmodelLandSettle").get<bool>(), preferences.at("viewmodelSpeedFov").get<bool>()
         );
         stair_camera.configure(preferences.at("viewmodelSmoothStairs").get<bool>());
+        viewer.smooth_stairs = preferences.at("viewmodelSmoothStairs").get<bool>();
+        spectate_stairs.configure(preferences.at("viewmodelSmoothStairs").get<bool>());
         discord_settings = native::discord::settings_from(preferences);
         room_bridge.voice().settings(preferences);
         menu_state.settings_changed();
@@ -1100,6 +1103,7 @@ int run(const native::Options &opt) {
         paint_store.load(id, keeps_paint ? detail.value("sha256", std::string()) : "", renderer->paint_marks());
         map_audio.start(core.get(), data_location::from_utf8(path), data_location::from_utf8(content));
         stair_camera.load(core.get());
+        viewer.stairs.load(core.get());
         // The pause screen shows this map itself, never the home tour.
         if (backdrop) backdrop->release();
         backdrop_shown.clear();
@@ -1328,7 +1332,7 @@ int run(const native::Options &opt) {
         std::vector<native::PrerollFrame> preroll;
         try {
             preroll = native::gather_replay_preroll(
-                    core.get(), viewer.session.range.clamp(tick), viewer.session.range.tick_interval
+                    core.get(), viewer.session.range.clamp(tick), viewer.session.range.tick_interval, &viewer.stairs
             );
             pose = viewer.session.seek(core.get(), tick);
         } catch (const std::exception &failure) {
@@ -3662,6 +3666,7 @@ int run(const native::Options &opt) {
                 bh_last_command(core.get(), &cmd);
                 input.set_angles(cmd.pitch, cmd.yaw, 5);
                 viewer.record_view(cmd, curr.tick);
+                viewer.stairs.feed(core.get(), curr, step_dt);
             } else if (!track_switch) {
                 const bool turns_allowed = captured
                                            && native::turn_binds_allowed(
@@ -4251,7 +4256,8 @@ int run(const native::Options &opt) {
                         curr.tick * step_dt,
                         eye,
                         camera_input,
-                        frame_seconds
+                        frame_seconds,
+                        viewer.stair_offset(core.get(), curr, blend)
                 );
                 external_camera = viewer.camera.third_person();
             } else if (spectator ? free_cameras.spectator.chase() : third_person) {
@@ -4280,6 +4286,9 @@ int run(const native::Options &opt) {
                 stair_camera.reset();
             else
                 eye[2] += float(stair_camera.frame(core.get(), curr, blend, walking_eye, step_dt));
+            // The player you spectate glides on their stairs too, in their eyes only.
+            const double watched_stairs = spectator ? spectate_stairs.frame(*spectator, room.spectated_span()) : 0;
+            if (!external_camera) eye[2] += float(watched_stairs);
             // The replay camera does this itself for its in-eye view; flying in noclip there is nothing to stay under.
             if (!viewer.active && !external_camera && (spectator || !practice.noclip))
                 eye[2] = native::clear_eye_z(core.get(), eye[0], eye[1], eye_hull_top, eye[2]);
