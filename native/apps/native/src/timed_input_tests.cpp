@@ -174,9 +174,42 @@ void test_reports_late_at_the_largest_holdback_give_up_timestamps() {
         }
         now += 100 * ms;
     }
-    assert(queue.holdback_ms == native::TimedInput::holdback_limit_ms);
     assert(queue.unreliable);
+    assert(queue.holdback_ms == 0);
     assert(queue.stamp(now - 2 * ms, now, 0) == now);
+}
+
+void test_giving_up_takes_input_at_arrival_time() {
+    native::TimedInput queue;
+    int64_t now = 1000 * ms;
+    double peak_holdback_ms = 0;
+    for (int window = 0; window < 40 && !queue.unreliable; ++window) {
+        peak_holdback_ms = std::max(peak_holdback_ms, queue.holdback_ms);
+        queue.take(now, [](double, double) {});
+        for (int i = 0; i < 400; ++i) {
+            queue.add_motion(now - 30 * ms, 1, 0);
+        }
+        now += 100 * ms;
+    }
+    assert(peak_holdback_ms == native::TimedInput::holdback_limit_ms);
+    assert(queue.unreliable);
+    queue.take(now, [](double, double) {});
+    // A report received 1 ms before the next tick belongs to that tick, not to one 8 ms later.
+    const int64_t next_tick = now + 10 * ms;
+    queue.add_motion(queue.stamp(now + 5 * ms, next_tick - 1 * ms, 0), 7, 0);
+    double got = 0;
+    queue.take(next_tick, [&](double x, double) { got += x; });
+    assert(got == 7);
+    now = next_tick;
+    // Later windows full of late-looking stamps must not raise it again.
+    for (int window = 0; window < 4; ++window) {
+        now += 100 * ms;
+        queue.take(now, [](double, double) {});
+        for (int i = 0; i < 400; ++i) {
+            queue.add_motion(now - 30 * ms, 1, 0);
+        }
+    }
+    assert(queue.holdback_ms == 0);
 }
 
 void test_stamps() {
@@ -801,6 +834,7 @@ int main() {
     test_late_reports_count_in_the_next_tick();
     test_holdback_adapts_like_the_web();
     test_reports_late_at_the_largest_holdback_give_up_timestamps();
+    test_giving_up_takes_input_at_arrival_time();
     test_stamps();
     test_keys_apply_at_their_own_tick();
     test_a_whole_frame_of_key_switches_splits_by_tick();
