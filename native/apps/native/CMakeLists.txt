@@ -147,6 +147,12 @@ if(BUNNYHOP_BUILD_CLIENT)
         target_compile_options(bunnyhop-native-bones-ring-tests PRIVATE
             $<$<CXX_COMPILER_ID:MSVC>:/UNDEBUG> $<$<NOT:$<CXX_COMPILER_ID:MSVC>>:-UNDEBUG>)
         add_test(NAME native_bones_ring COMMAND bunnyhop-native-bones-ring-tests)
+        add_executable(bunnyhop-native-lightmap-textures-tests src/lightmap_textures_tests.cpp)
+        target_include_directories(bunnyhop-native-lightmap-textures-tests PRIVATE include)
+        target_link_libraries(bunnyhop-native-lightmap-textures-tests PRIVATE SDL3::Headers)
+        target_compile_options(bunnyhop-native-lightmap-textures-tests PRIVATE
+            $<$<CXX_COMPILER_ID:MSVC>:/UNDEBUG> $<$<NOT:$<CXX_COMPILER_ID:MSVC>>:-UNDEBUG>)
+        add_test(NAME native_lightmap_textures COMMAND bunnyhop-native-lightmap-textures-tests)
         add_executable(bunnyhop-native-keyboard-event-tests src/keyboard_event_tests.cpp)
         target_include_directories(bunnyhop-native-keyboard-event-tests PRIVATE include vendor src)
         target_link_libraries(bunnyhop-native-keyboard-event-tests PRIVATE SDL3::SDL3)
