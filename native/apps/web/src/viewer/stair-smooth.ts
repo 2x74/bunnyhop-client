@@ -141,13 +141,36 @@ export type BrushZ = ReadonlyMap<number, ArrayLike<number>>;
  * A coincidence costs one unsmoothed tick (how it always looked).
  */
 export class RideCheck {
-  private readonly z = new Map<number, number>();
+  // Each brush's last Z in a typed array (a number stored in a Map is a heap object each time it changes or is set).
+  private readonly slot = new Map<number, number>();
+  private z = new Float64Array(64);
   private tick = NaN;
   private feet = NaN;
   riding = false;
+  // One update's working values and its per-brush step, kept here so a frame's look allocates nothing (a for...of
+  // over the map made an entry array per brush, every frame).
+  private dz = NaN;
+  private hit = false;
+  private readonly look = (t: ArrayLike<number>, model: number): void => {
+    const bz = t[2];
+    let i = this.slot.get(model);
+    if (i === undefined) {
+      i = this.slot.size;
+      this.slot.set(model, i);
+      if (i >= this.z.length) {
+        const grown = new Float64Array(this.z.length * 2);
+        grown.set(this.z);
+        this.z = grown;
+      }
+    } else if (this.dz === this.dz) {
+      const moved = bz - this.z[i];
+      if (Math.abs(moved) > 0.01 && Math.abs(this.dz - moved) < 0.1) this.hit = true;
+    }
+    this.z[i] = bz;
+  };
 
   reset(): void {
-    this.z.clear();
+    this.slot.clear();
     this.tick = NaN;
     this.feet = NaN;
     this.riding = false;
@@ -156,21 +179,13 @@ export class RideCheck {
   /** The newest tick, its feet Z and the brush transforms at that tick. Returns `riding`. */
   update(tick: number, feetZ: number, brushes: BrushZ): boolean {
     if (tick === this.tick) return this.riding;
-    const dz = feetZ - this.feet;
-    let riding = false;
-    for (const [model, t] of brushes) {
-      const was = this.z.get(model);
-      const bz = t[2];
-      if (was !== undefined && dz === dz) {
-        const moved = bz - was;
-        if (Math.abs(moved) > 0.01 && Math.abs(dz - moved) < 0.1) riding = true;
-      }
-      this.z.set(model, bz);
-    }
-    this.riding = riding;
+    this.dz = feetZ - this.feet;
+    this.hit = false;
+    brushes.forEach(this.look);
+    this.riding = this.hit;
     this.tick = tick;
     this.feet = feetZ;
-    return riding;
+    return this.riding;
   }
 }
 
@@ -207,9 +222,14 @@ export class StairCamera {
     stairTick(s, t, tick);
   }
 
-  /** Once per frame: the offset for the eye. `brushes`: this frame's transforms (keeps the ride check's history). */
+  /**
+   * Once per frame: the offset for the eye. `brushes`: this frame's transforms. The ride check's history is kept up
+   * only while a step could be smoothed (your own walking eye, feet on the ground): in the air, which is every tick of
+   * a bhop but one, nothing is looked at. Coming back, the first walked tick compares against an older look and at
+   * worst smooths that one tick of a lift. The desktop client does the same (stair_camera.hpp).
+   */
   frame(p: StairPlayer, brushes: BrushZ, alpha: number, eye: boolean, tick: number): number {
-    this.ride.update(p.tick, p.position[2], brushes);
+    if (eye && p.grounded && !p.onLadder) this.ride.update(p.tick, p.position[2], brushes);
     return stairDraw(this.state, alpha, eye, tick);
   }
 }
