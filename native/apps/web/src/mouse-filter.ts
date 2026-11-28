@@ -73,6 +73,12 @@ export const SPIKE_RUN = 3;
 export const REFUND_RATIO = 1.5;
 /** After the lock is (re)acquired: the first motion event is discarded, and large ones are for this long (ms). */
 export const POST_LOCK_MS = 150;
+// The post-lock window compares an event's time with the lock's (performance.now()). An event time this far behind
+// its arrival, or ahead of it, is another clock (some Firefox sessions: up to 10^6 ms behind) and the arrival time
+// decides instead. Wide on purpose: an event held up by a stalled frame right after the lock (a resize, a shader
+// compile) is still on the page clock and must be judged by its own time, as it always was.
+export const POST_LOCK_CLOCK_MS = 2000;
+const onPageClock = (t: number, now: number) => Number.isFinite(t) && t > 0 && t <= now + 1 && now - t <= POST_LOCK_CLOCK_MS;
 /** Neighbouring reports looked at on each side. */
 const WINDOW = 3;
 
@@ -401,9 +407,12 @@ export class MouseFilter {
 
   /**
    * One dispatched motion event: its total (`dx`, `dy`), its time, and its coalesced reports when the browser has them
-   * (`null` otherwise). Sets `outX` / `outY`.
+   * (`null` otherwise). Sets `outX` / `outY`. `now`: when it arrived, on the performance.now() clock rearm's time is on.
+   * The post-lock window measures the event's time against the lock's; an event time that isn't on that clock
+   * (POST_LOCK_CLOCK_MS: some Firefox sessions stamp events up to 10^6 ms behind it, which kept the window open for the
+   * whole lock) is taken as `now` for that one comparison.
    */
-  push(dx: number, dy: number, t: number, reports: ArrayLike<MotionSample> | null): void {
+  push(dx: number, dy: number, t: number, reports: ArrayLike<MotionSample> | null, now?: number): void {
     this.outX = dx;
     this.outY = dy;
     this.perReport = false;
@@ -419,7 +428,8 @@ export class MouseFilter {
       st.event(t, m, m, EV_OK, Math.max(1, n), lastReport);
       return;
     }
-    if (this.discardNext || (m >= SPIKE_MIN && t - this.lockedAt < POST_LOCK_MS)) {
+    const lockT = now === undefined || onPageClock(t, now) ? t : now;
+    if (this.discardNext || (m >= SPIKE_MIN && lockT - this.lockedAt < POST_LOCK_MS)) {
       this.discardNext = false;
       this.outX = this.outY = 0;
       this.lastT = t;

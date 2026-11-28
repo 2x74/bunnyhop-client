@@ -44,12 +44,18 @@ vec3 localDirectRadiance(vec3 world,vec3 normal){return localDirectRadianceFor(w
 const FACE_DIRECTIONS=[new THREE.Vector3(1,0,0),new THREE.Vector3(-1,0,0),new THREE.Vector3(0,1,0),new THREE.Vector3(0,-1,0),new THREE.Vector3(0,0,1),new THREE.Vector3(0,0,-1)];
 const FACE_UP=[new THREE.Vector3(0,-1,0),new THREE.Vector3(0,-1,0),new THREE.Vector3(0,0,1),new THREE.Vector3(0,0,-1),new THREE.Vector3(0,-1,0),new THREE.Vector3(0,-1,0)];
 let programId=0;
+/** Layer 0, what the view draws (read only: Layers.test reads the mask). */
+const DEFAULT_LAYERS=new THREE.Layers();
+/** Unused shadow atlases kept (LocalLights.spare): with the two slots' own, at most four exist. */
+const SPARE_TARGETS=2;
 /** One/two nearest authored lights, fixed bounded maps; scene transforms are sampled on every actual draw. */
 export class LocalLights {
   private id=++programId;
   private casters=new ShadowCasters();
   private transmission=[new ShadowTransmission(),new ShadowTransmission()];
   private targets:(THREE.WebGLRenderTarget|null)[]=[null,null];
+  /** Shadow atlases no slot uses this frame, kept for a light that comes back into view (at most SPARE_TARGETS). */
+  private spare:THREE.WebGLRenderTarget[]=[];
   private camera=new THREE.PerspectiveCamera();
   private patched=new Map<THREE.MeshBasicMaterial,{previous:THREE.Material["onBeforeCompile"];key:()=>string;hook:THREE.Material["onBeforeCompile"]}>();
   private uniforms={uLocalCount:{value:0},uLocalPosition:{value:[new THREE.Vector3(),new THREE.Vector3()]},uLocalDirection:{value:[new THREE.Vector3(),new THREE.Vector3()]},uLocalColor:{value:[new THREE.Color(),new THREE.Color()]},uLocalRange:{value:[1,1]},uLocalIntensity:{value:[0,0]},uLocalKind:{value:[0,0]},uLocalWorld:{value:[1,1]},uLocalModels:{value:[1,1]},uLocalCone:{value:[new THREE.Vector2(),new THREE.Vector2()]},uLocalAtlasSize:{value:[new THREE.Vector2(1,1),new THREE.Vector2(1,1)]},uLocalMatrix:{value:Array.from({length:12},()=>new THREE.Matrix4())},uLocalMap0:{value:null as THREE.Texture|null},uLocalMap1:{value:null as THREE.Texture|null},uLocalShadowRadius:{value:2},uLocalBias:{value:.00004},uLocalT00:{value:null as THREE.Texture|null},uLocalT01:{value:null as THREE.Texture|null},uLocalT10:{value:null as THREE.Texture|null},uLocalT11:{value:null as THREE.Texture|null}};
@@ -61,7 +67,7 @@ export class LocalLights {
   getSampling(){return this.sampling;}
   getStats(){return {...this.stats,filter:"continuous-tent",filterTaps:this.uniforms.uLocalShadowRadius.value===1?4:16};}
   private patch(scene:THREE.Scene){scene.traverse(object=>{
-    if(!(object instanceof THREE.Mesh)||object.renderOrder< -900||object.userData.sunShadowOnly||object.geometry.getAttribute("center")||!object.layers.test(new THREE.Layers()))return;
+    if(!(object instanceof THREE.Mesh)||object.renderOrder< -900||object.userData.sunShadowOnly||object.geometry.getAttribute("center")||!object.layers.test(DEFAULT_LAYERS))return;
     const model=object.name.includes("prop")||object instanceof THREE.SkinnedMesh;
     for(const material of Array.isArray(object.material)?object.material:[object.material]){
       if(!(material instanceof THREE.MeshBasicMaterial)||!material.colorWrite||!material.depthWrite||material.transparent||material.userData.sourceUnlit||this.patched.has(material))continue;
@@ -93,14 +99,15 @@ export class LocalLights {
     const authored:AuthoredLocalLight[]=[];scene.traverse(o=>{if(o.userData.authoredLocalLights)authored.push(...o.userData.authoredLocalLights)});
     const position=view.getWorldPosition(new THREE.Vector3());view.updateMatrixWorld();const frustum=new THREE.Frustum().setFromProjectionMatrix(new THREE.Matrix4().multiplyMatrices(view.projectionMatrix,view.matrixWorldInverse));
     const selected=authored.filter(l=>l.enabled&&l.intensity>0&&(l.worldEnabled||l.modelsEnabled)&&l.position.distanceTo(position)<l.range+1536&&frustum.intersectsSphere(new THREE.Sphere(l.position,l.range))).sort((a,b)=>a.position.distanceToSquared(position)-b.position.distanceToSquared(position)||a.id-b.id).slice(0,options.budget===2?2:1);
-    if(!selected.length){this.targets.forEach(t=>t?.dispose());this.targets=[null,null];this.uniforms.uLocalMap0.value=this.uniforms.uLocalMap1.value=null;return;}
+    if(!selected.length){this.releaseTargets();this.uniforms.uLocalMap0.value=this.uniforms.uLocalMap1.value=null;return;}
     this.patch(scene);this.uniforms.uLocalShadowRadius.value=options.quality==="low"?1:2;
     const size=Math.min(options.quality==="high"?512:options.quality==="low"?128:256,Math.floor(this.renderer.capabilities.maxTextureSize/3));this.stats.faceSize=size;
     const renderer=this.renderer,target=renderer.getRenderTarget(),viewport=renderer.getViewport(new THREE.Vector4()),scissor=renderer.getScissor(new THREE.Vector4()),scissorTest=renderer.getScissorTest(),clear=renderer.getClearColor(new THREE.Color()),alpha=renderer.getClearAlpha(),autoClear=renderer.autoClear,xr=renderer.xr.enabled,background=scene.background,infoReset=renderer.info.autoReset,calls=renderer.info.render.calls,triangles=renderer.info.render.triangles;
     try{renderer.autoClear=false;renderer.xr.enabled=false;renderer.info.autoReset=false;scene.background=null;
+      this.assignTargets(selected,size);
       selected.forEach((light,slot)=>{
         const faces=light.kind==="point"?6:1,w=size*(faces===6?3:1),h=size*(faces===6?2:1);
-        let capture=this.targets[slot];if(!capture||capture.width!==w||capture.height!==h){capture?.dispose();capture=new THREE.WebGLRenderTarget(w,h,{minFilter:THREE.NearestFilter,magFilter:THREE.NearestFilter,depthBuffer:true});this.targets[slot]=capture;this.stats.allocations++;}
+        const capture=this.targets[slot]!;
         renderer.setRenderTarget(capture);renderer.setViewport(0,0,w/renderer.getPixelRatio(),h/renderer.getPixelRatio());renderer.setScissorTest(false);renderer.setClearColor(0xffffff,1);renderer.clear(true,true,false);
         const matrices:THREE.Matrix4[]=[];
         for(let face=0;face<faces;face++){
@@ -119,8 +126,30 @@ export class LocalLights {
         (slot===0?this.uniforms.uLocalMap0:this.uniforms.uLocalMap1).value=capture.texture;this.sampling.push({light,texture:capture.texture,matrices,faceSize:size,atlasSize:new THREE.Vector2(w,h),bias:this.uniforms.uLocalBias.value});this.stats.faces+=faces;faces===6?this.stats.point++:this.stats.spot++;
       });
       this.uniforms.uLocalCount.value=selected.length;this.stats.selected=selected.length;this.stats.draws=renderer.info.render.calls-calls;this.stats.triangles=renderer.info.render.triangles-triangles;
-      for(let slot=selected.length;slot<2;slot++){this.targets[slot]?.dispose();this.targets[slot]=null;(slot===0?this.uniforms.uLocalMap0:this.uniforms.uLocalMap1).value=null;}
+      for(let slot=selected.length;slot<2;slot++)(slot===0?this.uniforms.uLocalMap0:this.uniforms.uLocalMap1).value=null;
     }catch(error){this.uniforms.uLocalCount.value=0;this.sampling=[];console.warn("Local lights unavailable; using baked lighting",error)}finally{scene.background=background;renderer.setRenderTarget(target);renderer.setViewport(viewport);renderer.setScissor(scissor);renderer.setScissorTest(scissorTest);renderer.setClearColor(clear,alpha);renderer.autoClear=autoClear;renderer.xr.enabled=xr;renderer.info.autoReset=infoReset;}
   }
-  dispose(){this.disposed=true;this.uniforms.uLocalCount.value=0;this.uniforms.uLocalMap0.value=this.uniforms.uLocalMap1.value=null;this.targets.forEach(t=>t?.dispose());this.targets=[null,null];this.casters.dispose();this.transmission.forEach(t=>t.dispose());for(const [m,p]of this.patched)if(m.onBeforeCompile===p.hook){m.onBeforeCompile=p.previous;m.customProgramCacheKey=p.key;m.dispose();m.needsUpdate=true;}this.patched.clear();this.sampling=[];}
+  /**
+   * A shadow atlas per selected light (point: 3x2 faces, spot: one), reused: a light that leaves the view and comes back,
+   * or two lights trading slots, take the atlases they had (each is cleared whole before its faces draw, so which one a
+   * slot gets doesn't show). Only a size nobody has is allocated; the leftovers beyond SPARE_TARGETS are freed.
+   */
+  private assignTargets(selected:readonly AuthoredLocalLight[],size:number){
+    let matches=true;
+    for(let slot=0;slot<2;slot++){const t=this.targets[slot],light=selected[slot];
+      if(!light){if(t)matches=false;continue;}
+      const point=light.kind==="point";if(!t||t.width!==size*(point?3:1)||t.height!==size*(point?2:1))matches=false;}
+    if(matches)return;
+    for(let slot=0;slot<2;slot++){const t=this.targets[slot];if(t)this.spare.push(t);this.targets[slot]=null;}
+    for(let slot=0;slot<selected.length&&slot<2;slot++){const point=selected[slot].kind==="point",w=size*(point?3:1),h=size*(point?2:1);
+      let found=-1;for(let i=0;i<this.spare.length;i++)if(this.spare[i].width===w&&this.spare[i].height===h){found=i;break;}
+      if(found>=0){this.targets[slot]=this.spare[found];this.spare.splice(found,1);}
+      else{this.targets[slot]=new THREE.WebGLRenderTarget(w,h,{minFilter:THREE.NearestFilter,magFilter:THREE.NearestFilter,depthBuffer:true});this.stats.allocations++;}}
+    this.trimSpare();
+  }
+  /** Both slots give their atlases to the spare pool (no light in view). */
+  private releaseTargets(){for(let slot=0;slot<2;slot++){const t=this.targets[slot];if(t)this.spare.push(t);this.targets[slot]=null;}this.trimSpare();}
+  /** The oldest spares go first. */
+  private trimSpare(){while(this.spare.length>SPARE_TARGETS)this.spare.shift()!.dispose();}
+  dispose(){this.disposed=true;this.uniforms.uLocalCount.value=0;this.uniforms.uLocalMap0.value=this.uniforms.uLocalMap1.value=null;this.targets.forEach(t=>t?.dispose());this.targets=[null,null];this.spare.forEach(t=>t.dispose());this.spare=[];this.casters.dispose();this.transmission.forEach(t=>t.dispose());for(const [m,p]of this.patched)if(m.onBeforeCompile===p.hook){m.onBeforeCompile=p.previous;m.customProgramCacheKey=p.key;m.dispose();m.needsUpdate=true;}this.patched.clear();this.sampling=[];}
 }

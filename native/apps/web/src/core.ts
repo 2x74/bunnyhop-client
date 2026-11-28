@@ -721,8 +721,14 @@ export class Core {
       const f = this.u32(this.x.scratch_u32_ptr(), n);
       if (n === groups.length) groups.forEach((gr, i) => (gr.sky3d = f[i] !== 0));
     }
+    const materials = this.meshMaterials();
+    return { vertices, indices, stride: this.x.mesh_vertex_floats(), groups, materials };
+  }
+
+  /** `mesh().materials` without copying the mesh buffers. */
+  meshMaterials(): MaterialInfo[] {
     const materialsLen = this.x.mesh_materials();
-    const materials = this.str(this.x.scratch_str_ptr(), materialsLen)
+    return this.str(this.x.scratch_str_ptr(), materialsLen)
       .split("\n")
       .filter(Boolean)
       .map((line) => {
@@ -731,7 +737,6 @@ export class Core {
         const width = Number(parts.pop());
         return { name: parts.join(" "), width, height };
       });
-    return { vertices, indices, stride: this.x.mesh_vertex_floats(), groups, materials };
   }
 
   /**
@@ -1328,6 +1333,13 @@ export class Core {
     }
   }
 
+  /** `propsMesh()`'s counts and buffer lengths without copying the buffers. */
+  propsInfo(): { instances: number; models: number; missingModels: number; vfloats: number; nidx: number } {
+    const infoLen = this.cx.props_info();
+    const [instances, models, missingModels, vfloats, nidx] = this.u32(this.x.scratch_u32_ptr(), infoLen).slice();
+    return { instances, models, missingModels, vfloats, nidx };
+  }
+
   /** The static prop mesh from the last `propsBuild` (copies). Vertex layout: position, normal, uv. */
   propsMesh(): {
     vertices: Float32Array;
@@ -1340,8 +1352,7 @@ export class Core {
     models: number;
     missingModels: number;
   } {
-    const infoLen = this.cx.props_info();
-    const [instances, models, missingModels, vfloats, nidx] = this.u32(this.x.scratch_u32_ptr(), infoLen).slice();
+    const { instances, models, missingModels, vfloats, nidx } = this.propsInfo();
     const vertices = this.f32(this.cx.props_vertices_ptr(), vfloats).slice();
     const indices = this.u32(this.cx.props_indices_ptr(), nidx).slice();
     // props_groups() replaces scratch_u32 (a new allocation): read the pointer only after the call.

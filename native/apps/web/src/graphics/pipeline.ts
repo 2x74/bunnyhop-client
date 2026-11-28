@@ -147,7 +147,7 @@ export class GraphicsPipeline {
       this.renderer.render(scene, camera);
       return;
     }
-    const size = this.renderer.getDrawingBufferSize(new THREE.Vector2());
+    const size = this.renderer.getDrawingBufferSize(this.drawSize);
     hdr.setSize(size.x, size.y);
     hdr.bloom = this.options.bloom !== false;
     // Glass and other blended surfaces go on after the composite, in gamma space like CS:S's LDR path (gamma-blend.ts).
@@ -163,6 +163,8 @@ export class GraphicsPipeline {
     if (blended) blend.draw(camera, hdr.depthTexture!, exposure);
   }
   private gammaBlend: GammaBlend | null = null;
+  /** renderSource's drawing-buffer size (read before anything nested can draw). */
+  private drawSize = new THREE.Vector2();
 
   /** Starts compiling the programs of the Source look's own passes for `scene` (HDR exposure, bloom, composite). */
   compilePasses(scene: THREE.Scene): void {

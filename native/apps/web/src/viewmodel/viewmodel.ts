@@ -714,11 +714,12 @@ export class Viewmodel {
     world.updateMatrixWorld();
     cam.position.copy(world.position);
     cam.quaternion.copy(world.quaternion);
-    cam.aspect = world.aspect;
     const fov = verticalFov(vp.fov);
-    if (cam.fov !== fov || cam.aspect !== world.aspect) cam.updateProjectionMatrix();
-    cam.fov = fov;
-    cam.updateProjectionMatrix();
+    if (cam.fov !== fov || cam.aspect !== world.aspect) {
+      cam.fov = fov;
+      cam.aspect = world.aspect;
+      cam.updateProjectionMatrix();
+    }
     cam.updateMatrixWorld();
     // root = camera * conv * (offset + V) (* mirror for the left hand). The offset (CS:GO viewmodel_offset_x/y/z, view
     // space: x right, y forward, z up) adds to V's origin (columns forward, left, up); x points outward for either hand.

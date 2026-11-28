@@ -177,9 +177,19 @@ const camera = new THREE.PerspectiveCamera(verticalFov(90), 1, 2, 60000);
 camera.rotation.order = "YXZ";
 const maxAniso = renderer.capabilities.getMaxAnisotropy();
 
+/**
+ * The canvas's CSS height (canvas.clientHeight) for the Landing Spot marker's size, read once after it may have changed
+ * instead of every frame (a layout read). It changes with resize() (the window, the aspect setting) and without it:
+ * body.in-game switches #game from 100vh to --game-h with black bars (style.css), so a ResizeObserver also clears it.
+ */
+let viewHeightCache = -1;
+const viewHeight = () => (viewHeightCache >= 0 ? viewHeightCache : (viewHeightCache = canvas.clientHeight));
+if (typeof ResizeObserver !== "undefined") new ResizeObserver(() => (viewHeightCache = -1)).observe(canvas);
+
 function resize() {
   // Source is Hor+: vertical FOV stays fixed (fov_desired is horizontal at 4:3). A fixed aspect ratio (Settings →
   // Graphics) draws at that ratio, stretched over the window or between black bars (style.css body.game-bars).
+  viewHeightCache = -1;
   const p = prefs.get();
   const v = gameView(p.graphics, innerWidth, innerHeight);
   renderer.setPixelRatio(1);
@@ -246,7 +256,7 @@ prefs.watch((p) => {
   input.timed = p.timedInput;
   run?.turnSpeedChanged(); // turn binds: now when never submitted, else from the next restart (session.ts)
   inputDebug.setEnabled(p.inputStats || inputDebugParam);
-  input.setBinds(p.binds, { binds: p.cmdBinds, aliases: p.aliases });
+  input.updateBinds(p.binds, { binds: p.cmdBinds, aliases: p.aliases }); // only when they changed (pending key edges stay)
   graphicsPipeline.setOptions(p.graphics);
   resize();
   if (applyPalette(p.colorBlind)) run?.view.recolor(); // colour-blind palette (palette.ts): CSS variables, then the zones
@@ -902,7 +912,7 @@ viewer = new ReplayViewer({
   practiceFrom: (replay, tick) => practice?.fromReplay(replay, tick) ?? "Practice isn't available here.",
   onWorldUpdate: (sim, origins) => triggerOverlayFrame(origins, sim, uiHidden()),
   onPlayerFrame: (sim, s) =>
-    landingFrame({ core: sim, position: s.pos, velocity: s.vel, crouched: s.crouched, grounded: s.grounded, suppressed: uiHidden(), practicing: false, replay: true, camera, viewHeight: canvas.clientHeight, now: performance.now() }),
+    landingFrame({ core: sim, position: s.pos, velocity: s.vel, crouched: s.crouched, grounded: s.grounded, suppressed: uiHidden(), practicing: false, replay: true, camera, viewHeight: viewHeight(), now: performance.now() }),
   onOpen: () => {
     setFreecam(false);
     hideLanding();
@@ -1560,7 +1570,7 @@ function frame(now: number) {
     else freecam.place(camera, frameDt, input.freeIntent());
   }
   session.freecam = freecam.active ? freecamLine() : null;
-  playerShadow.update([x, y, lerp(prev.position[2], curr.position[2])], curr.crouched, !thirdPerson.active && !freecam.active && !mp?.isSpectating);
+  playerShadow.update(curr.position, curr.crouched, !thirdPerson.active && !freecam.active && !mp?.isSpectating); // (it ignores the position)
   // Other players; takes the camera while spectating. Those behind the camera aren't posed unless the look draws
   // shadow passes (net/players.ts).
   mp?.frame(camera, frameDt, graphicsPipeline.drawsShadowProxies());
@@ -1586,7 +1596,7 @@ function frame(now: number) {
     suppressed: uiHidden() || practiceMode.noclipping || session.flying || curr.onLadder || !!mp?.isSpectating,
     practicing: session.practicing,
     camera,
-    viewHeight: canvas.clientHeight,
+    viewHeight: viewHeight(),
     now,
   });
   arms.frame(frameDt, origins);

@@ -104,6 +104,7 @@ export class Ghost {
   private lastT = -1;
   private pose: PlayerPose & { position: number[]; velocity: number[] } = { position: [0, 0, 0], velocity: [0, 0, 0], yaw: 0, pitch: 0, crouched: false, grounded: true, sidemove: 0, forwardmove: 0 };
   private trailPts = new Float32Array(400 * 3);
+  private trailTmp = [0, 0, 0];
   private tagPos = new THREE.Vector3();
   private tagAge = 1;
   private tagDelta: number | null = NaN;
@@ -198,15 +199,39 @@ export class Ghost {
   private wasMoving = false;
   private tickSrc: TickSource | null = null;
 
+  /**
+   * The pose handed to the model for a tick: a copy of `this.pose` (which the frame's own sample() overwrites after
+   * the stepper ran), into one scratch object. The model keeps it by reference, but each one is read (setState ->
+   * update, then present) before the next tick's pose is written, and the last one written is the one it keeps.
+   */
+  private tickPose: (PlayerPose & { position: number[]; velocity: number[] }) | null = null;
+  private tickPoseOf(q: PlayerPose): PlayerPose {
+    const p = (this.tickPose ??= { ...this.pose, position: [0, 0, 0], velocity: [0, 0, 0] });
+    const position = p.position, velocity = p.velocity;
+    Object.assign(p, q);
+    p.position = position;
+    p.velocity = velocity;
+    for (let k = 0; k < 3; k++) {
+      position[k] = this.pose.position[k];
+      velocity[k] = this.pose.velocity[k];
+    }
+    return p;
+  }
+
+  /** Trail point `i` at tick tt, three.js space, 6 units up. */
+  private trailPoint(pts: Float32Array, i: number, tt: number): void {
+    const tmp = this.positionAt(tt, this.trailTmp);
+    pts[i * 3] = tmp[0];
+    pts[i * 3 + 1] = tmp[2] + 6;
+    pts[i * 3 + 2] = -tmp[1];
+  }
+
   /** The ghost's frames as a TickSource (the TickStepper's whole-tick poses, pre-roll, teleports). */
   private tickSource(): TickSource {
     return (this.tickSrc ??= {
       interval: this.d.tickInterval,
       n: this.frameCount - 1,
-      poseAt: (k) => {
-        const q = this.sample(k, true);
-        return { ...q, position: [...this.pose.position], velocity: [...this.pose.velocity] };
-      },
+      poseAt: (k) => this.tickPoseOf(this.sample(k, true)),
       prerollTo: (k) => {
         // The ghost's last 0.6 s before tick k, stopping at a teleport.
         const ticks = 1 / this.d.tickInterval;
@@ -215,8 +240,7 @@ export class Ghost {
         return (u) => {
           const tt = k - u * ticks;
           if (tt < from) return null;
-          const q = this.sample(tt, true);
-          return { ...q, position: [...this.pose.position], velocity: [...this.pose.velocity] };
+          return this.tickPoseOf(this.sample(tt, true));
         };
       },
       teleported: (k) => k > 0 && this.teleportBetween(k - 1, k),
@@ -322,23 +346,15 @@ export class Ghost {
       const from = Math.max(d.startTick, t - TRAIL_SECONDS / d.tickInterval);
       const pts = this.trailPts;
       let count = 0;
-      const tmp = [0, 0, 0];
-      const push = (tt: number) => {
-        this.positionAt(tt, tmp);
-        pts[count * 3] = tmp[0];
-        pts[count * 3 + 1] = tmp[2] + 6;
-        pts[count * 3 + 2] = -tmp[1];
-        count++;
-      };
       const first = Math.ceil(from / TRAIL_STEP) * TRAIL_STEP;
       // The sample the trail starts at: shapes laid per sample (player/trail.ts) stay where they were laid.
       let start = first;
       for (let k = first; k < t && count < 398; k += TRAIL_STEP) {
         if (count > 0 && this.teleportBetween(Math.max(0, k - TRAIL_STEP), k)) count = 0;
         if (!count) start = k;
-        push(k);
+        this.trailPoint(pts, count++, k);
       }
-      push(t);
+      this.trailPoint(pts, count++, t);
       this.trail.set(pts, count, camera, Math.min(1, o.opacity * 1.2), 2.5, start / TRAIL_STEP);
     } else this.trail.clear();
 

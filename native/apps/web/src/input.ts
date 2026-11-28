@@ -156,6 +156,11 @@ export interface SamplerDelivery {
   readonly parentX: number; readonly parentY: number; readonly acceptedX: number; readonly acceptedY: number;
 }
 
+/** The binds as a value (Input.updateBinds): action keys, command binds and aliases. */
+function bindsKey(binds: Partial<Record<BindAction, string[]>>, commands: { binds?: Record<string, string>; aliases?: Aliases }): string {
+  return JSON.stringify([binds, commands.binds ?? {}, commands.aliases ?? {}]);
+}
+
 export class Input {
   private sampler: InputSampler | null = null;
   private samplerDelivery = 0;
@@ -545,7 +550,11 @@ export class Input {
     document.addEventListener("visibilitychange", () => {
       this.down.clear();
       this.releaseAll();
-      if (document.visibilityState === "visible") rearm();
+      if (document.visibilityState !== "visible") return;
+      rearm();
+      // The first frame back spans the hidden time: not a stall (the input stats and the stall log read its duration).
+      // With the chat open the cursor is free and `locked` stays true across a hidden tab, so it would count.
+      this.filter.stats.skipFrame(performance.now());
     });
     document.addEventListener(
       "wheel",
@@ -660,7 +669,7 @@ export class Input {
     const f = this.filter;
     const reports = source !== 2 ? reportsOf(e) : null;
     const timed = this.timedActive;
-    f.push(dx, dy, e.timeStamp, source !== 2 && (f.enabled || this.collectReports || timed) ? reports : null);
+    f.push(dx, dy, e.timeStamp, source !== 2 && (f.enabled || this.collectReports || timed) ? reports : null, performance.now());
     if (this.lookSink) {
       // Freecam: the camera turns, the view and the input stats don't (R2).
       const s = this.settings;
@@ -745,7 +754,7 @@ export class Input {
       return;
     }
     // Exactly one filter invocation per real selected callback, with the validated representation.
-    this.filter.push(e.movementX, e.movementY, e.timeStamp, validated.quality === "children" ? validated.reports : null);
+    this.filter.push(e.movementX, e.movementY, e.timeStamp, validated.quality === "children" ? validated.reports : null, performance.now());
     this.eventsSince++;
     this.reportsSince += observedChildren || 1;
     const unchanged = this.filter.outX === e.movementX && this.filter.outY === e.movementY;
@@ -955,7 +964,19 @@ export class Input {
     this.onJumpToggle?.(on);
   }
 
+  /**
+   * prefs.watch: setBinds only when the binds changed. Every settings write runs the watcher, and setBinds re-seeds the
+   * timed keys, which drops pending key edges (a held key takes effect a tick early, a tap inside the holdback is lost).
+   * Prefs are mutated in place, so this compares a snapshot (bindsKey), never the objects.
+   */
+  updateBinds(binds: Partial<Record<BindAction, string[]>>, commands: { binds?: Record<string, string>; aliases?: Aliases } = {}): void {
+    if (bindsKey(binds, commands) !== this.appliedBinds) this.setBinds(binds, commands);
+  }
+  /** bindsKey of the binds setBinds last applied. */
+  private appliedBinds = "";
+
   setBinds(binds: Partial<Record<BindAction, string[]>>, commands: { binds?: Record<string, string>; aliases?: Aliases } = {}): void {
+    this.appliedBinds = bindsKey(binds, commands);
     if (this.sampler) this.releaseAll();
     this.codeBits.clear();
     this.codeAction.clear();

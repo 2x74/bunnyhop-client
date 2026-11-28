@@ -1,6 +1,6 @@
 {
   "source": "apps/web/src/mouse-filter.ts",
-  "sha256": "c3ba91d170d99e65931c36c104f781b5e19ab1ba2f625188790162378213b877",
+  "sha256": "ccff9483504e5f16ed48c86546764f5d7b6fc2f3f44533518de34d7a4e915ad0",
   "startMs": 1000,
   "scenarios": [
     {

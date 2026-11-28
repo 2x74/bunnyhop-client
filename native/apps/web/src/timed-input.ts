@@ -23,7 +23,7 @@
 // the page. 8% of Firefox runs had event times that aren't on it at all (input age up to 10^6 ms), and Safari's run
 // ~24 ms behind. A time more than MAX_AGE_MS old (or in the future) counts as received now, never as late. If reports
 // still arrive late at the largest holdback (STUCK_WINDOWS windows over GIVE_UP_SHARE), the stamps are no use here:
-// the session goes back to arrival times, i.e. each command takes what had arrived, as before timed input.
+// the session goes back to arrival times, i.e. each command takes what had arrived, as before timed input (holdback 0).
 
 /** Movement direction bits (input.ts IN_FORWARD | IN_BACK | IN_MOVELEFT | IN_MOVERIGHT): timed like the mouse. */
 export const TIMED_KEY_BITS = (1 << 3) | (1 << 4) | (1 << 9) | (1 << 10);
@@ -79,6 +79,14 @@ export interface Taken {
   pulse: number;
 }
 
+/**
+ * Is event time `t` on the performance.now() clock it was received at (`now`)? Not when it is more than MAX_AGE_MS old,
+ * in the future (by more than 1 ms), or not a time at all: another clock (see CLOCKS).
+ */
+export function plausibleStamp(t: number, now: number): boolean {
+  return Number.isFinite(t) && t > 0 && t <= now + 1 && now - t <= MAX_AGE_MS;
+}
+
 /** Sorted insert from the back (reports arrive in order nearly always). */
 function insert<T extends { t: number }>(q: T[], head: number, v: T): void {
   let i = q.length;
@@ -117,7 +125,7 @@ export class TimedInput {
   /** `t` as a usable report time on the performance.now() clock it was received at (`now`). */
   stamp(t: number, now: number): number {
     if (this.unreliable) return now;
-    return Number.isFinite(t) && t > 0 && t <= now + 1 && now - t <= MAX_AGE_MS ? Math.min(t, now) : now;
+    return plausibleStamp(t, now) ? Math.min(t, now) : now;
   }
 
   get pending(): number {
@@ -166,11 +174,21 @@ export class TimedInput {
     return b;
   }
 
+  /**
+   * Once per WINDOW reports. Given up (unreliable): the holdback is 0 from that window on and never raised again, so each
+   * command takes what had arrived by its boundary, as before timed input (at 8 ms every input landed 8 ms late until
+   * the holdback had decayed, minutes later).
+   */
   private adapt(): void {
     const share = this.winLate / this.winSeen;
     this.winSeen = this.winLate = 0;
+    if (this.unreliable) return;
     if (this.holdbackMs >= HOLDBACK_MAX && share > GIVE_UP_SHARE) {
-      if (++this.stuck >= STUCK_WINDOWS) this.unreliable = true;
+      if (++this.stuck >= STUCK_WINDOWS) {
+        this.unreliable = true;
+        this.holdbackMs = 0;
+        return;
+      }
     } else this.stuck = 0;
     if (share > LATE_HIGH) {
       this.holdbackMs = Math.min(HOLDBACK_MAX, this.holdbackMs + RAISE_MS);

@@ -21,6 +21,11 @@ const CELL = 1024;
 const CAPTURE_DISTANCE = 1536;
 const CAPTURE_MARGIN = 256;
 
+const REFLECTION_UNIFORMS = [
+  { texture: "uReflection", matrix: "uReflectionMatrix", ready: "uReflectionReady" },
+  { texture: "uReflectionB", matrix: "uReflectionMatrixB", ready: "uReflectionReadyB" },
+] as const;
+
 const isWaterSurface = (m: THREE.Material): m is THREE.ShaderMaterial => m instanceof THREE.ShaderMaterial && !!m.userData.waterSurface;
 /** Whether `root` has a surface WaterCapture would capture for (cached per root). */
 const waterIn = new WeakMap<THREE.Object3D, boolean>();
@@ -47,6 +52,28 @@ export class WaterCapture {
   private captureType: THREE.TextureDataType = THREE.UnsignedByteType;
   /** Captured last frame (CAPTURE_MARGIN applies). */
   private near = false;
+  // Per-frame scratch (render() never runs nested: `rendering`).
+  private size = new THREE.Vector2();
+  private frustum = new THREE.Frustum();
+  private viewProjection = new THREE.Matrix4();
+  private eye = new THREE.Vector3();
+  private visible: Surface[] = [];
+  private shown: boolean[] = [];
+  private viewport = new THREE.Vector4();
+  private scissor = new THREE.Vector4();
+  private groups = new Map<number, Surface[]>();
+  private groupPool: Surface[][] = [];
+  private heights: number[] = [];
+  private sortY = 0;
+  private byPlaneDistance = (a: number, b: number) => Math.abs(this.sortY - a) - Math.abs(this.sortY - b);
+  private mirrored = new THREE.Vector3();
+  private forward = new THREE.Vector3();
+  private lookAt = new THREE.Vector3();
+  private up = new THREE.Vector3();
+  private plane = new THREE.Plane();
+  private clip = new THREE.Vector4();
+  private q = new THREE.Vector4();
+  private reflectionMatrix = new THREE.Matrix4();
   constructor(private scene: THREE.Scene) {
     this.color.depthTexture = new THREE.DepthTexture(1, 1, THREE.UnsignedIntType);
     this.scene.updateMatrixWorld(true);
@@ -96,20 +123,24 @@ export class WaterCapture {
       this.captureType = type;
       for (const target of [this.color, ...this.reflections]) { target.dispose(); target.texture.type = type; target.texture.needsUpdate = true; }
     }
-    const size = renderer.getDrawingBufferSize(new THREE.Vector2());
-    const frustum = new THREE.Frustum().setFromProjectionMatrix(new THREE.Matrix4().multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
+    const size = renderer.getDrawingBufferSize(this.size);
+    const frustum = this.frustum.setFromProjectionMatrix(this.viewProjection.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
     // Water in view, close enough, and seen from above (the surface seen from below never reads the captures).
-    const eye = camera.getWorldPosition(new THREE.Vector3());
+    const eye = camera.getWorldPosition(this.eye);
     const limit = CAPTURE_DISTANCE + (this.near ? CAPTURE_MARGIN : 0);
-    const visible = this.surfaces.filter(s => (s.height === null || eye.y > s.height) && s.bounds.distanceToPoint(eye) <= limit && frustum.intersectsBox(s.bounds));
+    const visible = this.visible;
+    visible.length = 0;
+    for (const s of this.surfaces) if ((s.height === null || eye.y > s.height) && s.bounds.distanceToPoint(eye) <= limit && frustum.intersectsBox(s.bounds)) visible.push(s);
     this.near = visible.length > 0;
     if (!visible.length) return;
-    const target = renderer.getRenderTarget(), viewport = renderer.getViewport(new THREE.Vector4()), scissor = renderer.getScissor(new THREE.Vector4());
+    const target = renderer.getRenderTarget(), viewport = renderer.getViewport(this.viewport), scissor = renderer.getScissor(this.scissor);
     const scissorTest = renderer.getScissorTest(), autoClear = renderer.autoClear, xr = renderer.xr.enabled;
-    const hidden = this.surfaces.map(s => [s.material, s.material.visible] as const);
+    const surfaces = this.surfaces, shown = this.shown;
+    shown.length = surfaces.length;
+    for (let k = 0; k < surfaces.length; k++) shown[k] = surfaces[k].material.visible;
     this.rendering = true;
     try {
-      hidden.forEach(([material]) => { material.visible = false; });
+      for (const s of surfaces) s.material.visible = false;
       renderer.xr.enabled = false;
       renderer.autoClear = true;
       renderer.setScissorTest(false);
@@ -123,40 +154,52 @@ export class WaterCapture {
         material.uniforms.uCameraNearFar.value.set(camera.near, camera.far);
         material.uniforms.uCaptureReady.value = 1;
       }
-      const groups = new Map<number, Surface[]>();
+      // Planes by height, nearest to the eye first (a stable sort: ties keep the order the heights were first seen).
+      const groups = this.groups, heights = this.heights;
+      groups.clear();
+      heights.length = 0;
       for (const surface of visible) {
         if (surface.height === null || !Number.isFinite(surface.height) || camera.position.y <= surface.height + 0.1) continue;
         const key = Math.round(surface.height * 10) / 10;
-        const group = groups.get(key) ?? []; group.push(surface); groups.set(key, group);
+        let group = groups.get(key);
+        if (!group) {
+          group = this.groupPool[heights.length] ??= [];
+          group.length = 0;
+          groups.set(key, group);
+          heights.push(key === 0 ? 0 : key); // as the Map keeps it: -0 as 0
+        }
+        group.push(surface);
       }
-      const selected = [...groups].sort((a, b) => Math.abs(camera.position.y - a[0]) - Math.abs(camera.position.y - b[0])).slice(0, Math.min(2, Math.max(0, quality.maxReflectionPlanes)));
-      for (let i = 0; i < selected.length && quality.reflectionScale > 0; i++) {
-        const [height, surfaces] = selected[i];
+      this.sortY = camera.position.y;
+      heights.sort(this.byPlaneDistance);
+      const planes = Math.min(heights.length, 2, Math.max(0, quality.maxReflectionPlanes));
+      for (let i = 0; i < planes && quality.reflectionScale > 0; i++) {
+        const height = heights[i], group = groups.get(height)!;
         const reflection = this.reflections[i] ?? (this.reflections[i] = new THREE.WebGLRenderTarget(1, 1, { type: this.captureType }));
         this.resize(reflection, size, quality.reflectionScale);
         this.camera.copy(camera);
-        const mirrored = eye.clone(); mirrored.y = 2 * height - mirrored.y;
-        const forward = camera.getWorldDirection(new THREE.Vector3()); forward.y *= -1;
+        const mirrored = this.mirrored.copy(eye); mirrored.y = 2 * height - mirrored.y;
+        const forward = camera.getWorldDirection(this.forward); forward.y *= -1;
         this.camera.position.copy(mirrored);
         this.camera.up.copy(camera.up).transformDirection(camera.matrixWorld); this.camera.up.y *= -1;
-        this.camera.lookAt(mirrored.clone().add(forward)); this.camera.updateMatrixWorld(true);
+        this.camera.lookAt(this.lookAt.copy(mirrored).add(forward)); this.camera.updateMatrixWorld(true);
         // Oblique near plane removes geometry beneath the reflecting plane (no scene mutations).
-        const plane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -height).applyMatrix4(this.camera.matrixWorldInverse);
-        const clip = new THREE.Vector4(plane.normal.x, plane.normal.y, plane.normal.z, plane.constant);
+        const plane = this.plane.set(this.up.set(0, 1, 0), -height).applyMatrix4(this.camera.matrixWorldInverse);
+        const clip = this.clip.set(plane.normal.x, plane.normal.y, plane.normal.z, plane.constant);
         const projection = this.camera.projectionMatrix.elements;
-        const q = new THREE.Vector4((Math.sign(clip.x) + projection[8]) / projection[0], (Math.sign(clip.y) + projection[9]) / projection[5], -1, (1 + projection[10]) / projection[14]);
+        const q = this.q.set((Math.sign(clip.x) + projection[8]) / projection[0], (Math.sign(clip.y) + projection[9]) / projection[5], -1, (1 + projection[10]) / projection[14]);
         const denominator = clip.dot(q);
         if (Math.abs(denominator) < 1e-6) continue;
         clip.multiplyScalar(2 / denominator);
         projection[2] = clip.x; projection[6] = clip.y; projection[10] = clip.z + 1; projection[14] = clip.w;
         this.camera.projectionMatrixInverse.copy(this.camera.projectionMatrix).invert();
         renderer.setRenderTarget(reflection); renderer.clear(); renderer.render(this.scene, this.camera);
-        const matrix = new THREE.Matrix4().multiplyMatrices(this.camera.projectionMatrix, this.camera.matrixWorldInverse);
-        for (const { material } of surfaces) {
-          const suffix = i === 0 ? "" : "B";
-          material.uniforms[`uReflection${suffix}`].value = reflection.texture;
-          material.uniforms[`uReflectionMatrix${suffix}`].value.copy(matrix);
-          material.uniforms[`uReflectionReady${suffix}`].value = 1;
+        const matrix = this.reflectionMatrix.multiplyMatrices(this.camera.projectionMatrix, this.camera.matrixWorldInverse);
+        const names = REFLECTION_UNIFORMS[i === 0 ? 0 : 1];
+        for (const { material } of group) {
+          material.uniforms[names.texture].value = reflection.texture;
+          material.uniforms[names.matrix].value.copy(matrix);
+          material.uniforms[names.ready].value = 1;
           material.uniforms.uReflectionHeight.value.setComponent(i, height);
         }
       }
@@ -168,7 +211,7 @@ export class WaterCapture {
         material.uniforms.uReflectionReadyB.value = 0;
       }
     } finally {
-      hidden.forEach(([material, visible]) => { material.visible = visible; });
+      for (let k = 0; k < surfaces.length; k++) surfaces[k].material.visible = shown[k];
       renderer.setRenderTarget(target); renderer.setViewport(viewport); renderer.setScissor(scissor);
       renderer.setScissorTest(scissorTest); renderer.autoClear = autoClear; renderer.xr.enabled = xr;
       this.rendering = false;

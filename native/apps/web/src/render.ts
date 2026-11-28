@@ -753,9 +753,13 @@ export async function buildWorld(
   };
 
   const lm = core.lightmap();
+  // The entity lump, parsed once for every reader below (each core.entities() call re-parses it). Nothing between here
+  // and the end of the build runs the simulation, so the entity set can't change; the readers only read it
+  // (render-entities-once.test.ts runs them on frozen entities).
+  const entities = core.entities();
   // The core's atlas is style 0 only; add the named / patterned lights' pages (lightstyles.ts), switched on and off
   // with the core's light states in `update`. `?nolightstyles` skips that (before / after comparisons).
-  const lightStyles = opts.bsp && !appLocation().searchParams.has("nolightstyles") ? lightStyleAtlas(lm, opts.bsp, core.entities()) : null;
+  const lightStyles = opts.bsp && !appLocation().searchParams.has("nolightstyles") ? lightStyleAtlas(lm, opts.bsp, entities) : null;
   const styles = lightStyles?.result;
   if (styles?.skipped && styles.styledFaces) console.warn(`light styles not applied: ${styles.skipped}`);
   const lightMap = lightmapTexture(lm);
@@ -827,7 +831,7 @@ export async function buildWorld(
       }
       return textures.get(key)!;
     };
-    const sun = mapSunDirection(core.entities());
+    const sun = mapSunDirection(entities);
     const normals = new Map<string, THREE.Texture | null>();
     const embeddedNormal = (name: string): THREE.Texture | null => {
       const path = embeddedNormalPath(name, p => core.contentRead(p));
@@ -1034,8 +1038,8 @@ export async function buildWorld(
   // Brush entities' render keys and the classes CS:S never draws (brush-render.ts, brush-visibility.ts).
   // `?renderkeys=0` draws them as before (before / after comparisons).
   const renderKeysOn = params.get("renderkeys") !== "0";
-  const hiddenModels = hiddenTriggerModels(core.entities());
-  if (renderKeysOn) for (const model of undrawnClassModels(core.entities())) hiddenModels.add(model);
+  const hiddenModels = hiddenTriggerModels(entities);
+  if (renderKeysOn) for (const model of undrawnClassModels(entities)) hiddenModels.add(model);
   const models = new Map<number, THREE.Mesh>();
   const skyWorld = new Map<number, THREE.Mesh>();
   /** The main view's brush model meshes (potato mode swaps their geometry and materials). */
@@ -1086,7 +1090,6 @@ export async function buildWorld(
   const tints = new Map<number, { tint: readonly [number, number, number]; materials: ReadonlySet<number> }>();
   {
     const fadesOn = params.get("fades") !== "0";
-    const entities = core.entities();
     const windows = fadesOn ? areaportalWindows(entities) : new Map<number, never>();
     // The first entity of each brush model whose keys change how it draws. Not the ones the map changes while it runs
     // (the core doesn't carry that), a window's brush (the window entity draws it), or the per-frame fades.
@@ -1232,9 +1235,9 @@ export async function buildWorld(
         animProps = animatedProps({
           core,
           makeStudio: (h) => new StudioData(core, h),
-          entities: animatedPropEntities(core.entities()),
+          entities: animatedPropEntities(entities),
           // The map, for the random animators' seeds: every entity's class, name and origin.
-          mapSeed: hashSeed(core.entities().map((e) => `${e.classname ?? ""}|${e.targetname ?? ""}|${e.origin ?? ""}`).join("\n")),
+          mapSeed: hashSeed(entities.map((e) => `${e.classname ?? ""}|${e.targetname ?? ""}|${e.origin ?? ""}`).join("\n")),
           fallbacks: moving,
           light: propLight
             ? (x, y, z, out) => {
@@ -1256,26 +1259,26 @@ export async function buildWorld(
     const desc = index < 0 ? undefined : built.descs[materials.length + index];
     return desc && desc.texture >= 0 ? built.texture(desc.texture) : null;
   };
-  const explosions = mapSha === CRASH_BSP_SHA ? crashExplosions(core.entities(), effectTexture, path => {
+  const explosions = mapSha === CRASH_BSP_SHA ? crashExplosions(entities, effectTexture, path => {
     const payload = core.texturePath(`materials/${path}.vtf`, support.s3tc, true);
     return payload ? textureFromPayload(payload, support, THREE.NoColorSpace) : null;
   }) : null;
   if (explosions) root.add(explosions.root);
-  const trails = spriteTrails(core.entities(), effectTexture);
+  const trails = spriteTrails(entities, effectTexture);
   if (trails) root.add(trails.root);
   // env_smokestack puffs (bhop_absolutebhop_v4's sky level: the clouds are the only visible part of its platforms).
   // Kept in potato mode for that reason.
-  const smoke = smokeStacks(core.entities(), effectTexture);
+  const smoke = smokeStacks(entities, effectTexture);
   if (smoke) root.add(smoke.root);
   // func_smokevolume clouds (bhop_arcane's mist); map-effects/smoke.ts draws only those here (stacks blanked out so
   // entity indices still match the core's effect states). Hidden in potato mode.
   const modelBounds = brushBounds(opts.bsp);
-  const smokeVolumes = mapSmoke(core.entities().map((e) => (/^env_smokestack$/i.test(e.classname ?? "") ? {} : e)), modelBounds, effectTexture);
+  const smokeVolumes = mapSmoke(entities.map((e) => (/^env_smokestack$/i.test(e.classname ?? "") ? {} : e)), modelBounds, effectTexture);
   if (smokeVolumes) root.add(smokeVolumes.root);
   // func_precipitation snow and rain (map-effects/precipitation.ts). Nothing is built (its column traces, buffers) until
   // setPrecipitation turns it on. Hidden in potato mode.
   const traceFrom = new Float64Array(3), traceTo = new Float64Array(3);
-  const precipitation = mapPrecipitation(core.entities(), modelBounds, (sx, sy, sz, ex, ey, ez) => {
+  const precipitation = mapPrecipitation(entities, modelBounds, (sx, sy, sz, ex, ey, ez) => {
     traceFrom[0] = sx; traceFrom[1] = sy; traceFrom[2] = sz;
     traceTo[0] = ex; traceTo[1] = ey; traceTo[2] = ez;
     return traceRay(core, traceFrom, traceTo, 0);
@@ -1349,10 +1352,10 @@ export async function buildWorld(
   const applyFrost = () => modelLight.setFrost(frostOn && !potatoOn && precipitationDensity > 0 ? snowAt : null);
   // Maps with HDR lighting get CS:S's HDR look (graphics/source-hdr.ts); this also marks the world root.
   container.userData.lightmapHdr = lm.hdr;
-  const localLights = authoredLocalLights(core.entities());
+  const localLights = authoredLocalLights(entities);
   container.userData.authoredLocalLights = localLights.lights;
   // Light directions are authored in Source Z-up space. Light-environment angles point along the incoming rays.
-  const sun = core.entities().find(e => /^(env_sun|light_environment)$/i.test(e.classname ?? ""));
+  const sun = entities.find(e => /^(env_sun|light_environment)$/i.test(e.classname ?? ""));
   if (sun) {
     const angles = (sun.angles ?? "0 0 0").trim().split(/\s+/).map(Number);
     const pitch = (sun.pitch === undefined ? (angles[0] ?? 0) : -Number(sun.pitch)) * Math.PI / 180;
@@ -1360,7 +1363,7 @@ export async function buildWorld(
     const incoming = new THREE.Vector3(Math.cos(pitch) * Math.cos(yaw), Math.cos(pitch) * Math.sin(yaw), -Math.sin(pitch));
     const direction = incoming.negate().applyAxisAngle(new THREE.Vector3(1, 0, 0), -Math.PI / 2).normalize();
     const raw = (sun.rendercolor ?? sun._light ?? "255 244 220").trim().split(/\s+/).map(Number);
-    const environment=core.entities().find(e=>e.classname?.toLowerCase()==="light_environment");
+    const environment=entities.find(e=>e.classname?.toLowerCase()==="light_environment");
     const irradiance=sourceLightColor(environment?._lightHDR,environment?._light??sun._light??sun.rendercolor,"255 244 220");
     const ambient=sourceLightColor(environment?._ambientHDR,environment?._ambient,"172 196 204");
     container.userData.authoredSun = { direction, irradianceColor:new THREE.Color().setRGB((irradiance[0]??255)/255,(irradiance[1]??244)/255,(irradiance[2]??220)/255,THREE.SRGBColorSpace), ambientColor:new THREE.Color().setRGB((ambient[0]??172)/255,(ambient[1]??196)/255,(ambient[2]??204)/255,THREE.SRGBColorSpace), color: new THREE.Color().setRGB((raw[0] ?? 255)/255, (raw[1] ?? 244)/255, (raw[2] ?? 220)/255, THREE.SRGBColorSpace) };

@@ -26,6 +26,7 @@ import type { HybridGI } from "./hybrid-gi/index";
 import { WaterCapture } from "../water-capture";
 import { hdrWorld } from "./source-hdr";
 import { SourceHdrPass } from "./source-hdr-pass";
+import { sameView, viewKey } from "./view-key";
 import { GammaBlend } from "./gamma-blend";
 import { captureFinishEnvironment } from "../viewmodel/finishes/environment";
 
@@ -98,7 +99,10 @@ export class ComposerPipeline {
   private skyRuntime: SkyPackRuntime | null=null;
   private skyBackground=new SkyBackground();
   private clouds: CloudRenderer | null=null;
-  private skyStatus="";
+  /** The sky status last announced (bunnyhop:sky-status), compared field by field each frame. */
+  private skyStatus:{mode:string;loading:boolean;error:string|null;id:string|null;precision:string|null}|null=null;
+  /** The view the cloud pass last prepared this frame (view-key.ts). */
+  private cloudKey=viewKey();
   private skyMode: "map"|"procedural"|"pack"="map";
   private skyYaw=0;private skyExposure=1;
   private exportLocked=false;private queuedOptions:GraphicsOptions|null=null;
@@ -161,19 +165,19 @@ export class ComposerPipeline {
     const mapSun = lightingSource === "map" && asset?.lighting?.sun ? authoredSun(scene) : undefined;
     this.skyYaw = (mapSun ? alignedSkyYaw(mapSun.direction, asset!.lighting!.sun!.direction) : asset?.rotation ?? 0) + userYaw;
     this.skyExposure=(asset?.exposure??1)*2**THREE.MathUtils.clamp(this.options.skyExposure??0,-4,4);
-    const status={pipeline:this,mode:this.skyMode,loading:!!state?.loading,error:state?.error??null,id:asset?.id??null,precision:asset?.precision??null};const statusKey=JSON.stringify({...status,pipeline:undefined});if(statusKey!==this.skyStatus){this.skyStatus=statusKey;if(typeof document!=="undefined")document.dispatchEvent(new CustomEvent("bunnyhop:sky-status",{detail:status}));}
+    const loading=!!state?.loading,error=state?.error??null,id=asset?.id??null,precision=asset?.precision??null,last=this.skyStatus;
+    if(!last||last.mode!==this.skyMode||last.loading!==loading||last.error!==error||last.id!==id||last.precision!==precision){this.skyStatus={mode:this.skyMode,loading,error,id,precision};if(typeof document!=="undefined")document.dispatchEvent(new CustomEvent("bunnyhop:sky-status",{detail:{pipeline:this,mode:this.skyMode,loading,error,id,precision}}));}
     const previousSun=!!this.lighting?.sun;
     this.lighting = resolveLighting(scene, lightingSource, enabled ? asset?.lighting : undefined, this.skyYaw, this.skyExposure);
     if(this.composer&&previousSun!==!!this.lighting.sun)this.releaseEffects();
     this.applyAppearance();
     if(scene!==this.boundsScene){scene.updateMatrixWorld(true);const bounds=new THREE.Box3();scene.traverse(o=>{if(o instanceof THREE.Mesh&&o.renderOrder>=-900&&!o.geometry.getAttribute('center')){o.geometry.computeBoundingBox();if(o.geometry.boundingBox)bounds.union(o.geometry.boundingBox.clone().applyMatrix4(o.matrixWorld));}});this.worldTop=Number.isFinite(bounds.max.y)?bounds.max.y:0;this.boundsScene=scene;}
     const cloudOn=enabled&&!!this.options.clouds&&camera instanceof THREE.PerspectiveCamera;
-    let cloudKey='';
+    const cloudKey=this.cloudKey;cloudKey.valid=false;
     const prepare=(view:THREE.Camera)=>{
       if(!(view instanceof THREE.PerspectiveCamera)||!cloudOn)return;
       view.updateMatrixWorld();const viewport=this.renderer.getCurrentViewport(new THREE.Vector4());
-      const key=view.uuid+view.matrixWorld.elements.join(',')+view.projectionMatrix.elements.join(',')+viewport.z+':'+viewport.w;
-      if(key===cloudKey)return;cloudKey=key;
+      if(sameView(cloudKey,view,viewport))return;
       const cloud=this.clouds??=new CloudRenderer(this.renderer);cloud.setSize(Math.max(1,viewport.z),Math.max(1,viewport.w));
       cloud.update(view,{direction:this.lighting!.sun?.direction??new THREE.Vector3(0,1,0),color:this.lighting!.sun?.irradianceColor??this.lighting!.sun?.color??new THREE.Color(0,0,0),ambient:this.lighting!.ambient??new THREE.Color(.18,.2,.22)},timeSeconds,{enabled:true,quality:this.options.cloudQuality,coverage:this.options.cloudCoverage,density:this.options.cloudDensity,baseHeight:Math.max(16384,this.worldTop+2048),seed:1});
     };

@@ -167,7 +167,7 @@ registerSettingsSection(
             keywords: "fov speed zoom fast velocity feedback",
           }),
           ui.toggle("Smooth stairs", () => P().viewmodel.smoothStairs, set("smoothStairs"), {
-            desc: "Walking up or down steps, your view glides instead of jumping a step at a time, as in CS:S (cl_smoothstairs). Only while you walk on the ground: bhops, jumps and teleports look exactly the same either way. Only the picture moves: your aim, movement and replays are untouched. On by default.",
+            desc: "Walking up or down steps, your view glides instead of jumping a step at a time, as in CS:S (cl_smoothstairs). Only while you stay on the ground: hop chains and teleports look the same either way. Only the picture moves: your aim, movement and replays are untouched. On by default.",
             keywords: "cl_smoothstairs stairs steps smooth camera view height glide",
           }),
         ),
