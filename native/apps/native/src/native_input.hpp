@@ -170,6 +170,12 @@ inline bool turn_binds_allowed(std::string_view style, bool practice) {
     return style != "scroll" || practice;
 }
 
+// Legit Scroll turns are fine wherever the attempt can't count. The tick and the camera preview share this rule, so
+// the view doesn't turn in 100 Hz steps when only the tick allows it.
+inline bool turn_binds_allowed(std::string_view style, bool practice, bool lesson_active, bool after_noclip) {
+    return turn_binds_allowed(style, practice || lesson_active || after_noclip);
+}
+
 // Turnbinds in Legit Scroll keep the attempt local, including pre-start ticks.
 struct TurnAdmission {
     bool local_only = false;

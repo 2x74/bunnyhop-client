@@ -3653,8 +3653,9 @@ int run(const native::Options &opt) {
                 const bool turns_allowed = captured
                                            && native::turn_binds_allowed(
                                                    active_style,
-                                                   (tutorial_runner.lesson && tutorial_runner.lesson->is_active())
-                                                           || practice.active || feedback.ssj_was_noclip
+                                                   practice.active,
+                                                   tutorial_runner.lesson && tutorial_runner.lesson->is_active(),
+                                                   feedback.ssj_was_noclip
                                            );
                 const auto &turns = recorder.input.active() ? recorder.input.turns : configured_turns;
                 const double rate = turns.apply(input, input_timeline.held(held_codes), dt, turns_allowed);
@@ -4154,7 +4155,13 @@ int run(const native::Options &opt) {
             // Show turnbind motion between ticks too, so turning is smooth at any frame rate.
             if (simulation_active && !viewer.active && !spectator) {
                 const auto &turns = recorder.input.active() ? recorder.input.turns : configured_turns;
-                const bool allowed = captured && native::turn_binds_allowed(active_style, practice.active);
+                const bool allowed = captured
+                                     && native::turn_binds_allowed(
+                                             active_style,
+                                             practice.active,
+                                             tutorial_runner.lesson && tutorial_runner.lesson->is_active(),
+                                             feedback.ssj_was_noclip
+                                     );
                 turns.apply(
                         camera_input,
                         input_timeline.binds().held(held_codes),
