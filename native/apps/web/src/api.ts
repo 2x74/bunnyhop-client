@@ -43,9 +43,9 @@ export interface GameStats {
 
 export interface MostWatchedEntry { rank: number; views: number; player: ApiPlayer }
 /** The Stats screen's player leaderboards (apps/api src/stat-boards.ts). */
-export type StatBoardId = "wrs" | "hardest" | "maps" | "finishes" | "playtime" | "views" | "gifts";
-/** value: the count (hardest clears: maps at `tier`, the highest tier cleared). */
-export interface StatBoardEntry { rank: number; value: number; tier?: number; player: ApiPlayer }
+export type StatBoardId = "wrs" | "level" | "hardest" | "maps" | "finishes" | "playtime" | "views" | "gifts";
+/** value: the count (hardest clears: maps at `tier`, the highest tier cleared; level: the level, `xp` the total XP). */
+export interface StatBoardEntry { rank: number; value: number; tier?: number; xp?: number; player: ApiPlayer }
 export interface StatBoardPage { total: number; offset: number; entries: StatBoardEntry[]; me: StatBoardEntry | null; matches?: number }
 
 export interface NameBadgeSettings {

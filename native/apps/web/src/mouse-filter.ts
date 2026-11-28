@@ -112,6 +112,7 @@ const MAX_REPORT_GAP_MS = 20;
 export class InputStats {
   static readonly EVENTS = 2048;
   static readonly FRAMES = 240;
+  static readonly WHEELS = 128;
   /** Per motion event: time, accepted magnitude, magnitude before filtering (the dropped report's for spikes), flag. */
   readonly evT = new Float64Array(InputStats.EVENTS);
   readonly evMag = new Float32Array(InputStats.EVENTS);
@@ -131,6 +132,12 @@ export class InputStats {
   readonly frDur = new Float32Array(InputStats.FRAMES);
   readonly frAge = new Float32Array(InputStats.FRAMES);
   frHead = 0;
+  /**
+   * Per wheel notch the game took: how long after its own timestamp the page received it (ms; -1: none). Headless
+   * Chromium delivers wheel events about 25 ms late where keys take 0.1 ms; this is the figure on players' machines.
+   */
+  readonly whAge = new Float32Array(InputStats.WHEELS).fill(-1);
+  whHead = 0;
   /** Motion events, and mouse reports in them (coalesced events; = events where the browser has none). */
   events = 0;
   samples = 0;
@@ -202,6 +209,12 @@ export class InputStats {
     this.lastFrameT = now;
   }
 
+  /** A wheel notch received `ageMs` after its timestamp. */
+  wheel(ageMs: number): void {
+    this.whAge[this.whHead] = Math.max(0, ageMs);
+    this.whHead = (this.whHead + 1) % InputStats.WHEELS;
+  }
+
   longTask(ms: number): void {
     this.longTasks++;
     if (ms > this.maxLongTask) this.maxLongTask = ms;
@@ -255,7 +268,8 @@ export class InputStats {
 
   reset(): void {
     for (const a of [this.evT, this.evMag, this.evRaw, this.evFlag, this.evN, this.evSpan, this.frT, this.frDur, this.frAge]) a.fill(0);
-    this.evHead = this.frHead = 0;
+    this.whAge.fill(-1);
+    this.evHead = this.frHead = this.whHead = 0;
     this.events = this.samples = this.spikes = this.discards = this.mismatches = 0;
     this.maxDelta = this.maxSpike = 0;
     this.framesOver25 = this.framesOver50 = this.maxFrame = this.longTasks = this.maxLongTask = 0;

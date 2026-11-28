@@ -8,7 +8,7 @@
 import { InputSampler, type SamplerOptions, type SamplerPolicy, type SampledInput, type SamplerReset, type Payload, type SamplerEvidence } from "./input-sampler";
 import { mapViewPitch } from "./input-view";
 import { validateMotion } from "./input-motion";
-import { TIMED_KEY_BITS, TIMED_PRESSES, TimedInput } from "./timed-input";
+import { plausibleStamp, TIMED_KEY_BITS, TIMED_PRESSES, TimedInput } from "./timed-input";
 import type { Action } from "./ui/settings";
 import { DEFAULT_BINDS, guardSideMouseButtons, isWeaponAction, mouseCode, type BindAction } from "./binds";
 import { cursorFree, cursorHeld, endFreeCursorAsPause, setCursorFree } from "./free-cursor";
@@ -320,8 +320,9 @@ export class Input {
     return b | (a ? (ACTION_PRESS_BITS[a] ?? 0) : 0);
   }
   /** Timed input's adapted holdback and its report counts (input stats, the experiment's sampler holdback). */
-  get timedStats(): { holdbackMs: number; reports: number; late: number; pending: number; unreliable: boolean } {
-    return { holdbackMs: this.ti.holdbackMs, reports: this.ti.reports, late: this.ti.late, pending: this.ti.pending, unreliable: this.ti.unreliable };
+  get timedStats(): { holdbackMs: number; reports: number; late: number; pending: number; unreliable: boolean; pulses: number; latePulses: number } {
+    const ti = this.ti;
+    return { holdbackMs: ti.holdbackMs, reports: ti.reports, late: ti.late, pending: ti.pending, unreliable: ti.unreliable, pulses: ti.pulseCount, latePulses: ti.latePulses };
   }
   /** Everything pending goes into the next command (timed input turned off, keys released, a sensitivity change). */
   private commitPending(): void {
@@ -569,6 +570,8 @@ export class Input {
         const delta = e.deltaY !== 0 ? e.deltaY : e.shiftKey ? e.deltaX : 0;
         if (delta === 0) return;
         if (this.wheelSink) return this.wheelSink(delta < 0 ? 1 : -1);
+        const received = performance.now();
+        if (plausibleStamp(e.timeStamp, received)) this.filter.stats.wheel(received - e.timeStamp);
         const dir = delta < 0 ? "MWheelUp" : "MWheelDown";
         const cmdCode = this.cmdCodes.has(dir) ? dir : this.cmdCodes.has("MouseWheel") ? "MouseWheel" : null;
         if (cmdCode) return this.wheelCommand(cmdCode, e);

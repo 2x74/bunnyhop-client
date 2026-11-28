@@ -12,7 +12,7 @@ import { EV_DISCARD, EV_OK, EV_SPIKE, InputStats } from "./mouse-filter";
 import { stalls } from "./stall-log";
 
 const W = 400;
-const H = 200;
+const H = 213;
 /** Movement graph: the last SPAN ms in COLS columns. */
 const SPAN = 3000;
 const COLS = 150;
@@ -107,13 +107,15 @@ export class InputDebug {
     const f = fs ? frameNumbers(fs) : s;
     line(43, `${fs ? "replay " : ""}frame p50 ${f.frameP50} p99 ${f.frameP99} ms · >25ms ${f.over25} · >50ms ${f.over50} (worst ${f.worstFrame})`, f.over50 ? "#ff8a80" : undefined);
     line(56, `long tasks ${f.longTasks}${f.longTasks ? ` (max ${f.longTaskMax} ms)` : ""} · input age p50 ${s.ageP50} max ${s.ageMax} ms`);
+    const wheelLate = s.pulses ? ` · late ${(s.pulseLateShare * 100).toFixed(1)}% of ${s.pulses}` : "";
+    line(69, `wheel age p50 ${s.wheelAgeP50} max ${s.wheelAgeMax} ms${wheelLate}`, s.pulseLateShare > 0.1 ? "#ffb547" : undefined);
 
     // Movement per event over the last SPAN ms, a column per bucket (its largest event, log scale 1 .. 4096 counts):
     // dropped spikes red, post-lock discards orange.
     const st = this.input.filter.stats;
     const gx = 6;
     const gw = W - 12;
-    let top = 72;
+    let top = 85;
     let gh = 60;
     g.fillStyle = "rgba(255,255,255,0.06)";
     g.fillRect(gx, top, gw, gh);
@@ -169,6 +171,8 @@ export class InputDebug {
 }
 
 const r1 = (v: number) => Math.round(v * 10) / 10;
+/** `part / of` to four places (0 when nothing was counted). */
+const share = (part: number, of: number) => (of ? Math.round((part / of) * 1e4) / 1e4 : 0);
 
 /** Frame-time numbers of a stats ring (the summary's names). */
 export function frameNumbers(st: InputStats) {
@@ -190,6 +194,7 @@ export function summary(input: Input) {
   const now = performance.now();
   const rate = st.rates(now);
   const ages = st.frAge.filter((a) => a >= 0);
+  const wheelAges = st.whAge.filter((a) => a >= 0);
   return {
     lock: input.lockMode,
     rawError: input.rawError,
@@ -202,7 +207,7 @@ export function summary(input: Input) {
     presses: input.timed && input.timedPresses,
     holdbackMs: input.timedStats.holdbackMs,
     timedOff: input.timedStats.unreliable,
-    lateShare: input.timedStats.reports ? Math.round((input.timedStats.late / input.timedStats.reports) * 1e4) / 1e4 : 0,
+    lateShare: share(input.timedStats.late, input.timedStats.reports),
     pollHz: rate.pollHz,
     reportHz: rate.reportHz,
     eventHz: rate.eventHz,
@@ -217,5 +222,11 @@ export function summary(input: Input) {
     ...frameNumbers(st),
     ageP50: r1(InputStats.pct(Float32Array.from(ages, (a) => a + 1e-3), 0.5)),
     ageMax: r1(ages.length ? Math.max(...ages) : 0),
+    // Wheel notches: how long after their timestamp they reached the page, and the share stamped before a command that
+    // had already run (so they went into a later tick than the one they were made in).
+    wheelAgeP50: r1(InputStats.pct(Float32Array.from(wheelAges, (a) => a + 1e-3), 0.5)),
+    wheelAgeMax: r1(wheelAges.length ? Math.max(...wheelAges) : 0),
+    pulses: input.timedStats.pulses,
+    pulseLateShare: share(input.timedStats.latePulses, input.timedStats.pulses),
   };
 }

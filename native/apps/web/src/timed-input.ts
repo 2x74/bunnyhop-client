@@ -36,8 +36,13 @@ export const TIMED_KEY_BITS = (1 << 3) | (1 << 4) | (1 << 9) | (1 << 10);
  * anticheat reads (apps/api/src/input-analysis.ts). Off: those inputs are frame-sampled as before and no flag is written.
  */
 export const TIMED_PRESSES = true;
-/** Holdback at the start of a session (ms). */
-export const HOLDBACK_START = 2;
+/**
+ * Holdback at the start of a session (ms). 0: Chromium stamps reports about 1-2 ms before they reach the page, which
+ * is well inside a tick, and 93% of prod runs end at 0 (11-28). A 2 ms start put 12-21% of the presses made in the
+ * first seconds of every page load a tick late until it decayed; a machine whose reports really are late raises it
+ * within one window (0.4 s of 1 kHz motion).
+ */
+export const HOLDBACK_START = 0;
 export const HOLDBACK_MAX = 8;
 /** Reports per adaptation window. */
 const WINDOW = 400;
@@ -106,6 +111,9 @@ export class TimedInput {
   /** Diagnostics: reports received and how many arrived after their tick had run, since the session began. */
   reports = 0;
   late = 0;
+  /** Diagnostics: pulses (wheel notches) received, and how many were stamped at or before a command that already ran. */
+  pulseCount = 0;
+  latePulses = 0;
   private motion: Motion[] = [];
   private head = 0;
   private edges: Edge[] = [];
@@ -164,7 +172,10 @@ export class TimedInput {
    * stamped at or before a command that already ran goes into the next one, like a late report.
    */
   addPulse(t: number, bits: number): void {
-    if (bits) insert(this.pulses, this.pulseHead, { t, bits });
+    if (!bits) return;
+    this.pulseCount++;
+    if (t <= this.cut) this.latePulses++;
+    insert(this.pulses, this.pulseHead, { t, bits });
   }
 
   /** Pulses not yet in a command, as bits (timed presses turned off: they go into the next command). */

@@ -145,12 +145,12 @@ void test_late_reports_count_in_the_next_tick() {
 
 void test_holdback_adapts_like_the_web() {
     native::TimedInput queue;
-    assert(queue.holdback_ms == 1);
+    assert(queue.holdback_ms == 0);
     queue.take(100 * ms, [](double, double) {});
     for (int i = 0; i < 400; ++i) {
         queue.add_motion(97 * ms, 1, 0);
     }
-    assert(queue.holdback_ms == 1.5);
+    assert(queue.holdback_ms == .5);
     double got = 0;
     queue.take(110 * ms, [&](double x, double) { got += x; });
     assert(got == 400);
@@ -161,7 +161,19 @@ void test_holdback_adapts_like_the_web() {
         }
         queue.take(base + 20 * ms, [](double, double) {});
     }
-    assert(queue.holdback_ms == 1);
+    assert(queue.holdback_ms == 0);
+}
+
+void test_a_fresh_session_has_no_holdback() {
+    LoopHarness loop;
+    loop.start_at(start);
+    // Half a millisecond before the first boundary: that tick's, not the next one's.
+    loop.motion(start + 9 * ms + 500'000, 3);
+    loop.key(start + 9 * ms + 500'000, "KeyD", true);
+    loop.frame(start + 10 * ms);
+    assert(loop.rows.size() == 1);
+    assert(loop.rows[0].counts == 3);
+    assert(loop.rows[0].held == native::right);
 }
 
 void test_reports_late_at_the_largest_holdback_give_up_timestamps() {
@@ -833,6 +845,7 @@ int main() {
     test_pitch_uses_the_settings_each_report_was_made_with();
     test_late_reports_count_in_the_next_tick();
     test_holdback_adapts_like_the_web();
+    test_a_fresh_session_has_no_holdback();
     test_reports_late_at_the_largest_holdback_give_up_timestamps();
     test_giving_up_takes_input_at_arrival_time();
     test_stamps();
