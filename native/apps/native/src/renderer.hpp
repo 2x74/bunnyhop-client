@@ -57,6 +57,8 @@
 #include "hair_motion.hpp"
 #include "reduced_motion.hpp"
 #include "actor_volumes.hpp"
+#include "bones_ring.hpp"
+#include "lightmap_textures.hpp"
 #include <algorithm>
 #include <cmath>
 #include <deque>
@@ -456,6 +458,7 @@ class Renderer {
     GLuint program = 0, skyProgram = 0, depthProgram = 0, emptyVao = 0, lightmap = 0, white = 0, checker = 0,
            planesTexture = 0;
     std::vector<GLuint> ownedTextures;
+    native::LightmapTextures<Gl> lightmapTextures{gl};
     std::unordered_map<uint64_t, GLuint> textures;
     std::unordered_map<int32_t, std::pair<uint32_t, uint32_t>> textureSizes;
     std::unordered_map<int32_t, std::array<float, 3>> textureAverages;
@@ -2659,6 +2662,7 @@ public:
         // The atlas is sRGB-encoded linear light times its scale (bunnyhop_core::lightmap): decode, then divide.
         BhImage image{};
         lightmap = bh_lightmap(core, &image) ? upload(image, false, false, true) : white;
+        lightmapTextures.reset(lightmap);
         if (lightmap == white || !bh_lightmap_info(core, &lightmapInfo)) lightmapInfo = {1, 0};
     }
 
@@ -3000,14 +3004,22 @@ public:
         sourceLook = graphics.source;
         if (hdr) hdr->bloom = graphics.bloom;
         if (anisotropySupported) {
-            constexpr GLenum anisotropy = 0x84fe, maximumAnisotropy = 0x84ff;
-            float maximum = 1;
-            gl.GetFloatv(maximumAnisotropy, &maximum);
+            const float level = anisotropy_level();
             for (GLuint texture : ownedTextures) {
                 gl.BindTexture(GL_TEXTURE_2D, texture);
-                gl.TexParameterf(GL_TEXTURE_2D, anisotropy, std::min(float(graphics.anisotropy), maximum));
+                gl.TexParameterf(GL_TEXTURE_2D, texture_max_anisotropy, level);
             }
         }
+    }
+
+    static constexpr GLenum texture_max_anisotropy = 0x84fe;
+
+    // The graphics settings' anisotropic filtering, within what the GPU allows.
+    float anisotropy_level() {
+        constexpr GLenum maximumAnisotropy = 0x84ff;
+        float maximum = 1;
+        gl.GetFloatv(maximumAnisotropy, &maximum);
+        return std::min(float(graphics.anisotropy), maximum);
     }
 
     // The Source look on or off (the Plain look). The Enhanced and Cinematic looks build on the Source look.
@@ -3794,6 +3806,22 @@ public:
         }
     }
 
+    // Uploads the changed rectangles (x, y, width, height texels) of the light style atlas into the lightmap texture
+    // no recent frame drew with (lightmap_textures.hpp) and draws with that one; returns the bytes sent.
+    uint64_t upload_lightmap_rects(const BhImage &atlas, const uint32_t *rects, size_t rect_count) {
+        if (lightmap == white) return 0;
+        const std::span<const uint32_t> values(rects, rects ? rect_count * lightmapTextures.values_per_rect : 0);
+        // Made after the settings were applied, so it takes their filtering as the loaded texture did.
+        const auto create_texture = [this](const BhImage &image) {
+            const GLuint texture = upload(image, false, false, true);
+            if (anisotropySupported) gl.TexParameterf(GL_TEXTURE_2D, texture_max_anisotropy, anisotropy_level());
+            return texture;
+        };
+        const uint64_t bytes = lightmapTextures.update(atlas, values, create_texture);
+        lightmap = lightmapTextures.drawn();
+        return bytes;
+    }
+
     void
     draw(int width,
          int height,
@@ -3818,6 +3846,7 @@ public:
         if (seconds < 0) seconds = SDL_GetTicks() / 1000.;
         lastYaw = input.yaw();
         lastPitch = input.pitch;
+        if (viewmodel) viewmodel->begin_frame();
         if (viewmodel) viewmodel->view_angles(float(lastYaw), float(lastPitch));
         if (viewmodel) viewmodel->set_actor_context(core, reducedMotion);
         if (actorWarmup && viewmodel) actorWarmup->frame(roomActors, *viewmodel);
@@ -3832,27 +3861,17 @@ public:
         }
         auto phaseStart = profile_now();
         BhImage changedLightmap{};
-        const int lightmapChanged = bh_lightmap_update(core, &changedLightmap);
+        const uint32_t *changedRects = nullptr;
+        size_t changedRectCount = 0;
+        const int lightmapChanged = bh_lightmap_update_rects(core, &changedLightmap, &changedRects, &changedRectCount);
         profile_elapsed(frameProfile.lightmapRefresh, phaseStart);
         phaseStart = profile_now();
         if (lightmapChanged > 0) {
-            if (profiling) frameProfile.atlasUpdateBytes = changedLightmap.byte_count;
             // Models and animated props take the switched lights too (core light_cube styles).
             if (viewmodel) viewmodel->relight_models();
             propCubes.relight();
-            gl.ActiveTexture(GL_TEXTURE1);
-            gl.BindTexture(GL_TEXTURE_2D, lightmap);
-            gl.TexImage2D(
-                    GL_TEXTURE_2D,
-                    0,
-                    GL_SRGB8_ALPHA8,
-                    changedLightmap.width,
-                    changedLightmap.height,
-                    0,
-                    GL_RGBA,
-                    GL_UNSIGNED_BYTE,
-                    changedLightmap.rgba
-            );
+            const auto uploaded = upload_lightmap_rects(changedLightmap, changedRects, changedRectCount);
+            if (profiling) frameProfile.atlasUpdateBytes = uploaded;
         }
         profile_elapsed(frameProfile.lightmapUpload, phaseStart);
         const double dt = lastSeconds < 0 ? 0 : std::max(0., seconds - lastSeconds);

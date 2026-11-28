@@ -271,67 +271,271 @@ mod tests {
 
 /// Optional client presentation layer for switchable/animated light pages. It leaves the movement mesh and the
 /// canonical style-0 atlas builder unchanged. Rectangles come from that builder, so UVs and packing cannot drift.
+///
+/// A style value change rewrites only the faces that carry that style, and reports their blocks as rectangles for a
+/// partial texture upload. The bytes are the same as recomposing every styled face (`recompose_all`).
 pub struct StyleAtlas {
     faces: Vec<StyleFace>,
     width: u32,
     height: u32,
-    previous: Option<[f32; 64]>,
+    previous: Option<[f32; STYLE_VALUES]>,
+    /// `2^e / 255` per RGBExp32 exponent, as the recompose computed it for every sample.
+    exponent_scale: [f32; EXPONENT_STEPS],
+    /// `encode(i / 1024, false)` for every LDR table index, so an LDR texel costs a lookup instead of a `powf`.
+    ldr_table: Vec<u8>,
+    /// What the last `apply` rewrote, as (x, y, width, height) texels.
+    changed: Vec<[u32; 4]>,
 }
 struct StyleFace {
-    x: u32, y: u32, w: u32, h: u32,
+    x: u32,
+    y: u32,
+    w: u32,
+    h: u32,
     styles: Vec<u8>,
     pages: Vec<Vec<LightSample>>,
+    /// Bit `s` set for each style `s` below STYLE_VALUES the face carries.
+    style_mask: u64,
 }
+
+/// Style values the clients pass in; styles past them keep UNSTYLED_VALUE.
+const STYLE_VALUES: usize = 64;
+const UNSTYLED_VALUE: f32 = 256. / 264.;
+const EXPONENT_STEPS: usize = (Encoder::MAX_EXP - Encoder::MIN_EXP + 1) as usize;
+/// Entries in Source's LDR lightmap table (`encode` clamps the index to 4091).
+const LDR_TABLE_LEN: usize = 4092;
+/// Texels between two rewritten blocks on one shelf that are cheaper to upload again than to split the upload over
+/// (the web's lightstyles.ts MERGE_GAP).
+const MERGE_GAP_TEXELS: u32 = 64;
+/// Texels a joined upload may carry that neither rectangle needed (16 KB).
+const MERGE_WASTE_TEXELS: u64 = 4096;
+/// Bound on the light pages kept for recomposing, in samples.
+const MAX_PAGE_SAMPLES: usize = 16_777_216;
+
 impl StyleAtlas {
     pub fn new(bsp: &Bsp) -> Option<Self> {
-        if bsp.profile == playsrc_bsp::Profile::CsgoV21 { return None; }
+        if bsp.profile == playsrc_bsp::Profile::CsgoV21 {
+            return None;
+        }
         let faces: &[Face] = crate::lump!(bsp, playsrc_bsp::FACES, Faces);
         let texinfo: &[TextureInfo] = crate::lump!(bsp, playsrc_bsp::TEXINFO, TextureInfo);
-        if !faces.iter().any(|f| f.styles[0] != 255 && (f.styles[0] != 0 || f.styles[1] != 255)) { return None; }
+        if !faces.iter().any(|f| f.styles[0] != 255 && (f.styles[0] != 0 || f.styles[1] != 255)) {
+            return None;
+        }
         let built = build(bsp, faces, texinfo);
-        let lighting: &[LightSample] = if built.atlas.hdr { crate::lump!(bsp, playsrc_bsp::LIGHTING_HDR, Lighting) } else { crate::lump!(bsp, playsrc_bsp::LIGHTING, Lighting) };
+        let lighting: &[LightSample] = if built.atlas.hdr {
+            crate::lump!(bsp, playsrc_bsp::LIGHTING_HDR, Lighting)
+        } else {
+            crate::lump!(bsp, playsrc_bsp::LIGHTING, Lighting)
+        };
         let mut work = Vec::new();
         let mut total = 0usize;
         for (i, f) in faces.iter().enumerate() {
             let Some(rect) = built.rects[i] else { continue };
             let styles = f.styles.iter().copied().take_while(|&s| s != 255).collect::<Vec<_>>();
-            if styles.is_empty() || styles == [0] { continue; }
+            if styles.is_empty() || styles == [0] {
+                continue;
+            }
             let Some(ti) = texinfo.get(f.texture_info_index.max(0) as usize) else { continue };
-            let (w,h) = ((f.lightmap_size[0]+1) as u32,(f.lightmap_size[1]+1) as u32);
-            let n = (w*h) as usize;
+            let (w, h) = ((f.lightmap_size[0] + 1) as u32, (f.lightmap_size[1] + 1) as u32);
+            let n = (w * h) as usize;
             let stride = n * if ti.flags & 0x800 != 0 { 4 } else { 1 };
             let first = f.light_offset as usize / 4;
-            if first.checked_add((styles.len()-1)*stride+n).is_none_or(|end| end>lighting.len()) { continue; }
-            total += n*styles.len();
-            if total > 16_777_216 { return None; } // bound optional presentation memory, never compromise map loading
-            let pages = (0..styles.len()).map(|s| lighting[first+s*stride..first+s*stride+n].to_vec()).collect();
-            work.push(StyleFace{x:rect.x,y:rect.y,w,h,styles,pages});
+            if first.checked_add((styles.len() - 1) * stride + n).is_none_or(|end| end > lighting.len()) {
+                continue;
+            }
+            total += n * styles.len();
+            // Bound optional presentation memory, never compromise map loading.
+            if total > MAX_PAGE_SAMPLES {
+                return None;
+            }
+            let pages = (0..styles.len()).map(|s| lighting[first + s * stride..first + s * stride + n].to_vec()).collect();
+            let style_mask = styles.iter().filter(|&&s| (s as usize) < STYLE_VALUES).fold(0, |mask, &s| mask | 1 << s);
+            work.push(StyleFace { x: rect.x, y: rect.y, w, h, styles, pages, style_mask });
         }
-        if work.is_empty() { return None; }
-        Some(Self{faces:work,width:built.atlas.width,height:built.atlas.height,previous:None})
+        if work.is_empty() {
+            return None;
+        }
+        Some(Self::from_faces(work, built.atlas.width, built.atlas.height, built.atlas.hdr))
     }
-    /// Rewrites only styled face blocks and their duplicated borders when a style value changes.
-    pub fn apply(&mut self, atlas: &mut Atlas, values: &[f32;64]) -> bool {
-        if self.width!=atlas.width || self.height!=atlas.height || self.previous.as_ref()==Some(values) { return false; }
+
+    fn from_faces(faces: Vec<StyleFace>, width: u32, height: u32, hdr: bool) -> Self {
+        let mut exponent_scale = [0f32; EXPONENT_STEPS];
+        for (step, scale) in exponent_scale.iter_mut().enumerate() {
+            *scale = 2f32.powi(Encoder::MIN_EXP + step as i32) / 255.;
+        }
+        // The index is already rounded, so `i / 1024 * 1024` gives it back exactly inside `encode`.
+        let ldr_table = if hdr { Vec::new() } else { (0..LDR_TABLE_LEN).map(|i| encode(i as f32 / 1024., false)).collect() };
+        let changed = Vec::with_capacity(faces.len());
+        Self { faces, width, height, previous: None, exponent_scale, ldr_table, changed }
+    }
+
+    /// Rewrites the styled faces whose style values changed since the last call (every styled face the first time);
+    /// false when nothing changed. `changed_rects` then says where.
+    pub fn apply(&mut self, atlas: &mut Atlas, values: &[f32; STYLE_VALUES]) -> bool {
+        if self.width != atlas.width || self.height != atlas.height || self.previous.as_ref() == Some(values) {
+            return false;
+        }
+        let changed_styles = match &self.previous {
+            Some(previous) => changed_style_mask(previous, values),
+            None => u64::MAX,
+        };
+        let every_face = self.previous.is_none();
+        self.changed.clear();
         for face in &self.faces {
-            for y in 0..face.h+2 { let sy=(y as i32-1).clamp(0,face.h as i32-1) as u32;
-                for x in 0..face.w+2 { let sx=(x as i32-1).clamp(0,face.w as i32-1) as u32;
-                    let sample=(sy*face.w+sx) as usize;
-                    let mut linear=[0f32;3];
-                    for (page,&style) in face.pages.iter().zip(&face.styles) {
-                        let s=&page[sample];let weight=values.get(style as usize).copied().unwrap_or(256./264.).max(0.);
-                        let scale=2f32.powi((s.exponent as i32).clamp(-32,16))/255.*weight;
-                        linear[0]+=s.red as f32*scale;linear[1]+=s.green as f32*scale;linear[2]+=s.blue as f32*scale;
+            if !every_face && face.style_mask & changed_styles == 0 {
+                continue;
+            }
+            self.write_face(face, atlas, values);
+            self.changed.push([face.x - 1, face.y - 1, face.w + 2, face.h + 2]);
+        }
+        merge_along_shelves(&mut self.changed);
+        merge_close_rects(&mut self.changed);
+        self.previous = Some(*values);
+        true
+    }
+
+    /// Where the last `apply` that returned true rewrote the atlas: (x, y, width, height) texels, each a run of face
+    /// blocks with their borders along one packing shelf. Texels inside a rectangle that were not rewritten are
+    /// unchanged, so uploading the rectangles brings a copy of the previous atlas up to date.
+    pub fn changed_rects(&self) -> &[[u32; 4]] {
+        &self.changed
+    }
+
+    /// Recomposes every styled face, the way `apply` worked before it tracked changed styles. Kept as the reference
+    /// the incremental path is tested against.
+    pub fn recompose_all(&mut self, atlas: &mut Atlas, values: &[f32; STYLE_VALUES]) -> bool {
+        if self.width != atlas.width || self.height != atlas.height || self.previous.as_ref() == Some(values) {
+            return false;
+        }
+        for face in &self.faces {
+            for y in 0..face.h + 2 {
+                let sy = (y as i32 - 1).clamp(0, face.h as i32 - 1) as u32;
+                for x in 0..face.w + 2 {
+                    let sx = (x as i32 - 1).clamp(0, face.w as i32 - 1) as u32;
+                    let sample = (sy * face.w + sx) as usize;
+                    let mut linear = [0f32; 3];
+                    for (page, &style) in face.pages.iter().zip(&face.styles) {
+                        let s = &page[sample];
+                        let weight = values.get(style as usize).copied().unwrap_or(UNSTYLED_VALUE).max(0.);
+                        let scale = 2f32.powi((s.exponent as i32).clamp(-32, 16)) / 255. * weight;
+                        linear[0] += s.red as f32 * scale;
+                        linear[1] += s.green as f32 * scale;
+                        linear[2] += s.blue as f32 * scale;
                     }
-                    let at=(((face.y-1+y)*atlas.width+face.x-1+x)*4) as usize;
-                    for c in 0..3 { atlas.rgba[at+c]=encode(linear[c],atlas.hdr); }
-                    atlas.rgba[at+3]=255;
+                    let at = (((face.y - 1 + y) * atlas.width + face.x - 1 + x) * 4) as usize;
+                    for c in 0..3 {
+                        atlas.rgba[at + c] = encode(linear[c], atlas.hdr);
+                    }
+                    atlas.rgba[at + 3] = 255;
                 }
             }
         }
-        self.previous=Some(*values);true
+        self.changed.clear();
+        self.changed.push([0, 0, self.width, self.height]);
+        self.previous = Some(*values);
+        true
+    }
+
+    /// One face block and its duplicated border: the same f32 operations as `recompose_all`, with the per-sample
+    /// `powi` and the LDR `powf` read from tables built from the same expressions.
+    fn write_face(&self, face: &StyleFace, atlas: &mut Atlas, values: &[f32; STYLE_VALUES]) {
+        let mut weights = [0f32; 4];
+        for (weight, &style) in weights.iter_mut().zip(&face.styles) {
+            *weight = values.get(style as usize).copied().unwrap_or(UNSTYLED_VALUE).max(0.);
+        }
+        for y in 0..face.h + 2 {
+            let sy = (y as i32 - 1).clamp(0, face.h as i32 - 1) as u32;
+            let row = ((face.y - 1 + y) * atlas.width + face.x - 1) as usize * 4;
+            for x in 0..face.w + 2 {
+                let sx = (x as i32 - 1).clamp(0, face.w as i32 - 1) as u32;
+                let sample = (sy * face.w + sx) as usize;
+                let mut linear = [0f32; 3];
+                for (page, &weight) in face.pages.iter().zip(&weights) {
+                    let s = &page[sample];
+                    let step = (s.exponent as i32).clamp(Encoder::MIN_EXP, Encoder::MAX_EXP) - Encoder::MIN_EXP;
+                    let scale = self.exponent_scale[step as usize] * weight;
+                    linear[0] += s.red as f32 * scale;
+                    linear[1] += s.green as f32 * scale;
+                    linear[2] += s.blue as f32 * scale;
+                }
+                let at = row + x as usize * 4;
+                for c in 0..3 {
+                    atlas.rgba[at + c] = self.encode(linear[c], atlas.hdr);
+                }
+                atlas.rgba[at + 3] = 255;
+            }
+        }
+    }
+
+    fn encode(&self, linear: f32, hdr: bool) -> u8 {
+        if hdr || self.ldr_table.is_empty() {
+            return encode(linear, hdr);
+        }
+        // `encode`'s LDR index; NaN becomes index 0, which `encode` also turns into 0.
+        self.ldr_table[(linear * 1024.).round().clamp(0., (LDR_TABLE_LEN - 1) as f32) as usize]
     }
 }
+
+/// Styles whose value differs. NaN never equals itself, so a NaN style is rewritten every time, as before.
+fn changed_style_mask(previous: &[f32; STYLE_VALUES], values: &[f32; STYLE_VALUES]) -> u64 {
+    let mut mask = 0u64;
+    for (style, (old, new)) in previous.iter().zip(values).enumerate() {
+        if old != new {
+            mask |= 1 << style;
+        }
+    }
+    mask
+}
+
+/// Joins face blocks that share a shelf's top and lie within MERGE_GAP_TEXELS of each other, so a change goes up in
+/// a few rectangles instead of one per face. Sorting in place keeps a light change free of allocations.
+fn merge_along_shelves(rects: &mut Vec<[u32; 4]>) {
+    rects.sort_unstable_by_key(|&[x, y, _, _]| (y, x));
+    let mut kept = 0;
+    for i in 0..rects.len() {
+        let [x, y, w, h] = rects[i];
+        if kept > 0 {
+            let last = &mut rects[kept - 1];
+            if last[1] == y && x <= last[0] + last[2] + MERGE_GAP_TEXELS {
+                last[2] = (x + w).max(last[0] + last[2]) - last[0];
+                last[3] = last[3].max(h);
+                continue;
+            }
+        }
+        rects[kept] = [x, y, w, h];
+        kept += 1;
+    }
+    rects.truncate(kept);
+}
+
+/// Joins rectangles whose bounding box adds at most MERGE_WASTE_TEXELS that neither covers, until none are left to
+/// join. Each upload has a fixed cost in the driver, so a few slightly larger rectangles beat many small ones.
+fn merge_close_rects(rects: &mut Vec<[u32; 4]>) {
+    let area = |[_, _, w, h]: [u32; 4]| w as u64 * h as u64;
+    let mut joined = true;
+    while joined {
+        joined = false;
+        let mut i = 0;
+        while i < rects.len() {
+            let mut j = i + 1;
+            while j < rects.len() {
+                let (a, b) = (rects[i], rects[j]);
+                let (left, top) = (a[0].min(b[0]), a[1].min(b[1]));
+                let (right, bottom) = ((a[0] + a[2]).max(b[0] + b[2]), (a[1] + a[3]).max(b[1] + b[3]));
+                let union = [left, top, right - left, bottom - top];
+                if area(union) <= area(a) + area(b) + MERGE_WASTE_TEXELS {
+                    rects[i] = union;
+                    rects.swap_remove(j);
+                    joined = true;
+                } else {
+                    j += 1;
+                }
+            }
+            i += 1;
+        }
+    }
+}
+
 /// Source's canonical light style patterns, averaged for presentation (the web renderer uses the same averages).
 pub fn light_style_pattern(pattern: &str) -> f32 {
     let mut sum=0u32;let mut count=0u32;
@@ -343,12 +547,237 @@ pub const LIGHT_STYLE_PATTERNS: [&str;13] = ["m","mmnmmommommnonmmonqnmmo","abcd
 #[cfg(test)]
 mod style_tests {
     use super::*;
-    #[test] fn pattern_values_match_source(){assert_eq!(light_style_pattern("a"),0.);assert_eq!(light_style_pattern("m"),1.);assert_eq!(light_style_pattern("z"),25./12.);assert_eq!(light_style_pattern("am"),0.5);}
-    #[test] fn pages_add_in_linear_space_and_rewrite_borders(){
-        let sample=LightSample{red:64,green:32,blue:16,exponent:0};
-        let mut styles=StyleAtlas{faces:vec![StyleFace{x:1,y:1,w:1,h:1,styles:vec![0,32],pages:vec![vec![sample],vec![sample]]}],width:3,height:3,previous:None};
-        let mut atlas=Atlas{width:3,height:3,rgba:vec![0;36],hdr:true,scale:HDR_SCALE};let mut values=[0.;64];values[0]=1.;values[32]=1.;assert!(styles.apply(&mut atlas,&values));assert!(!styles.apply(&mut atlas,&values));
-        for pixel in atlas.rgba.chunks_exact(4){assert_eq!(pixel,&[encode(128./255.,true),encode(64./255.,true),encode(32./255.,true),255]);}
-        values[32]=0.;assert!(styles.apply(&mut atlas,&values));assert_eq!(atlas.rgba[0],encode(64./255.,true));
+
+    /// Small deterministic generator (xorshift64*), so failures replay.
+    struct Rng(u64);
+    impl Rng {
+        fn next(&mut self) -> u64 {
+            self.0 ^= self.0 >> 12;
+            self.0 ^= self.0 << 25;
+            self.0 ^= self.0 >> 27;
+            self.0.wrapping_mul(0x2545_f491_4f6c_dd1d)
+        }
+        fn below(&mut self, n: u64) -> u64 {
+            self.next() % n
+        }
+    }
+
+    #[test]
+    fn pattern_values_match_source() {
+        assert_eq!(light_style_pattern("a"), 0.);
+        assert_eq!(light_style_pattern("m"), 1.);
+        assert_eq!(light_style_pattern("z"), 25. / 12.);
+        assert_eq!(light_style_pattern("am"), 0.5);
+    }
+
+    #[test]
+    fn pages_add_in_linear_space_and_rewrite_borders() {
+        let sample = LightSample { red: 64, green: 32, blue: 16, exponent: 0 };
+        let face = StyleFace { x: 1, y: 1, w: 1, h: 1, styles: vec![0, 32], pages: vec![vec![sample]; 2], style_mask: 1 | 1 << 32 };
+        let mut styles = StyleAtlas::from_faces(vec![face], 3, 3, true);
+        let mut atlas = Atlas { width: 3, height: 3, rgba: vec![0; 36], hdr: true, scale: HDR_SCALE };
+        let mut values = [0.; 64];
+        values[0] = 1.;
+        values[32] = 1.;
+        assert!(styles.apply(&mut atlas, &values));
+        assert!(!styles.apply(&mut atlas, &values));
+        for pixel in atlas.rgba.chunks_exact(4) {
+            assert_eq!(pixel, &[encode(128. / 255., true), encode(64. / 255., true), encode(32. / 255., true), 255]);
+        }
+        assert_eq!(styles.changed_rects(), &[[0, 0, 3, 3]]);
+        values[32] = 0.;
+        assert!(styles.apply(&mut atlas, &values));
+        assert_eq!(atlas.rgba[0], encode(64. / 255., true));
+    }
+
+    #[test]
+    fn ldr_table_matches_encode() {
+        let styles = StyleAtlas::from_faces(Vec::new(), 1, 1, false);
+        let mut rng = Rng(0x9e37_79b9_7f4a_7c15);
+        let check = |linear: f32| assert_eq!(styles.encode(linear, false), encode(linear, false), "{linear:e}");
+        for i in 0..=LDR_TABLE_LEN as u32 + 8 {
+            let at = i as f32 / 1024.;
+            for nearby in [at, at - 0.5 / 1024., at + 0.5 / 1024., f32::from_bits(at.to_bits().saturating_sub(1))] {
+                check(nearby);
+                check(f32::from_bits(nearby.to_bits() + 1));
+            }
+        }
+        for _ in 0..2_000_000 {
+            check(rng.below(5_000_000) as f32 / 1_000_000.);
+            check(f32::from_bits(rng.next() as u32));
+        }
+        for special in [0., -0., -1., f32::NAN, f32::INFINITY, f32::NEG_INFINITY, f32::MIN_POSITIVE, 1e30] {
+            check(special);
+        }
+    }
+
+    /// Faces packed on shelves the way `pack` does, with random pages and up to four styles each.
+    fn synthetic(rng: &mut Rng, hdr: bool) -> (StyleAtlas, Atlas) {
+        const WIDTH: u32 = 160;
+        let mut faces = Vec::new();
+        let (mut x, mut y, mut shelf) = (WHITE_BLOCK, 0, WHITE_BLOCK);
+        for _ in 0..120 {
+            let (w, h) = (1 + rng.below(12) as u32, 1 + rng.below(6) as u32);
+            if x + w + 2 > WIDTH {
+                y += shelf;
+                x = 0;
+                shelf = 0;
+            }
+            let count = 1 + rng.below(4) as usize;
+            let mut styles = Vec::new();
+            for _ in 0..count {
+                // Mostly switchable and pattern styles, sometimes one past the values the clients pass.
+                let style = [0, 1 + rng.below(12) as u8, 32 + rng.below(32) as u8, 64 + rng.below(100) as u8][rng.below(4) as usize];
+                styles.push(style);
+            }
+            let pages = styles
+                .iter()
+                .map(|_| {
+                    (0..w * h)
+                        .map(|_| {
+                            let [red, green, blue, exponent] = (rng.next() as u32).to_le_bytes();
+                            let exponent = [exponent as i8, (exponent % 12) as i8 - 8][rng.below(2) as usize];
+                            LightSample { red, green, blue, exponent }
+                        })
+                        .collect()
+                })
+                .collect();
+            let style_mask = styles.iter().filter(|&&s| (s as usize) < STYLE_VALUES).fold(0, |m, &s| m | 1 << s);
+            faces.push(StyleFace { x: x + 1, y: y + 1, w, h, styles, pages, style_mask });
+            x += w + 2;
+            shelf = shelf.max(h + 2);
+        }
+        let height = (y + shelf).next_multiple_of(4);
+        let rgba = (0..WIDTH * height * 4).map(|_| rng.next() as u8).collect();
+        let scale = if hdr { HDR_SCALE } else { LDR_SCALE };
+        (StyleAtlas::from_faces(faces, WIDTH, height, hdr), Atlas { width: WIDTH, height, rgba, hdr, scale })
+    }
+
+    fn copy_rects(texture: &mut [u8], atlas: &Atlas, rects: &[[u32; 4]]) {
+        for &[x, y, w, h] in rects {
+            assert!(w > 0 && h > 0 && x + w <= atlas.width && y + h <= atlas.height, "rect {x} {y} {w} {h}");
+            for row in y..y + h {
+                let at = ((row * atlas.width + x) * 4) as usize..((row * atlas.width + x + w) * 4) as usize;
+                texture[at.clone()].copy_from_slice(&atlas.rgba[at]);
+            }
+        }
+    }
+
+    /// One step of a light sequence: a few styles take new values (switches, patterns, odd floats), sometimes the
+    /// previous values come back, as when a light switches back before the next recompose.
+    fn next_values(rng: &mut Rng, values: &mut [f32; 64], previous: &[f32; 64], styles: &[usize]) {
+        if rng.below(8) == 0 {
+            *values = *previous;
+            return;
+        }
+        for _ in 0..1 + rng.below(3) {
+            let style = styles[rng.below(styles.len() as u64) as usize];
+            let pattern = light_style_pattern(LIGHT_STYLE_PATTERNS[rng.below(13) as usize]);
+            let odd = [-0., -1., f32::NAN, f32::INFINITY, 1e-30, 3.5][rng.below(6) as usize];
+            values[style] = [0., 1., pattern, rng.below(1000) as f32 / 400., odd][rng.below(9).min(4) as usize];
+        }
+    }
+
+    /// Drives `steps` changes through `apply` and through `recompose_all`, and checks after every one that both
+    /// atlases hold the same bytes and that a texture updated from the reported rectangles does too.
+    fn compare(make: &mut dyn FnMut() -> (StyleAtlas, Atlas), rng: &mut Rng, steps: usize, restart_every: usize) {
+        let (mut incremental, mut atlas) = make();
+        let (mut reference, mut reference_atlas) = make();
+        assert!(atlas.rgba == reference_atlas.rgba);
+        let styles: Vec<usize> = (0..STYLE_VALUES).collect();
+        let mut values = [UNSTYLED_VALUE; 64];
+        for (style, pattern) in LIGHT_STYLE_PATTERNS.iter().enumerate() {
+            values[style] = light_style_pattern(pattern);
+        }
+        let mut texture = atlas.rgba.clone();
+        let (mut applied, mut rects, mut rect_texels) = (0, 0, 0u64);
+        for step in 0..steps {
+            if step > 0 && step % restart_every == 0 {
+                (incremental, atlas) = make();
+                (reference, reference_atlas) = make();
+                texture = atlas.rgba.clone();
+            }
+            let previous = values;
+            if step > 0 {
+                next_values(rng, &mut values, &previous, &styles);
+            }
+            let changed = incremental.apply(&mut atlas, &values);
+            assert_eq!(changed, reference.recompose_all(&mut reference_atlas, &values), "step {step}");
+            if changed {
+                applied += 1;
+                rects += incremental.changed_rects().len();
+                rect_texels += incremental.changed_rects().iter().map(|r| (r[2] * r[3]) as u64).sum::<u64>();
+                copy_rects(&mut texture, &atlas, incremental.changed_rects());
+            }
+            assert!(atlas.rgba == reference_atlas.rgba, "step {step}: atlas differs from a full recompose");
+            assert!(texture == reference_atlas.rgba, "step {step}: texture differs from a full recompose");
+        }
+        eprintln!("{applied} changes, {:.1} rects and {} texels each", rects as f64 / applied as f64, rect_texels / applied);
+    }
+
+    #[test]
+    fn changed_faces_give_the_bytes_of_a_full_recompose() {
+        for hdr in [false, true] {
+            let mut rng = Rng(if hdr { 7 } else { 11 });
+            let seed = rng.next();
+            let mut make = || synthetic(&mut Rng(seed), hdr);
+            compare(&mut make, &mut rng, 3000, 700);
+        }
+    }
+
+    #[test]
+    fn shelf_neighbours_go_up_together() {
+        // 23 -> 87 is a gap of 64 texels (joined), 91 -> 156 one of 65 (kept apart).
+        let mut rects = vec![[156, 0, 10, 5], [5, 0, 10, 8], [20, 0, 3, 3], [87, 0, 4, 4], [5, 9, 7, 7], [0, 9, 3, 2]];
+        merge_along_shelves(&mut rects);
+        assert_eq!(rects, [[5, 0, 86, 8], [156, 0, 10, 5], [0, 9, 12, 7]]);
+    }
+
+    /// Real maps from BH_LIGHT_STYLE_MAPS (paths separated by ':'), e.g. bhop_asylum (LDR) and bhop_boxes_snowy (HDR).
+    #[test]
+    fn map_light_sequences_give_the_bytes_of_a_full_recompose() {
+        let Some(paths) = std::env::var_os("BH_LIGHT_STYLE_MAPS") else {
+            eprintln!("SKIP: set BH_LIGHT_STYLE_MAPS");
+            return;
+        };
+        for path in std::env::split_paths(&paths) {
+            let bsp = crate::parse_bsp(&std::fs::read(&path).unwrap()).unwrap();
+            let faces: &[Face] = crate::lump!(bsp, playsrc_bsp::FACES, Faces);
+            let texinfo: &[TextureInfo] = crate::lump!(bsp, playsrc_bsp::TEXINFO, TextureInfo);
+            if StyleAtlas::new(&bsp).is_none() {
+                eprintln!("SKIP: {} has no styled faces to recompose", path.display());
+                continue;
+            }
+            let make = || (StyleAtlas::new(&bsp).unwrap(), build(&bsp, faces, texinfo).atlas);
+            let (styles, atlas) = make();
+            let carried = styles.faces.iter().fold(0u64, |mask, face| mask | face.style_mask);
+            let carried: Vec<usize> = (0..STYLE_VALUES).filter(|&s| carried & 1 << s != 0).collect();
+            eprintln!("{}: {}x{} hdr {} faces {} styles {carried:?}", path.display(), atlas.width, atlas.height, atlas.hdr, styles.faces.len());
+            let mut rng = Rng(0x5eed);
+            let (mut incremental, mut atlas) = make();
+            let (mut reference, mut reference_atlas) = make();
+            let mut texture = atlas.rgba.clone();
+            let mut values = [UNSTYLED_VALUE; 64];
+            let steps = 240;
+            for step in 0..steps {
+                if step == steps / 2 {
+                    // A map restart: everything is rebuilt and the first apply writes every styled face.
+                    (incremental, atlas) = make();
+                    (reference, reference_atlas) = make();
+                    texture = atlas.rgba.clone();
+                }
+                let previous = values;
+                if step > 0 {
+                    next_values(&mut rng, &mut values, &previous, &carried);
+                }
+                let changed = incremental.apply(&mut atlas, &values);
+                assert_eq!(changed, reference.recompose_all(&mut reference_atlas, &values), "step {step}");
+                if changed {
+                    copy_rects(&mut texture, &atlas, incremental.changed_rects());
+                }
+                assert!(atlas.rgba == reference_atlas.rgba, "step {step}: atlas differs from a full recompose");
+                assert!(texture == reference_atlas.rgba, "step {step}: texture differs from a full recompose");
+            }
+        }
     }
 }

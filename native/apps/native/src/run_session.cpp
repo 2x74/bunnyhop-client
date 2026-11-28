@@ -95,9 +95,12 @@ void RunRecorder::resume_segment(BhContext *core) {
     diagnostics.reset();
 }
 
-void RunRecorder::write(BhContext *core) {
+std::string RunRecorder::write(BhContext *core) {
     require(bh_record_end(core), core, "Finishing native recording");
-    require(bh_record_write_bhr(core, path.c_str()), core, "Writing native replay");
+    const uint8_t *bytes = nullptr;
+    size_t byte_count = 0;
+    require(bh_record_write_bhr_bytes(core, path.c_str(), &bytes, &byte_count), core, "Writing native replay");
+    return {reinterpret_cast<const char *>(bytes), byte_count};
 }
 
 nlohmann::json RunRecorder::finish_event(
