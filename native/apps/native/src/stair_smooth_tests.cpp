@@ -203,10 +203,14 @@ void test_ride_check() {
 
 struct FakeBrushes {
     std::vector<double> z;
+    mutable int reads = 0;
 
     void load(BhContext *) {}
 
-    std::span<const double> read(BhContext *) const { return z; }
+    std::span<const double> read(BhContext *) const {
+        reads++;
+        return z;
+    }
 };
 
 using TestCamera = native::BasicStairCamera<FakeBrushes>;
@@ -250,6 +254,44 @@ void test_camera() {
         assert(ladder.frame(nullptr, after, 1, true, tick_seconds) == 0);
         before = after;
     }
+}
+
+// The brush transforms are read once a tick while a step could be smoothed, and not at all otherwise.
+int brush_reads(bool enabled, bool walking_eye, bool grounded) {
+    TestCamera camera;
+    camera.configure(enabled);
+    camera.brushes.z = {0};
+    BhState before = player(0, 0);
+    before.grounded = grounded;
+    for (uint32_t k = 1; k <= 20; k++) {
+        // Level ground or level flight, two frames a tick.
+        BhState after = player(k, 0);
+        after.grounded = grounded;
+        camera.tick(nullptr, before, after, true, tick_seconds);
+        camera.frame(nullptr, after, .25, walking_eye, tick_seconds);
+        camera.frame(nullptr, after, .75, walking_eye, tick_seconds);
+        before = after;
+    }
+    return camera.brushes.reads;
+}
+
+void test_camera_reads_brushes_only_when_walking() {
+    assert(brush_reads(true, true, true) == 20);
+    assert(brush_reads(true, true, false) == 0);
+    assert(brush_reads(true, false, true) == 0);
+    assert(brush_reads(false, true, true) == 0);
+    // The setting off: a walked step reads nothing either.
+    TestCamera off;
+    off.configure(false);
+    off.brushes.z = {0};
+    BhState before = player(0, 0);
+    for (uint32_t k = 1; k <= 5; k++) {
+        const BhState after = player(k, k * 8.);
+        off.tick(nullptr, before, after, true, tick_seconds);
+        assert(off.frame(nullptr, after, .5, true, tick_seconds) == 0);
+        before = after;
+    }
+    assert(off.brushes.reads == 0);
 }
 
 // A step drawn half way: the camera after ticks 0 -> 0 -> 8.
@@ -311,5 +353,6 @@ int main(int argc, char **argv) {
     test_ride_check();
     test_camera();
     test_camera_starts_over();
+    test_camera_reads_brushes_only_when_walking();
     std::puts("stair smoothing: ok");
 }

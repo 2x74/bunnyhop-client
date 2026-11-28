@@ -79,7 +79,7 @@ public:
         tick.view_z = after.view_offset_z;
         tick.cut = (after.events & teleported_event) != 0;
         const bool walked = !tick.cut && state_.have && state_.grounded && tick.grounded && tick.z != state_.z;
-        tick.riding = walked && ride_.update(after.tick, tick.z, brushes.read(core));
+        tick.riding = walked && enabled_ && ride_.update(after.tick, tick.z, brushes.read(core));
         stair_tick(state_, tick, tick_seconds);
         have_tick_ = true;
         last_tick_ = after.tick;
@@ -89,7 +89,13 @@ public:
     // Once per frame: units to add to the eye's Z. `walking_eye`: your own first-person eye, not flying (practice
     // noclip, Infinite's flight), third person, freecam or spectating.
     double frame(BhContext *core, const BhState &curr, double alpha, bool walking_eye, double tick_seconds) {
-        if (ride_.needs(curr.tick)) ride_.update(curr.tick, curr.position[2], brushes.read(core));
+        // The ride check's memory of where the brushes were, kept up only while a step could be smoothed: the
+        // setting on, your own walking eye, feet on the ground. In the air (every tick of a bhop but one) and with
+        // the setting off no transform is read. Coming back, the first walked tick compares against an older
+        // memory and at worst smooths that one tick of a lift.
+        const bool on_ground = curr.grounded && !curr.on_ladder;
+        const bool watching = enabled_ && walking_eye && on_ground;
+        if (watching && ride_.needs(curr.tick)) ride_.update(curr.tick, curr.position[2], brushes.read(core));
         return stair_draw(state_, alpha, enabled_ && walking_eye, tick_seconds);
     }
 
