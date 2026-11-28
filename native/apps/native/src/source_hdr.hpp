@@ -73,6 +73,8 @@ class SourceHdr {
     GLuint sceneFbo = 0, sceneColor = 0, sceneDepth = 0;
     GLuint multisampleFbo = 0, multisampleColor = 0, multisampleDepth = 0;
     int requestedSamples = 0, currentSamples = -1;
+    // The context's limit, read once: a glGet can stall a threaded driver.
+    GLint maximumSamples = 0;
     Target quarter[2], lum;
     int quarterWidth = 0, quarterHeight = 0;
     GLuint pbo = 0;
@@ -235,14 +237,11 @@ public:
     bool bloom = true;
     float bloomScale = 1;
 
-    void samples(int count) {
-        GLint maximum = 0;
-        gl.GetIntegerv(GL_MAX_SAMPLES, &maximum);
-        requestedSamples = std::clamp(count, 0, maximum);
-    }
+    void samples(int count) { requestedSamples = std::clamp(count, 0, maximumSamples); }
 
     SourceHdr(Gl &g, GLuint vao) : gl(g), emptyVao(vao) {
         using namespace native_hdr;
+        gl.GetIntegerv(GL_MAX_SAMPLES, &maximumSamples);
         // Created mid-frame: the frame's own target (DXGI's shared frame on Windows) stays bound afterwards.
         GLint frameTarget = 0;
         gl.GetIntegerv(GL_FRAMEBUFFER_BINDING, &frameTarget);
@@ -356,6 +355,7 @@ class GraphicsTarget {
     GLuint multisample_framebuffer = 0, multisample_color = 0, multisample_depth = 0;
     int width = 0, height = 0, samples = -1;
     GLint brightness_location = -1, gamma_location = -1, vibrance_location = -1;
+    GLint maximum_samples = 0;
 
     void storage(GLuint renderbuffer, GLenum format, int count, int w, int h) {
         gl.BindRenderbuffer(GL_RENDERBUFFER, renderbuffer);
@@ -398,6 +398,7 @@ class GraphicsTarget {
 
 public:
     GraphicsTarget(Gl &api, GLuint empty_vao) : gl(api), vao(empty_vao) {
+        gl.GetIntegerv(GL_MAX_SAMPLES, &maximum_samples);
         const char *fragment = R"(#version 330 core
 in vec2 uv;out vec4 color;uniform sampler2D scene;uniform float brightness,gamma,vibrance;
 void main(){
@@ -434,8 +435,6 @@ void main(){
     }
 
     void begin(const native::GraphicsView &view, int requested_samples) {
-        GLint maximum_samples = 0;
-        gl.GetIntegerv(GL_MAX_SAMPLES, &maximum_samples);
         resize(view.width, view.height, std::min(requested_samples, maximum_samples));
         gl.BindFramebuffer(GL_FRAMEBUFFER, samples ? multisample_framebuffer : framebuffer);
     }

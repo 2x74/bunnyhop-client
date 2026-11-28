@@ -192,6 +192,8 @@ class EnhancedLook {
     GLuint sceneFbo = 0, sceneColor = 0, sceneDepth = 0;
     GLuint multisampleFbo = 0, multisampleColor = 0, multisampleDepth = 0;
     int width = 0, height = 0, requestedSamples = 0, currentSamples = -1;
+    // The context's limit, read once: a glGet can stall a threaded driver.
+    GLint maximumSamples = 0;
     // After CS:S's exposure on maps with HDR lighting; the composite reads it instead of the scene.
     Target exposed, contact, output;
     std::array<Target, bloom_levels> bloomHorizontal, bloomVertical;
@@ -394,6 +396,7 @@ public:
     EnhancedLook(Gl &g, GLuint vao) : gl(g), emptyVao(vao) {
         using namespace native_look;
         const char *vertex = native_hdr::hdr_vertex;
+        gl.GetIntegerv(GL_MAX_SAMPLES, &maximumSamples);
         brightProgram = link_program(gl, vertex, bright_fragment.c_str());
         blurProgram = link_program(gl, vertex, blur_fragment.c_str());
         contactProgram = link_program(gl, vertex, contact_fragment.c_str());
@@ -410,11 +413,7 @@ public:
     EnhancedLook(const EnhancedLook &) = delete;
     EnhancedLook &operator=(const EnhancedLook &) = delete;
 
-    void samples(int count) {
-        GLint maximum = 0;
-        gl.GetIntegerv(GL_MAX_SAMPLES, &maximum);
-        requestedSamples = std::clamp(count, 0, maximum);
-    }
+    void samples(int count) { requestedSamples = std::clamp(count, 0, maximumSamples); }
 
     // Binds the half-float scene target (with depth) for the world's draws.
     void begin(int w, int h) {
