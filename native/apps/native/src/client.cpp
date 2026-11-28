@@ -469,6 +469,7 @@ int run(const native::Options &opt) {
     native_vm::EyeCamera eye_camera;
     // cl_smoothstairs, same section: the eye glides over walked steps (live play only).
     native::StairCamera stair_camera;
+    native::SpectateStairs spectate_stairs;
     auto apply_preferences = [&]() {
         prefs = native::Preferences::from_settings(preferences);
         eye_camera.configure(
@@ -476,6 +477,7 @@ int run(const native::Options &opt) {
         );
         stair_camera.configure(preferences.at("viewmodelSmoothStairs").get<bool>());
         viewer.smooth_stairs = preferences.at("viewmodelSmoothStairs").get<bool>();
+        spectate_stairs.configure(preferences.at("viewmodelSmoothStairs").get<bool>());
         discord_settings = native::discord::settings_from(preferences);
         room_bridge.voice().settings(preferences);
         menu_state.settings_changed();
@@ -4284,6 +4286,9 @@ int run(const native::Options &opt) {
                 stair_camera.reset();
             else
                 eye[2] += float(stair_camera.frame(core.get(), curr, blend, walking_eye, step_dt));
+            // The player you spectate glides on their stairs too, in their eyes only.
+            const double watched_stairs = spectator ? spectate_stairs.frame(*spectator, room.spectated_span()) : 0;
+            if (!external_camera) eye[2] += float(watched_stairs);
             // The replay camera does this itself for its in-eye view; flying in noclip there is nothing to stay under.
             if (!viewer.active && !external_camera && (spectator || !practice.noclip))
                 eye[2] = native::clear_eye_z(core.get(), eye[0], eye[1], eye_hull_top, eye[2]);

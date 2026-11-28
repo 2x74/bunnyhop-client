@@ -1,8 +1,10 @@
 // cl_smoothstairs in the runner's eyes when watching or exporting a replay (replay_stairs.hpp), against the website
 // (viewer/stair-replay-vectors.json, written from viewer/stair-smooth.ts StairReplay): playing forward, seeking back
 // and on, playing backwards, scrubbing, looping and exporting from mid-run all draw the website's offsets. Then what
-// a player would notice: a seek lands on what playback shows, a lift never lags the eye, a gap starts over.
+// a player would notice: a seek lands on what playback shows, a lift never lags the eye, a gap starts over. And room
+// spectating (spectate_stairs.hpp) against the same file's sample streams.
 #include "replay_stairs.hpp"
+#include "spectate_stairs.hpp"
 #include <nlohmann/json.hpp>
 #include <cassert>
 #include <cmath>
@@ -121,6 +123,74 @@ void test_vectors(const Json &vectors) {
     std::printf("replay stair vectors: %zu cases, %zu queries match the website\n", cases, queries);
 }
 
+std::optional<native::StairSample> sample_of(const Json &samples, size_t index) {
+    if (index >= samples.size()) return std::nullopt;
+    const auto &r = samples.at(index);
+    native::StairSample sample;
+    sample.tick = r.at(0).get<uint32_t>();
+    sample.z = float(r.at(1).get<double>());
+    sample.grounded = r.at(2).get<int>() == 1;
+    sample.view_z = float(r.at(3).get<double>());
+    sample.cut = r.at(4).get<int>() == 1;
+    return sample;
+}
+
+void test_spectate_vectors(const Json &vectors) {
+    const double tolerance = vectors.at("tolerance").get<double>();
+    size_t cases = 0, draws = 0;
+    for (const auto &c : vectors.at("spectate")) {
+        const auto &samples = c.at("samples");
+        const double tick = c.at("tickInterval").get<double>();
+        native::StairSamples stairs;
+        for (const auto &d : c.at("draws")) {
+            const auto i = d.at(0).get<size_t>();
+            const double fraction = d.at(1).get<double>(), want = d.at(2).get<double>();
+            const double got = stairs.offset(
+                    *sample_of(samples, i), *sample_of(samples, i + 1), sample_of(samples, i + 2), fraction, tick
+            );
+            if (std::abs(got - want) > tolerance) {
+                const auto name = c.at("name").get<std::string>();
+                std::fprintf(
+                        stderr,
+                        "spectate %s span %zu at %.4f: %.9f, website %.9f\n",
+                        name.c_str(),
+                        i,
+                        fraction,
+                        got,
+                        want
+                );
+                assert(false);
+            }
+            draws++;
+        }
+        cases++;
+    }
+    assert(cases >= 5);
+    std::printf("spectate stair vectors: %zu cases, %zu draws match the website\n", cases, draws);
+}
+
+// Switching whom you watch carries nothing over; with the setting off nothing is drawn.
+void test_spectate_switch() {
+    native::SpectateStairs spectate;
+    native::StairSpan walk;
+    walk.from = {0, 0, true, 64, false};
+    walk.to = {4, 0, true, 64, false};
+    walk.fraction = 1;
+    spectate.frame(3, walk);
+    native::StairSpan up;
+    up.from = {4, 0, true, 64, false};
+    up.to = {8, 16, true, 64, false};
+    up.fraction = .5;
+    const double watched = spectate.frame(3, up);
+    assert(watched < 0);
+    assert(spectate.frame(3, std::nullopt) == 0);
+    // Another player on the same span starts it fresh, as a first look at them would.
+    native::SpectateStairs fresh;
+    assert(spectate.frame(5, up) == fresh.frame(5, up));
+    spectate.configure(false);
+    assert(spectate.frame(5, up) == 0);
+}
+
 std::vector<Row> stairs_walk() {
     std::vector<Row> rows(200);
     for (size_t i = 0; i < rows.size(); i++) {
@@ -202,7 +272,10 @@ int main(int argc, char **argv) {
         std::fprintf(stderr, "missing %s\n", argv[1]);
         return 1;
     }
-    test_vectors(Json::parse(file));
+    const auto vectors = Json::parse(file);
+    test_vectors(vectors);
+    test_spectate_vectors(vectors);
+    test_spectate_switch();
     test_seek_matches_playback();
     test_lift_never_lags();
     test_gaps_start_over();
