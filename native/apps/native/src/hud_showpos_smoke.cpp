@@ -1,5 +1,6 @@
-// cl_showpos draws its panel over the gameplay HUD, not instead of it. Renders offscreen in a hidden window and
-// exits 77 where no OpenGL 3.3 context is available. A second argument writes each frame there as a PPM.
+// cl_showpos draws its panel over the gameplay HUD, not instead of it, flush with the top-right corner at every HUD
+// scale. Renders offscreen in a hidden window and exits 77 where no OpenGL 3.3 context is available. A second
+// argument writes each frame there as a PPM.
 #include "hud.hpp"
 #include "settings.hpp"
 #include <cmath>
@@ -185,7 +186,8 @@ void run_checks(native::Gl &gl, const std::filesystem::path &assets, const std::
     Target target(gl);
     native::NativeHud hud(gl, assets);
     hud.preferences(native::default_settings());
-    check_scale(gl, hud, 100, output);
+    for (const float hud_percent : {100.f, 75.f, 150.f})
+        check_scale(gl, hud, hud_percent, output);
 }
 }  // namespace
 
