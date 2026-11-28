@@ -117,7 +117,10 @@ const putUnique = (v: Float32Array) => {
   blobs.set(key, offset);
   return offset;
 };
-function geometry(name: string, g: any) {
+function geometry(name: string, source: any) {
+  // The website indexes the bunny, its headwear and back items (builder.ts indexExact); expanding the index gives back
+  // the triangle soup they were built as, which the indexing below expects.
+  const g = source.index ? source.toNonIndexed() : source;
   const p = g.getAttribute("position"),
     n = g.getAttribute("normal"),
     c = g.getAttribute("partColor"),
