@@ -2,6 +2,7 @@
 #include "key_sounds.hpp"
 #include "settings.hpp"
 #include "bunnyhop_native.h"
+#include "audio_cue_mix.hpp"
 #include "audio_pack.hpp"
 #include "audio_voice.hpp"
 #include "map_audio_mix.hpp"
@@ -133,6 +134,7 @@ class Audio {
     uint32_t random_seed = 977;
     std::unordered_map<std::string, double> last_start;
     std::unordered_map<std::string, size_t> last_variant;
+    static constexpr size_t no_variant = std::numeric_limits<size_t>::max();
     std::string bank_error;
     AnnouncerPolicy announcer;
     nlohmann::json announcer_prefs = default_announcer();
@@ -177,7 +179,8 @@ class Audio {
     std::unordered_map<std::string, SpatialState> spatial_states;
     size_t variant = 0;
     MovementAudio movement;
-    nlohmann::json mix, gun_sounds, weapon_audio, ost;
+    CueMixTable cue_mix;
+    nlohmann::json gun_sounds, weapon_audio, ost;
 
     struct PendingCue {
         double at;
@@ -335,7 +338,7 @@ public:
             std::ifstream meta(assets / "audio.json");
             nlohmann::json manifest;
             meta >> manifest;
-            mix = manifest.value("mix", nlohmann::json::object());
+            cue_mix = CueMixTable(manifest.value("mix", nlohmann::json::object()));
             gun_sounds = manifest.value("guns", nlohmann::json::object());
             weapon_audio = manifest.value("weaponAudio", nlohmann::json::array());
             classic_map = manifest.value("classic", nlohmann::json::object());
@@ -673,51 +676,74 @@ public:
         if (!enabled_ || !std::isfinite(gain) || !std::isfinite(rate) || gain <= 0) return;
         const auto *found = bank_for(id);
         if (!found || found->empty()) return;
-        std::string layer;
+        const CueMix &def = cue_mix.find(id);
         {
             Lock lock(stream);
             const double now = double(rendered) / mixer_rate;
-            const auto def = mix.value(id, nlohmann::json::object());
-            const double gap = def.value("gap", 0.);
             const auto last = last_start.find(id);
             if (!positional) {
-                if (last != last_start.end() && now - last->second < gap) return;
+                if (last != last_start.end() && now - last->second < def.gap) return;
                 last_start[id] = now;
             }
-            const size_t max = def.value("max", 48u) + (positional ? 2u : 0u);
-            size_t active = 0;
-            auto oldest = voices.end();
-            for (auto it = voices.begin() + 2; it != voices.end(); ++it)
-                if (it->samples && it->id == id) {
-                    ++active;
-                    if (oldest == voices.end() || it->cursor > oldest->cursor) oldest = it;
-                }
-            auto at =
-                    active >= max && oldest != voices.end()
-                            ? oldest
-                            : std::find_if(voices.begin() + 2, voices.end(), [](const Voice &v) { return !v.samples; });
-            if (at == voices.end()) at = voices.begin() + 2 + (variant % (voices.size() - 2));
-            const std::string bus = def.value("bus", std::string("sfx"));
-            const float level = def.value("gain", 1.f), jitter = def.value("jitter", 0.f);
+            const size_t max = def.max + (positional ? 2u : 0u);
+            Voice &voice = voice_for(id, max);
             size_t pick = size_t(random() * found->size()) % found->size();
             auto previous = last_variant.find(id);
             if (found->size() > 1 && previous != last_variant.end() && pick == previous->second)
                 pick = (pick + 1) % found->size();
             last_variant[id] = pick;
             ++variant;
-            *at = {&(*found)[pick],
-                   0,
-                   std::max(0.f, gain * level),
-                   false,
-                   std::clamp(rate * (1 + (random() * 2 - 1) * jitter), .25, 4.),
-                   bus == "ui"         ? 1
-                   : bus == "ambience" ? 2
-                                       : 0,
-                   std::clamp(pan, -1.f, 1.f),
-                   id};
-            layer = def.value("layer", std::string());
+            start_voice(
+                    voice,
+                    (*found)[pick],
+                    std::max(0.f, gain * def.gain),
+                    std::clamp(rate * (1 + (random() * 2 - 1) * def.jitter), .25, 4.),
+                    int(def.bus),
+                    std::clamp(pan, -1.f, 1.f),
+                    id
+            );
         }
-        if (!layer.empty() && layer != id) play(layer, gain, rate, pan, positional);
+        if (!def.layer.empty() && def.layer != id) play(def.layer, gain, rate, pan, positional);
+    }
+
+    // The voice a new `id` sound takes: the oldest of its own once `limit` of them ring, else a free one, else the
+    // next in turn. Call with the stream locked.
+    Voice &voice_for(const std::string &id, size_t limit) {
+        size_t active = 0;
+        auto oldest = voices.end();
+        for (auto it = voices.begin() + 2; it != voices.end(); ++it)
+            if (it->samples && it->id == id) {
+                ++active;
+                if (oldest == voices.end() || it->cursor > oldest->cursor) oldest = it;
+            }
+        auto at = active >= limit && oldest != voices.end()
+                          ? oldest
+                          : std::find_if(voices.begin() + 2, voices.end(), [](const Voice &v) { return !v.samples; });
+        if (at == voices.end()) at = voices.begin() + 2 + (variant % (voices.size() - 2));
+        return *at;
+    }
+
+    // Starts `samples` from the top on `voice`. The id is copied into the voice's own buffer, which keeps its
+    // capacity, so once a slot has held an id that long, starting a sound under the stream lock allocates nothing.
+    static void start_voice(
+            Voice &voice,
+            const std::vector<float> &samples,
+            float gain,
+            double rate,
+            int bus,
+            float pan,
+            const std::string &id
+    ) {
+        voice.samples = &samples;
+        voice.cursor = 0;
+        voice.gain = gain;
+        voice.loop = false;
+        voice.rate = rate;
+        voice.bus = bus;
+        voice.pan = pan;
+        voice.id.assign(id);
+        voice.cutoff = 0;
+        voice.filtered = 0;
     }
 
     // A key sound or perfect jump sound (`key_*`, `perfect_*`) at its own volume under the master: up to six of one id
@@ -730,21 +756,12 @@ public:
         if (!enabled_ || level <= 0 || !std::isfinite(rate)) return;
         const auto *found = bank_for(id);
         if (!found || found->empty()) return;
+        constexpr int feedback_bus = 3;
+        const float cue_gain = cue_mix.find(id).gain;
         Lock lock(stream);
-        const auto def = mix.value(id, nlohmann::json::object());
-        size_t active = 0;
-        auto oldest = voices.end();
-        for (auto it = voices.begin() + 2; it != voices.end(); ++it)
-            if (it->samples && it->id == id) {
-                ++active;
-                if (oldest == voices.end() || it->cursor > oldest->cursor) oldest = it;
-            }
-        auto at = active >= layered_voices && oldest != voices.end()
-                          ? oldest
-                          : std::find_if(voices.begin() + 2, voices.end(), [](const Voice &v) { return !v.samples; });
-        if (at == voices.end()) at = voices.begin() + 2 + (variant % (voices.size() - 2));
+        Voice &voice = voice_for(id, layered_voices);
         ++variant;
-        *at = {&found->front(), 0, level * def.value("gain", 1.f), false, std::clamp(rate, .25, 4.), 3, 0, id};
+        start_voice(voice, found->front(), level * cue_gain, std::clamp(rate, .25, 4.), feedback_bus, 0, id);
     }
 
     // Keys holding `bits` went down (your keydown, not a repeat), in `style`: their key sound, if it's on.
@@ -862,8 +879,11 @@ public:
             }
         }
         voices[0].gain = voices[1].gain = 0;
-        last_start.clear();
-        last_variant.clear();
+        // Marked unplayed rather than cleared, so the next run's cues find their entries without allocating.
+        for (auto &[id, started] : last_start)
+            started = -std::numeric_limits<double>::infinity();
+        for (auto &[id, pick] : last_variant)
+            pick = no_variant;
         random_seed = 977;
         variant = 0;
         elapsed = 0;
@@ -1023,13 +1043,10 @@ public:
         const double speed3 = std::hypot(speed, double(p.velocity[2])), b = std::clamp((speed3 - 270) / 1000, 0., 1.);
         const double high = std::pow(std::clamp((speed3 - 750) / 1300, 0., 1.), 1.5) * (p.grounded ? .5 : 1.);
         Lock lock(stream);
-        voices[0].gain = wind_enabled ? float(std::pow(b, 1.25) * (p.grounded ? .55 : 1.)
-                                              * mix.value("wind", nlohmann::json::object()).value("gain", .9f))
-                                      : 0;
+        voices[0].gain = wind_enabled ? float(std::pow(b, 1.25) * (p.grounded ? .55 : 1.) * cue_mix.wind_gain()) : 0;
         voices[0].rate = .85 + .4 * b;
         voices[0].cutoff = float(450 + 7500 * std::pow(b, 1.4));
-        voices[1].gain =
-                wind_enabled ? float(high * mix.value("wind_high", nlohmann::json::object()).value("gain", .6f)) : 0;
+        voices[1].gain = wind_enabled ? float(high * cue_mix.wind_high_gain()) : 0;
         voices[1].rate = .9 + .3 * high;
         voices[1].cutoff = float(3000 + 9000 * high);
     }
