@@ -7,6 +7,7 @@
 #include <mutex>
 #include <optional>
 #include <string>
+#include <system_error>
 #include <thread>
 #include <utility>
 
@@ -49,7 +50,13 @@ public:
         ++slot.generation;
         slot.pending = Job{slot.generation, std::move(pixels), std::move(tag)};
         slot.ready.reset();
-        if (!worker_.joinable()) worker_ = std::thread(&StillEncoder::run, this);
+        if (!worker_.joinable() && !start_worker()) {
+            // No thread to be had: encode here, as before the worker existed.
+            Job job = std::move(*slot.pending);
+            slot.pending.reset();
+            slot.ready = encode(purpose, std::move(job.pixels), std::move(job.tag));
+            return;
+        }
         changed_.notify_one();
     }
 
@@ -117,6 +124,15 @@ private:
             lock.lock();
             slot.encoding = false;
             if (!stop_ && job.generation == slot.generation) slot.ready = std::move(still);
+        }
+    }
+
+    bool start_worker() noexcept {
+        try {
+            worker_ = std::thread(&StillEncoder::run, this);
+            return true;
+        } catch (const std::system_error &) {
+            return false;
         }
     }
 
