@@ -13,7 +13,39 @@ void require(bool ok, BhContext *core, const char *operation) {
     }
 }
 
+const char *source_name(native_render::GhostSource source) {
+    if (source == native_render::GhostSource::pb) return "pb";
+    return source == native_render::GhostSource::wr ? "wr" : "custom";
+}
+
 }  // namespace
+
+void GhostSlots::request_source(const nlohmann::json &message) {
+    const unsigned slot = message.value("ghostSlot", 0u);
+    if (slot >= slot_count) throw std::runtime_error("Invalid ghost slot");
+    const auto source = message.value("source", std::string("custom"));
+    if (source != "pb" && source != "wr" && source != "custom") throw std::runtime_error("Invalid ghost source");
+    requested_sources[slot] = native_render::ghost_source(source);
+}
+
+nlohmann::json GhostSlots::report(const std::string &map) const {
+    auto ghosts = nlohmann::json::array();
+    for (unsigned slot = 0; slot < slot_count; slot++) {
+        const auto &ghost = slots[slot];
+        if (!ghost.loaded()) continue;
+        ghosts.push_back(
+                {{"slot", slot},
+                 {"source", source_name(sources[slot])},
+                 {"id", ghost.id},
+                 {"name", ghost.info.value("player", std::string("Ghost"))},
+                 {"enabled", ghost.enabled},
+                 {"map", map},
+                 {"style", ghost.info.value("style", std::string("autohop"))},
+                 {"track", ghost.info.value("track", 0u)}}
+        );
+    }
+    return ghosts;
+}
 
 void GhostSlots::load(BhContext *core, const std::filesystem::path &path, unsigned index) {
     if (index >= slots.size()) throw std::runtime_error("Invalid ghost slot");
