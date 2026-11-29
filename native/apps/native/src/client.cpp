@@ -1388,6 +1388,7 @@ int run(const native::Options &opt) {
             pending_replay = native::data_location::utf8(path);
             pending_action = action;
             pending_ghost_slot = ghost_slot;
+            ghosts.hold_request(ghost_slot);
             pending_full_recording = full_recording;
             request_map(id);
         } else {
@@ -3474,6 +3475,7 @@ int run(const native::Options &opt) {
                 const auto action = pending_action;
                 pending_replay.clear();
                 try {
+                    ghosts.resume_request();
                     open_replay(path, action, pending_ghost_slot, pending_full_recording);
                 } catch (const std::exception &failure) {
                     error = failure.what();
