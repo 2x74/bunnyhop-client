@@ -110,10 +110,13 @@ public:
 
     void configure(bool enabled) { enabled_ = enabled; }
 
-    // Once per frame while spectating, in any view, so the in-eye view picks up where it is: units to add to the
-    // watched player's eye. 0 while their samples hold or extrapolate, across a teleport and with the setting off.
-    double frame(unsigned watched, const std::optional<StairSpan> &span) {
-        if (watched != watched_) {
+    // Once per frame while spectating, in eye or chase view, so the in-eye view picks up where it is: units to add
+    // to the watched player's eye. 0 while their samples hold or extrapolate, across a teleport and with the setting
+    // off. `snapped`: their model jumped this frame (a teleport sample was drawn), which starts it over, as a new
+    // player does. Free look leaves it where it was (the website's net/mp.ts watchedStairs).
+    double frame(unsigned watched, const std::optional<StairSpan> &span, bool snapped, bool free_look) {
+        if (free_look) return 0;
+        if (watched != watched_ || snapped) {
             samples_.reset();
             watched_ = watched;
         }

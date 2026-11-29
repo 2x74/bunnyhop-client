@@ -176,19 +176,51 @@ void test_spectate_switch() {
     walk.from = {0, 0, true, 64, false};
     walk.to = {4, 0, true, 64, false};
     walk.fraction = 1;
-    spectate.frame(3, walk);
+    spectate.frame(3, walk, false, false);
     native::StairSpan up;
     up.from = {4, 0, true, 64, false};
     up.to = {8, 16, true, 64, false};
     up.fraction = .5;
-    const double watched = spectate.frame(3, up);
+    const double watched = spectate.frame(3, up, false, false);
     assert(watched < 0);
-    assert(spectate.frame(3, std::nullopt) == 0);
+    assert(spectate.frame(3, std::nullopt, false, false) == 0);
     // Another player on the same span starts it fresh, as a first look at them would.
     native::SpectateStairs fresh;
-    assert(spectate.frame(5, up) == fresh.frame(5, up));
+    assert(spectate.frame(5, up, false, false) == fresh.frame(5, up, false, false));
     spectate.configure(false);
-    assert(spectate.frame(5, up) == 0);
+    assert(spectate.frame(5, up, false, false) == 0);
+}
+
+// As on the website: the watched player's model snapping starts the smoothing over, and free look leaves it alone.
+void test_spectate_snap_and_free_look() {
+    native::StairSpan walk;
+    walk.from = {0, 0, true, 64, false};
+    walk.to = {4, 0, true, 64, false};
+    walk.fraction = 1;
+    native::StairSpan first;
+    first.from = {4, 0, true, 64, false};
+    first.to = {5, 16, true, 64, false};
+    first.fraction = 1;
+    native::StairSpan second;
+    second.from = {5, 16, true, 64, false};
+    second.to = {6, 32, true, 64, false};
+    second.fraction = .5;
+    const auto climb = [&](native::SpectateStairs &spectate) {
+        spectate.frame(3, walk, false, false);
+        spectate.frame(3, first, false, false);
+    };
+    native::SpectateStairs watching, snapping, fresh;
+    climb(watching);
+    climb(snapping);
+    const double glide = watching.frame(3, second, false, false);
+    const double started_over = snapping.frame(3, second, true, false);
+    assert(started_over == fresh.frame(3, second, false, false));
+    assert(started_over != glide);
+    // Free look draws nothing and keeps what it had: back in the eyes, the same glide.
+    native::SpectateStairs looking;
+    climb(looking);
+    assert(looking.frame(4, second, true, true) == 0);
+    assert(looking.frame(3, second, false, false) == glide);
 }
 
 std::vector<Row> stairs_walk() {
@@ -276,6 +308,7 @@ int main(int argc, char **argv) {
     test_vectors(vectors);
     test_spectate_vectors(vectors);
     test_spectate_switch();
+    test_spectate_snap_and_free_look();
     test_seek_matches_playback();
     test_lift_never_lags();
     test_gaps_start_over();

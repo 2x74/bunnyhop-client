@@ -4290,7 +4290,13 @@ int run(const native::Options &opt) {
             else
                 eye[2] += float(stair_camera.frame(core.get(), curr, blend, walking_eye, step_dt));
             // The player you spectate glides on their stairs too, in their eyes only.
-            const double watched_stairs = spectator ? spectate_stairs.frame(*spectator, room.spectated_span()) : 0;
+            const double watched_stairs = spectator ? spectate_stairs.frame(
+                                                              *spectator,
+                                                              room.spectated_span(),
+                                                              room.spectated_snapped(),
+                                                              free_cameras.spectator.free()
+                                                      )
+                                                    : 0;
             if (!external_camera) eye[2] += float(watched_stairs);
             // The replay camera does this itself for its in-eye view; flying in noclip there is nothing to stay under.
             if (!viewer.active && !external_camera && (spectator || !practice.noclip))
