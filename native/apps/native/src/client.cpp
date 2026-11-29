@@ -1332,7 +1332,10 @@ int run(const native::Options &opt) {
         std::vector<native::PrerollFrame> preroll;
         try {
             preroll = native::gather_replay_preroll(
-                    core.get(), viewer.session.range.clamp(tick), viewer.session.range.tick_interval, &viewer.stairs
+                    core.get(),
+                    viewer.session.range.clamp(tick),
+                    viewer.session.range.tick_interval,
+                    viewer.stairs_shown() ? &viewer.stairs : nullptr
             );
             pose = viewer.session.seek(core.get(), tick);
         } catch (const std::exception &failure) {
@@ -3666,7 +3669,7 @@ int run(const native::Options &opt) {
                 bh_last_command(core.get(), &cmd);
                 input.set_angles(cmd.pitch, cmd.yaw, 5);
                 viewer.record_view(cmd, curr.tick);
-                viewer.stairs.feed(core.get(), curr, step_dt);
+                if (viewer.stairs_shown()) viewer.stairs.feed(core.get(), curr, step_dt);
             } else if (!track_switch) {
                 const bool turns_allowed = captured
                                            && native::turn_binds_allowed(

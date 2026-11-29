@@ -43,12 +43,14 @@ VideoCapture::VideoCapture(
                 std::make_unique<ReplayAudioTrack>(scene_.assets, scene_.cache, scene_.settings, scene_.style, options);
     // The clip's first frame is a cut: the chase and flyby cameras, the bunny and the stair smoothing pre-roll what
     // came before it.
-    smooth_stairs_ = options.smooth_stairs.value_or(scene_.settings.value("viewmodelSmoothStairs", true));
+    // Fed only when it can show: the setting on and a camera that may be in the runner's eyes.
+    smooth_stairs_ = options.smooth_stairs.value_or(scene_.settings.value("viewmodelSmoothStairs", true))
+                     && ReplayCamera::can_be_in_eye(options.camera);
     stairs_.load(core_);
-    preroll_ = gather_replay_preroll(core_, options.from, options.tick_interval, &stairs_);
+    preroll_ = gather_replay_preroll(core_, options.from, options.tick_interval, smooth_stairs_ ? &stairs_ : nullptr);
     checked(bh_replay_seek(core_, audio_ ? 0 : options.from, &next_), "Cannot seek video clip start");
     // (A clip from the first tick has no pre-roll: its stairs start here.)
-    stairs_.feed(core_, next_.player, options.tick_interval);
+    if (smooth_stairs_) stairs_.feed(core_, next_.player, options.tick_interval);
     if (audio_) audio_->tick(core_, next_, options.tick_interval);
     previous_ = next_;
     bh_last_command(core_, &next_command_);
@@ -87,7 +89,7 @@ void VideoCapture::step_simulation() {
     prior_command_ = next_command_;
     if (audio_) audio_->before_tick(next_.player.tick + 1, options_.tick_interval);
     checked(bh_replay_step(core_, &next_), "Replay simulation failed during video capture");
-    stairs_.feed(core_, next_.player, options_.tick_interval);
+    if (smooth_stairs_) stairs_.feed(core_, next_.player, options_.tick_interval);
     if (audio_ && next_.player.tick < options_.to) audio_->tick(core_, next_, options_.tick_interval);
     bh_last_command(core_, &next_command_);
     BhReplayEvents events{};
