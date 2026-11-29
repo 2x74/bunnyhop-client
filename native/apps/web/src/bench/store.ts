@@ -17,15 +17,36 @@ const local = (): Store | null => {
 };
 
 const num = (v: unknown) => typeof v === "number" && Number.isFinite(v);
+const str = (v: unknown) => typeof v === "string";
+const bool = (v: unknown) => typeof v === "boolean";
+type Obj = Record<string, unknown>;
+const obj = (v: unknown): v is Obj => !!v && typeof v === "object" && !Array.isArray(v);
 
-/** A stored run that has what the results screen reads. */
-export function validRun(v: unknown): v is BenchRun {
-  const r = v as BenchRun;
+/** A scene's or the whole run's numbers (types.ts BenchStats), every field the results and the card read. */
+function validStats(v: unknown): boolean {
+  if (!obj(v) || !obj(v.stutters)) return false;
+  const st = v.stutters;
+  return num(v.frames) && num(v.seconds) && num(v.avgFps) && num(v.low1Fps) && num(v.low01Fps) && num(v.medianMs) && num(v.maxMs) && num(st.count) && num(st.worstMs) && num(st.perMinute);
+}
+
+function validScene(v: unknown): boolean {
+  if (!obj(v) || !validStats(v) || !str(v.id) || !str(v.title) || !str(v.map) || !obj(v.graph)) return false;
+  const g = v.graph;
+  return num(g.step) && Array.isArray(g.ms) && g.ms.every(num);
+}
+
+function validEnv(v: unknown): boolean {
+  if (!obj(v)) return false;
   return (
-    !!r && r.version === 1 && num(r.at) && !!r.overall && num(r.overall.avgFps) && num(r.overall.low1Fps) && num(r.overall.low01Fps) &&
-    Array.isArray(r.scenes) && r.scenes.every((s) => s && typeof s.id === "string" && num(s.avgFps) && Array.isArray(s.graph?.ms)) &&
-    !!r.env && typeof r.env.gpu === "string"
+    (v.renderer === "web" || v.renderer === "native") && str(v.gpu) && str(v.browser) && num(v.width) && num(v.height) && str(v.look) && str(v.quality) &&
+    bool(v.potato) && num(v.msaa) && num(v.hdrMsaa) && bool(v.waterReflections) && num(v.pixelRatio) && (v.pacing === "vsync" || v.pacing === "uncapped" || v.pacing === "browser") && num(v.fpsLimit)
   );
+}
+
+/** A stored run with everything the results screen reads (anything else in storage is dropped, never shown). */
+export function validRun(v: unknown): v is BenchRun {
+  if (!obj(v)) return false;
+  return v.version === 1 && num(v.at) && validStats(v.overall) && Array.isArray(v.scenes) && v.scenes.length > 0 && v.scenes.every(validScene) && validEnv(v.env);
 }
 
 /** Kept runs, newest first (malformed entries dropped). */

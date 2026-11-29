@@ -61,6 +61,53 @@ function reportsOf(e: MouseEvent): ArrayLike<MotionSample> | null {
   return typeof p.getCoalescedEvents === "function" ? p.getCoalescedEvents() : null;
 }
 
+/**
+ * The reports one motion source counted at a single stamp, its newest (input.ts motion(): a switch between pointermove
+ * and raw updates). The other source's copy of one of them carries the same stamp and movement; any other report at
+ * that stamp is new. Coarse clocks (Firefox stamps to the millisecond) put several reports on one stamp. Fixed size, no
+ * allocation: past STAMP_REPORTS a stamp's further reports are only counted, and match any movement.
+ */
+const STAMP_REPORTS = 8;
+class StampReports {
+  t = -Infinity;
+  private readonly x = new Float64Array(STAMP_REPORTS);
+  private readonly y = new Float64Array(STAMP_REPORTS);
+  private n = 0;
+  private extra = 0;
+  private used = 0;
+
+  clear(): void {
+    this.t = -Infinity;
+    this.n = this.extra = this.used = 0;
+  }
+
+  /** A report this source counted (older stamps than the newest are ignored). */
+  note(t: number, x: number, y: number): void {
+    if (t > this.t) {
+      this.clear();
+      this.t = t;
+    } else if (t < this.t) return;
+    if (this.n < STAMP_REPORTS) {
+      this.x[this.n] = x;
+      this.y[this.n] = y;
+      this.n++;
+    } else this.extra++;
+  }
+
+  /** Is a report at stamp t with this movement one of those (each matches once)? */
+  take(t: number, x: number, y: number): boolean {
+    if (t !== this.t) return false;
+    for (let i = 0; i < this.n; i++) {
+      if (this.used & (1 << i) || this.x[i] !== x || this.y[i] !== y) continue;
+      this.used |= 1 << i;
+      return true;
+    }
+    if (!this.extra) return false;
+    this.extra--;
+    return true;
+  }
+}
+
 export const IN_JUMP = 1 << 1;
 export const IN_DUCK = 1 << 2;
 export const IN_FORWARD = 1 << 3;
@@ -452,6 +499,15 @@ export class Input {
    * update taking over leaves out its reports stamped up to here (pointermove counted them).
    */
   private moveT = -Infinity;
+  /** Pointermove's reports stamped moveT, and the raw updates' at their newest stamp (a stall's cut, lastRawT). */
+  private readonly moveAt = new StampReports();
+  private readonly rawAt = new StampReports();
+  /**
+   * After raw updates took over from pointermove: their reports stamped up to rawCut were pointermove's (but for new
+   * ones sharing rawCut's stamp: moveAt). Raw updates can trail the pointermove that coalesced their reports, several of
+   * them, so this holds for every raw update until one brings a newer report (-Infinity: none).
+   */
+  private rawCut = -Infinity;
   /** Raw stalls this lock (RAW_RETRIES). */
   private rawStalls = 0;
   /**
@@ -531,12 +587,17 @@ export class Input {
   constructor(private canvas: HTMLCanvasElement) {
     this.setBinds(DEFAULT_BINDS);
     document.addEventListener("pointerlockchange", () => {
-      this.locked = this.pointerLocked || cursorFree();
+      // (The chat's free cursor plays on only while nothing else holds the pointer: the input check's capture takes it
+      // for a screen of its own, and its keys must not reach the game.)
+      this.locked = this.pointerLocked || (cursorFree() && !document.pointerLockElement);
       if (this.pointerLocked) {
         this.motionSource = 0;
         this.useRaw = this.rawUpdates && HAS_RAW_UPDATE && !this.rawTripped;
         this.skipNextMove = false;
         this.moveT = -Infinity;
+        this.moveAt.clear();
+        this.rawAt.clear();
+        this.rawCut = -Infinity;
         this.rawStalls = 0;
         this.gapT = this.gapEnd = -Infinity;
         this.filter.rearm(performance.now());
@@ -674,6 +735,8 @@ export class Input {
     // count, the other source had the rest.
     let cut = -Infinity;
     let until = Infinity;
+    /** The other source's reports stamped exactly `cut` (left out; others at that stamp are new). null: none are new. */
+    let atCut: StampReports | null = null;
     let fill = false;
     if (source === 3) {
       // RAW_MAX_HZ: back to pointermove for the session; its next event overlaps what the raw updates counted.
@@ -696,8 +759,11 @@ export class Input {
         // behind pointermove's would read as nothing new: pointermove keeps the lock then, as it did before.
         if (e.timeStamp < this.moveT - RAW_STALL_MS) return;
         this.motionSource = 3;
-        cut = this.gapT = this.moveT;
-        this.gapEnd = this.moveT;
+        this.rawCut = this.gapT = this.gapEnd = this.moveT;
+      }
+      if (this.motionSource === 3 && this.rawCut > -Infinity) {
+        cut = this.rawCut;
+        atCut = this.moveAt;
       }
     } else if (source === 1 && this.motionSource === 3) {
       if (e.timeStamp - this.lastRawT < RAW_STALL_MS) {
@@ -714,7 +780,9 @@ export class Input {
         if (++this.rawStalls > RAW_RETRIES) this.useRaw = false;
         this.motionSource = 1;
         this.gapEnd = this.gapT;
+        this.rawCut = -Infinity;
         cut = this.lastRawT;
+        atCut = this.rawAt;
       }
     }
     if (source === 1 && this.skipNextMove) {
@@ -726,29 +794,47 @@ export class Input {
       this.motionSource = source;
     }
     let reports = source !== 2 ? reportsOf(e) : null;
+    if (source === 3 && this.motionSource === 3) {
+      // What the raw updates bring while they lead (a stall's cut: pointermove leaves these out of its next event).
+      if (reports && reports.length) for (let i = 0; i < reports.length; i++) this.rawAt.note(reports[i].timeStamp, reports[i].movementX || 0, reports[i].movementY || 0);
+      else this.rawAt.note(e.timeStamp, dx, dy);
+    }
     if (cut > -Infinity) {
-      const part = reports && reports.length ? this.within(reports, dx, dy, cut, until) : null;
+      const part = reports && reports.length ? this.within(reports, dx, dy, cut, until, atCut) : null;
+      let newer = true;
       if (part === null) {
         // No reports to split (or they don't add up to the event): the event counts whole by its own time, except a
         // gap fill, which can't tell its part.
-        if (fill || e.timeStamp <= cut) return;
-      } else if (part !== reports) {
-        if (!part.length) return;
-        reports = part;
-        dx = this.partX;
-        dy = this.partY;
-        if (!(dx || dy)) return;
+        if (fill || e.timeStamp < cut) return;
+        if (e.timeStamp === cut && (!atCut || atCut.take(cut, dx, dy))) return;
+        newer = e.timeStamp > cut;
+      } else {
+        newer = this.partNewer;
+        if (part !== reports) {
+          if (!part.length) return;
+          reports = part;
+          dx = this.partX;
+          dy = this.partY;
+          if (!(dx || dy)) return;
+        }
       }
-      // Raw updates' first counted report closes the gap the next pointermove fills (cut === gapT: a takeover).
-      if (source === 3) this.gapEnd = reports && reports.length ? reports[0].timeStamp : e.timeStamp;
+      if (source === 3) {
+        // Raw updates' first counted report closes the gap the next pointermove fills (cut === gapT: a takeover).
+        if (this.gapEnd === this.gapT) this.gapEnd = reports && reports.length ? reports[0].timeStamp : e.timeStamp;
+        if (newer) this.rawCut = -Infinity;
+      }
     }
     if (source === 1 && this.useRaw && !fill) {
-      // The newest report pointermove counts, for a raw update taking over.
+      // The newest report pointermove counts (and those sharing its stamp), for a raw update taking over.
       let t = e.timeStamp;
       if (reports && reports.length) {
         t = -Infinity;
-        for (let i = 0; i < reports.length; i++) t = Math.max(t, reports[i].timeStamp);
-      }
+        for (let i = 0; i < reports.length; i++) {
+          const r = reports[i];
+          t = Math.max(t, r.timeStamp);
+          this.moveAt.note(r.timeStamp, r.movementX || 0, r.movementY || 0);
+        }
+      } else this.moveAt.note(t, dx, dy);
       this.moveT = Math.max(this.moveT, t);
     }
     const f = this.filter;
@@ -767,31 +853,40 @@ export class Input {
     if (timed && (f.outX || f.outY)) this.timedMotion(e, dx, dy, reports);
   }
 
-  /** within(): the motion of the reports it kept. */
+  /** within(): the motion of the reports it kept, and whether one was stamped after `cut`. */
   private partX = 0;
   private partY = 0;
+  private partNewer = false;
   /**
-   * An event's reports stamped after `cut` and before `until` (the same array when that's all of them; partX / partY
+   * An event's reports stamped after `cut` and before `until`, plus those stamped exactly `cut` that aren't one of the
+   * other source's (`atCut`; null: none at `cut` are kept), as the same array when that's all of them (partX / partY
    * their motion), or null when the reports don't add up to the event's motion.
    */
-  private within(reports: ArrayLike<MotionSample>, dx: number, dy: number, cut: number, until: number): ArrayLike<MotionSample> | null {
-    let sx = 0, sy = 0, kx = 0, ky = 0, kept = 0;
+  private within(reports: ArrayLike<MotionSample>, dx: number, dy: number, cut: number, until: number, atCut: StampReports | null): ArrayLike<MotionSample> | null {
+    let sx = 0, sy = 0;
     for (let i = 0; i < reports.length; i++) {
-      const x = reports[i].movementX || 0;
-      const y = reports[i].movementY || 0;
-      sx += x;
-      sy += y;
-      if (reports[i].timeStamp > cut && reports[i].timeStamp < until) {
-        kx += x;
-        ky += y;
-        kept++;
-      }
+      sx += reports[i].movementX || 0;
+      sy += reports[i].movementY || 0;
     }
     if (sx !== dx || sy !== dy) return null;
+    let kx = 0, ky = 0, newer = false;
+    // (Only at a switch, for its few events: the array is new each time.)
+    const out: MotionSample[] = [];
+    for (let i = 0; i < reports.length; i++) {
+      const r = reports[i];
+      const t = r.timeStamp;
+      const x = r.movementX || 0;
+      const y = r.movementY || 0;
+      if (!(t < until) || t < cut || (t === cut && (!atCut || atCut.take(t, x, y)))) continue;
+      kx += x;
+      ky += y;
+      newer ||= t > cut;
+      out.push(r);
+    }
     this.partX = kx;
     this.partY = ky;
-    if (kept === reports.length) return reports;
-    return Array.from(reports).filter((r) => r.timeStamp > cut && r.timeStamp < until);
+    this.partNewer = newer;
+    return out.length === reports.length ? reports : out;
   }
 
   /** Timed input: the event's accepted motion, per report at the report's own time where the browser gives them. */
@@ -1240,8 +1335,8 @@ export class Input {
   private readonly wRelease = new WRelease();
 
   /**
-   * Timed input's command buttons: the timed keys as of the command's cutoff (in press order, for null binds) and the
-   * ones tapped within the command, every other bound key as held now (frame-sampled: jump, duck, use without timed
+   * Timed input's command buttons: the timed keys as of the command's cutoff and the ones tapped within the command (in
+   * the order of their latest press, for null binds), every other bound key as held now (frame-sampled: jump, duck, use without timed
    * presses), plus the wheel pulse (`pulse`, this command's own, with timed presses; else the frame's). `acts`: the
    * attack and turn-bind buttons the timed keys hold (timed presses), which sample() adds by its own rules.
    */
@@ -1254,8 +1349,8 @@ export class Input {
       acts |= b & ACTION_PRESS_MASK;
       pressed.push(b & ~ACTION_PRESS_MASK);
     };
-    for (const c of this.ti.keys) press(c);
-    for (const c of this.ti.taps) press(c); // pressed and released within this command: held for it alone
+    // The keys held at the cutoff and the ones tapped within the command (held for it alone), by latest press.
+    for (const c of this.ti.order) press(c);
     pressed.push(this.timedPresses ? pulse : this.wheelBits);
     if (this.jumpLatched) pressed.push(IN_JUMP); // (no movement axis: null binds pass it through)
     if (this.nullBinds) return { held: resolveNullBinds(pressed), acts };
@@ -1345,6 +1440,14 @@ export class Input {
     this.sampler?.evidence({type:'frame', now, arrivalTime:performance.now()});
     const dur = this.filter.stats.frame(now, performance.now(), this.locked);
     stalls.frame(now, dur, this.locked);
+  }
+
+  /**
+   * A frame in which the simulation is stopped (no tick can run: the replay viewer, the game without the mouse): timed
+   * keys pressed and released meanwhile, and wheel notches, never reach the first command after (TimedInput.idle).
+   */
+  simulationStopped(): void {
+    if (this.timedActive) this.ti.idle();
   }
 
   /**

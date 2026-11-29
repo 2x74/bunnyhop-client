@@ -1332,7 +1332,10 @@ int run(const native::Options &opt) {
         std::vector<native::PrerollFrame> preroll;
         try {
             preroll = native::gather_replay_preroll(
-                    core.get(), viewer.session.range.clamp(tick), viewer.session.range.tick_interval, &viewer.stairs
+                    core.get(),
+                    viewer.session.range.clamp(tick),
+                    viewer.session.range.tick_interval,
+                    viewer.stairs_shown() ? &viewer.stairs : nullptr
             );
             pose = viewer.session.seek(core.get(), tick);
         } catch (const std::exception &failure) {
@@ -1385,6 +1388,7 @@ int run(const native::Options &opt) {
             pending_replay = native::data_location::utf8(path);
             pending_action = action;
             pending_ghost_slot = ghost_slot;
+            ghosts.hold_request(ghost_slot);
             pending_full_recording = full_recording;
             request_map(id);
         } else {
@@ -3471,6 +3475,7 @@ int run(const native::Options &opt) {
                 const auto action = pending_action;
                 pending_replay.clear();
                 try {
+                    ghosts.resume_request();
                     open_replay(path, action, pending_ghost_slot, pending_full_recording);
                 } catch (const std::exception &failure) {
                     error = failure.what();
@@ -3666,7 +3671,7 @@ int run(const native::Options &opt) {
                 bh_last_command(core.get(), &cmd);
                 input.set_angles(cmd.pitch, cmd.yaw, 5);
                 viewer.record_view(cmd, curr.tick);
-                viewer.stairs.feed(core.get(), curr, step_dt);
+                if (viewer.stairs_shown()) viewer.stairs.feed(core.get(), curr, step_dt);
             } else if (!track_switch) {
                 const bool turns_allowed = captured
                                            && native::turn_binds_allowed(
@@ -4287,7 +4292,13 @@ int run(const native::Options &opt) {
             else
                 eye[2] += float(stair_camera.frame(core.get(), curr, blend, walking_eye, step_dt));
             // The player you spectate glides on their stairs too, in their eyes only.
-            const double watched_stairs = spectator ? spectate_stairs.frame(*spectator, room.spectated_span()) : 0;
+            const double watched_stairs = spectator ? spectate_stairs.frame(
+                                                              *spectator,
+                                                              room.spectated_span(),
+                                                              room.spectated_snapped(),
+                                                              free_cameras.spectator.free()
+                                                      )
+                                                    : 0;
             if (!external_camera) eye[2] += float(watched_stairs);
             // The replay camera does this itself for its in-eye view; flying in noclip there is nothing to stay under.
             if (!viewer.active && !external_camera && (spectator || !practice.noclip))

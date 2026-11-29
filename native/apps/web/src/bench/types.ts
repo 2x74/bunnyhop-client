@@ -57,8 +57,11 @@ export interface BenchEnv {
   waterReflections: boolean;
   /** Render pixels per CSS pixel. */
   pixelRatio: number;
-  /** "vsync": frames paced by the display (tops out at its refresh rate); "uncapped": Exceed monitor FPS's loop. */
-  pacing: "vsync" | "uncapped";
+  /**
+   * "vsync": frames paced by the display (tops out at its refresh rate); "uncapped": Exceed monitor FPS's loop;
+   * "browser": the desktop app's whole-browser uncap (F10 → Uncap the whole browser), not held to the display either.
+   */
+  pacing: "vsync" | "uncapped" | "browser";
   /** The FPS limit the run kept (0 = lifted for the test). */
   fpsLimit: number;
 }

@@ -7,6 +7,7 @@
 #include <array>
 #include <optional>
 #include <span>
+#include <string_view>
 #include <chrono>
 #include <cmath>
 #include <functional>
@@ -175,6 +176,11 @@ public:
     }
 
     bool third_person() const { return mode == "auto" ? active_mode != "eye" : mode != "eye"; }
+
+    // The camera shows the runner's eyes now or may cut to them (auto's eye shots).
+    bool can_be_in_eye() const { return can_be_in_eye(mode); }
+
+    static bool can_be_in_eye(std::string_view camera_mode) { return camera_mode == "eye" || camera_mode == "auto"; }
 
     void orbit(double dx, double dy) {
         orbit_yaw = wrap(orbit_yaw - dx * .3);

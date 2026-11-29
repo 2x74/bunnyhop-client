@@ -5,6 +5,7 @@
 #include "data_location.hpp"
 #include "native_input.hpp"
 #include "replay_camera.hpp"
+#include "replay_player.hpp"
 #include "replay_preroll.hpp"
 #include "replay_seeker.hpp"
 #include "replay_session.hpp"
@@ -238,6 +239,38 @@ void stairs_rebuild_with_the_seek(BhContext *core, uint32_t start) {
           "a cut at the first tick keeps an old stair state");
 }
 
+// The viewer feeds the stair smoothing only while it can show (the setting on, a camera that may be in the runner's
+// eyes): no brush is read for it from a chase camera. Back in the eyes it is rebuilt and draws what playing through
+// draws.
+void stairs_read_brushes_only_when_shown(BhContext *core, uint32_t start) {
+    const uint32_t cut = start + seek_after_ticks;
+    native::ReplayStairs playing;
+    playing.load(core);
+    native::ReplayPlayer viewer;
+    viewer.session.range.tick_interval = tick_seconds;
+    viewer.stairs.load(core);
+    viewer.camera.set_mode("chase");
+    for (uint32_t tick = start; tick <= cut; tick++) {
+        const auto frame = frame_at(core, tick);
+        playing.feed(core, frame.snapshot.player, tick_seconds);
+        if (viewer.stairs_shown()) viewer.stairs.feed(core, frame.snapshot.player, tick_seconds);
+        check(viewer.stair_offset(core, frame.snapshot.player, 1) == 0, "the chase camera draws a stair offset");
+    }
+    check(!viewer.stairs.fed(), "the stairs are fed while only a chase camera shows");
+    viewer.smooth_stairs = false;
+    viewer.camera.set_mode("eye");
+    check(!viewer.stairs_shown(), "the stairs show with cl_smoothstairs off");
+    viewer.smooth_stairs = true;
+    const auto at_cut = frame_at(core, cut);
+    for (const double blend : {0., .5, 1.})
+        check(viewer.stair_offset(core, at_cut.snapshot.player, blend) == playing.offset(blend, tick_seconds),
+              "the stairs back in the runner's eyes differ from playback");
+    check(viewer.stairs.fed() == cut, "the stairs aren't rebuilt up to the shown tick");
+    BhSnapshot after{};
+    require(bh_replay_step(core, &after), core, "Stepping on");
+    check(after.player.tick == cut + 1, "the rebuild leaves the replay somewhere else");
+}
+
 native_actor_anim::Input bunny_input(const native::PrerollFrame &frame) {
     const auto actor = native_render::prerolled_actor({}, frame);
     native_actor_anim::Input input;
@@ -282,6 +315,7 @@ int main(int argc, char **argv) {
         opening_defers_the_start_seek(fixture);
         camera_lands_where_playback_has_it(core.get(), start);
         stairs_rebuild_with_the_seek(core.get(), start);
+        stairs_read_brushes_only_when_shown(core.get(), start);
         if (!std::filesystem::exists(std::filesystem::path(argv[1]) / "actor-animations.json")) {
             std::cout << "Hosted actor assets absent; run bun run models first\n";
             return missing_assets_exit;

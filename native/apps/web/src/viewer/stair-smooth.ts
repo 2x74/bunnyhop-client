@@ -16,6 +16,8 @@
 // Off the ground, on a ladder, on moving ground, across a view-height change (ducking), a teleport or anything moving
 // the feet more than a step in one tick: offset 0 and nothing carried.
 
+import type { BrushHeights } from "../core";
+
 /** CS:S: the chase speed, units per second (Source hard-codes 150). */
 export const STAIR_SPEED = 150;
 /** CS:S sv_stepsize: the most the eye may lag (or lead) the body. */
@@ -144,6 +146,9 @@ export class RideCheck {
   // Each brush's last Z in a typed array (a number stored in a Map is a heap object each time it changes or is set).
   private readonly slot = new Map<number, number>();
   private z = new Float64Array(64);
+  // The update each slot was last seen in: a key given twice in one look (BrushHeights) counts once.
+  private seenIn = new Uint32Array(64);
+  private pass = 0;
   private tick = NaN;
   private feet = NaN;
   riding = false;
@@ -151,23 +156,29 @@ export class RideCheck {
   // over the map made an entry array per brush, every frame).
   private dz = NaN;
   private hit = false;
-  private readonly look = (t: ArrayLike<number>, model: number): void => {
-    const bz = t[2];
+  private readonly see = (bz: number, model: number): void => {
     let i = this.slot.get(model);
     if (i === undefined) {
       i = this.slot.size;
       this.slot.set(model, i);
-      if (i >= this.z.length) {
-        const grown = new Float64Array(this.z.length * 2);
-        grown.set(this.z);
-        this.z = grown;
-      }
-    } else if (this.dz === this.dz) {
+      if (i >= this.z.length) this.grow();
+    } else if (this.seenIn[i] === this.pass) return;
+    else if (this.dz === this.dz) {
       const moved = bz - this.z[i];
       if (Math.abs(moved) > 0.01 && Math.abs(this.dz - moved) < 0.1) this.hit = true;
     }
     this.z[i] = bz;
+    this.seenIn[i] = this.pass;
   };
+  private readonly look = (t: ArrayLike<number>, model: number): void => this.see(t[2], model);
+
+  private grow(): void {
+    const z = new Float64Array(this.z.length * 2), seenIn = new Uint32Array(this.z.length * 2);
+    z.set(this.z);
+    seenIn.set(this.seenIn);
+    this.z = z;
+    this.seenIn = seenIn;
+  }
 
   reset(): void {
     this.slot.clear();
@@ -179,9 +190,26 @@ export class RideCheck {
   /** The newest tick, its feet Z and the brush transforms at that tick. Returns `riding`. */
   update(tick: number, feetZ: number, brushes: BrushZ): boolean {
     if (tick === this.tick) return this.riding;
+    this.begin(feetZ);
+    brushes.forEach(this.look);
+    return this.end(tick, feetZ);
+  }
+
+  /** update() from the brush heights copied at that tick (Core.brushHeights): the same keys and Z, the same answer. */
+  updateHeights(tick: number, feetZ: number, brushes: BrushHeights): boolean {
+    if (tick === this.tick) return this.riding;
+    this.begin(feetZ);
+    brushes.forEach(this.see);
+    return this.end(tick, feetZ);
+  }
+
+  private begin(feetZ: number): void {
     this.dz = feetZ - this.feet;
     this.hit = false;
-    brushes.forEach(this.look);
+    this.pass++;
+  }
+
+  private end(tick: number, feetZ: number): boolean {
     this.riding = this.hit;
     this.tick = tick;
     this.feet = feetZ;

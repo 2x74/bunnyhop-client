@@ -1,8 +1,10 @@
 // Native timed input against golden vectors from the web's TimedInput: every tick must take exactly the counts, pitch
 // and keys the web class gave it. timed_input_vectors.json comes from native/tools/timed-input/generate-vectors.ts;
 // timed_press_vectors.json (jump, duck and use edges, wheel pulses) is the website's
-// tools/input/timed-press-vectors.json, copied unchanged.
+// tools/input/timed-press-vectors.json, copied unchanged. A scenario with "nullBinds" resolves its movement keys as
+// null binds do; frames inside its "stopped" stretch run with the simulation stopped, as the client's are then.
 #include "input_timeline.hpp"
+#include "native_input.hpp"
 #include "settings.hpp"
 #include <nlohmann/json.hpp>
 #include <cstdint>
@@ -31,7 +33,12 @@ public:
     ScenarioReplay(const nlohmann::json &scenario, uint64_t start_ns)
         : scenario_(scenario)
         , name_(scenario.at("name").get<std::string>())
-        , start_ns_(start_ns) {
+        , start_ns_(start_ns)
+        , null_binds_(scenario.value("nullBinds", false)) {
+        if (scenario.contains("stopped")) {
+            stopped_from_ns_ = start_ns + scenario.at("stopped").at(0).get<uint64_t>();
+            stopped_to_ns_ = start_ns + scenario.at("stopped").at(1).get<uint64_t>();
+        }
         scheduler_.reset(start_ns);
         timeline_.configure_stamps(scenario.value("videoDriver", std::string()));
         timeline_.rebuild_binds(native::default_settings().at("binds"));
@@ -46,12 +53,16 @@ public:
         size_t next_tick = 0;
         for (const auto &frame : scenario_.at("frames")) {
             const uint64_t now = start_ns_ + frame.get<uint64_t>();
-            scheduler_.frame(now, true, kTickNs);
-            timeline_.begin_pump(input_, now, scheduler_, kTickNs);
+            const bool simulating = now < stopped_from_ns_ || now >= stopped_to_ns_;
+            // The client pumps input against a copy that always runs (client.cpp pump_schedule).
+            native::InputScheduler pump_schedule = scheduler_;
+            pump_schedule.frame(now, true, kTickNs);
+            timeline_.begin_pump(input_, now, pump_schedule, kTickNs);
             while (next_event < events.size() && arrival(events[next_event]) <= now) {
                 deliver(events[next_event++]);
             }
-            timeline_.begin_frame(input_, true, now);
+            scheduler_.frame(now, simulating, kTickNs);
+            timeline_.begin_frame(input_, simulating, now);
             while (scheduler_.due(kTickNs)) {
                 if (next_tick >= ticks.size()) {
                     return fail({name_, next_tick, "production scheduler emitted an extra tick"});
@@ -73,6 +84,9 @@ private:
     const nlohmann::json &scenario_;
     std::string name_;
     uint64_t start_ns_;
+    bool null_binds_;
+    uint64_t stopped_from_ns_ = 0;
+    uint64_t stopped_to_ns_ = 0;
     native::InputScheduler scheduler_;
     native::Input input_;
     native::InputTimeline timeline_;
@@ -113,7 +127,10 @@ private:
         const double counts = input_.yaw_counts - counts_before;
         const uint32_t reports = input_.motion_events - reports_before;
         // A tick's buttons include the wheel pulse it took, for this command only.
-        const uint32_t held = timeline_.held(held_codes_) | input_.pulse;
+        const uint32_t keys =
+                null_binds_ ? native::null_bind_buttons(timeline_, input_.null_presses) | timeline_.command_held()
+                            : timeline_.held(held_codes_);
+        const uint32_t held = keys | input_.pulse;
         if (counts != expected.at(1).get<double>()) {
             return fail({name_, index, "counts " + std::to_string(counts) + ", web " + expected.at(1).dump()});
         }

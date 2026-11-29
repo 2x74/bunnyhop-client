@@ -111,10 +111,17 @@ export class TimedInput {
   /**
    * Codes pressed and released again before the last command's cutoff: a tap shorter than a tick. They hold that one
    * command, as CS:S's "impulse down" does (a kbutton pressed since the last usercmd counts for it even if it is up
-   * again); before, both edges applied at once and the press never reached a command. In press order, after `keys`.
+   * again); before, both edges applied at once and the press never reached a command. By latest press (`order` places
+   * them among `keys`).
    */
   readonly taps: string[] = [];
-  /** Codes with a press applied since the last command (taps are the ones not held at its cutoff). */
+  /**
+   * Every code the last command holds (`keys` and `taps`) in the order of its latest press, for null binds' "newest
+   * wins": the keys held since before the command, then the ones pressed within it. A tap pressed before a key that is
+   * still held is older than that key.
+   */
+  readonly order: string[] = [];
+  /** Codes with a press applied since the last command, by latest press (taps are the ones not held at its cutoff). */
   private readonly pressedSinceTake: string[] = [];
   /** Diagnostics: reports received and how many arrived after their tick had run, since the session began. */
   reports = 0;
@@ -257,13 +264,7 @@ export class TimedInput {
       this.head = 0;
     }
     const e = this.edges;
-    while (this.edgeHead < e.length && e[this.edgeHead].t <= cut) {
-      const k = e[this.edgeHead++];
-      this.keys.delete(k.code); // a press moves the key to the newest
-      if (!k.down) continue;
-      this.keys.add(k.code);
-      if (!this.pressedSinceTake.includes(k.code)) this.pressedSinceTake.push(k.code);
-    }
+    while (this.edgeHead < e.length && e[this.edgeHead].t <= cut) this.applyEdge(e[this.edgeHead++]);
     if (this.edgeHead === e.length) e.length = this.edgeHead = 0;
     this.takeTaps();
     let pulse = 0;
@@ -273,11 +274,38 @@ export class TimedInput {
     return { events, reports, pulse };
   }
 
-  /** This command's taps: keys pressed since the last command that are already up again. */
+  /** A press moves the key to the newest, in `keys` and in the presses since the last command. */
+  private applyEdge(k: Edge): void {
+    this.keys.delete(k.code);
+    if (!k.down) return;
+    this.keys.add(k.code);
+    const i = this.pressedSinceTake.indexOf(k.code);
+    if (i >= 0) this.pressedSinceTake.splice(i, 1);
+    this.pressedSinceTake.push(k.code);
+  }
+
+  /** This command's taps (keys pressed since the last command that are already up again) and its press order. */
   private takeTaps(): void {
-    this.taps.length = 0;
-    for (const code of this.pressedSinceTake) if (!this.keys.has(code)) this.taps.push(code);
+    this.taps.length = this.order.length = 0;
+    for (const code of this.keys) if (!this.pressedSinceTake.includes(code)) this.order.push(code);
+    for (const code of this.pressedSinceTake) {
+      if (!this.keys.has(code)) this.taps.push(code);
+      this.order.push(code);
+    }
     this.pressedSinceTake.length = 0;
+  }
+
+  /**
+   * A frame in which the simulation is stopped (paused, a menu, loading, a countdown, the replay viewer): nothing
+   * ticks, so the key edges apply now (the held keys follow) and the presses made meanwhile are dropped, with the
+   * pending pulses. A key tapped or a notch scrolled while stopped never reaches the first command after it, as on the
+   * desktop client (native InputTimeline::begin_frame).
+   */
+  idle(): void {
+    for (; this.edgeHead < this.edges.length; this.edgeHead++) this.applyEdge(this.edges[this.edgeHead]);
+    this.edges.length = this.edgeHead = 0;
+    this.taps.length = this.order.length = this.pressedSinceTake.length = 0;
+    this.clearPulses();
   }
 
   /** Everything pending into the next command now (`onMotion` per report): a sensitivity change, a release. */
@@ -312,7 +340,7 @@ export class TimedInput {
   /** Keys released (blur, unlock, rebinding): no held keys and no pending edges. Pending pulses stay (clearPulses). */
   releaseKeys(): void {
     this.keys.clear();
-    this.taps.length = this.pressedSinceTake.length = 0;
+    this.taps.length = this.order.length = this.pressedSinceTake.length = 0;
     this.edges.length = this.edgeHead = 0;
   }
 

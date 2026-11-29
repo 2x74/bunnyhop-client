@@ -8,9 +8,11 @@
 //   results    the run's numbers, each scene's frame-time graph, what it ran on, a preset to try by rule, the result
 //              card (Copy image / Save image), and earlier runs to compare (kept in this browser: bench/store.ts)
 //
-// From a map page Start goes to the main menu first (after saying what it ends), which starts the run on arrival.
+// From a map page Start goes to the main menu first (after saying what it ends), which opens this start screen on arrival
+// (?benchmark=1: a link alone never starts a run).
 
 import { appHref } from "../platform/navigation";
+import { watchClientSettings } from "../client-bridge";
 import { allowLeave } from "../play-lock";
 import { toast } from "../notify";
 import { modal } from "../ui/account-panel";
@@ -27,6 +29,7 @@ import { gpuLabel } from "./env";
 import { adviseAfter, displayCap } from "./recommend";
 import { PRESET_NAME } from "../ui/preset-changes";
 import { benchLeave, benchRunner, benchUrl } from "./runner";
+import { refuseOverPlay } from "../live-play";
 import { BENCH_SCENES } from "./scenes";
 import { overallStats, percentChange, sceneResult, stutterThreshold, STUTTER_MS, STUTTER_RATIO } from "./stats";
 import { forgetRuns, loadRuns, saveRun } from "./store";
@@ -56,22 +59,31 @@ function open(title: string): HTMLDialogElement {
   return d;
 }
 
+// The desktop app's F10 → Uncap the whole browser: frames aren't held to the display then either.
+let wholeBrowser = false;
+watchClientSettings((s) => void (wholeBrowser = s.browserUncapped === true));
+
 /** The current settings as the run would use them (the start screen). */
 function settingsPreview(): string {
   const g = prefs.get().graphics;
   const v = gameView(g, innerWidth, innerHeight);
   const look = g.potato ? "Potato mode" : `${{ source: "Source", classic: "Plain", enhanced: "Enhanced", cinematic: "Cinematic" }[g.preset] ?? g.preset} look`;
   const q = graphicsPreset(g);
-  return [`${v.bufW}×${v.bufH}`, look, q ? PRESET_NAME[q] : "Custom", g.uncapped ? "Exceed monitor FPS" : "Display-synced"].join(" · ");
+  return [`${v.bufW}×${v.bufH}`, look, q ? PRESET_NAME[q] : "Custom", g.uncapped ? "Exceed monitor FPS" : wholeBrowser ? "Whole browser uncapped" : "Display-synced"].join(" · ");
 }
 
-/** Settings → Graphics → Run benchmark: the start screen (or the run, when one is going). */
-export function openBenchmark(): void {
-  if (session) return;
+/**
+ * Settings → Graphics → Run benchmark: the start screen (or the run, when one is going). Returns why it can't open: never
+ * over live play (a bind, an alias, the console over the chat's free cursor), where Start's keys would reach the game.
+ */
+export function openBenchmark(o: { keepFpsLimit?: boolean } = {}): string | null {
+  const live = refuseOverPlay("The benchmark");
+  if (live) return live;
+  if (session) return null;
   const d = open("Benchmark");
   const g = prefs.get().graphics;
   const limited = g.fpsLimit > 0 && g.fpsLimit < 1000;
-  let keep = false;
+  let keep = limited && o.keepFpsLimit === true;
   const runs = loadRuns();
   const last = runs[0];
   d.append(
@@ -96,6 +108,7 @@ export function openBenchmark(): void {
     ),
   );
   d.showModal();
+  return null;
 }
 
 /** Start: here on the main menu (or with a host's runner), else after going there. */
@@ -106,16 +119,11 @@ async function begin(keepFpsLimit: boolean): Promise<void> {
   const lines = ["The benchmark runs from the main menu, so this map closes first."];
   if (leave?.run) lines.push("The run you're on won't be saved.");
   if (leave?.room) lines.push("You'll leave this server.");
-  if (!(await confirmDialog({ title: "Run the benchmark?", body: lines.join(" "), confirm: "Go to the menu and start" }))) return;
+  if (!(await confirmDialog({ title: "Run the benchmark?", body: lines.join(" "), confirm: "Go to the menu" }))) return;
   allowLeave();
   location.href = benchUrl(appHref(), keepFpsLimit);
 }
 
-/** The main menu opened with ?benchmark=1 (main.ts): start now. */
-export function startBenchmarkNow(keepFpsLimit: boolean): void {
-  const r = benchRunner();
-  if (r && !session) void run(r, keepFpsLimit);
-}
 
 /** The strip over the game view while it runs, and the paused box. */
 function runningView(cancel: () => void, resume: () => void) {
@@ -356,7 +364,9 @@ export function showResults(run: BenchRun): void {
       `Average FPS is frames drawn over seconds. The 1% low and 0.1% low are the average of the slowest 1% and 0.1% of frames, as FPS. A stutter is a frame over ${STUTTER_RATIO} times the median frame time and at least ${STUTTER_MS} ms over it. Loading maps and compiling shaders happen before the clock starts, and every scene plays the same recorded run for the same time on every machine. `,
       run.env.pacing === "uncapped"
         ? "This run used Exceed monitor FPS, so frames weren't held to your display. "
-        : `This run was display-synced, so it can't go above your display's refresh rate${cap ? ` (it held at about ${cap} FPS: turn on Exceed monitor FPS to measure past it)` : ""}. `,
+        : run.env.pacing === "browser"
+          ? "This run had the desktop app's whole browser uncapped, so frames weren't held to your display. "
+          : `This run was display-synced, so it can't go above your display's refresh rate${cap ? ` (it held at about ${cap} FPS: turn on Exceed monitor FPS to measure past it)` : ""}. `,
       "A browser can't report GPU load, so this can't tell whether the graphics card or the processor held it back. The knife, HUD and physics don't run in the benchmark; numbers in play can be a little lower.",
     ),
   );

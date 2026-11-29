@@ -59,6 +59,10 @@ type Interrupt = { reason: string } | null;
 class WebSession implements BenchSession {
   readonly done: Promise<BenchRaw | null>;
   private cancelled = false;
+  /** A newer session (or the page leaving the menu) took over: this one never gives the canvas back. */
+  private superseded = false;
+  /** This session took the canvas from the menu background (only then does it give it back). */
+  private took = false;
   private interrupt: Interrupt = null;
   private resumed: (() => void) | null = null;
   private loop: FrameLoop | null = null;
@@ -72,7 +76,7 @@ class WebSession implements BenchSession {
   constructor(
     private h: WebBenchHost,
     private o: { scenes: readonly BenchSceneDef[]; keepFpsLimit: boolean },
-    private progress: (p: BenchProgress) => void,
+    private report: (p: BenchProgress) => void,
   ) {
     this.camera.rotation.order = "YXZ";
     // Cancel answers at once (a map download can't be stopped mid-way); the run stops at its next step and cleans up.
@@ -82,9 +86,25 @@ class WebSession implements BenchSession {
   private abort = () => {};
 
   cancel(): void {
+    if (this.cancelled) return;
     this.cancelled = true;
+    // No more frames from this session's loop (its fence marks too), and a settle or measure waiting on its next frame
+    // ends now. A map download still in flight finishes, but nothing after it draws, builds or reports.
+    this.loop?.stop();
+    this.onFrame?.(performance.now());
     this.resumed?.();
     this.abort();
+  }
+
+  /** Cancels, and leaves the canvas to whoever has it now (bench/runner's next session, or the map page). */
+  supersede(): void {
+    this.superseded = true;
+    this.cancel();
+  }
+
+  /** Progress, only while this session is the one running (a cancelled one's view is gone). */
+  private progress(p: BenchProgress): void {
+    if (!this.cancelled) this.report(p);
   }
 
   resume(): void {
@@ -111,7 +131,9 @@ class WebSession implements BenchSession {
     addEventListener("resize", this.watch);
     const plans = this.o.scenes as readonly BenchScenePlan[];
     const data = await loadSceneFrames();
+    if (this.cancelled) return null;
     h.takeCanvas();
+    this.took = true;
     this.loop = new FrameLoop({
       frame: (now) => {
         this.onFrame?.(now);
@@ -139,12 +161,14 @@ class WebSession implements BenchSession {
         if (this.cancelled) return null;
         this.progress({ ...base, phase: "loading", detail: "Building the map" });
         core = await Core.create((await h.wasm) as Uint8Array<ArrayBuffer>);
+        if (this.cancelled) return null;
         core.loadMap(bsp);
         this.core = core;
         const world = await buildWorld(core, h.renderer, { bsp, mapSha256: s.mapSha256 });
         if (this.cancelled) return disposeWorldTree(world.root), null;
         this.applySettings(world);
         if (PRECIPITATION_DENSITY[prefs.get().graphics.precipitation] > 0) await world.preparePrecipitation();
+        if (this.cancelled) return disposeWorldTree(world.root), null;
         h.anisotropy(world.root);
         this.world = world;
         this.scene.add(world.root);
@@ -171,7 +195,7 @@ class WebSession implements BenchSession {
           if (this.cancelled) return null;
           if (measured) {
             out.push({ id: s.id, intervals: measured.intervals });
-            if (measured.uncapped) pacing = "uncapped";
+            pacing = benchPacing(pacing, measured);
             break;
           }
         }
@@ -278,10 +302,14 @@ class WebSession implements BenchSession {
       let t0 = -1;
       let last = -1;
       this.onFrame = (now) => {
+        if (this.cancelled) {
+          this.onFrame = null;
+          return resolve();
+        }
         if (t0 < 0) t0 = now;
         this.draw(s, cam, tickInterval, 0, last < 0 ? 0 : (now - last) / 1000);
         last = now;
-        if (now - t0 >= SETTLE_MS || this.cancelled) {
+        if (now - t0 >= SETTLE_MS) {
           this.onFrame = null;
           resolve();
         }
@@ -290,7 +318,7 @@ class WebSession implements BenchSession {
   }
 
   /** The scene's span, frame by frame; null if it was interrupted. */
-  private measure(s: BenchScenePlan, cam: RouteCamera, tickInterval: number, tick: (elapsed: number) => void): Promise<{ intervals: Float32Array; uncapped: boolean } | null> {
+  private measure(s: BenchScenePlan, cam: RouteCamera, tickInterval: number, tick: (elapsed: number) => void): Promise<{ intervals: Float32Array; uncapped: boolean; browser: boolean } | null> {
     return new Promise((resolve) => {
       const clock = new SceneClock(s.seconds);
       // Enough room for 2000 FPS; past it the scene keeps the last slot's worth (never at real frame rates).
@@ -298,10 +326,11 @@ class WebSession implements BenchSession {
       let n = 0;
       let last = -1;
       let uncapped = false;
+      let browser = false;
       let painted = 0;
       this.interrupt = document.visibilityState === "hidden" || !document.hasFocus() ? { reason: "The benchmark needs the game in front." } : null;
       this.measuring = true;
-      const finish = (r: { intervals: Float32Array; uncapped: boolean } | null) => {
+      const finish = (r: { intervals: Float32Array; uncapped: boolean; browser: boolean } | null) => {
         this.measuring = false;
         this.onFrame = null;
         resolve(r);
@@ -313,13 +342,14 @@ class WebSession implements BenchSession {
         if (last >= 0 && n < intervals.length) intervals[n++] = now - last;
         last = now;
         uncapped ||= this.loop!.uncappedActive;
+        browser ||= this.h.browserUncapped();
         const t = clock.next(dt);
         this.draw(s, cam, tickInterval, t, dt);
         if (now - painted > 100) {
           painted = now;
           tick(t);
         }
-        if (clock.done) finish({ intervals: intervals.slice(0, n), uncapped });
+        if (clock.done) finish({ intervals: intervals.slice(0, n), uncapped, browser });
       };
     });
   }
@@ -344,11 +374,45 @@ class WebSession implements BenchSession {
     this.onFrame = null;
     this.dropWorld();
     this.scene.clear();
-    this.h.giveBack();
+    if (this.took && !this.superseded) this.h.giveBack();
   }
 }
 
-/** The web runner over the game's renderer (main.ts makes it on the main-menu page). */
-export function webBenchRunner(host: WebBenchHost): BenchRunner {
-  return { kind: "web", start: (o, progress) => new WebSession(host, o, progress) };
+/**
+ * How a run's frames were paced, over its scenes so far: Exceed monitor FPS's loop wins, then the desktop app's
+ * whole-browser uncap (rAF then isn't held to the display either), else display-synced.
+ */
+export function benchPacing(was: BenchEnv["pacing"], scene: { uncapped: boolean; browser: boolean }): BenchEnv["pacing"] {
+  if (was === "uncapped" || scene.uncapped) return "uncapped";
+  return was === "browser" || scene.browser ? "browser" : "vsync";
+}
+
+/** The web runner, with the page's hold on it (bench/runner.ts benchWhileHome). */
+export interface WebBenchRunner extends BenchRunner {
+  /** The page left the main menu: a run going stops without giving the canvas back, and no new run starts. */
+  retire(): void;
+}
+
+/**
+ * The web runner over the game's renderer (main.ts makes it on the main-menu page). One session at a time: a new one
+ * supersedes the last (a cancelled run can still be waiting on its map download), so only the newest ever takes or
+ * gives back the canvas.
+ */
+export function webBenchRunner(host: WebBenchHost): WebBenchRunner {
+  let current: WebSession | null = null;
+  let retired = false;
+  return {
+    kind: "web",
+    start: (o, progress) => {
+      if (retired) throw new Error("The benchmark runs from the main menu.");
+      current?.supersede();
+      current = new WebSession(host, o, progress);
+      return current;
+    },
+    retire: () => {
+      retired = true;
+      current?.supersede();
+      current = null;
+    },
+  };
 }

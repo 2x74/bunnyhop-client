@@ -1154,7 +1154,7 @@ endif()
 
 # A replay seek pre-rolls the cameras and the bunny from the replay's own frames before the cut.
 if(BUILD_TESTING)
-    add_executable(bunnyhop-native-replay-preroll-tests src/replay_preroll_tests.cpp)
+    add_executable(bunnyhop-native-replay-preroll-tests src/replay_preroll_tests.cpp src/replay_player.cpp)
     target_include_directories(bunnyhop-native-replay-preroll-tests PRIVATE include vendor src)
     target_link_libraries(bunnyhop-native-replay-preroll-tests PRIVATE bunnyhop_core_native)
     add_test(NAME native_replay_preroll COMMAND bunnyhop-native-replay-preroll-tests

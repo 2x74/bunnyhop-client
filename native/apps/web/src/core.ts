@@ -287,6 +287,37 @@ export interface PropAnimState {
 /** `brushOrigins()` keys at or above this are moving entity props (prop_door_rotating): key - PROP_TRANSFORM_KEY = entity. */
 export const PROP_TRANSFORM_KEY = 1 << 20;
 
+/** A copy of one scratch export: `length` floats of `data` (grown, never shrunk). */
+interface ScratchCopy {
+  data: Float32Array<ArrayBuffer>;
+  length: number;
+}
+
+/** A scratch export copied into `into` (grown when short): the copy's length is the export's. */
+function copyScratch(into: ScratchCopy, from: Float32Array): void {
+  if (into.data.length < from.length) into.data = new Float32Array(Math.max(from.length, into.data.length * 2));
+  into.data.set(from);
+  into.length = from.length;
+}
+
+/** Core.brushHeights: brushOrigins()' three exports at one tick, as given. */
+export class BrushHeights {
+  brushes: ScratchCopy = { data: new Float32Array(0), length: 0 };
+  props: ScratchCopy = { data: new Float32Array(0), length: 0 };
+  instances: ScratchCopy = { data: new Float32Array(0), length: 0 };
+
+  /**
+   * Each key brushOrigins() gives, with its Z: every copy, the last one first (a key given twice is one entry in that
+   * map, with its last value).
+   */
+  forEach(see: (z: number, key: number) => void): void {
+    const inst = this.instances, props = this.props, brushes = this.brushes;
+    for (let i = Math.floor(inst.length / 9) * 9 - 9; i >= 0; i -= 9) see(inst.data[i + 4], PROP_TRANSFORM_KEY + inst.data[i]);
+    for (let i = Math.floor(props.length / 7) * 7 - 7; i >= 0; i -= 7) see(props.data[i + 3], PROP_TRANSFORM_KEY + props.data[i]);
+    for (let i = Math.floor(brushes.length / 7) * 7 - 7; i >= 0; i -= 7) see(brushes.data[i + 3], brushes.data[i]);
+  }
+}
+
 /**
  * Physics versions (crates/core/src/game.rs PHYSICS_V*). Every replay records the version it was played with (replay
  * header v6 `physics`; older replays are v1) and is re-simulated with it, so a movement fix never changes an existing run.
@@ -1152,6 +1183,16 @@ export class Core {
     for (let i = 0; i + 9 <= n; i += 9) put(PROP_TRANSFORM_KEY + f[i], 8, f[i + 2], f[i + 3], f[i + 4], f[i + 5], f[i + 6], f[i + 7], f[i + 8] !== 0 ? 1 : 0, PROP_TRANSFORM_KEY + f[i + 1]);
     if (!only) out.forEach((_, key) => this.originsAt.get(key) !== pass && (out.delete(key), this.originsAt.delete(key)));
     return out;
+  }
+
+  /**
+   * brushOrigins()' keys and Z only, copied raw from the same exports into `out` (no maps, nothing parsed): what the
+   * replay viewer's ride check keeps from every ground tick, to read only on the ticks that walked (BrushHeights.forEach).
+   */
+  brushHeights(out: BrushHeights): void {
+    copyScratch(out.brushes, this.f32(this.x.scratch_f32_ptr(), this.x.brush_origins()));
+    copyScratch(out.props, this.f32(this.x.scratch_f32_ptr(), this.x.prop_transforms?.() ?? 0));
+    copyScratch(out.instances, this.f32(this.x.scratch_f32_ptr(), this.x.entity_instances?.() ?? 0));
   }
 
   /** brushOrigins' map without `only`, refilled in place; the pass each key was last written in. */

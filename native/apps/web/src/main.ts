@@ -30,9 +30,10 @@ import { ExperimentWeapons, LiveInputCapture, InputExperimentCapture, experiment
 import type { SampledInput, SamplerSource } from "./input-sampler";
 import { InputDebug, summary as inputSummary } from "./input-debug";
 import { initInputCheck, openInputCheck } from "./input-check/screen";
+import { setLivePlay } from "./live-play";
 import { allowLeave, attemptInProgress, initPlayLock, resumePlay, setPlayAttempt, showStartPrompt } from "./play-lock";
-import { setBenchLeave, setWebBenchRunner, takeBenchParam } from "./bench/runner";
-import { webBenchRunner } from "./bench/web-runner";
+import { benchWhileHome, isBenchMenuPage, setBenchLeave, takeBenchParam } from "./bench/runner";
+import { webBenchRunner, type WebBenchRunner } from "./bench/web-runner";
 import { describeHere } from "./bench/env";
 import { initConsole, runBoundCommand, setConsoleHooks } from "./console/view";
 import { jumpHoldRefusal } from "./jump-toggle";
@@ -483,12 +484,14 @@ const queued = settleQueue(gauntletStart || params.get("server") || params.get("
 // Main menu: the featured map plays in the background (attract.ts) until the chosen map is built.
 let attract: Attract | null = params.get("map") || replayMap ? null : Attract.start(renderer, wasmBytesP, (name) => downloadMap(name, () => {}), (s, c, t) => graphicsPipeline.render(s, c, t));
 // Settings → Graphics → Run benchmark (bench/): on the main-menu page the web runner plays its scenes through this
-// renderer and pipeline, in place of the menu background (no run, room or replay exists on this page). A map page
-// sends the player here first (bench/view.ts), with ?benchmark=1 to start on arrival.
-if (!params.get("map") && !replayMap) {
+// renderer and pipeline, in place of the menu background, while the home screen is up (benchWhileHome below: no run,
+// room or replay exists then). A map page, or this page once a map is picked, sends the player to a fresh menu page
+// first (bench/view.ts), with ?benchmark=1 to open the benchmark's start screen on arrival.
+let benchMenu: WebBenchRunner | null = null;
+if (isBenchMenuPage(params, !!replayMap)) {
   let benchUncapped = false;
   watchClientSettings((s) => void (benchUncapped = s.browserUncapped === true));
-  setWebBenchRunner(webBenchRunner({
+  benchMenu = webBenchRunner({
     renderer, pipeline: graphicsPipeline, gpuFence, wasm: wasmBytesP, canvasSamples,
     download: (name, sha, progress) =>
       downloadMap(name, (got, total) => progress(`Downloading map ${total ? `${fmtBytes(got)} / ${fmtBytes(total)}` : fmtBytes(got)}`), (attempt, why) => progress(`${why}: retrying (${attempt}/4)…`), sha),
@@ -503,14 +506,15 @@ if (!params.get("map") && !replayMap) {
     },
     anisotropy: (root) => applyAnisotropy(root, prefs.get().graphics.anisotropy),
     describe: describeHere,
-  }));
+  });
   const bench = takeBenchParam(appLocation());
   if (bench) {
     const url = appLocation();
     url.searchParams.delete("benchmark");
     url.searchParams.delete("keep");
     history.replaceState(history.state, "", url.pathname + url.search + url.hash);
-    setTimeout(() => void import("./bench/view").then((m) => m.startBenchmarkNow(bench.keepFpsLimit)), 300);
+    // (Its start screen, not the run: a link alone never downloads the maps or loads the GPU.)
+    setTimeout(() => void import("./bench/view").then((m) => m.openBenchmark({ keepFpsLimit: bench.keepFpsLimit })), 300);
   }
 }
 // /?apply=moderator (the static /about and /changelog pages' "apply in Feedback"): the form on a moderator application.
@@ -529,7 +533,7 @@ if (params.get("privacy") === "data") {
 }
 // The home screen's records and live rooms show flags: their stylesheet loads alongside the screen's data.
 if (!params.get("map") && !replayMap) void loadFlags();
-const mapName = params.get("map") || replayMap || (await showHome());
+const mapName = params.get("map") || replayMap || (await benchWhileHome(benchMenu, showHome));
 // Run style: ?style=<id> (e.g. links from a leaderboard) else the last one picked (map browser / pause menu / F3).
 const styleParam = params.get("style");
 // The Daily Challenge's entry (?daily=<day>, daily/mode.ts): the day's style (Normal unless the link names the day's
@@ -1031,6 +1035,8 @@ if (!tutorial)
   });
 // The console in this map: it pauses like a menu and goes back in when closed; chat commands and bound actions run
 // here (console/view.ts). Settings it changes go through prefs like the Settings page.
+// (The input check and the benchmark refuse to open over live play: live-play.ts.)
+setLivePlay(() => input.locked && !replayViewer.active);
 setConsoleHooks({
   // `retry`: the page again (a room's URL rejoins it). Deliberate: no "Leave site?" prompt.
   retry: () => (allowLeave(), location.reload(), true),
@@ -1522,6 +1528,7 @@ function frame(now: number) {
   if (replayViewer.active) {
     // The viewer renders with its own sim; the live run stays paused underneath (and its heartbeats say so).
     session.frameHeld();
+    input.simulationStopped();
     playerAudio.frame(0, true, false);
     showPos.update(0, null); // (the viewer shows the replay's own cl_showpos)
     replayViewer.frame(now);
@@ -1577,6 +1584,7 @@ function frame(now: number) {
       });
     } else {
       accumulator = 0;
+      input.simulationStopped();
     }
   }
   // Auto restart (Settings -> Keys): a timed run past its target restarts like R, or beeps once (auto-restart.ts).

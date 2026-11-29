@@ -825,6 +825,13 @@ public:
         return found == peers.end() ? std::nullopt : found->second.span;
     }
 
+    // Whether the watched player's model jumped in the last actors() (a teleport sample drawn): no glide across it.
+    bool spectated_snapped() const {
+        if (!spectator_target) return false;
+        const auto found = peers.find(*spectator_target);
+        return found != peers.end() && found->second.actor.snapped;
+    }
+
     std::optional<native_render::Actor> spectated(double now) {
         if (!spectator_target) return std::nullopt;
         for (auto &actor : actors(now))

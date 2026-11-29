@@ -160,6 +160,16 @@ void route_only_hides_every_copy(Session &session) {
     options.read({{"ghostRoute", false}, {"ghostRouteOnly", true}});
     check(session.bodies(options).size() == 4, "route only without a route hid a ghost");
 }
+
+// A "ghost" request waiting for its map keeps the source it named, whatever a later request for the slot names.
+void a_waiting_request_keeps_its_source() {
+    native::GhostSlots ghosts;
+    ghosts.request_source({{"type", "replayData"}, {"action", "ghost"}, {"ghostSlot", 1}, {"source", "pb"}});
+    ghosts.hold_request(1);
+    ghosts.request_source({{"type", "replayData"}, {"action", "ghost"}, {"ghostSlot", 1}, {"source", "wr"}});
+    ghosts.resume_request();
+    check(ghosts.requested_sources[1] == native_render::GhostSource::pb, "the waiting request loads as another source");
+}
 }  // namespace
 
 int main() {
@@ -173,6 +183,7 @@ int main() {
         Session session(fixture, live.get());
         watch_and_return(session);
         route_only_hides_every_copy(session);
+        a_waiting_request_keeps_its_source();
         std::filesystem::remove_all(fixture.directory);
         std::cout << "Route only holds after watching a replay and hides every copy of the routed ghost\n";
         return 0;

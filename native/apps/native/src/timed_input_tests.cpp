@@ -279,6 +279,70 @@ void test_taps_shorter_than_a_tick_hold_one_tick() {
     assert(loop.timeline.queue().taps.empty());
 }
 
+void test_taps_while_the_simulation_is_stopped_are_dropped() {
+    LoopHarness loop;
+    loop.start_at(start);
+    loop.key(start + 1 * ms, "KeyD", true);
+    loop.run(start + 30 * ms, 10 * ms);
+    // A race countdown from 30 to 100 ms: W tapped, jump tapped, D released and A pressed and held on.
+    loop.key(start + 41 * ms, "KeyW", true);
+    loop.key(start + 43 * ms, "KeyW", false);
+    loop.key(start + 51 * ms, "Space", true);
+    loop.key(start + 52 * ms, "Space", false);
+    loop.key(start + 61 * ms, "KeyD", false);
+    loop.key(start + 71 * ms, "KeyA", true);
+    for (int64_t t = start + 40 * ms; t < start + 100 * ms; t += 10 * ms) {
+        loop.stopped_frame(t);
+    }
+    const size_t before = loop.rows.size();
+    loop.run(start + 130 * ms, 10 * ms);
+    assert(loop.rows.size() > before);
+    for (size_t i = before; i < loop.rows.size(); ++i) {
+        assert(loop.rows[i].held == native::left);
+    }
+}
+
+void test_wheel_notches_while_stopped_are_dropped() {
+    native::TimedInput queue;
+    queue.holdback_ms = 0;
+    queue.add_pulse(5'000'000, native::jump);
+    queue.flush([](const native::TimedInput::Report &) {});
+    queue.drop_presses();
+    queue.take(10'000'000, [](const native::TimedInput::Report &) {});
+    assert(queue.pulse == 0);
+}
+
+void test_null_binds_order_a_tap_by_its_press() {
+    LoopHarness loop;
+    loop.start_at(start);
+    // Within one tick: A pressed, D pressed and held on, A released. D was pressed last and is still held.
+    loop.key(start + 1 * ms, "KeyA", true);
+    loop.key(start + 3 * ms, "KeyD", true);
+    loop.key(start + 5 * ms, "KeyA", false);
+    loop.frame(start + 10 * ms);
+    assert(loop.rows.size() == 1);
+    assert(loop.timeline.queue().taps == std::vector<std::string>{"KeyA"});
+    assert(native::null_bind_buttons(loop.timeline, loop.input.null_presses) == native::right);
+    // A tap after a key held since an earlier tick is the newest.
+    loop.key(start + 12 * ms, "KeyA", true);
+    loop.key(start + 14 * ms, "KeyA", false);
+    loop.frame(start + 20 * ms);
+    assert(native::null_bind_buttons(loop.timeline, loop.input.null_presses) == native::left);
+}
+
+void test_frames_mode_ticks_hold_their_taps() {
+    LoopHarness loop;
+    loop.start_at(start);
+    loop.key(start + 1 * ms, "KeyW", true);
+    loop.key(start + 2 * ms, "KeyW", false);
+    loop.pump(start + 5 * ms);
+    uint64_t sim_ns = uint64_t(start);
+    loop.timeline.take_tick(loop.input, sim_ns, uint64_t(10 * ms), true);
+    assert(loop.timeline.held(loop.held_codes) == native::forward);
+    loop.timeline.take_tick(loop.input, sim_ns, uint64_t(10 * ms), true);
+    assert(loop.timeline.held(loop.held_codes) == 0);
+}
+
 void test_a_whole_frame_of_key_switches_splits_by_tick() {
     // 30 fps: three ticks per frame. The old path gave all three the frame's last key state.
     LoopHarness loop;
@@ -870,6 +934,10 @@ int main() {
     test_late_reports_count_in_the_next_tick();
     test_holdback_adapts_like_the_web();
     test_taps_shorter_than_a_tick_hold_one_tick();
+    test_taps_while_the_simulation_is_stopped_are_dropped();
+    test_wheel_notches_while_stopped_are_dropped();
+    test_null_binds_order_a_tap_by_its_press();
+    test_frames_mode_ticks_hold_their_taps();
     test_a_fresh_session_has_no_holdback();
     test_reports_late_at_the_largest_holdback_give_up_timestamps();
     test_giving_up_takes_input_at_arrival_time();

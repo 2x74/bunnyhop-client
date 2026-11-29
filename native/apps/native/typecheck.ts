@@ -3,6 +3,7 @@
 // unused browser renderer modules merely to follow their type-only imports.
 import { readFile, readdir, mkdir, writeFile, rm, copyFile } from "node:fs/promises";
 import { resolve, join, dirname, relative } from "node:path";
+import { menuAdapters } from "./menu-adapters";
 const root = resolve(import.meta.dir, "../.."),
   output = join(root, "target/native-typecheck");
 function browserGlobalTypes(file: string, source: string): string {
@@ -18,26 +19,21 @@ function browserGlobalTypes(file: string, source: string): string {
   return source;
 }
 await rm(output, { recursive: true, force: true });
-const adapters: Record<string, string> = {
-  "gpu-info": "gpu-info",
-  "ui/account-panel": "account-panel",
-  audio: "audio",
-  "audio/index": "audio",
-  "audio/ui": "audio",
-  "tutorial/entry": "tutorial-entry",
-  "copy-start": "copy-start-rules",
-  "player/race": "race-bus",
-  "play-lock": "play-lock",
-  hud: "hud-types",
-  input: "input-bits",
-  "net/hud": "chat-hud",
-  "ui/loadout-stage": "loadout-stage",
-  "notify/item3d": "item-emblem",
-  "voice/client": "voice-web",
-  "voice/settings": "voice-web-settings",
-  "input-check/screen": "input-check",
-  "bench/view": "benchmark",
-};
+// The menu build's own list of adapters (menu-adapters.ts), without the extension for the mirrored imports.
+const adapters: Record<string, string> = Object.fromEntries(
+  Object.entries(menuAdapters).map(([webModule, adapter]) => [webModule, adapter.replace(/\.ts$/, "")]),
+);
+// The files the menu bundles (bun run menu writes the list) see the adapters, as in the build. Everything else (the
+// rest of the website, the exporters and parity tools, the Bun tests) runs on the real web modules.
+const menuManifest = join(root, "target/native-menu/menu-manifest.json");
+const menuModules = new Set<string>(
+  JSON.parse(
+    await readFile(menuManifest, "utf8").catch(() => {
+      throw new Error(`${menuManifest} is missing: run bun run menu first`);
+    }),
+  ).modules,
+);
+const seesAdapters = (file: string) => menuModules.has(relative(root, file));
 async function walk(path: string): Promise<string[]> {
   const out: string[] = [];
   for (const entry of await readdir(path, { withFileTypes: true })) {
@@ -55,12 +51,14 @@ for (const file of files) {
   let text = await readFile(file, "utf8");
   text = browserGlobalTypes(file, text);
   text = text.replace(/(\bfrom\s*|\bimport\s*\(\s*)(["'])([^"']+)\2/g, (all, prefix, quote, specifier) => {
-    if (!specifier.startsWith(".")) return all;
+    if (!specifier.startsWith(".") || !seesAdapters(file)) return all;
     const base = resolve(dirname(file), specifier),
       key = relative(join(root, "apps/web/src"), base).replace(/\.ts$/, "");
     if (file.endsWith("apps/native/src/copy-start-oracle.ts") && key === "copy-start") return all;
-    if (!adapters[key] || (file.endsWith("apps/native/ui/race-bus.ts") && key === "player/race")) return all;
+    if (!adapters[key]) return all;
     const target = join(root, "apps/native/ui", adapters[key]);
+    // An adapter that wraps its web module imports the module itself, as in the menu build.
+    if (file === target + ".ts") return all;
     let path = relative(dirname(file), target).replaceAll("\\", "/");
     if (!path.startsWith(".")) path = "./" + path;
     return prefix + quote + path + quote;

@@ -56,9 +56,15 @@ void ReplayPlayer::set_loop(const nlohmann::json &value) {
 }
 
 double ReplayPlayer::stair_offset(BhContext *core, const BhState &current, double blend) {
-    // Normally already fed as it was stepped; a pose placed some other way starts over here.
-    stairs.feed(core, current, session.range.tick_interval);
-    return smooth_stairs ? stairs.offset(blend, session.range.tick_interval) : 0;
+    if (!stairs_shown()) return 0;
+    // Normally already fed as it was stepped. Back from a stretch that fed nothing (the setting off, another camera)
+    // or a pose placed some other way, it is rebuilt over the pre-roll as a seek does, so the eye glides as if it had
+    // played through, as the website's viewer draws it. The pre-roll leaves the replay at `current`.
+    const double tick_seconds = session.range.tick_interval;
+    if (stairs.fed() != current.tick) gather_replay_preroll(core, current.tick, tick_seconds, &stairs);
+    // (The replay's first tick has no pre-roll: its stairs start here.)
+    stairs.feed(core, current, tick_seconds);
+    return stairs.offset(blend, tick_seconds);
 }
 
 void ReplayPlayer::wrap_loop(uint32_t tick) {
