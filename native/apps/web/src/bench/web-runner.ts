@@ -183,6 +183,9 @@ class WebSession implements BenchSession {
       this.fit();
       cam.place(this.camera, s.from);
       await warmPrograms(h.renderer, this.scene, this.camera, this.scene).catch(() => {});
+      // A run cancelled while compiling leaves the shared pipeline alone (its water capture and exposure are the
+      // game's, or a newer run's, by now).
+      if (this.cancelled) return null;
       h.pipeline.compilePasses(this.scene);
       await h.pipeline.warmDraw(this.scene, this.camera).catch(() => {});
       if (this.cancelled) return null;

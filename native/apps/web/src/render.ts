@@ -120,6 +120,9 @@ export interface WorldView {
    * scene's onBeforeRender; a world never culled draws everything.
    */
   cull(camera: THREE.Camera): void;
+  /** Developer handle on the culling (absent with `?nocull`; tools/perf/props-cull-ab.ts): the culler, the world and
+   * static-prop meshes, and `culler.blendWhole` for the v0.0.44 picture. */
+  culling?: { readonly culler: CellCuller; readonly meshes: readonly THREE.Mesh[]; readonly props: THREE.Mesh | null };
 }
 
 export interface TextureSupport {
@@ -1228,7 +1231,11 @@ export async function buildWorld(
       }
       propTris = pm.indices.length / 3;
       props = { pm, meshes: [mesh, ...moving.values()], setLit };
-      for (const m of props.meshes) cullMesh(m);
+      // The static props' blended groups in order-preserving runs (cull.ts), so translucent props off screen are
+      // skipped too; moving props as before.
+      if (cullOn && pm.indices.length / 3 >= CELL_MIN_TRIANGLES) culler.add(mesh, false, true);
+      else cullMesh(mesh);
+      for (const m of moving.values()) cullMesh(m);
       // Animated prop_dynamics (map-props.ts): posed models in place of their frozen groups. `?animprops=0` keeps them
       // frozen (before / after comparisons).
       if (moving.size && params.get("animprops") !== "0")
@@ -1538,6 +1545,8 @@ export async function buildWorld(
       for (const mesh of meshes) {
         const p = potatoGeometry(mesh.geometry, propAttr, propSlot, propCache);
         if (mesh.frustumCulled) boundGeometry(p.geometry);
+        // Translucent props drawn whole in Potato mode, as in v0.0.44 (cull.ts blendWholeIn: the proof saw pixels move).
+        culler.blendWholeIn(p.geometry);
         swaps.push({ mesh, normal: [mesh.geometry, mesh.material], potato: [p.geometry, p.materials] });
         before += mesh.geometry.groups.length;
         after += p.geometry.groups.length;
@@ -1732,6 +1741,7 @@ export async function buildWorld(
       applyModelLighting();
     },
     lightEye(roots, camera, exposure) { modelLight.eye(roots, camera, exposure); },
+    ...(cullOn ? { culling: { culler, get meshes() { return [...worldMeshes, ...(props ? [props.meshes[0]] : [])]; }, get props() { return props?.meshes[0] ?? null; } } } : {}),
     cull(camera) {
       culler.cull(camera);
       // Distance fades from the view (not a water reflection's mirrored one, nor a shadow pass).

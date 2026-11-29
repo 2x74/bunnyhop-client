@@ -1190,9 +1190,13 @@ export class Core {
    * replay viewer's ride check keeps from every ground tick, to read only on the ticks that walked (BrushHeights.forEach).
    */
   brushHeights(out: BrushHeights): void {
-    copyScratch(out.brushes, this.f32(this.x.scratch_f32_ptr(), this.x.brush_origins()));
-    copyScratch(out.props, this.f32(this.x.scratch_f32_ptr(), this.x.prop_transforms?.() ?? 0));
-    copyScratch(out.instances, this.f32(this.x.scratch_f32_ptr(), this.x.entity_instances?.() ?? 0));
+    // Each export refills the scratch buffer and may move it: its length first, then where it is now (as brushOrigins).
+    const brushes = this.x.brush_origins();
+    copyScratch(out.brushes, this.f32(this.x.scratch_f32_ptr(), brushes));
+    const props = this.x.prop_transforms?.() ?? 0;
+    copyScratch(out.props, this.f32(this.x.scratch_f32_ptr(), props));
+    const instances = this.x.entity_instances?.() ?? 0;
+    copyScratch(out.instances, this.f32(this.x.scratch_f32_ptr(), instances));
   }
 
   /** brushOrigins' map without `only`, refilled in place; the pass each key was last written in. */

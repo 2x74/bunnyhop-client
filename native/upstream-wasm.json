@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "status": "published",
-  "commit": "d6e20113ba5c791bc359b4609c40373ef026ffc9",
+  "commit": "bf1a59c339bfcba32b7807ac304b64bd657b9d1d",
   "toolchain": "1.99.1",
   "url": "https://bunnyhop.lol/assets/bunnyhop_core-DScZxwxJ.wasm",
   "sha256": "bb2e38b1e7237967fec27cfe08fb1c5dfae649894562e41a97355df45c6899b3",

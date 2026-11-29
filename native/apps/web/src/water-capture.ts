@@ -147,6 +147,8 @@ export class WaterCapture {
       this.resize(this.color, size, quality.refractionScale);
       renderer.setRenderTarget(this.color);
       renderer.clear();
+      // Tagged for the culler (cull.ts): blended prop runs whole in captures.
+      camera.userData.waterCapture = true;
       renderer.render(this.scene, camera);
       for (const { material } of visible) {
         material.uniforms.uSceneColor.value = this.color.texture;
@@ -178,6 +180,7 @@ export class WaterCapture {
         const reflection = this.reflections[i] ?? (this.reflections[i] = new THREE.WebGLRenderTarget(1, 1, { type: this.captureType }));
         this.resize(reflection, size, quality.reflectionScale);
         this.camera.copy(camera);
+        this.camera.userData.waterCapture = true;
         const mirrored = this.mirrored.copy(eye); mirrored.y = 2 * height - mirrored.y;
         const forward = camera.getWorldDirection(this.forward); forward.y *= -1;
         this.camera.position.copy(mirrored);
@@ -211,6 +214,7 @@ export class WaterCapture {
         material.uniforms.uReflectionReadyB.value = 0;
       }
     } finally {
+      camera.userData.waterCapture = false;
       for (let k = 0; k < surfaces.length; k++) surfaces[k].material.visible = shown[k];
       renderer.setRenderTarget(target); renderer.setViewport(viewport); renderer.setScissor(scissor);
       renderer.setScissorTest(scissorTest); renderer.autoClear = autoClear; renderer.xr.enabled = xr;
