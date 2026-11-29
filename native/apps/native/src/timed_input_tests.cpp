@@ -330,6 +330,43 @@ void test_null_binds_order_a_tap_by_its_press() {
     assert(native::null_bind_buttons(loop.timeline, loop.input.null_presses) == native::left);
 }
 
+// A restart or timed input switched on seeds the held keys in the order they were pressed, as the website seeds from
+// its held codes, so null binds keep the newest of two opposite keys held across it.
+void test_seeded_keys_keep_press_order() {
+    LoopHarness loop;
+    loop.start_at(start);
+    loop.key(start + 1 * ms, "KeyD", true);
+    loop.key(start + 2 * ms, "KeyA", true);
+    loop.key(start + 3 * ms, "KeyW", true);
+    loop.key(start + 4 * ms, "KeyS", true);
+    loop.key(start + 5 * ms, "KeyR", true);
+    loop.frame(start + 10 * ms);
+    const uint32_t newest = native::left | native::back;
+    assert(native::null_bind_buttons(loop.timeline, loop.input.null_presses) == newest);
+    loop.timeline.restart(loop.input, loop.held_codes);
+    loop.frame(start + 20 * ms);
+    const std::vector<std::string> press_order = {"KeyD", "KeyA", "KeyW", "KeyS"};
+    assert(loop.timeline.queue().keys == press_order);
+    assert(native::null_bind_buttons(loop.timeline, loop.input.null_presses) == newest);
+    loop.timeline.set_timed(false, loop.input, loop.held_codes);
+    loop.timeline.set_timed(true, loop.input, loop.held_codes);
+    loop.frame(start + 30 * ms);
+    assert(native::null_bind_buttons(loop.timeline, loop.input.null_presses) == newest);
+    // A key let go and pressed again is the newest again.
+    loop.key(start + 31 * ms, "KeyD", false);
+    loop.key(start + 32 * ms, "KeyD", true);
+    loop.frame(start + 40 * ms);
+    loop.timeline.restart(loop.input, loop.held_codes);
+    loop.frame(start + 50 * ms);
+    assert(native::null_bind_buttons(loop.timeline, loop.input.null_presses) == (native::right | native::back));
+    // After a release barrier nothing is left to seed until a key is pressed again.
+    loop.timeline.release(loop.input, loop.held_codes);
+    loop.key(start + 51 * ms, "KeyA", true);
+    loop.frame(start + 60 * ms);
+    loop.timeline.restart(loop.input, loop.held_codes);
+    assert(loop.timeline.queue().keys == std::vector<std::string>{"KeyA"});
+}
+
 void test_frames_mode_ticks_hold_their_taps() {
     LoopHarness loop;
     loop.start_at(start);
@@ -937,6 +974,7 @@ int main() {
     test_taps_while_the_simulation_is_stopped_are_dropped();
     test_wheel_notches_while_stopped_are_dropped();
     test_null_binds_order_a_tap_by_its_press();
+    test_seeded_keys_keep_press_order();
     test_frames_mode_ticks_hold_their_taps();
     test_a_fresh_session_has_no_holdback();
     test_reports_late_at_the_largest_holdback_give_up_timestamps();

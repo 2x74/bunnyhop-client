@@ -14,7 +14,10 @@
 // - in a scenario's stopped stretch the simulation is stopped (a countdown, a menu): those frames run no tick and
 //   don't advance the tick clock; pending motion goes to the view and the keys tapped meanwhile are dropped
 //   (TimedInput.idle, native InputTimeline::begin_frame);
-// - with null binds, a tick's movement keys resolve as the web's resolveNullBinds over TimedInput.order.
+// - with null binds, a tick's movement keys resolve as the web's resolveNullBinds over TimedInput.order;
+// - at a scenario's seed (the first frame at or after each seed time, before its pump) the keys held then become the
+//   timed state in press order, with no edge pending, as the web's Input.seedTimedKeys does when timed input is
+//   switched on or the binds change (native InputTimeline::restart).
 import { createHash } from "node:crypto";
 import { readFileSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
@@ -50,6 +53,7 @@ type Scenario = {
   nullBinds?: boolean;
   // Frames at or after the first time and before the second run with the simulation stopped.
   stopped?: [number, number];
+  seeds?: number[];
   events: ScriptedEvent[];
   frames: number[];
 };
@@ -62,6 +66,7 @@ interface WebTimedInput {
   readonly taps: string[];
   readonly order: string[];
   idle(): void;
+  releaseKeys(): void;
   flushMotion(onMotion: (x: number, p: number) => void): unknown;
   addMotion(t: number, x: number, p: number, ev: number): void;
   addEdge(t: number, code: string, down: boolean): void;
@@ -152,8 +157,14 @@ class Runner {
 
   run() {
     const events = deliveryOrder(this.scenario.events);
+    const seeds = this.scenario.seeds ?? [];
     let next = 0;
+    let nextSeed = 0;
     for (const now of this.scenario.frames) {
+      while (nextSeed < seeds.length && seeds[nextSeed] <= now) {
+        this.seed();
+        nextSeed++;
+      }
       while (next < events.length && events[next].arrival <= now) {
         this.deliver(events[next++]);
       }
@@ -187,6 +198,20 @@ class Runner {
       this.heldCodes.add(event.code);
     } else {
       this.heldCodes.delete(event.code);
+    }
+  }
+
+  // Input.seedTimedKeys: the timed state starts again from the codes held now, in the order they were pressed.
+  private seed(): void {
+    this.timed.flushMotion(() => {
+      throw new Error(`${this.scenario.name}: motion is pending at a seed`);
+    });
+    this.timed.releaseKeys();
+    this.edges.takeUntil(Infinity);
+    for (const code of this.heldCodes) {
+      if (KEY_BITS[code]) {
+        this.timed.keys.add(code);
+      }
     }
   }
 
@@ -503,6 +528,29 @@ function scenarios(): Scenario[] {
     events: fractional,
     frames: frames(144, 320 * MS),
   });
+  // Opposite keys held across a seed (timed input switched on, a restart): the newest stays the newest. D, A, W and S
+  // are pressed in that order and held (left and back), then D is let go and pressed again (right), then W (forward).
+  const seedEvents: ScriptedEvent[] = [
+    key(START_NS + 5 * MS, "KeyD", true),
+    key(START_NS + 25 * MS, "KeyA", true),
+    key(START_NS + 45 * MS, "KeyW", true),
+    key(START_NS + 65 * MS, "KeyS", true),
+    key(START_NS + 150 * MS, "KeyD", false),
+    key(START_NS + 170 * MS, "KeyD", true),
+    key(START_NS + 250 * MS, "KeyW", false),
+    key(START_NS + 260 * MS, "KeyW", true),
+  ];
+  for (const fps of [100, 144]) {
+    out.push({
+      name: `seeded keys keep press order ${fps} fps null binds`,
+      holdbackMs: 0,
+      holdbackMaxMs: webModule.HOLDBACK_MAX,
+      nullBinds: true,
+      seeds: [START_NS + 100 * MS, START_NS + 200 * MS, START_NS + 300 * MS],
+      events: seedEvents,
+      frames: frames(fps, 400 * MS),
+    });
+  }
   return out;
 }
 
@@ -541,6 +589,7 @@ const vectors = {
       holdbackMaxMs: scenario.holdbackMaxMs,
       ...(scenario.nullBinds ? { nullBinds: true } : {}),
       ...(scenario.stopped ? { stopped: scenario.stopped.map((t) => t - START_NS) } : {}),
+      ...(scenario.seeds ? { seeds: scenario.seeds.map((t) => t - START_NS) } : {}),
       frames: scenario.frames.map((t) => t - START_NS),
       events: deliveryOrder(scenario.events).map(encodeEvent),
       ticks: result.ticks.map((t) => [t.boundary - START_NS, t.counts, t.pitch, t.held, t.reports]),

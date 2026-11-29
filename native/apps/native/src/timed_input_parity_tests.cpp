@@ -2,7 +2,8 @@
 // and keys the web class gave it. timed_input_vectors.json comes from native/tools/timed-input/generate-vectors.ts;
 // timed_press_vectors.json (jump, duck and use edges, wheel pulses) is the website's
 // tools/input/timed-press-vectors.json, copied unchanged. A scenario with "nullBinds" resolves its movement keys as
-// null binds do; frames inside its "stopped" stretch run with the simulation stopped, as the client's are then.
+// null binds do; frames inside its "stopped" stretch run with the simulation stopped, as the client's are then. At each
+// of its "seeds" (the first frame at or after it, before the pump) the timed state restarts from the keys held then.
 #include "input_timeline.hpp"
 #include "native_input.hpp"
 #include "settings.hpp"
@@ -12,6 +13,7 @@
 #include <fstream>
 #include <set>
 #include <string>
+#include <vector>
 
 namespace {
 
@@ -49,11 +51,16 @@ public:
     bool run() {
         const auto &events = scenario_.at("events");
         const auto &ticks = scenario_.at("ticks");
+        const auto seeds = scenario_.value("seeds", std::vector<uint64_t>());
         size_t next_event = 0;
         size_t next_tick = 0;
+        size_t next_seed = 0;
         for (const auto &frame : scenario_.at("frames")) {
             const uint64_t now = start_ns_ + frame.get<uint64_t>();
             const bool simulating = now < stopped_from_ns_ || now >= stopped_to_ns_;
+            for (; next_seed < seeds.size() && start_ns_ + seeds[next_seed] <= now; ++next_seed) {
+                timeline_.restart(input_, held_codes_);
+            }
             // The client pumps input against a copy that always runs (client.cpp pump_schedule).
             native::InputScheduler pump_schedule = scheduler_;
             pump_schedule.frame(now, true, kTickNs);
