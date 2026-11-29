@@ -9,10 +9,13 @@
 #include <vector>
 #include <nlohmann/json.hpp>
 
-// The effects only ask the core which emitters are switched on and where parents are; nothing here has either.
+// The effects only ask the core which emitters are switched on and where parents are. The switched states are
+// whatever a test puts in `effect_states` ((entity, enabled) pairs); nothing has a parent.
+std::vector<uint32_t> effect_states;
+
 extern "C" const uint32_t *bh_effect_states(BhContext *, size_t *count) {
-    *count = 0;
-    return nullptr;
+    *count = effect_states.size();
+    return effect_states.empty() ? nullptr : effect_states.data();
 }
 
 extern "C" int bh_model_transform(BhContext *, uint32_t, BhTransform *transform) {
@@ -106,6 +109,26 @@ void out_of_view_stacks_keep_their_budget() {
     effects.load(entities, nlohmann::json::array());
     check(draw(effects, 0).empty(), "the ninth stack drew past the budget");
 }
+
+void follows_switched_states() {
+    // Entities 0 and 2 are stacks; 1 is not an effect. Stack 2 starts off.
+    auto off = stack(30);
+    off["InitialState"] = "0";
+    NativeMapEffects effects;
+    effects.load(nlohmann::json::array({stack(-30), nlohmann::json::object(), off}), nlohmann::json::array());
+    const auto drawn = [&](std::vector<uint32_t> states) {
+        effect_states = std::move(states);
+        return draw(effects, 0).size();
+    };
+    check(drawn({}) == 40, "unreported stacks keep their spawn state");
+    check(drawn({0, 0}) == 0, "a stack switched off still drew");
+    check(drawn({0, 0, 2, 1}) == 40, "a stack switched on did not draw");
+    check(drawn({0, 1, 2, 1}) == 80, "both stacks on");
+    check(drawn({2, 1, 0, 0}) == 40, "the same list in another order");
+    check(drawn({5, 1, 0, 1}) == 40, "a stack that left the list takes its spawn state again");
+    check(drawn({}) == 40, "an empty list");
+    effect_states.clear();
+}
 }  // namespace
 
 int main() {
@@ -113,6 +136,7 @@ int main() {
         reads_keys_whatever_their_case();
         skips_stacks_out_of_view();
         out_of_view_stacks_keep_their_budget();
+        follows_switched_states();
     } catch (const std::exception &error) {
         std::cerr << "map effects: " << error.what() << '\n';
         return 1;

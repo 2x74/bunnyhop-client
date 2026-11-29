@@ -26,6 +26,7 @@ inline nlohmann::json default_graphics_settings() {
             {"tagsThroughWalls", false},
             {"graphicsPotato", false},
             {"graphicsAntialias", true},
+            {"graphicsHdrMsaa", 4},
             {"graphicsWaterReflections", true},
             {"graphicsAnisotropy", 8},
             {"graphicsFlashlight", false},
@@ -108,6 +109,13 @@ inline void graphics_number(const nlohmann::json &value, double low, double high
     }
 }
 
+// The numeric settings that take one of a few values: the menu FPS cap, the HDR target's MSAA samples, anisotropy.
+inline bool graphics_number_choice(const std::string &key, double number) {
+    if (key == "graphicsMenuFps") return number == 0 || number == 30 || number == 60 || number == 120;
+    if (key == "graphicsHdrMsaa") return number == 0 || number == 2 || number == 4;
+    return number == 1 || number == 2 || number == 4 || number == 8 || number == 16;
+}
+
 inline void apply_graphics_quality(nlohmann::json &settings, const std::string &quality) {
     settings["graphicsPotato"] = quality == "lowest" || quality == "low";
     settings["graphicsAntialias"] = quality == "high";
@@ -161,13 +169,10 @@ inline bool patch_graphics_setting(nlohmann::json &out, const std::string &key, 
         graphics_choice(value, {"off", "subtle", "full"});
     else if (key == "graphicsPrecipitation")
         graphics_choice(value, {"off", "light", "full"});
-    else if (key == "graphicsAnisotropy" || key == "graphicsMenuFps") {
+    else if (key == "graphicsAnisotropy" || key == "graphicsMenuFps" || key == "graphicsHdrMsaa") {
         if (!value.is_number()) throw std::runtime_error("Graphics choice must be numeric");
         const double number = value.get<double>();
-        const bool valid = key == "graphicsMenuFps"
-                                   ? (number == 0 || number == 30 || number == 60 || number == 120)
-                                   : (number == 1 || number == 2 || number == 4 || number == 8 || number == 16);
-        if (!valid) throw std::runtime_error("Unsupported graphics choice");
+        if (!graphics_number_choice(key, number)) throw std::runtime_error("Unsupported graphics choice");
     } else {
         const double low = key == "graphicsSkyExposure"       ? -4
                            : key == "graphicsResolutionScale" ? .25
@@ -188,6 +193,8 @@ inline void toggle_graphics_flashlight(nlohmann::json &settings, bool &enabled) 
 struct GraphicsSettings {
     float resolution_scale = 1, aspect = 0, brightness = 1, gamma = 1, vibrance = 1, sky_exposure = 0;
     int samples = 0, anisotropy = 8, menu_fps = 0;
+    // The Source look's HDR scene target on maps with HDR lighting: its own MSAA samples, none without Antialiasing.
+    int hdr_samples = 0;
     bool bars = false, pixelated = false, fullbright = false, potato = false, source = true;
     bool bloom = true, material_response = true, flashlight = false, tags_players = true, tags_through_walls = false;
     bool water_reflections = true;
@@ -210,6 +217,7 @@ struct GraphicsSettings {
         result.gamma = values.at("graphicsGamma");
         result.vibrance = values.at("graphicsVibrance");
         result.samples = values.at("graphicsAntialias").get<bool>() ? 4 : 0;
+        result.hdr_samples = result.samples ? values.at("graphicsHdrMsaa").get<int>() : 0;
         result.anisotropy = values.at("graphicsAnisotropy");
         result.menu_fps = values.at("graphicsMenuFps");
         result.bars = values.at("graphicsAspectFit") == "bars";
@@ -289,6 +297,8 @@ struct GraphicsMenuPacer {
           bool loading,
           bool scripted,
           bool captured,
+          // A playing replay is paced like play; the idle sleep would hold it under 100 FPS while the cursor shows.
+          bool watching,
           bool menu_visible,
           double spent,
           Delay delay,
@@ -298,7 +308,7 @@ struct GraphicsMenuPacer {
         constexpr uint64_t idle_delay_ns = 10000000;
         if (!has_core && live_backdrop && focused && !loading) {
             if (spent < home_frame_seconds) delay(uint64_t((home_frame_seconds - spent) * 1e9));
-        } else if (!has_core || loading || (!scripted && (!focused || !captured)))
+        } else if (!has_core || loading || (!scripted && (!focused || !(captured || watching))))
             delay(idle_delay_ns);
         else if (!scripted && game_limit > 0) {
             const double target = 1. / game_limit;

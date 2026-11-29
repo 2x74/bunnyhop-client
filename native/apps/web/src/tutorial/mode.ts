@@ -32,8 +32,10 @@ import { LessonGoals, StrafeMeter } from "./goals";
 import { StrafeGuide, type GuideMode } from "./guide";
 import { EXIT_OPEN, LESSONS, NUDGES } from "./lessons";
 import { TutorialMarks } from "./marks";
+import { drawWhileHidden, warmPrograms } from "../graphics/warm-programs";
 import "./tutorial.css";
 import { celebrate, celebrating, PRIORITY, whisper, type CelebrationSpec } from "../notify";
+import { inputCheckHoldsLock } from "../input-check/active";
 
 export interface TutorialHost {
   session: RunSession;
@@ -42,6 +44,9 @@ export interface TutorialHost {
   scene: THREE.Scene;
   bsp: MapFile;
   wasmBytes: Uint8Array;
+  /** Compiles each demo ghost's programs before it shows (absent: they link in its first frame). */
+  renderer?: THREE.WebGLRenderer;
+  camera?: THREE.Camera;
   /** main.ts restart(track, at). */
   restart: (track?: number, at?: RestartPoint | null) => void;
 }
@@ -103,7 +108,16 @@ export class TutorialMode {
   private started = false;
   private board = new FinaleBoard();
   private demo: DemoGhost | null = null;
+  /**
+   * The last demo taken down, kept out of the scene until the next one is compiled: every demo ghost draws with the
+   * same programs, and three frees a program with its last material, so disposing a demo at a lesson change and
+   * building the next one linked the same four programs again inside a frame (a hitch at every lesson; tens to hundreds
+   * of ms on Windows / D3D11).
+   */
+  private retired: DemoGhost | null = null;
   private demoLoading = false;
+  /** A demo asked for while another was still loading (a lesson finished mid-compile): started when that one lands. */
+  private demoWanted: { loop: boolean } | null = null;
   private autoPlayed = new Set<LessonId>();
   private aux: Core | null = null;
   private pos: readonly number[] = [0, 0, 0];
@@ -147,7 +161,7 @@ export class TutorialMode {
 
   /** Play starts (the first pointer lock, after "Click to start"): the instruction gets its full time from here. */
   private onLock = (): void => {
-    if (this.started || !document.pointerLockElement) return;
+    if (this.started || !document.pointerLockElement || inputCheckHoldsLock()) return;
     this.started = true;
     this.showUntil = this.hintUntil = performance.now() + INSTRUCTION_MS;
   };
@@ -394,7 +408,11 @@ export class TutorialMode {
   // ------------------------------------------------------------------------------------------- demo
 
   private async startDemo(loop: boolean): Promise<void> {
-    if (this.demoLoading) return;
+    if (this.demoLoading) {
+      this.demoWanted = { loop };
+      return;
+    }
+    this.demoWanted = null;
     const l = this.lesson;
     const src = this.legit && l.demoLegit ? l.demoLegit : l.demo;
     if (!src) return;
@@ -404,20 +422,39 @@ export class TutorialMode {
         this.aux = await (await import("../core")).Core.create(this.host.wasmBytes as Uint8Array<ArrayBuffer>);
         await this.aux.loadMapPhysicsStream(this.host.bsp.stream(), this.host.bsp.size);
       }
-      const d = await DemoGhost.create({ scene: this.host.scene, demo: src, aux: this.aux, loop });
-      if (this.lesson !== l || this.demo) return d.dispose();
+      const { renderer, camera, scene } = this.host;
+      const prepare = renderer && camera ? (root: THREE.Object3D) => warmPrograms(renderer, root, camera, scene).then(() => drawWhileHidden(renderer, root, camera, scene)) : undefined;
+      const d = await DemoGhost.create({ scene, demo: src, aux: this.aux, loop, prepare });
+      // The new demo holds the programs now: the one kept for them can go.
+      this.retired?.dispose();
+      this.retired = null;
+      if (this.disposed) return d.dispose();
+      if (this.lesson !== l || this.demo) return this.retire(d);
       this.demo = d;
     } catch (e) {
       console.warn("tutorial demo:", e);
     } finally {
       this.demoLoading = false;
+      // (Set by a startDemo call during the awaits above; the compiler only sees this call's own assignments.)
+      const wanted = this.demoWanted as { loop: boolean } | null;
+      this.demoWanted = null;
+      if (wanted && !this.disposed && !this.demo) void this.startDemo(wanted.loop);
     }
   }
 
   private stopDemo(): void {
-    this.demo?.dispose();
+    this.demoWanted = null;
+    if (this.demo) this.retire(this.demo);
     this.demo = null;
   }
+
+  /** Takes a demo down, keeping its materials alive for the next one (`retired`). */
+  private retire(d: DemoGhost): void {
+    d.hide();
+    this.retired?.dispose();
+    this.retired = d;
+  }
+  private disposed = false;
 
   // ------------------------------------------------------------------------------------------- the prompt line
 
@@ -472,7 +509,11 @@ export class TutorialMode {
   }
 
   dispose(): void {
-    this.stopDemo();
+    this.disposed = true;
+    this.demo?.dispose();
+    this.demo = null;
+    this.retired?.dispose();
+    this.retired = null;
     this.board.dispose();
     this.host.session.onSubmission = null;
     this.marks.dispose();

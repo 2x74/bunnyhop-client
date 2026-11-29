@@ -287,6 +287,37 @@ export interface PropAnimState {
 /** `brushOrigins()` keys at or above this are moving entity props (prop_door_rotating): key - PROP_TRANSFORM_KEY = entity. */
 export const PROP_TRANSFORM_KEY = 1 << 20;
 
+/** A copy of one scratch export: `length` floats of `data` (grown, never shrunk). */
+interface ScratchCopy {
+  data: Float32Array<ArrayBuffer>;
+  length: number;
+}
+
+/** A scratch export copied into `into` (grown when short): the copy's length is the export's. */
+function copyScratch(into: ScratchCopy, from: Float32Array): void {
+  if (into.data.length < from.length) into.data = new Float32Array(Math.max(from.length, into.data.length * 2));
+  into.data.set(from);
+  into.length = from.length;
+}
+
+/** Core.brushHeights: brushOrigins()' three exports at one tick, as given. */
+export class BrushHeights {
+  brushes: ScratchCopy = { data: new Float32Array(0), length: 0 };
+  props: ScratchCopy = { data: new Float32Array(0), length: 0 };
+  instances: ScratchCopy = { data: new Float32Array(0), length: 0 };
+
+  /**
+   * Each key brushOrigins() gives, with its Z: every copy, the last one first (a key given twice is one entry in that
+   * map, with its last value).
+   */
+  forEach(see: (z: number, key: number) => void): void {
+    const inst = this.instances, props = this.props, brushes = this.brushes;
+    for (let i = Math.floor(inst.length / 9) * 9 - 9; i >= 0; i -= 9) see(inst.data[i + 4], PROP_TRANSFORM_KEY + inst.data[i]);
+    for (let i = Math.floor(props.length / 7) * 7 - 7; i >= 0; i -= 7) see(props.data[i + 3], PROP_TRANSFORM_KEY + props.data[i]);
+    for (let i = Math.floor(brushes.length / 7) * 7 - 7; i >= 0; i -= 7) see(brushes.data[i + 3], brushes.data[i]);
+  }
+}
+
 /**
  * Physics versions (crates/core/src/game.rs PHYSICS_V*). Every replay records the version it was played with (replay
  * header v6 `physics`; older replays are v1) and is re-simulated with it, so a movement fix never changes an existing run.
@@ -721,8 +752,14 @@ export class Core {
       const f = this.u32(this.x.scratch_u32_ptr(), n);
       if (n === groups.length) groups.forEach((gr, i) => (gr.sky3d = f[i] !== 0));
     }
+    const materials = this.meshMaterials();
+    return { vertices, indices, stride: this.x.mesh_vertex_floats(), groups, materials };
+  }
+
+  /** `mesh().materials` without copying the mesh buffers. */
+  meshMaterials(): MaterialInfo[] {
     const materialsLen = this.x.mesh_materials();
-    const materials = this.str(this.x.scratch_str_ptr(), materialsLen)
+    return this.str(this.x.scratch_str_ptr(), materialsLen)
       .split("\n")
       .filter(Boolean)
       .map((line) => {
@@ -731,7 +768,6 @@ export class Core {
         const width = Number(parts.pop());
         return { name: parts.join(" "), width, height };
       });
-    return { vertices, indices, stride: this.x.mesh_vertex_floats(), groups, materials };
   }
 
   /**
@@ -1149,6 +1185,20 @@ export class Core {
     return out;
   }
 
+  /**
+   * brushOrigins()' keys and Z only, copied raw from the same exports into `out` (no maps, nothing parsed): what the
+   * replay viewer's ride check keeps from every ground tick, to read only on the ticks that walked (BrushHeights.forEach).
+   */
+  brushHeights(out: BrushHeights): void {
+    // Each export refills the scratch buffer and may move it: its length first, then where it is now (as brushOrigins).
+    const brushes = this.x.brush_origins();
+    copyScratch(out.brushes, this.f32(this.x.scratch_f32_ptr(), brushes));
+    const props = this.x.prop_transforms?.() ?? 0;
+    copyScratch(out.props, this.f32(this.x.scratch_f32_ptr(), props));
+    const instances = this.x.entity_instances?.() ?? 0;
+    copyScratch(out.instances, this.f32(this.x.scratch_f32_ptr(), instances));
+  }
+
   /** brushOrigins' map without `only`, refilled in place; the pass each key was last written in. */
   private readonly origins = new Map<number, BrushTransform>();
   private readonly originsAt = new Map<number, number>();
@@ -1328,6 +1378,13 @@ export class Core {
     }
   }
 
+  /** `propsMesh()`'s counts and buffer lengths without copying the buffers. */
+  propsInfo(): { instances: number; models: number; missingModels: number; vfloats: number; nidx: number } {
+    const infoLen = this.cx.props_info();
+    const [instances, models, missingModels, vfloats, nidx] = this.u32(this.x.scratch_u32_ptr(), infoLen).slice();
+    return { instances, models, missingModels, vfloats, nidx };
+  }
+
   /** The static prop mesh from the last `propsBuild` (copies). Vertex layout: position, normal, uv. */
   propsMesh(): {
     vertices: Float32Array;
@@ -1340,8 +1397,7 @@ export class Core {
     models: number;
     missingModels: number;
   } {
-    const infoLen = this.cx.props_info();
-    const [instances, models, missingModels, vfloats, nidx] = this.u32(this.x.scratch_u32_ptr(), infoLen).slice();
+    const { instances, models, missingModels, vfloats, nidx } = this.propsInfo();
     const vertices = this.f32(this.cx.props_vertices_ptr(), vfloats).slice();
     const indices = this.u32(this.cx.props_indices_ptr(), nidx).slice();
     // props_groups() replaces scratch_u32 (a new allocation): read the pointer only after the call.

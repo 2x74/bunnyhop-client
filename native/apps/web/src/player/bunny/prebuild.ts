@@ -36,6 +36,8 @@ import type { GloveStyleId } from "../../loadout";
 /** A BufferGeometry as plain transferable data. */
 export interface PlainGeometry {
   attributes: Record<string, { array: Float32Array | Uint16Array | Uint32Array; itemSize: number; normalized: boolean }>;
+  /** The geometry's index (absent: non-indexed). */
+  index?: Uint16Array | Uint32Array;
   glowNormals?: Float32Array;
   box: number[] | null;
   sphere: number[] | null;
@@ -48,6 +50,7 @@ type Reply = GunReply | { id: number; key: string; body: PlainGeometry | null; h
 function geometry(p: PlainGeometry): THREE.BufferGeometry {
   const g = new THREE.BufferGeometry();
   for (const [name, a] of Object.entries(p.attributes)) g.setAttribute(name, new THREE.BufferAttribute(a.array, a.itemSize, a.normalized));
+  if (p.index) g.setIndex(new THREE.BufferAttribute(p.index, 1));
   if (p.box) g.boundingBox = new THREE.Box3(new THREE.Vector3(p.box[0], p.box[1], p.box[2]), new THREE.Vector3(p.box[3], p.box[4], p.box[5]));
   if (p.sphere) g.boundingSphere = new THREE.Sphere(new THREE.Vector3(p.sphere[0], p.sphere[1], p.sphere[2]), p.sphere[3]);
   if (p.glowNormals) seedShellGeometry(g, p.glowNormals);

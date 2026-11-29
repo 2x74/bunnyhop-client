@@ -157,6 +157,24 @@ struct InputClockSample {
     bool valid() const { return span <= maximum_span_ns; }
 };
 
+// A device clock's bridge to SDL's, refreshed while raw input runs. A noisy sample (the thread was preempted between
+// the clock reads) keeps the previous bridge: its drift since then is far smaller than ending raw input would cost.
+struct InputClockCalibration {
+    InputClockBridge bridge;
+    bool calibrated = false;
+
+    // False only while no sample has ever been valid.
+    bool update(const InputClockSample &sample) {
+        if (sample.valid()) {
+            bridge = sample.bridge;
+            calibrated = true;
+        }
+        return calibrated;
+    }
+
+    uint64_t map(uint64_t timestamp) const { return bridge.map(timestamp); }
+};
+
 // IOHID delivers axis values separately. Keep values with the same device timestamp together, including
 // opposing Y counts in successive reports: combining those reports would change pitch at its clamp.
 struct RawMouseAccumulator {

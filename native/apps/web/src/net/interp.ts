@@ -76,6 +76,8 @@ const SILENCED_BIT = 0x40;
 const weaponCode = (weapon: number, silenced: boolean): number => (weapon < 0 ? -1 : weapon | (silenced && weapon >= 2 ? SILENCED_BIT : 0));
 const codeWeapon = (code: number): number => (code < 0 ? -1 : code & ~SILENCED_BIT);
 
+const P0 = [0, 0, 0], P1 = [0, 0, 0], V0 = [0, 0, 0], V1 = [0, 0, 0];
+
 /**
  * Position between s0 and s1 at f (0..1) into `out`: cubic Hermite with the samples' velocities as tangents, per axis,
  * when they agree with the move; a straight line when they don't (a wall, a ramp or a landing changed the velocity
@@ -83,10 +85,12 @@ const codeWeapon = (code: number): number => (code < 0 ? -1 : code & ~SILENCED_B
  */
 export function curve(out: [number, number, number], s0: NetSample, s1: NetSample, f: number): void {
   const dt = ((s1.tick - s0.tick) * TICK_MS) / 1000;
-  const p0 = [s0.x, s0.y, s0.z];
-  const p1 = [s1.x, s1.y, s1.z];
-  const v0 = [s0.vx, s0.vy, s0.vz];
-  const v1 = [s1.vx, s1.vy, s1.vz];
+  // (Scratch: curve runs per remote player per frame and calls nothing.)
+  const p0 = P0, p1 = P1, v0 = V0, v1 = V1;
+  p0[0] = s0.x; p0[1] = s0.y; p0[2] = s0.z;
+  p1[0] = s1.x; p1[1] = s1.y; p1[2] = s1.z;
+  v0[0] = s0.vx; v0[1] = s0.vy; v0[2] = s0.vz;
+  v1[0] = s1.vx; v1[1] = s1.vy; v1[2] = s1.vz;
   // Velocities explain the move when their average matches the average speed over the interval (within 15% + 60 u/s).
   let smooth = dt > 0 && dt <= 0.12;
   for (let a = 0; a < 3 && smooth; a++) {
@@ -116,6 +120,14 @@ export class RemoteTrack {
   private batch = BATCH_START_MS;
   private batchMeasured = false;
   private lastRendered: NetSample | null = null;
+  /**
+   * The span the last sample() drew: from `spanFrom` to `spanTo` at `spanAt` (0..1), and the sample after it if it has
+   * arrived. Null ends when it held, extrapolated or cut across a teleport (the stair smoothing, mp.ts, reads it).
+   */
+  spanFrom: NetSample | null = null;
+  spanTo: NetSample | null = null;
+  spanNext: NetSample | null = null;
+  spanAt = 0;
   private lastJump = -1;
   private lastAttack = -1;
   private lastInspect = -1;
@@ -262,12 +274,17 @@ export class RemoteTrack {
     const s0 = b[0];
     const s1 = b[1];
     let src: NetSample = s0;
+    this.spanFrom = this.spanTo = this.spanNext = null;
     if (s1 && t >= s0.tick) {
       const f = Math.min(1, (t - s0.tick) / (s1.tick - s0.tick));
       if (s1.flags & SF_TELEPORT) {
         src = f >= 1 ? s1 : s0;
         this.write(out, src, 0);
       } else {
+        this.spanFrom = s0;
+        this.spanTo = s1;
+        this.spanNext = b[2] ?? null;
+        this.spanAt = f;
         curve(out.pos, s0, s1, f);
         out.vel[0] = s0.vx + (s1.vx - s0.vx) * f;
         out.vel[1] = s0.vy + (s1.vy - s0.vy) * f;

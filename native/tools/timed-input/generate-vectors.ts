@@ -10,10 +10,17 @@
 // - stamps use the native rule (TimedInput::stamp): a stamp older than 250 ms moves to now - 250 ms instead of now,
 //   and one older than the queue's newest counts as received now;
 // - the frame loop accumulates integer nanoseconds with the 250 ms cap, and each tick's boundary is its end;
-// - an edge is queued only when the key's held state changes, as the client's key handler does.
+// - an edge is queued only when the key's held state changes, as the client's key handler does;
+// - in a scenario's stopped stretch the simulation is stopped (a countdown, a menu): those frames run no tick and
+//   don't advance the tick clock; pending motion goes to the view and the keys tapped meanwhile are dropped
+//   (TimedInput.idle, native InputTimeline::begin_frame);
+// - with null binds, a tick's movement keys resolve as the web's resolveNullBinds over TimedInput.order;
+// - at a scenario's seed (the first frame at or after each seed time, before its pump) the keys held then become the
+//   timed state in press order, with no edge pending, as the web's Input.seedTimedKeys does when timed input is
+//   switched on or the binds change (native InputTimeline::restart).
 import { createHash } from "node:crypto";
 import { readFileSync, writeFileSync } from "node:fs";
-import { resolve } from "node:path";
+import { dirname, resolve } from "node:path";
 import { parseArgs } from "node:util";
 
 const MS = 1_000_000;
@@ -43,6 +50,10 @@ type Scenario = {
   videoDriver?: string;
   holdbackMs: number;
   holdbackMaxMs: number;
+  nullBinds?: boolean;
+  // Frames at or after the first time and before the second run with the simulation stopped.
+  stopped?: [number, number];
+  seeds?: number[];
   events: ScriptedEvent[];
   frames: number[];
 };
@@ -52,6 +63,11 @@ interface WebTimedInput {
   unreliable: boolean;
   late: number;
   readonly keys: Set<string>;
+  readonly taps: string[];
+  readonly order: string[];
+  idle(): void;
+  releaseKeys(): void;
+  flushMotion(onMotion: (x: number, p: number) => void): unknown;
   addMotion(t: number, x: number, p: number, ev: number): void;
   addEdge(t: number, code: string, down: boolean): void;
   take(at: number | undefined, onMotion: (x: number, p: number) => void): { events: number; reports: number };
@@ -64,6 +80,9 @@ if (!values.web) {
 }
 const webPath = resolve(values.web);
 const webModule = (await import(webPath)) as { TimedInput: new () => WebTimedInput; HOLDBACK_MAX: number };
+const nullBindsModule = (await import(resolve(dirname(webPath), "null-binds.ts"))) as {
+  resolveNullBinds(pressed: readonly number[]): number;
+};
 const outPath = resolve(values.out ?? resolve(import.meta.dir, "../../apps/native/src/timed_input_vectors.json"));
 
 function nativeStamp(t: number, now: number, tail: number, unreliable: boolean): number {
@@ -78,12 +97,25 @@ function clampPitch(pitch: number): number {
   return Math.max(-89, Math.min(89, pitch));
 }
 
-function heldBits(keys: Set<string>): number {
+// A tick holds the keys down at its cutoff and the ones tapped within it (TimedInput.taps).
+function heldBits(keys: Iterable<string>, taps: Iterable<string>): number {
   let bits = 0;
   for (const code of keys) {
     bits |= KEY_BITS[code] ?? 0;
   }
+  for (const code of taps) {
+    bits |= KEY_BITS[code] ?? 0;
+  }
   return bits;
+}
+
+// With null binds: opposite movement keys go to the one pressed last, a tap among them by its own press.
+function nullBindBits(order: Iterable<string>): number {
+  const pressed: number[] = [];
+  for (const code of order) {
+    pressed.push(KEY_BITS[code] ?? 0);
+  }
+  return nullBindsModule.resolveNullBinds(pressed);
 }
 
 // Native times still queued, to give the native stamp rule its tail and to catch cutoff ties.
@@ -125,8 +157,14 @@ class Runner {
 
   run() {
     const events = deliveryOrder(this.scenario.events);
+    const seeds = this.scenario.seeds ?? [];
     let next = 0;
+    let nextSeed = 0;
     for (const now of this.scenario.frames) {
+      while (nextSeed < seeds.length && seeds[nextSeed] <= now) {
+        this.seed();
+        nextSeed++;
+      }
       while (next < events.length && events[next].arrival <= now) {
         this.deliver(events[next++]);
       }
@@ -163,7 +201,33 @@ class Runner {
     }
   }
 
+  // Input.seedTimedKeys: the timed state starts again from the codes held now, in the order they were pressed.
+  private seed(): void {
+    this.timed.flushMotion(() => {
+      throw new Error(`${this.scenario.name}: motion is pending at a seed`);
+    });
+    this.timed.releaseKeys();
+    this.edges.takeUntil(Infinity);
+    for (const code of this.heldCodes) {
+      if (KEY_BITS[code]) {
+        this.timed.keys.add(code);
+      }
+    }
+  }
+
   private frame(now: number): void {
+    const stopped = this.scenario.stopped;
+    if (stopped && now >= stopped[0] && now < stopped[1]) {
+      // (Motion flushed here turns the view outside any tick, which the ticks' counts don't show: keep it out.)
+      this.timed.flushMotion(() => {
+        throw new Error(`${this.scenario.name}: motion is pending in the stopped stretch`);
+      });
+      this.timed.idle();
+      this.motion.takeUntil(Infinity);
+      this.edges.takeUntil(Infinity);
+      this.lastFrame = now;
+      return;
+    }
     this.accumulator += Math.min(now - this.lastFrame, MAX_FRAME_NS);
     this.lastFrame = now;
     let boundary = now - this.accumulator;
@@ -187,7 +251,13 @@ class Runner {
     this.motion.takeUntil(cut);
     this.edges.takeUntil(cut);
     this.lastCut = Math.max(this.lastCut, cut);
-    this.ticks.push({ boundary, counts, pitch: this.pitch, held: heldBits(this.timed.keys), reports: taken.reports });
+    this.ticks.push({
+      boundary,
+      counts,
+      pitch: this.pitch,
+      held: this.scenario.nullBinds ? nullBindBits(this.timed.order) : heldBits(this.timed.keys, this.timed.taps),
+      reports: taken.reports,
+    });
   }
 
   // With a nonzero holdback the web compares milliseconds after a float subtraction and native compares integer
@@ -351,6 +421,74 @@ function scenarios(): Scenario[] {
       frames: frames(fps, 450 * MS),
     });
   }
+  // Null binds with taps: a tap's place among opposite keys follows its press time. Every 40 ms: A tapped under a D
+  // pressed after it (right), D held then A tapped (left), W held and S tapped (back), S tapped then W held (forward).
+  const nullTaps: ScriptedEvent[] = [];
+  for (let i = 0; i < 10; i++) {
+    const base = START_NS + (i + 1) * 40 * MS;
+    nullTaps.push(
+      key(base + 1 * MS, "KeyA", true),
+      key(base + 3 * MS, "KeyD", true),
+      key(base + 5 * MS, "KeyA", false),
+    );
+    nullTaps.push(key(base + 15 * MS, "KeyD", false));
+    nullTaps.push(
+      key(base + 21 * MS, "KeyD", true),
+      key(base + 23 * MS, "KeyA", true),
+      key(base + 25 * MS, "KeyA", false),
+    );
+    nullTaps.push(
+      key(base + 27 * MS, "KeyW", true),
+      key(base + 28 * MS, "KeyS", true),
+      key(base + 29 * MS, "KeyS", false),
+    );
+    nullTaps.push(key(base + 32 * MS, "KeyD", false), key(base + 33 * MS, "KeyW", false));
+    nullTaps.push(
+      key(base + 34 * MS, "KeyS", true),
+      key(base + 35 * MS, "KeyS", false),
+      key(base + 36 * MS, "KeyW", true),
+    );
+    nullTaps.push(key(base + 39 * MS, "KeyW", false));
+  }
+  for (const fps of [100, 144]) {
+    out.push({
+      name: `null binds taps ${fps} fps`,
+      holdbackMs: 0,
+      holdbackMaxMs: webModule.HOLDBACK_MAX,
+      nullBinds: true,
+      events: nullTaps,
+      frames: frames(fps, 450 * MS),
+    });
+  }
+  // A stopped stretch (a race countdown) from 100 to 400 ms: W, jump and S tapped, D released and A pressed and held
+  // meanwhile. The first tick after holds A only; motion turns the view before and after.
+  const stopFrom = START_NS + 100 * MS;
+  const stopTo = START_NS + 400 * MS;
+  const stopEvents: ScriptedEvent[] = [key(START_NS + 20 * MS, "KeyD", true)];
+  for (let t = START_NS + 2 * MS; t < START_NS + 600 * MS; t += 4 * MS) {
+    if (t < stopFrom - 20 * MS || t > stopTo) {
+      stopEvents.push({ kind: "motion", t, arrival: t, x: 1, y: 0 });
+    }
+  }
+  stopEvents.push(key(START_NS + 150 * MS, "KeyW", true), key(START_NS + 153 * MS, "KeyW", false));
+  stopEvents.push(key(START_NS + 200 * MS, "Space", true), key(START_NS + 202 * MS, "Space", false));
+  stopEvents.push(key(START_NS + 250 * MS, "KeyD", false), key(START_NS + 300 * MS, "KeyA", true));
+  stopEvents.push(key(START_NS + 380 * MS, "KeyS", true), key(START_NS + 383 * MS, "KeyS", false));
+  for (const [fps, nullBinds] of [
+    [100, false],
+    [144, false],
+    [144, true],
+  ] as const) {
+    out.push({
+      name: `stopped stretch ${fps} fps${nullBinds ? " null binds" : ""}`,
+      holdbackMs: 0,
+      holdbackMaxMs: webModule.HOLDBACK_MAX,
+      nullBinds,
+      stopped: [stopFrom, stopTo],
+      events: stopEvents,
+      frames: frames(fps, 600 * MS),
+    });
+  }
   // Stalls: 120 ms (under the cap) and 1 s (capped), reports and keys made during them arrive when they end.
   for (const [fps, stallMs] of [
     [144, 120],
@@ -390,6 +528,29 @@ function scenarios(): Scenario[] {
     events: fractional,
     frames: frames(144, 320 * MS),
   });
+  // Opposite keys held across a seed (timed input switched on, a restart): the newest stays the newest. D, A, W and S
+  // are pressed in that order and held (left and back), then D is let go and pressed again (right), then W (forward).
+  const seedEvents: ScriptedEvent[] = [
+    key(START_NS + 5 * MS, "KeyD", true),
+    key(START_NS + 25 * MS, "KeyA", true),
+    key(START_NS + 45 * MS, "KeyW", true),
+    key(START_NS + 65 * MS, "KeyS", true),
+    key(START_NS + 150 * MS, "KeyD", false),
+    key(START_NS + 170 * MS, "KeyD", true),
+    key(START_NS + 250 * MS, "KeyW", false),
+    key(START_NS + 260 * MS, "KeyW", true),
+  ];
+  for (const fps of [100, 144]) {
+    out.push({
+      name: `seeded keys keep press order ${fps} fps null binds`,
+      holdbackMs: 0,
+      holdbackMaxMs: webModule.HOLDBACK_MAX,
+      nullBinds: true,
+      seeds: [START_NS + 100 * MS, START_NS + 200 * MS, START_NS + 300 * MS],
+      events: seedEvents,
+      frames: frames(fps, 400 * MS),
+    });
+  }
   return out;
 }
 
@@ -426,6 +587,9 @@ const vectors = {
       videoDriver: scenario.videoDriver ?? "",
       holdbackMs: scenario.holdbackMs,
       holdbackMaxMs: scenario.holdbackMaxMs,
+      ...(scenario.nullBinds ? { nullBinds: true } : {}),
+      ...(scenario.stopped ? { stopped: scenario.stopped.map((t) => t - START_NS) } : {}),
+      ...(scenario.seeds ? { seeds: scenario.seeds.map((t) => t - START_NS) } : {}),
       frames: scenario.frames.map((t) => t - START_NS),
       events: deliveryOrder(scenario.events).map(encodeEvent),
       ticks: result.ticks.map((t) => [t.boundary - START_NS, t.counts, t.pitch, t.held, t.reports]),

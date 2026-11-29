@@ -423,6 +423,12 @@ export function setWaterVisualTime(seconds: number): void {
 
 export function updateWaterUniforms(volumes: Volume[], camera: THREE.Camera, visualTime?: number): void {
   if (visualTime !== undefined) setWaterVisualTime(visualTime);
+  // No water: zero the count on every call (the uniforms are shared and outlive a world: the menu's water map, then
+  // the game's dry one). Nothing else is read with a count of 0.
+  if (!volumes.length) {
+    waterUniforms.uWaterCount.value = 0;
+    return;
+  }
   if (rects.length < volumes.length * 4) {
     rects = new Float32Array(volumes.length * 4);
     dists = new Float32Array(volumes.length);
@@ -445,12 +451,17 @@ export function updateWaterUniforms(volumes: Volume[], camera: THREE.Camera, vis
     onScreen.sort((a, b) => dists[a] - dists[b]);
     onScreen.length = WATER_MAX;
   }
-  const planeCount = onScreen.reduce((n, k) => n + volumes[k].planes.length, 0);
+  let planeCount = 0;
+  for (let i = 0; i < onScreen.length; i++) planeCount += volumes[onScreen[i]].planes.length;
   const width = Math.max(1, planeCount);
+  // Upload the plane texture only when what the shaders read changed (a 3D-skybox camera and the main camera
+  // alternate within a frame, so this saves most on maps without one).
+  let planesChanged = false;
   if (planeData.length < width * 4) {
     planeData = new Float32Array(width * 4);
     planeTexture.dispose();
     planeTexture.image = { data: planeData, width, height: 1 };
+    planesChanged = true;
   }
   waterUniforms.uWaterPlaneWidth.value = planeData.length / 4;
   let planeAt = 0;
@@ -458,9 +469,16 @@ export function updateWaterUniforms(volumes: Volume[], camera: THREE.Camera, vis
     const planes = volumes[onScreen[i]].planes;
     waterUniforms.uWaterPlaneSpan.value[i * 2] = planeAt;
     waterUniforms.uWaterPlaneSpan.value[i * 2 + 1] = planes.length;
-    for (const p of planes) { p.toArray(planeData, planeAt * 4); planeAt++; }
+    for (const p of planes) {
+      const o = planeAt * 4;
+      if (planeData[o] !== Math.fround(p.x) || planeData[o + 1] !== Math.fround(p.y) || planeData[o + 2] !== Math.fround(p.z) || planeData[o + 3] !== Math.fround(p.w)) {
+        p.toArray(planeData, o);
+        planesChanged = true;
+      }
+      planeAt++;
+    }
   }
-  planeTexture.needsUpdate = true;
+  if (planeCount && planesChanged) planeTexture.needsUpdate = true;
   waterUniforms.uWaterCount.value = onScreen.length;
   for (let i = 0; i < onScreen.length; i++) {
     const k = onScreen[i];
@@ -469,7 +487,11 @@ export function updateWaterUniforms(volumes: Volume[], camera: THREE.Camera, vis
     v.max.toArray(waterUniforms.uWaterMax.value, i * 3);
     v.color.toArray(waterUniforms.uWaterColor.value, i * 4);
     v.range.toArray(waterUniforms.uWaterRange.value, i * 2);
-    waterUniforms.uWaterRect.value.set(rects.subarray(k * 4, k * 4 + 4), i * 4);
+    const rect = waterUniforms.uWaterRect.value;
+    rect[i * 4] = rects[k * 4];
+    rect[i * 4 + 1] = rects[k * 4 + 1];
+    rect[i * 4 + 2] = rects[k * 4 + 2];
+    rect[i * 4 + 3] = rects[k * 4 + 3];
   }
 }
 

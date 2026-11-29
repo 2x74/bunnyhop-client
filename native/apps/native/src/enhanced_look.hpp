@@ -186,12 +186,43 @@ class EnhancedLook {
         int width = 0, height = 0;
     };
 
+    // Each pass's uniform locations, looked up once after its program links.
+    struct BrightUniforms {
+        GLint frame, texel, threshold;
+    };
+
+    struct BlurUniforms {
+        GLint source, radius, direction;
+    };
+
+    struct ContactUniforms {
+        GLint depthTexture, projectionScale, nearFar, texel;
+    };
+
+    struct CompositeUniforms {
+        GLint frame, depthTexture, contact;
+        std::array<GLint, bloom_levels> bloom;
+        GLint bloomWeights, bloomWeight4, hasContact, hasBloom, contactStrength, contactTexel;
+        GLint saturation, contrast, exposure, shoulder, haze, hazeDistance, nearFar, sunUv, sunColor, shafts;
+    };
+
+    struct FxaaUniforms {
+        GLint frame, texel;
+    };
+
     Gl &gl;
     GLuint emptyVao;
     GLuint brightProgram = 0, blurProgram = 0, contactProgram = 0, compositeProgram = 0, fxaaProgram = 0;
+    BrightUniforms brightUniforms{};
+    BlurUniforms blurUniforms{};
+    ContactUniforms contactUniforms{};
+    CompositeUniforms compositeUniforms{};
+    FxaaUniforms fxaaUniforms{};
     GLuint sceneFbo = 0, sceneColor = 0, sceneDepth = 0;
     GLuint multisampleFbo = 0, multisampleColor = 0, multisampleDepth = 0;
     int width = 0, height = 0, requestedSamples = 0, currentSamples = -1;
+    // The context's limit, read once: a glGet can stall a threaded driver.
+    GLint maximumSamples = 0;
     // After CS:S's exposure on maps with HDR lighting; the composite reads it instead of the scene.
     Target exposed, contact, output;
     std::array<Target, bloom_levels> bloomHorizontal, bloomVertical;
@@ -302,10 +333,50 @@ class EnhancedLook {
 
     GLint loc(GLuint program, const char *name) { return gl.GetUniformLocation(program, name); }
 
-    void bind_texture(GLuint program, const char *name, int unit, GLuint texture) {
+    void find_uniforms() {
+        brightUniforms = {loc(brightProgram, "frame"), loc(brightProgram, "texel"), loc(brightProgram, "threshold")};
+        blurUniforms = {loc(blurProgram, "source"), loc(blurProgram, "radius"), loc(blurProgram, "direction")};
+        contactUniforms = {
+                loc(contactProgram, "depthTexture"),
+                loc(contactProgram, "projectionScale"),
+                loc(contactProgram, "nearFar"),
+                loc(contactProgram, "texel")
+        };
+        fxaaUniforms = {loc(fxaaProgram, "frame"), loc(fxaaProgram, "texel")};
+        find_composite_uniforms();
+    }
+
+    void find_composite_uniforms() {
+        static constexpr const char *bloom_names[bloom_levels] = {"bloom0", "bloom1", "bloom2", "bloom3", "bloom4"};
+        const GLuint p = compositeProgram;
+        auto &u = compositeUniforms;
+        u.frame = loc(p, "frame");
+        u.depthTexture = loc(p, "depthTexture");
+        u.contact = loc(p, "contact");
+        for (size_t i = 0; i < size_t(bloom_levels); i++)
+            u.bloom[i] = loc(p, bloom_names[i]);
+        u.bloomWeights = loc(p, "bloomWeights");
+        u.bloomWeight4 = loc(p, "bloomWeight4");
+        u.hasContact = loc(p, "hasContact");
+        u.hasBloom = loc(p, "hasBloom");
+        u.contactStrength = loc(p, "contactStrength");
+        u.contactTexel = loc(p, "contactTexel");
+        u.saturation = loc(p, "saturation");
+        u.contrast = loc(p, "contrast");
+        u.exposure = loc(p, "exposure");
+        u.shoulder = loc(p, "shoulder");
+        u.haze = loc(p, "haze");
+        u.hazeDistance = loc(p, "hazeDistance");
+        u.nearFar = loc(p, "nearFar");
+        u.sunUv = loc(p, "sunUv");
+        u.sunColor = loc(p, "sunColor");
+        u.shafts = loc(p, "shafts");
+    }
+
+    void bind_texture(GLint location, int unit, GLuint texture) {
         gl.ActiveTexture(GL_TEXTURE0 + unit);
         gl.BindTexture(GL_TEXTURE_2D, texture);
-        gl.Uniform1i(loc(program, name), unit);
+        gl.Uniform1i(location, unit);
     }
 
     void draw_into(const Target &target) {
@@ -317,68 +388,67 @@ class EnhancedLook {
 
     void draw_contact(const LookFrame &frame) {
         gl.UseProgram(contactProgram);
-        bind_texture(contactProgram, "depthTexture", 0, sceneDepth);
-        gl.Uniform2f(loc(contactProgram, "projectionScale"), frame.projection_scale[0], frame.projection_scale[1]);
-        gl.Uniform2f(loc(contactProgram, "nearFar"), native::camera_near_plane, native::camera_far_plane);
-        gl.Uniform2f(loc(contactProgram, "texel"), 1.f / width, 1.f / height);
+        bind_texture(contactUniforms.depthTexture, 0, sceneDepth);
+        gl.Uniform2f(contactUniforms.projectionScale, frame.projection_scale[0], frame.projection_scale[1]);
+        gl.Uniform2f(contactUniforms.nearFar, native::camera_near_plane, native::camera_far_plane);
+        gl.Uniform2f(contactUniforms.texel, 1.f / width, 1.f / height);
         draw_into(contact);
     }
 
     // UnrealBloomPass: the bright parts at half size, each level blurred and halved again.
     void draw_bloom(GLuint frameTexture) {
         gl.UseProgram(brightProgram);
-        bind_texture(brightProgram, "frame", 0, frameTexture);
-        gl.Uniform2f(loc(brightProgram, "texel"), 1.f / width, 1.f / height);
-        gl.Uniform1f(loc(brightProgram, "threshold"), bloom_threshold);
+        bind_texture(brightUniforms.frame, 0, frameTexture);
+        gl.Uniform2f(brightUniforms.texel, 1.f / width, 1.f / height);
+        gl.Uniform1f(brightUniforms.threshold, bloom_threshold);
         draw_into(bright);
         gl.UseProgram(blurProgram);
         GLuint input = bright.texture;
         for (size_t i = 0; i < size_t(bloom_levels); i++) {
             const auto &horizontal = bloomHorizontal[i], &vertical = bloomVertical[i];
-            gl.Uniform1i(loc(blurProgram, "radius"), blur_radii[i]);
-            bind_texture(blurProgram, "source", 0, input);
-            gl.Uniform2f(loc(blurProgram, "direction"), 1.f / horizontal.width, 0);
+            gl.Uniform1i(blurUniforms.radius, blur_radii[i]);
+            bind_texture(blurUniforms.source, 0, input);
+            gl.Uniform2f(blurUniforms.direction, 1.f / horizontal.width, 0);
             draw_into(horizontal);
-            bind_texture(blurProgram, "source", 0, horizontal.texture);
-            gl.Uniform2f(loc(blurProgram, "direction"), 0, 1.f / vertical.height);
+            bind_texture(blurUniforms.source, 0, horizontal.texture);
+            gl.Uniform2f(blurUniforms.direction, 0, 1.f / vertical.height);
             draw_into(vertical);
             input = vertical.texture;
         }
     }
 
     void bloom_uniforms(float strength) {
-        static constexpr const char *names[bloom_levels] = {"bloom0", "bloom1", "bloom2", "bloom3", "bloom4"};
         std::array<float, bloom_levels> weights{};
         for (size_t i = 0; i < size_t(bloom_levels); i++) {
             const float factor = bloom_factors[i];
             weights[i] = strength * (factor + (1.2f - factor - factor) * bloom_radius);
-            bind_texture(compositeProgram, names[i], 3 + int(i), bloomVertical[i].texture);
+            bind_texture(compositeUniforms.bloom[i], 3 + int(i), bloomVertical[i].texture);
         }
-        gl.Uniform4fv(loc(compositeProgram, "bloomWeights"), 1, weights.data());
-        gl.Uniform1f(loc(compositeProgram, "bloomWeight4"), weights[4]);
+        gl.Uniform4fv(compositeUniforms.bloomWeights, 1, weights.data());
+        gl.Uniform1f(compositeUniforms.bloomWeight4, weights[4]);
     }
 
     void composite(GLuint frameTexture, const LookFrame &frame, bool withContact, bool withBloom) {
-        const GLuint p = compositeProgram;
-        gl.UseProgram(p);
-        bind_texture(p, "frame", 0, frameTexture);
-        bind_texture(p, "depthTexture", 1, sceneDepth);
-        bind_texture(p, "contact", 2, contact.texture);
+        const auto &u = compositeUniforms;
+        gl.UseProgram(compositeProgram);
+        bind_texture(u.frame, 0, frameTexture);
+        bind_texture(u.depthTexture, 1, sceneDepth);
+        bind_texture(u.contact, 2, contact.texture);
         bloom_uniforms(withBloom ? frame.bloom_strength : 0);
-        gl.Uniform1i(loc(p, "hasContact"), withContact);
-        gl.Uniform1i(loc(p, "hasBloom"), withBloom);
-        gl.Uniform1f(loc(p, "contactStrength"), frame.contact_strength);
-        gl.Uniform2f(loc(p, "contactTexel"), 1.f / contact.width, 1.f / contact.height);
-        gl.Uniform1f(loc(p, "saturation"), frame.saturation);
-        gl.Uniform1f(loc(p, "contrast"), frame.contrast);
-        gl.Uniform1f(loc(p, "exposure"), frame.exposure);
-        gl.Uniform1f(loc(p, "shoulder"), frame.shoulder);
-        gl.Uniform1f(loc(p, "haze"), frame.haze);
-        gl.Uniform1f(loc(p, "hazeDistance"), frame.haze_distance);
-        gl.Uniform2f(loc(p, "nearFar"), native::camera_near_plane, native::camera_far_plane);
-        gl.Uniform2f(loc(p, "sunUv"), frame.sun_uv[0], frame.sun_uv[1]);
-        gl.Uniform3fv(loc(p, "sunColor"), 1, frame.sun_color.data());
-        gl.Uniform1f(loc(p, "shafts"), frame.shafts);
+        gl.Uniform1i(u.hasContact, withContact);
+        gl.Uniform1i(u.hasBloom, withBloom);
+        gl.Uniform1f(u.contactStrength, frame.contact_strength);
+        gl.Uniform2f(u.contactTexel, 1.f / contact.width, 1.f / contact.height);
+        gl.Uniform1f(u.saturation, frame.saturation);
+        gl.Uniform1f(u.contrast, frame.contrast);
+        gl.Uniform1f(u.exposure, frame.exposure);
+        gl.Uniform1f(u.shoulder, frame.shoulder);
+        gl.Uniform1f(u.haze, frame.haze);
+        gl.Uniform1f(u.hazeDistance, frame.haze_distance);
+        gl.Uniform2f(u.nearFar, native::camera_near_plane, native::camera_far_plane);
+        gl.Uniform2f(u.sunUv, frame.sun_uv[0], frame.sun_uv[1]);
+        gl.Uniform3fv(u.sunColor, 1, frame.sun_color.data());
+        gl.Uniform1f(u.shafts, frame.shafts);
         gl.BindVertexArray(emptyVao);
         gl.DrawArrays(GL_TRIANGLES, 0, 3);
     }
@@ -394,11 +464,13 @@ public:
     EnhancedLook(Gl &g, GLuint vao) : gl(g), emptyVao(vao) {
         using namespace native_look;
         const char *vertex = native_hdr::hdr_vertex;
+        gl.GetIntegerv(GL_MAX_SAMPLES, &maximumSamples);
         brightProgram = link_program(gl, vertex, bright_fragment.c_str());
         blurProgram = link_program(gl, vertex, blur_fragment.c_str());
         contactProgram = link_program(gl, vertex, contact_fragment.c_str());
         compositeProgram = link_program(gl, vertex, composite_fragment.c_str());
         fxaaProgram = link_program(gl, vertex, fxaa_fragment.c_str());
+        find_uniforms();
     }
 
     ~EnhancedLook() {
@@ -410,11 +482,7 @@ public:
     EnhancedLook(const EnhancedLook &) = delete;
     EnhancedLook &operator=(const EnhancedLook &) = delete;
 
-    void samples(int count) {
-        GLint maximum = 0;
-        gl.GetIntegerv(GL_MAX_SAMPLES, &maximum);
-        requestedSamples = std::clamp(count, 0, maximum);
-    }
+    void samples(int count) { requestedSamples = std::clamp(count, 0, maximumSamples); }
 
     // Binds the half-float scene target (with depth) for the world's draws.
     void begin(int w, int h) {
@@ -452,8 +520,8 @@ public:
             gl.BindFramebuffer(GL_FRAMEBUFFER, targetFbo);
             gl.Viewport(0, 0, width, height);
             gl.UseProgram(fxaaProgram);
-            bind_texture(fxaaProgram, "frame", 0, output.texture);
-            gl.Uniform2f(loc(fxaaProgram, "texel"), 1.f / width, 1.f / height);
+            bind_texture(fxaaUniforms.frame, 0, output.texture);
+            gl.Uniform2f(fxaaUniforms.texel, 1.f / width, 1.f / height);
             gl.BindVertexArray(emptyVao);
             gl.DrawArrays(GL_TRIANGLES, 0, 3);
         }

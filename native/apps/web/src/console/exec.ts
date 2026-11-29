@@ -41,6 +41,10 @@ export interface ConsoleHost {
   openMap?(name: string): string | null;
   /** `disconnect` / `quit`: back to the main menu; false when already there. */
   menu?(): boolean;
+  /** `inputcheck`: opens the input check; why it can't, or null. Absent: this client has none. */
+  inputCheck?(): string | null;
+  /** `benchmark`: Settings → Graphics → Run benchmark; why it can't open (live play), or nothing. */
+  benchmark?(): string | null | void;
   /** Saved configs (host_writeconfig / exec): name -> Source config text, kept in this browser. */
   configs?: ConfigStore;
 }
@@ -229,6 +233,8 @@ export const COMMANDS: readonly { name: string; args?: string; help: string }[] 
   { name: "retry", help: "Reload this map." },
   { name: "map", args: "<name>", help: "Open a map. Tab completes the names." },
   { name: "disconnect", help: "Back to the main menu (also quit, exit)." },
+  { name: "inputcheck", help: "Check that your mouse, keys and scroll wheel reach the game as they should." },
+  { name: "benchmark", help: "Run the graphics benchmark (Settings → Graphics → Run benchmark)." },
   { name: "noclip", help: "Practice noclip, where practice allows it." },
   { name: "exec", args: "[name]", help: "Load a saved config. No name: list them." },
   { name: "host_writeconfig", args: "[name]", help: "Save your binds, aliases and settings as a config (also writecfg)." },
@@ -411,6 +417,17 @@ export class ConsoleRunner {
       case "map": {
         if (!args[0]) return this.out("Usage: map <name>. Tab completes the names.", "err");
         const why = h.openMap ? h.openMap(args[0]) : "Maps open from the game.";
+        if (why) this.out(why, "err");
+        return;
+      }
+      case "inputcheck": {
+        const why = h.inputCheck ? h.inputCheck() : "The input check is on the website only.";
+        if (why) this.out(why, "err");
+        return;
+      }
+      case "benchmark": {
+        if (!h.benchmark) return this.out("benchmark: only in the game.", "err");
+        const why = h.benchmark();
         if (why) this.out(why, "err");
         return;
       }

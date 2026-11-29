@@ -176,6 +176,7 @@ export async function exportMp4(src: ExportSource, o: ExportOptions, onProgress:
   const camera = src.camera;
   const rig = new CameraRig();
   rig.mode = o.camera;
+  rig.smoothStairs = o.smoothStairs ?? true;
   if (o.camera === "auto") {
     // Shot placement traces the world: do it with the sim at a fixed tick so it doesn't depend on viewer state.
     src.syncSim(from);
@@ -417,6 +418,8 @@ export function openExportDialog(src: ExportSource, parent: HTMLElement, auto?: 
   // here. Never saved. Automation without it: the viewer's toggle for each view.
   let weaponSet = typeof auto?.weapon === "boolean";
   if (!auto) o.weapon = src.weaponFor?.(o.camera);
+  // The stair smoothing in first-person shots: your cl_smoothstairs; automation without it: on.
+  if (!auto) o.smoothStairs = prefs.get().viewmodel.smoothStairs;
   const d = src.data!;
   const supported = canEncodeVideo();
   const controls: (() => void)[] = [];
@@ -510,7 +513,7 @@ export function openExportDialog(src: ExportSource, parent: HTMLElement, auto?: 
     modal.remove();
     document.removeEventListener("keydown", onKey, true);
     // Rebuild controls without triggering the automation export path.
-    localStorage.setItem(PREFS_KEY, JSON.stringify({ ...o, weapon: undefined }));
+    localStorage.setItem(PREFS_KEY, JSON.stringify({ ...o, weapon: undefined, smoothStairs: undefined }));
     openExportDialog(src, parent);
   };
   const mine = loadMine();
@@ -639,7 +642,7 @@ export function openExportDialog(src: ExportSource, parent: HTMLElement, auto?: 
     preview.style.width = o.format === "portrait" ? "min(100%, 25.3125vh)" : "100%";
     preview.style.maxHeight = "45vh";
     preview.style.objectFit = "contain";
-    localStorage.setItem(PREFS_KEY, JSON.stringify({ ...o, weapon: undefined }));
+    localStorage.setItem(PREFS_KEY, JSON.stringify({ ...o, weapon: undefined, smoothStairs: undefined }));
     running = true;
     stop = false;
     body.hidden = true;

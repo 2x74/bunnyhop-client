@@ -37,6 +37,7 @@ import { copyRunStart, playerRunOn } from "../copy-start-request";
 import { tierLabel } from "../tiers";
 import { trackName } from "../zones";
 import { FREE_SPEED, freeSpeedStep, SpectatorCamera, type SpectatorMode, type SpectatorTarget } from "../viewer/cameras";
+import { StairSamples, type StairSample } from "../viewer/stair-smooth";
 import { Banner, ChatBox, localLine, NumberMenu, releaseCursorOnClose, Scoreboard, SpecBar, type ScoreRow } from "./hud";
 import { forgetHoverCard } from "../ui/hover-card";
 import { RemotePlayers, remoteTime, slotColor } from "./players";
@@ -71,6 +72,7 @@ import {
   TIMER_IDLE,
   TIMER_RUNNING,
   TIMER_START,
+  TICK_MS,
   type Announcement,
   type MapChange,
   type MapInfo,
@@ -174,6 +176,12 @@ export class Multiplayer {
   /** How long a spectator waits for the watched player to come back after both dropped (a room restart). */
   private static readonly REWATCH_MS = 25_000;
   private spec: SpectatorCamera | null = null;
+  /** cl_smoothstairs for the watched player's eyes, from their samples, and whose they are. */
+  private readonly specStairs = new StairSamples();
+  private specStairsOf: number | null = null;
+  private readonly stairA: StairSample = { tick: 0, z: 0, grounded: false, viewZ: 0, cut: false };
+  private readonly stairB: StairSample = { tick: 0, z: 0, grounded: false, viewZ: 0, cut: false };
+  private readonly stairC: StairSample = { tick: 0, z: 0, grounded: false, viewZ: 0, cut: false };
   private specMode: SpectatorMode = "eye";
   /** The last in-eye / chase spectator view: free look starts from it. */
   private lastSpecView: { p: THREE.Vector3; q: THREE.Quaternion } | null = null;
@@ -448,7 +456,7 @@ export class Multiplayer {
       } else if (st) {
         if (st.snapped) this.spec.snap();
         const target: SpectatorTarget = { pos: st.pos, vel: st.vel, viewZ: st.crouched ? 46 : 64, yaw: st.yaw, pitch: st.pitch, crouched: st.crouched, grounded: st.grounded };
-        this.spec.update(camera, target, dt, this.specMode);
+        this.spec.update(camera, target, dt, this.specMode, this.watchedStairs(this.spectating, st.snapped));
         this.lastSpecView ??= { p: new THREE.Vector3(), q: new THREE.Quaternion() };
         this.lastSpecView.p.copy(camera.position);
         this.lastSpecView.q.copy(camera.quaternion);
@@ -518,6 +526,26 @@ export class Multiplayer {
     this.watchButtons = -1;
     this.o.session.hud.setWatching(false);
     document.body.classList.remove("mp-spec-inputs");
+  }
+
+  /**
+   * The stair smoothing for the watched player's eye (viewer/stair-smooth.ts StairSamples), from the span of their
+   * samples drawn this frame; your cl_smoothstairs decides. 0 while holding, extrapolating or across a teleport.
+   */
+  private watchedStairs(slot: number, snapped: boolean): number {
+    if (slot !== this.specStairsOf || snapped) (this.specStairs.reset(), (this.specStairsOf = slot));
+    const track = this.players.players.get(slot)?.track;
+    if (!prefs.get().viewmodel.smoothStairs || !track?.spanFrom || !track.spanTo) return 0;
+    const sample = (s: NetSample, out: StairSample) => {
+      out.tick = s.tick;
+      out.z = s.z;
+      out.grounded = (s.flags & SF_GROUNDED) !== 0;
+      out.viewZ = s.flags & SF_CROUCHED ? 46 : 64;
+      out.cut = (s.flags & SF_TELEPORT) !== 0;
+      return out;
+    };
+    const next = track.spanNext ? sample(track.spanNext, this.stairC) : null;
+    return this.specStairs.offset(sample(track.spanFrom, this.stairA), sample(track.spanTo, this.stairB), next, track.spanAt, TICK_MS / 1000);
   }
 
   /** !freecam or the freecam bind while spectating: free look, or back in-eye from it. */

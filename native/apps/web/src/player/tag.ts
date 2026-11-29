@@ -62,16 +62,27 @@ function tagFont(id: NameFontId | null, style: NameStyle | null = null): string 
   return null;
 }
 
+/**
+ * The badges' paths, each parsed once (they are constants; a tag redraw used to build every one again). Made on first
+ * use: Path2D doesn't exist where this module is only imported (tests, workers).
+ */
+const paths = new Map<string, Path2D>();
+function path2d(d: string): Path2D {
+  let p = paths.get(d);
+  if (!p) paths.set(d, (p = new Path2D(d)));
+  return p;
+}
+
 /** voice: the speaker that takes the colour dot's place while the player talks (ui/icons.ts audio, 26 px). */
 function drawSpeaker(g: CanvasRenderingContext2D, cx: number, cy: number): void {
   g.save();
   g.translate(cx - 14, cy - 13);
   g.scale(1.3, 1.3);
   g.fillStyle = "#ffffff";
-  g.fill(new Path2D("M3 7.5H6L10 4V16L6 12.5H3Z"));
+  g.fill(path2d("M3 7.5H6L10 4V16L6 12.5H3Z"));
   g.strokeStyle = "#ffffff";
   g.lineWidth = 1.8;
-  g.stroke(new Path2D("M13 7.5A3.5 3.5 0 0 1 13 12.5M15.3 5A7 7 0 0 1 15.3 15"));
+  g.stroke(path2d("M13 7.5A3.5 3.5 0 0 1 13 12.5M15.3 5A7 7 0 0 1 15.3 15"));
   g.restore();
 }
 
@@ -210,10 +221,10 @@ export class NameTag {
           g.strokeStyle = "#000";
           g.lineWidth = 0.7;
           g.lineJoin = "round";
-          const bow = new Path2D(GIFTER_BOW);
+          const bow = path2d(GIFTER_BOW);
           g.fill(bow, "evenodd");
           g.stroke(bow);
-          const path = new Path2D(GIFTER_PATH);
+          const path = path2d(GIFTER_PATH);
           g.fill(path);
           g.stroke(path);
           // Gold: a glint sweeps across in the first third of every 3.2 s.
@@ -295,7 +306,7 @@ function drawVerified(g: CanvasRenderingContext2D, x: number, y: number): void {
   g.lineWidth = 2.6;
   g.lineCap = "round";
   g.lineJoin = "round";
-  g.stroke(new Path2D(VERIFIED_CHECK));
+  g.stroke(path2d(VERIFIED_CHECK));
   g.restore();
 }
 
@@ -305,13 +316,13 @@ function drawStaff(g: CanvasRenderingContext2D, b: StaffBadge, x: number, y: num
   g.translate(x, y);
   g.scale(MARK / 24, MARK / 24);
   g.fillStyle = STAFF_COLOR[b];
-  g.fill(new Path2D(STAFF_SHIELD));
+  g.fill(path2d(STAFF_SHIELD));
   g.strokeStyle = STAFF_INK;
   g.lineCap = "round";
   g.lineJoin = "round";
   for (const s of STAFF_STROKES[b]) {
     g.lineWidth = s.width;
-    g.stroke(new Path2D(s.d));
+    g.stroke(path2d(s.d));
   }
   g.restore();
 }
@@ -331,7 +342,7 @@ function drawSupporter(g: CanvasRenderingContext2D, x: number, y: number): void 
   g.lineJoin = "round";
   g.lineCap = "round";
   for (const l of SUPPORTER_LAYERS) {
-    const path = new Path2D(l.d);
+    const path = path2d(l.d);
     if (l.fill) {
       g.fillStyle = l.fill;
       g.fill(path);
@@ -354,7 +365,7 @@ function drawBooster(g: CanvasRenderingContext2D, x: number, y: number): void {
   g.beginPath();
   g.arc(12, 12, 11, 0, Math.PI * 2);
   g.fill();
-  const gem = new Path2D(BOOSTER_GEM);
+  const gem = path2d(BOOSTER_GEM);
   g.fillStyle = "#fff";
   g.strokeStyle = "#fff";
   g.lineWidth = 0.6;
@@ -363,7 +374,7 @@ function drawBooster(g: CanvasRenderingContext2D, x: number, y: number): void {
   g.stroke(gem);
   g.strokeStyle = BOOSTER_PINK;
   g.lineWidth = 1.5;
-  g.stroke(new Path2D(BOOSTER_GIRDLE));
+  g.stroke(path2d(BOOSTER_GIRDLE));
   g.restore();
 }
 
@@ -388,18 +399,18 @@ function drawCreator(g: CanvasRenderingContext2D, kind: CreatorKind, x: number, 
       g.translate(st.dx ?? 0, st.dy ?? 0);
       g.strokeStyle = st.color;
       g.lineWidth = st.width;
-      g.stroke(new Path2D(st.d));
+      g.stroke(path2d(st.d));
       g.restore();
     }
   } else if (kind === "youtube") {
     roundRect(g, 1.5, 4.8, 21, 14.4, 4.4);
     g.fill();
     g.fillStyle = "#fff";
-    g.fill(new Path2D("M10 8.7v6.6l5.6-3.3z"));
+    g.fill(path2d("M10 8.7v6.6l5.6-3.3z"));
   } else {
-    g.fill(new Path2D("M5 2.5 3 6.6v13h4.6V22h2.6l2.4-2.4h3.8L21 15V2.5z"));
+    g.fill(path2d("M5 2.5 3 6.6v13h4.6V22h2.6l2.4-2.4h3.8L21 15V2.5z"));
     g.fillStyle = "#fff";
-    g.fill(new Path2D("M10.6 7h2v5.6h-2zM15.2 7h2v5.6h-2z"));
+    g.fill(path2d("M10.6 7h2v5.6h-2zM15.2 7h2v5.6h-2z"));
   }
   g.restore();
 }

@@ -144,7 +144,7 @@ uint32_t null_bind_buttons(const Timeline &timeline, const NullBindPresses &lega
     if (!timeline.timed()) return legacy.resolve();
     std::array<uint32_t, 128> presses{};
     size_t count = 0;
-    for (const auto &code : timeline.queue().keys) {
+    for (const auto &code : timeline.queue().order) {
         if (count == presses.size()) break;
         presses[count++] = timeline.binds().of(code);
     }
@@ -168,6 +168,12 @@ struct InputClock {
 
 inline bool turn_binds_allowed(std::string_view style, bool practice) {
     return style != "scroll" || practice;
+}
+
+// Legit Scroll turns are fine wherever the attempt can't count. The tick and the camera preview share this rule, so
+// the view doesn't turn in 100 Hz steps when only the tick allows it.
+inline bool turn_binds_allowed(std::string_view style, bool practice, bool lesson_active, bool after_noclip) {
+    return turn_binds_allowed(style, practice || lesson_active || after_noclip);
 }
 
 // Turnbinds in Legit Scroll keep the attempt local, including pre-start ticks.

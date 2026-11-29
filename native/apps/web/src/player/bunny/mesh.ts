@@ -13,7 +13,7 @@
 import * as THREE from "three";
 import { supporterHead, plushStitches, plushMittens, robotBody } from "./supporter";
 import { EAR, EAR_DOWN, rig, type V3 } from "./rig";
-import { add, blend, Builder, clamp, cr, frame, hat, len, lerp3, mixW, norm, ring, scale, smoothstep, sub, type Paint, type Wt } from "./builder";
+import { add, blend, Builder, clamp, cr, frame, hat, indexExact, len, lerp3, mixW, norm, ring, scale, smoothstep, sub, type Paint, type Wt } from "./builder";
 import { carrot } from "../../viewmodel/knives/carrot";
 import { tpCtx } from "../../viewmodel/knives/ctx";
 import type { KnifeDef } from "../../viewmodel/knives/types";
@@ -125,7 +125,16 @@ export const HOOD_POUCH = { top: 64.3, drop: 7.9, w: 6.1, depth: 2.85 };
 /** The hood: up (the bunny's own look), or down round the neck while a wig is on (the standard bunny only). */
 export type BunnyHood = "up" | "down";
 
+/**
+ * The bunny as drawn: buildBunnyTriangles indexed (builder.ts indexExact: bit-equal vertices shared, the same triangles
+ * in the same order, ~4.6x fewer vertex-shader runs for every bunny drawn).
+ */
 export function buildBunnyGeometry(knife?: KnifeDef | null, glove: GloveStyleId = "knit", look: BunnyLook = "bunny", body: BunnyBody = "classic", hood: BunnyHood = "up"): THREE.BufferGeometry {
+  return indexExact(buildBunnyTriangles(knife, glove, look, body, hood));
+}
+
+/** The bunny's triangles as built: non-indexed, three vertices a triangle (what buildBunnyGeometry indexes). */
+export function buildBunnyTriangles(knife?: KnifeDef | null, glove: GloveStyleId = "knit", look: BunnyLook = "bunny", body: BunnyBody = "classic", hood: BunnyHood = "up"): THREE.BufferGeometry {
   if (look !== "bunny") body = "classic";
   const hoodDown = look === "bunny" && hood === "down";
   const plush = look === "plush", bune = look === "bune";
@@ -756,8 +765,8 @@ export function buildBunnyGeometry(knife?: KnifeDef | null, glove: GloveStyleId 
 const cached = new Map<string, THREE.BufferGeometry>();
 
 /**
- * The shared bunny geometry per knife + glove style (built once per pair on first use, ~20-30k vertices, a few ms;
- * the carrot and the knit glove by default).
+ * The shared bunny geometry per knife + glove style (built once per pair on first use, ~11k triangles on ~7.4k
+ * indexed vertices, tens of ms; the carrot and the knit glove by default).
  */
 export function bunnyGeometry(knife?: KnifeDef | null, glove: GloveStyleId = "knit", look: BunnyLook = "bunny", body: BunnyBody = "classic", hood: BunnyHood = "up"): THREE.BufferGeometry {
   if (look !== "bunny") (body = "classic"), (hood = "up");

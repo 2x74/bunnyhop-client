@@ -9,6 +9,8 @@ export interface ShadowSampling { texture: THREE.Texture | null; matrix: THREE.M
 export function castsSunShadow(material: THREE.Material): boolean { return !material.alphaHash && !(material as THREE.ShaderMaterial).defines?.DITHER; }
 let programId = 0;
 const SIZES = { low: 512, medium: 1024, high: 2048 };
+/** Layer 0, what the view draws (read only: Layers.test reads the mask). */
+const DEFAULT_LAYERS = new THREE.Layers();
 /** World-space depth shadows supplement Source's baked illumination; no screen-space occluder approximation. */
 export class SunShadows {
   private readonly programId = ++programId;
@@ -30,7 +32,7 @@ export class SunShadows {
   getSampling(): ShadowSampling { return this.sampling; }
   private patch(scene: THREE.Scene): void {
     scene.traverse(object => {
-      if (object.userData.sunShadowOnly || !(object instanceof THREE.Mesh) || object.renderOrder < -900 || object.geometry.getAttribute("center") || !object.layers.test(new THREE.Layers())) return;
+      if (object.userData.sunShadowOnly || !(object instanceof THREE.Mesh) || object.renderOrder < -900 || object.geometry.getAttribute("center") || !object.layers.test(DEFAULT_LAYERS)) return;
       for (const material of Array.isArray(object.material) ? object.material : [object.material]) {
         if (!(material instanceof THREE.MeshBasicMaterial) || material.transparent || !castsSunShadow(material) || !material.colorWrite || !material.depthWrite || material.userData.sourceUnlit || this.patched.has(material)) continue;
         const previous = material.onBeforeCompile, key = material.customProgramCacheKey;

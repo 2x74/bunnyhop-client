@@ -29,7 +29,12 @@ import { hasRawUpdate, IN_FORWARD, Input, isTextField, type UserCmd } from "./in
 import { ExperimentWeapons, LiveInputCapture, InputExperimentCapture, experimentRejection, localInputExperimentAllowed, pumpInputExperiment } from "./input-experiment";
 import type { SampledInput, SamplerSource } from "./input-sampler";
 import { InputDebug, summary as inputSummary } from "./input-debug";
-import { allowLeave, initPlayLock, resumePlay, setPlayAttempt, showStartPrompt } from "./play-lock";
+import { initInputCheck, openInputCheck } from "./input-check/screen";
+import { setLivePlay } from "./live-play";
+import { allowLeave, attemptInProgress, initPlayLock, resumePlay, setPlayAttempt, showStartPrompt } from "./play-lock";
+import { benchWhileHome, isBenchMenuPage, setBenchLeave, takeBenchParam } from "./bench/runner";
+import { webBenchRunner, type WebBenchRunner } from "./bench/web-runner";
+import { describeHere } from "./bench/env";
 import { initConsole, runBoundCommand, setConsoleHooks } from "./console/view";
 import { jumpHoldRefusal } from "./jump-toggle";
 import { ShowPos, type ShowPosState } from "./hud/showpos";
@@ -37,7 +42,7 @@ import { buildWorld, type WorldView } from "./render";
 import { setMapVolumes, volumesOf } from "./player/map-volumes";
 import { debugHookOptIn, RunSession } from "./session";
 import { fetchMapIndex, goToMainMenu, initMenu, openMap, revealGame, showError, showHome, showLoading, showReady } from "./menu";
-import { gameView, keyLabel, PRECIPITATION_DENSITY, prefs, verticalFov } from "./ui/settings";
+import { gameView, graphicsPreset, keyLabel, PRECIPITATION_DENSITY, prefs, verticalFov } from "./ui/settings";
 import { applyPalette } from "./palette";
 import { setUiHidden, uiHidden } from "./ui/hide-ui";
 import { isSegmented, isStyleId, styleDef, styleLabel, styleSettings, type StyleId } from "./styles";
@@ -63,6 +68,7 @@ import { api, ApiError } from "./api";
 import { goToLobby, lobbyIdFromParam } from "./net/lobby";
 import { decodeReplay, sha256Hex, INSPECT_HOLD, INSPECT_RELEASE, YAW_SET_PUSHER, YAW_SET_SPAWN, YAW_SET_TELEPORT } from "./replay";
 import { clearEyeZ, hullTop, type TraceFn } from "./viewer/cameras";
+import { StairCamera } from "./viewer/stair-smooth";
 import { ReplayViewer } from "./viewer/viewer";
 import { watchFromUrl } from "./gauntlet/watch";
 import { preloadedViewerRequest, onViewerRequest, openReplayViewer, takePending, viewerTargetFromUrl, type ViewerRequest } from "./viewer/request";
@@ -159,6 +165,16 @@ const gfxAuto = autoTuneGraphics();
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: prefs.get().graphics.antialias, powerPreference: "high-performance", context: lowLatencyContext() });
 // A stalled frame says how many shader programs it made (stall-log.ts).
 stalls.programs = () => renderer.info.programs?.length ?? 0;
+// The canvas's MSAA samples (0 = off), for run diagnostics (session.graphics): fixed when the context is made
+// (antialiasing applies on reload), read now while the canvas's own framebuffer is bound.
+const canvasSamples = (() => {
+  const gl = renderer.getContext();
+  try {
+    return Number(gl.getParameter(gl.SAMPLES)) || 0;
+  } catch {
+    return 0;
+  }
+})();
 const graphicsPipeline = new GraphicsPipeline(renderer);
 function lowLatencyContext(): WebGL2RenderingContext | undefined {
   if (!prefs.get().graphics.lowLatency) return undefined;
@@ -176,13 +192,26 @@ const camera = new THREE.PerspectiveCamera(verticalFov(90), 1, 2, 60000);
 camera.rotation.order = "YXZ";
 const maxAniso = renderer.capabilities.getMaxAnisotropy();
 
+/**
+ * The canvas's CSS height (canvas.clientHeight) for the Landing Spot marker's size, read once after it may have changed
+ * instead of every frame (a layout read). It changes with resize() (the window, the aspect setting) and without it:
+ * body.in-game switches #game from 100vh to --game-h with black bars (style.css), so a ResizeObserver also clears it.
+ */
+let viewHeightCache = -1;
+const viewHeight = () => (viewHeightCache >= 0 ? viewHeightCache : (viewHeightCache = canvas.clientHeight));
+if (typeof ResizeObserver !== "undefined") new ResizeObserver(() => (viewHeightCache = -1)).observe(canvas);
+
+/** Drawing-buffer pixels per CSS pixel of the game view (run diagnostics, session.graphics). */
+let renderPixelRatio = 1;
 function resize() {
   // Source is Hor+: vertical FOV stays fixed (fov_desired is horizontal at 4:3). A fixed aspect ratio (Settings →
   // Graphics) draws at that ratio, stretched over the window or between black bars (style.css body.game-bars).
+  viewHeightCache = -1;
   const p = prefs.get();
   const v = gameView(p.graphics, innerWidth, innerHeight);
   renderer.setPixelRatio(1);
   renderer.setSize(v.bufW, v.bufH, false);
+  renderPixelRatio = v.bufH / Math.max(1, v.cssH);
   canvas.style.setProperty("--game-w", `${v.cssW}px`);
   canvas.style.setProperty("--game-h", `${v.cssH}px`);
   document.body.classList.toggle("game-bars", v.cssW < innerWidth - 0.5 || v.cssH < innerHeight - 0.5);
@@ -245,7 +274,7 @@ prefs.watch((p) => {
   input.timed = p.timedInput;
   run?.turnSpeedChanged(); // turn binds: now when never submitted, else from the next restart (session.ts)
   inputDebug.setEnabled(p.inputStats || inputDebugParam);
-  input.setBinds(p.binds, { binds: p.cmdBinds, aliases: p.aliases });
+  input.updateBinds(p.binds, { binds: p.cmdBinds, aliases: p.aliases }); // only when they changed (pending key edges stay)
   graphicsPipeline.setOptions(p.graphics);
   resize();
   if (applyPalette(p.colorBlind)) run?.view.recolor(); // colour-blind palette (palette.ts): CSS variables, then the zones
@@ -277,7 +306,10 @@ setConsoleHooks({
   openMap: (name) => openMap(name),
   menu: () => (run ? (goToMainMenu(), true) : false),
   maps: () => fetchMapIndex().then((m) => m.map((x) => x.name)),
+  inputCheck: () => openInputCheck(),
 });
+// Settings → Mouse & view → Input check: its report carries this page load's input numbers (input-check/screen.ts).
+initInputCheck(input);
 initMenu({
   resume: () => void resumePlay(),
   restart: () => run && !viewer?.active && restart(),
@@ -451,6 +483,40 @@ const queued = settleQueue(gauntletStart || params.get("server") || params.get("
 
 // Main menu: the featured map plays in the background (attract.ts) until the chosen map is built.
 let attract: Attract | null = params.get("map") || replayMap ? null : Attract.start(renderer, wasmBytesP, (name) => downloadMap(name, () => {}), (s, c, t) => graphicsPipeline.render(s, c, t));
+// Settings → Graphics → Run benchmark (bench/): on the main-menu page the web runner plays its scenes through this
+// renderer and pipeline, in place of the menu background, while the home screen is up (benchWhileHome below: no run,
+// room or replay exists then). A map page, or this page once a map is picked, sends the player to a fresh menu page
+// first (bench/view.ts), with ?benchmark=1 to open the benchmark's start screen on arrival.
+let benchMenu: WebBenchRunner | null = null;
+if (isBenchMenuPage(params, !!replayMap)) {
+  let benchUncapped = false;
+  watchClientSettings((s) => void (benchUncapped = s.browserUncapped === true));
+  benchMenu = webBenchRunner({
+    renderer, pipeline: graphicsPipeline, gpuFence, wasm: wasmBytesP, canvasSamples,
+    download: (name, sha, progress) =>
+      downloadMap(name, (got, total) => progress(`Downloading map ${total ? `${fmtBytes(got)} / ${fmtBytes(total)}` : fmtBytes(got)}`), (attempt, why) => progress(`${why}: retrying (${attempt}/4)…`), sha),
+    browserUncapped: () => benchUncapped,
+    takeCanvas: () => {
+      attract?.stop();
+      attract = null;
+      resize();
+    },
+    giveBack: () => {
+      if (!attract && !params.get("map")) attract = Attract.start(renderer, wasmBytesP, (name) => downloadMap(name, () => {}), (s, c, t) => graphicsPipeline.render(s, c, t));
+    },
+    anisotropy: (root) => applyAnisotropy(root, prefs.get().graphics.anisotropy),
+    describe: describeHere,
+  });
+  const bench = takeBenchParam(appLocation());
+  if (bench) {
+    const url = appLocation();
+    url.searchParams.delete("benchmark");
+    url.searchParams.delete("keep");
+    history.replaceState(history.state, "", url.pathname + url.search + url.hash);
+    // (Its start screen, not the run: a link alone never downloads the maps or loads the GPU.)
+    setTimeout(() => void import("./bench/view").then((m) => m.openBenchmark({ keepFpsLimit: bench.keepFpsLimit })), 300);
+  }
+}
 // /?apply=moderator (the static /about and /changelog pages' "apply in Feedback"): the form on a moderator application.
 if (params.get("apply") === "moderator" && api.available()) {
   history.replaceState(null, "", appLocation().pathname + appLocation().search.replace(/([?&])apply=moderator(&|$)/, (_m, a: string, b: string) => (b ? a : "")) + appLocation().hash);
@@ -467,7 +533,7 @@ if (params.get("privacy") === "data") {
 }
 // The home screen's records and live rooms show flags: their stylesheet loads alongside the screen's data.
 if (!params.get("map") && !replayMap) void loadFlags();
-const mapName = params.get("map") || replayMap || (await showHome());
+const mapName = params.get("map") || replayMap || (await benchWhileHome(benchMenu, showHome));
 // Run style: ?style=<id> (e.g. links from a leaderboard) else the last one picked (map browser / pause menu / F3).
 const styleParam = params.get("style");
 // The Daily Challenge's entry (?daily=<day>, daily/mode.ts): the day's style (Normal unless the link names the day's
@@ -650,6 +716,7 @@ function restart(track?: number, at?: RestartPoint | null, canonical = false) {
   practice?.onRestart();
   thirdPerson.snap();
   eyeFeel.reset();
+  stairs.reset();
   viewmodel?.draw();
   weapons?.reset(curr);
   guns?.reset(weaponReport(core));
@@ -695,6 +762,9 @@ let weapons: WeaponPresenter | null = null;
 let guns: GunPresenter | null = null;
 // Optional in-eye camera feel (Settings -> Viewmodel: hard landing settle, speed FOV; both off by default; render only).
 const eyeFeel = new EyeFeel();
+// cl_smoothstairs (Settings -> Viewmodel; viewer/stair-smooth.ts): the eye glides over steps instead of jumping a step per
+// tick, as in CS:S. Render only: fed each tick's state after the step, read when the camera is placed.
+const stairs = new StairCamera();
 // Practice mode (practice-mode/): noclip, checkpoints, +left / +right. Solo and in rooms, not on the tutorial.
 let practice: Practice | null = null;
 /** The zone editor (Z) is a dev tool: the dev server, or ?debug=1 / the debug opt-in. Players have no key for it. */
@@ -710,7 +780,7 @@ run = await RunSession.create({
   mainTrackOnly: !!gauntletStart,
   zoneWarning: (await withTimeout(fetchMapIndex(), 1500, [])).find((m) => m.name === mapName)?.zoneWarning ?? null,
   practiceSpawns: !practiceUnavailable({ inRoom: !!params.get("server"), tutorial: mapName === TUTORIAL_MAP, gauntlet: !!gauntletStart }),
-  onResync: () => { prev = curr = core.state(); input.resetSampler(performance.now(), "session-resync"); },
+  onResync: () => { prev = curr = core.state(); stairs.reset(); input.resetSampler(performance.now(), "session-resync"); },
   restart,
   tick,
 });
@@ -792,6 +862,7 @@ practice = new Practice({
     }
     input.resetSampler(performance.now(), "practice-resync");
     thirdPerson.snap();
+    stairs.reset();
     playerAudio.reset();
     arms.reset(curr);
     gunView.reset(weaponReport(core));
@@ -811,7 +882,8 @@ else if (mapName !== TUTORIAL_MAP && !viewerStart && !replayMap) startDailyMode(
 // A set played in order: the next map after a finish (queue-mode.ts).
 startQueueMode({ session, map: mapName, arrived: queued, gauntlet: !!gauntletStart });
 // Tutorial mode on the tutorial map: lessons, strafe guide, demos (tutorial/mode.ts, loaded on demand).
-const tutorial = mapName === TUTORIAL_MAP ? await (await import("./tutorial/mode")).startTutorialMode({ session, core, input, scene, bsp: mapFile!, wasmBytes, restart }) : null;
+const tutorial = mapName === TUTORIAL_MAP ? await (await import("./tutorial/mode")).startTutorialMode({ session, core, input, scene, bsp: mapFile!, wasmBytes, renderer, camera, restart }) : null;
+if (import.meta.env.DEV && tutorial) Object.assign(window, { __tutorial: tutorial });
 // The rest of the scene (your own bunny, zones, floor guns) joins the world's programs (warmed at build, so skipped
 // here), so no part of the map, its water or its HDR target compiles a program inside a frame. A slow driver gets 10 s;
 // the rest finishes in the background.
@@ -841,8 +913,9 @@ const hopWarm = prewarmHopLayer(scene, hopWanted(), hopWarmSteps)
 const hopLayerMesh = hopLayerOf(scene)?.mesh;
 if (hopLayerMesh) worldWarmed.add(hopLayerMesh);
 await Promise.race([
-  // (The gun viewmodel is its own scene, drawn over this one: warmed here on a map with floor guns.)
-  Promise.all([worldPrograms, warmPrograms(renderer, scene, camera, scene, true, worldWarmed).catch(() => {}), gunView.warm(renderer).catch(() => {}), hopWarm])
+  // (The gun viewmodel is its own scene, drawn over this one: warmed here on a map with floor guns. So is the knife
+  // viewmodel, every map: its program linked in the first frame after Ready.)
+  Promise.all([worldPrograms, warmPrograms(renderer, scene, camera, scene, true, worldWarmed).catch(() => {}), gunView.warm(renderer).catch(() => {}), warmPrograms(renderer, vm.scene, vm.camera, vm.scene).catch(() => {}), hopWarm])
     .then(() => graphicsPipeline.warmDraw(scene, camera))
     .catch((e) => console.warn("warm draw:", e)),
   new Promise((r) => setTimeout(r, 10_000)),
@@ -896,7 +969,7 @@ viewer = new ReplayViewer({
   practiceFrom: (replay, tick) => practice?.fromReplay(replay, tick) ?? "Practice isn't available here.",
   onWorldUpdate: (sim, origins) => triggerOverlayFrame(origins, sim, uiHidden()),
   onPlayerFrame: (sim, s) =>
-    landingFrame({ core: sim, position: s.pos, velocity: s.vel, crouched: s.crouched, grounded: s.grounded, suppressed: uiHidden(), practicing: false, replay: true, camera, viewHeight: canvas.clientHeight, now: performance.now() }),
+    landingFrame({ core: sim, position: s.pos, velocity: s.vel, crouched: s.crouched, grounded: s.grounded, suppressed: uiHidden(), practicing: false, replay: true, camera, viewHeight: viewHeight(), now: performance.now() }),
   onOpen: () => {
     setFreecam(false);
     hideLanding();
@@ -962,6 +1035,8 @@ if (!tutorial)
   });
 // The console in this map: it pauses like a menu and goes back in when closed; chat commands and bound actions run
 // here (console/view.ts). Settings it changes go through prefs like the Settings page.
+// (The input check and the benchmark refuse to open over live play: live-play.ts.)
+setLivePlay(() => input.locked && !replayViewer.active);
 setConsoleHooks({
   // `retry`: the page again (a room's URL rejoins it). Deliberate: no "Leave site?" prompt.
   retry: () => (allowLeave(), location.reload(), true),
@@ -977,6 +1052,8 @@ setConsoleHooks({
   action: (a) => (input.onAction?.(a, "console"), true),
   notice: (t) => whisper(t),
 });
+// Run benchmark from this map: what going to the main menu for it would end (bench/view.ts asks first).
+setBenchLeave(() => ({ room: !!mp, run: attemptInProgress() }));
 // A command bind's once-commands (`say gg`, `slot1`, `toggle cl_showpos 0 1`; console/bind-run.ts) run in the console.
 input.onCommand = (c) => runBoundCommand(c);
 const desktopClient = nativeClient();
@@ -992,6 +1069,12 @@ session.frameCap = () => {
   return { limit: g.fpsLimit, vsync: !(g.uncapped || browserUncapped) };
 };
 session.uncappedFrames = () => frameLoop.uncappedActive;
+// The run's diagnostics carry the graphics it was played with (staff: slow frames by setting; canvasSamples above).
+session.graphics = () => {
+  const g = prefs.get().graphics;
+  // hdrMsaa: the HDR scene target's samples, where an HDR map's antialiasing cost is (none without canvas antialiasing).
+  return { look: g.preset, quality: graphicsPreset(g) ?? "custom", msaa: canvasSamples, hdrMsaa: canvasSamples ? g.hdrMsaa : 0, pixelRatio: Math.round(renderPixelRatio * 100) / 100, water: g.waterReflections };
+};
 // F10 → Benchmark: frame times over 30 s of play (benchmark.ts).
 const benchmark = desktopClient?.onBenchmark
   ? new FrameBenchmark({
@@ -1352,6 +1435,7 @@ function applyTick(sample: UserCmd, diagnostic?: SampledInput, generatedGive = 0
     const r = practiceMode.noclipStep(sample);
     prev = curr;
     curr = r.state;
+    stairs.reset();
     playerAudio.tick(session.settings.tickInterval, curr, r.events);
     // Rooms: the others see you fly (with the practice tag; net/mp.ts sends it), not a frozen player.
     const held = mp ? weaponReport(core) : null;
@@ -1393,6 +1477,8 @@ function applyTick(sample: UserCmd, diagnostic?: SampledInput, generatedGive = 0
   lastCmd = { forward: cmd.forwardmove, side: cmd.sidemove };
   if (!prev.grounded && curr.grounded) landVz = Math.min(landVz, prev.velocity[2]);
   if (events & EVENT_JUMPED && !session.practicing) countJump(); // (practice doesn't count towards your stats)
+  // Stair smoothing: this tick as drawn (a teleport is a cut; the brushes only read when the feet moved on the ground).
+  stairs.tick(curr, (events & EVENT_TELEPORTED) !== 0, () => core.brushOrigins(), session.settings.tickInterval);
   if (events & EVENT_TELEPORTED) {
     prev = curr; // don't interpolate across teleports
     applyTeleportAngles(curr, YAW_SET_TELEPORT);
@@ -1442,9 +1528,11 @@ function frame(now: number) {
   if (replayViewer.active) {
     // The viewer renders with its own sim; the live run stays paused underneath (and its heartbeats say so).
     session.frameHeld();
+    input.simulationStopped();
     playerAudio.frame(0, true, false);
     showPos.update(0, null); // (the viewer shows the replay's own cl_showpos)
     replayViewer.frame(now);
+    stairs.reset(); // (back in your eyes, the live stair smoothing starts over)
     // The whole-browser uncap gates rAF on the GPU fence (frame-loop.ts gateRaf): without a mark the GPU queue fills.
     if (browserUncapped) gpuFence.mark();
     drawn(now);
@@ -1496,6 +1584,7 @@ function frame(now: number) {
       });
     } else {
       accumulator = 0;
+      input.simulationStopped();
     }
   }
   // Auto restart (Settings -> Keys): a timed run past its target restarts like R, or beeps once (auto-restart.ts).
@@ -1525,26 +1614,32 @@ function frame(now: number) {
   }
   showPos.update(showPosMode, showPosState);
   session.camera(camera);
+  // Brush transforms at the newest tick: the stair smoothing's ride check below, then the world's update.
+  const origins = core.brushOrigins();
   if (!thirdPerson.frame(camera, prev, curr, alpha, viewYaw, input.pitch, lastCmd, frameDt, (curr.tick + alpha) * session.settings.tickInterval, graphicsPipeline.drawsShadowProxies())) {
     // Source (x, y, z) -> three (x, z, -y). Under a ceiling the eye stays below it, as in CS:S (clearEyeZ); flying in
     // practice noclip it has nothing to stay below.
     const top = lerp(prev.position[2] + hullTop(prev.crouched), curr.position[2] + hullTop(curr.crouched));
-    camera.position.set(x, practiceMode.noclipping || session.flying ? z : clearEyeZ(eyeTrace, x, y, top, z), -y);
     const vf = prefs.get().viewmodel;
+    // Stair smoothing (stair-smooth.ts): only between two ground ticks, so bhops draw exactly as without it; only in your
+    // own walking eyes (not flying, freecam, spectating or the arrival swoop).
+    const inEye = vf.smoothStairs && !practiceMode.noclipping && !session.flying && !freecam.active && !mp?.isSpectating && !arrival.active;
+    const eyeZ = z + stairs.frame(curr, origins, alpha, inEye, session.settings.tickInterval);
+    camera.position.set(x, practiceMode.noclipping || session.flying ? eyeZ : clearEyeZ(eyeTrace, x, y, top, eyeZ), -y);
     eyeFeel.update(frameDt, landVz, Math.hypot(curr.velocity[0], curr.velocity[1]), vf.landSettle && !session.flying, vf.speedFov);
     // (Only ever down from the eye: it can't lift the camera into a ceiling.)
     camera.position.y += eyeFeel.z;
     camera.rotation.y = ((viewYaw - 90) * Math.PI) / 180;
     camera.rotation.x = (-input.pitch * Math.PI) / 180;
     camera.rotation.z = 0;
-  }
+  } else stairs.frame(curr, origins, alpha, false, session.settings.tickInterval); // (third person: the chase cam's own)
   // Freecam: the camera flies on from wherever the view above put it (your eyes, or the chase cam).
   if (freecam.active) {
     if (freecamUnavailable(freecamContext())) setFreecam(false);
     else freecam.place(camera, frameDt, input.freeIntent());
   }
   session.freecam = freecam.active ? freecamLine() : null;
-  playerShadow.update([x, y, lerp(prev.position[2], curr.position[2])], curr.crouched, !thirdPerson.active && !freecam.active && !mp?.isSpectating);
+  playerShadow.update(curr.position, curr.crouched, !thirdPerson.active && !freecam.active && !mp?.isSpectating); // (it ignores the position)
   // Other players; takes the camera while spectating. Those behind the camera aren't posed unless the look draws
   // shadow passes (net/players.ts).
   mp?.frame(camera, frameDt, graphicsPipeline.drawsShadowProxies());
@@ -1552,7 +1647,6 @@ function frame(now: number) {
   const p = prefs.get();
   // Zone boxes go with the rest of the UI when it's hidden (ui/hide-ui.ts).
   session.view.root.visible = (p.showZones && !uiHidden()) || !!session.editor?.active;
-  const origins = core.brushOrigins();
   w.update(origins, (curr.tick + alpha) * session.settings.tickInterval, core.effectStates(), core.propAnims());
   paintVisible(!(mp?.isSpectating ?? false));
   paintFrame(now, input.pointerLocked && !isTextField(document.activeElement) && input.actionHeld("paint"));
@@ -1571,7 +1665,7 @@ function frame(now: number) {
     suppressed: uiHidden() || practiceMode.noclipping || session.flying || curr.onLadder || !!mp?.isSpectating,
     practicing: session.practicing,
     camera,
-    viewHeight: canvas.clientHeight,
+    viewHeight: viewHeight(),
     now,
   });
   arms.frame(frameDt, origins);

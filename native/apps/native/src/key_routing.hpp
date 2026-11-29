@@ -12,6 +12,17 @@ inline bool game_owns_keyboard(bool menu_visible, bool menu_embedded) {
     return !(menu_visible && menu_embedded);
 }
 
+// The wheel motion that scroll binds and the free camera read, positive up (SDL's y). With Shift held, macOS and some
+// mouse drivers deliver a wheel as a horizontal scroll, which dropped the jump for players crouching on Shift; the
+// website counts it the same way (input.ts). Sideways scrolls without Shift (trackpads, tilt wheels) stay ignored.
+// Scrolling right reads as down, as the browser's deltaX does.
+inline float wheel_bind_amount(float vertical, float horizontal, bool shift_held) {
+    if (vertical != 0) {
+        return vertical;
+    }
+    return shift_held ? -horizontal : 0;
+}
+
 // Tells real key repeats from presses SDL mislabels as repeats.
 //
 // SDL marks a key-down as a repeat when its own key state still says the key is down. That state goes stale when a

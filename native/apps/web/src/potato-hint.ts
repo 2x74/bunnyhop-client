@@ -93,7 +93,7 @@ export class PotatoHint {
     toast("Graphics lowered to keep it smooth.", {
       key: "potato",
       ms: 12_000,
-      action: { label: "Undo", run: () => prefs.update((p) => Object.assign(p.graphics, { potato: before.potato, antialias: before.antialias, anisotropy: before.anisotropy, resolutionScale: before.resolutionScale })) },
+      action: { label: "Undo", run: () => prefs.update((p) => Object.assign(p.graphics, { potato: before.potato, antialias: before.antialias, anisotropy: before.anisotropy, resolutionScale: before.resolutionScale, maxPixelRatio: before.maxPixelRatio })) },
     });
   }
 

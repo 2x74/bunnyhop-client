@@ -120,6 +120,8 @@ inline Json default_settings() {
             // In-eye camera options, off by default: a short dip after a really hard fall, a little more FOV when fast.
             {"viewmodelLandSettle", false},
             {"viewmodelSpeedFov", false},
+            // cl_smoothstairs: the first-person view glides over steps you walk, as in CS:S. On by default.
+            {"viewmodelSmoothStairs", true},
             {"showGhost", true},
             {"ghostOpacity", .55},
             {"ghostNearFade", true},

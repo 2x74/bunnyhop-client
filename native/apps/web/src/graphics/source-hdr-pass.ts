@@ -37,6 +37,15 @@ export class SourceHdrPass extends Pass {
     toneMapped: false,
   });
   private readonly quad = new FullScreenQuad(this.material);
+  private bloomCompiled = false;
+  private black: THREE.DataTexture | null = null;
+  private blackTexture(): THREE.Texture {
+    if (!this.black) {
+      this.black = new THREE.DataTexture(new Uint8Array([0, 0, 0, 255]), 1, 1);
+      this.black.needsUpdate = true;
+    }
+    return this.black;
+  }
 
   constructor(renderer: THREE.WebGLRenderer) {
     super();
@@ -53,7 +62,15 @@ export class SourceHdrPass extends Pass {
     const u = this.material.uniforms;
     u.tDiffuse.value = readBuffer.texture;
     u.exposure.value = this.auto.value;
-    u.tBloom.value = this.cssBloom.render(readBuffer.texture, this.auto.value, 1);
+    // Bloom off: no bloom chain (it was drawn, then multiplied by 0), black in its place as the Source look does
+    // (source-hdr.ts). Its programs still start compiling in the first frame, as drawing it did, so turning Bloom on
+    // later doesn't link them inside a frame.
+    if (this.bloom) u.tBloom.value = this.cssBloom.render(readBuffer.texture, this.auto.value, 1);
+    else {
+      if (!this.bloomCompiled) this.cssBloom.compile();
+      u.tBloom.value = this.blackTexture();
+    }
+    this.bloomCompiled = true;
     u.bloom.value = this.bloom ? 1 : 0;
     renderer.setRenderTarget(this.renderToScreen ? null : writeBuffer);
     this.quad.render(renderer);
@@ -62,6 +79,7 @@ export class SourceHdrPass extends Pass {
   override dispose(): void {
     this.auto.dispose();
     this.cssBloom.dispose();
+    this.black?.dispose();
     this.material.dispose();
     this.quad.dispose();
   }

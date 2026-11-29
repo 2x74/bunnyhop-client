@@ -21,6 +21,8 @@
 #include "json_file_writer.hpp"
 #include "diagnostics_report.hpp"
 #include "frame_pacing.hpp"
+#include "gl_error_check.hpp"
+#include "still_encoder.hpp"
 #include "native_math.hpp"
 #include "menu_webview.hpp"
 #include "online.hpp"
@@ -51,6 +53,7 @@
 #include "run_timing.hpp"
 #include "weapon_commands.hpp"
 #include "eye_clearance.hpp"
+#include "stair_camera.hpp"
 #include "replay_camera.hpp"
 #include "third_person_events.hpp"
 #include "replay_controls.hpp"
@@ -274,6 +277,7 @@ int run(const native::Options &opt) {
     // What the menu was last told: the backdrop source and the map it shows.
     bool menu_reduced_motion = true, backdrop_cut = false, gameplay_backdrop_due = false;
     std::string backdrop_source, backdrop_shown, backdrop_failed, backdrop_png;
+    native::StillEncoder still_encoder;
     auto backdrop_clock = std::chrono::steady_clock::now();
     native::MenuSmoke menu_smoke(opt);
     auto &smoke_requested = menu_smoke.requested;
@@ -399,6 +403,7 @@ int run(const native::Options &opt) {
     auto &replay_timeline = game.replay_timeline;
     auto &replay_compare_import = game.replay_compare_import;
     native::GraphicsMenuPacer graphics_menu_pacer;
+    native::GlErrorCheck gl_error_check;
     auto &video = game.video;
     native::ReplayCamera third_camera;
     auto &video_music_catalog = video.music_catalog;
@@ -462,11 +467,17 @@ int run(const native::Options &opt) {
     }
     // Settings, Viewmodel, Movement feel: the optional hard-landing camera settle and speed FOV (live play only).
     native_vm::EyeCamera eye_camera;
+    // cl_smoothstairs, same section: the eye glides over walked steps (live play only).
+    native::StairCamera stair_camera;
+    native::SpectateStairs spectate_stairs;
     auto apply_preferences = [&]() {
         prefs = native::Preferences::from_settings(preferences);
         eye_camera.configure(
                 preferences.at("viewmodelLandSettle").get<bool>(), preferences.at("viewmodelSpeedFov").get<bool>()
         );
+        stair_camera.configure(preferences.at("viewmodelSmoothStairs").get<bool>());
+        viewer.smooth_stairs = preferences.at("viewmodelSmoothStairs").get<bool>();
+        spectate_stairs.configure(preferences.at("viewmodelSmoothStairs").get<bool>());
         discord_settings = native::discord::settings_from(preferences);
         room_bridge.voice().settings(preferences);
         menu_state.settings_changed();
@@ -773,6 +784,7 @@ int run(const native::Options &opt) {
         gun_menu.close();
         trigger_menu.close();
         eye_camera.reset();
+        stair_camera.reset();
         bh_record_end(core.get());
         room_events |= 8;
         practice.restart();
@@ -961,6 +973,7 @@ int run(const native::Options &opt) {
                     active_track = cp.track;
                     curr = practice.restore_velocity(core.get(), prefs.practice_keep_velocity);
                     prev = curr;
+                    stair_camera.reset();
                     // The replay explains a Segmented load by its loads trailer; a practice teleport is a spawn set.
                     input.set_angles(
                             view.pitch, view.yaw, practice.segmented ? native::yaw_set_teleport : native::yaw_set_spawn
@@ -1089,6 +1102,8 @@ int run(const native::Options &opt) {
         const bool keeps_paint = !opt.frames && opt.runtime_smoke.empty() && detail.is_object();
         paint_store.load(id, keeps_paint ? detail.value("sha256", std::string()) : "", renderer->paint_marks());
         map_audio.start(core.get(), data_location::from_utf8(path), data_location::from_utf8(content));
+        stair_camera.load(core.get());
+        viewer.stairs.load(core.get());
         // The pause screen shows this map itself, never the home tour.
         if (backdrop) backdrop->release();
         backdrop_shown.clear();
@@ -1252,7 +1267,7 @@ int run(const native::Options &opt) {
             const auto info = replay_metadata.read(path);
             active_track = info.value("track", 0u);
             selected_style = info.value("style", std::string("autohop"));
-            const auto source = ghosts.sources[ghost_slot];
+            const auto source = ghosts.requested_sources[ghost_slot];
             const nlohmann::json request = {
                     {"ghostSlot", ghost_slot},
                     {"source",
@@ -1317,7 +1332,10 @@ int run(const native::Options &opt) {
         std::vector<native::PrerollFrame> preroll;
         try {
             preroll = native::gather_replay_preroll(
-                    core.get(), viewer.session.range.clamp(tick), viewer.session.range.tick_interval
+                    core.get(),
+                    viewer.session.range.clamp(tick),
+                    viewer.session.range.tick_interval,
+                    viewer.stairs_shown() ? &viewer.stairs : nullptr
             );
             pose = viewer.session.seek(core.get(), tick);
         } catch (const std::exception &failure) {
@@ -1351,6 +1369,7 @@ int run(const native::Options &opt) {
              backdrop_source,
              backdrop_shown,
              backdrop_png,
+             still_encoder,
              gameplay_backdrop_due,
              menu_ready,
              download,
@@ -1369,6 +1388,7 @@ int run(const native::Options &opt) {
             pending_replay = native::data_location::utf8(path);
             pending_action = action;
             pending_ghost_slot = ghost_slot;
+            ghosts.hold_request(ghost_slot);
             pending_full_recording = full_recording;
             request_map(id);
         } else {
@@ -2397,7 +2417,7 @@ int run(const native::Options &opt) {
                     }
                     break;
                 }
-                case SDL_EVENT_MOUSE_WHEEL:
+                case SDL_EVENT_MOUSE_WHEEL: {
                     if (chat.active) {
                         chat.scroll(event.wheel.y > 0 ? 3 : event.wheel.y < 0 ? -3 : 0);
                         break;
@@ -2406,14 +2426,15 @@ int run(const native::Options &opt) {
                         viewer.camera.zoom_by(std::pow(1.12, -event.wheel.y));
                         break;
                     }
-                    if (captured && !chat.active && event.wheel.y != 0
-                        && free_cameras.wheel(event.wheel.y, room.spectator_target.has_value()))
+                    const bool shift_held = (SDL_GetModState() & SDL_KMOD_SHIFT) != 0;
+                    const float wheel = native::wheel_bind_amount(event.wheel.y, event.wheel.x, shift_held);
+                    if (captured && !chat.active && wheel != 0
+                        && free_cameras.wheel(wheel, room.spectator_target.has_value()))
                         break;
-                    if (captured && !chat.active && event.wheel.y != 0)
-                        handle_code(
-                                event.wheel.y > 0 ? "MWheelUp" : "MWheelDown", true, false, true, event.wheel.timestamp
-                        );
+                    if (captured && !chat.active && wheel != 0)
+                        handle_code(wheel > 0 ? "MWheelUp" : "MWheelDown", true, false, true, event.wheel.timestamp);
                     break;
+                }
                 default:
                     break;
             }
@@ -3013,7 +3034,7 @@ int run(const native::Options &opt) {
                         const auto path = native::replay_file(cache / "replays", message.at("id").get<std::string>());
                         const auto action = message.at("action").get<std::string>();
                         if (action == "play" || action == "ghost") {
-                            native::set_requested_ghost_source(ghosts.sources, message);
+                            ghosts.request_source(message);
                             request_replay(
                                     path, action, message.value("ghostSlot", 0u), message.value("fullRecording", false)
                             );
@@ -3069,7 +3090,7 @@ int run(const native::Options &opt) {
                         const auto action = message.at("action").get<std::string>();
                         if (action != "play" && action != "ghost")
                             throw std::runtime_error("Invalid replay import action");
-                        native::set_requested_ghost_source(ghosts.sources, message);
+                        ghosts.request_source(message);
                         request_replay(
                                 path, action, message.value("ghostSlot", 0u), message.value("fullRecording", false)
                         );
@@ -3454,6 +3475,7 @@ int run(const native::Options &opt) {
                 const auto action = pending_action;
                 pending_replay.clear();
                 try {
+                    ghosts.resume_request();
                     open_replay(path, action, pending_ghost_slot, pending_full_recording);
                 } catch (const std::exception &failure) {
                     error = failure.what();
@@ -3649,12 +3671,14 @@ int run(const native::Options &opt) {
                 bh_last_command(core.get(), &cmd);
                 input.set_angles(cmd.pitch, cmd.yaw, 5);
                 viewer.record_view(cmd, curr.tick);
+                if (viewer.stairs_shown()) viewer.stairs.feed(core.get(), curr, step_dt);
             } else if (!track_switch) {
                 const bool turns_allowed = captured
                                            && native::turn_binds_allowed(
                                                    active_style,
-                                                   (tutorial_runner.lesson && tutorial_runner.lesson->is_active())
-                                                           || practice.active || feedback.ssj_was_noclip
+                                                   practice.active,
+                                                   tutorial_runner.lesson && tutorial_runner.lesson->is_active(),
+                                                   feedback.ssj_was_noclip
                                            );
                 const auto &turns = recorder.input.active() ? recorder.input.turns : configured_turns;
                 const double rate = turns.apply(input, input_timeline.held(held_codes), dt, turns_allowed);
@@ -3730,6 +3754,7 @@ int run(const native::Options &opt) {
             }
             renderer->simulation_tick();
             eye_camera.tick(curr.grounded != 0, curr.velocity[2]);
+            stair_camera.tick(core.get(), prev, curr, !viewer.active && !practice.noclip, step_dt);
             // Infinite's flight ticks feed no jump stats, SSJ, sync or announcer, as practice noclip.
             const bool flight_tick = (curr.events & native::event_flight) != 0;
             if (flight_tick)
@@ -4037,7 +4062,7 @@ int run(const native::Options &opt) {
                 recorder.ended = true;
                 if (!recorder.path.empty()) {
                     try {
-                        recorder.write(core.get());
+                        const auto replay_bytes = recorder.write(core.get());
                         // The runner's shape, fit and FOV, so a replay can be watched as it was played.
                         const auto runner_view = native::runner_view_json(
                                 native::runner_view(
@@ -4092,7 +4117,7 @@ int run(const native::Options &opt) {
                             run_event(recorder.finish_event(
                                     run_state.track,
                                     run_state.seconds,
-                                    native::read_text(data_location::from_utf8(recorder.path)),
+                                    replay_bytes,
                                     play,
                                     {{"sensitivity", prefs.sensitivity * prefs.m_yaw / .022}}
                             ));
@@ -4154,7 +4179,13 @@ int run(const native::Options &opt) {
             // Show turnbind motion between ticks too, so turning is smooth at any frame rate.
             if (simulation_active && !viewer.active && !spectator) {
                 const auto &turns = recorder.input.active() ? recorder.input.turns : configured_turns;
-                const bool allowed = captured && native::turn_binds_allowed(active_style, practice.active);
+                const bool allowed = captured
+                                     && native::turn_binds_allowed(
+                                             active_style,
+                                             practice.active,
+                                             tutorial_runner.lesson && tutorial_runner.lesson->is_active(),
+                                             feedback.ssj_was_noclip
+                                     );
                 turns.apply(
                         camera_input,
                         input_timeline.binds().held(held_codes),
@@ -4230,7 +4261,8 @@ int run(const native::Options &opt) {
                         curr.tick * step_dt,
                         eye,
                         camera_input,
-                        frame_seconds
+                        frame_seconds,
+                        viewer.stair_offset(core.get(), curr, blend)
                 );
                 external_camera = viewer.camera.third_person();
             } else if (spectator ? free_cameras.spectator.chase() : third_person) {
@@ -4252,11 +4284,26 @@ int run(const native::Options &opt) {
                 external_camera |=
                         free_cameras.place(spectator.has_value(), eye, camera_input, keys, input, frame_seconds);
             }
+            const bool own_eyes = !viewer.active && !external_camera && !spectator && !opt.camera;
+            // Stair smoothing goes on before the ceiling clearance, so a ceiling still caps the eye.
+            const bool walking_eye = own_eyes && !practice.noclip && !practice.infinite_flight.flying();
+            if (viewer.active)
+                stair_camera.reset();
+            else
+                eye[2] += float(stair_camera.frame(core.get(), curr, blend, walking_eye, step_dt));
+            // The player you spectate glides on their stairs too, in their eyes only.
+            const double watched_stairs = spectator ? spectate_stairs.frame(
+                                                              *spectator,
+                                                              room.spectated_span(),
+                                                              room.spectated_snapped(),
+                                                              free_cameras.spectator.free()
+                                                      )
+                                                    : 0;
+            if (!external_camera) eye[2] += float(watched_stairs);
             // The replay camera does this itself for its in-eye view; flying in noclip there is nothing to stay under.
             if (!viewer.active && !external_camera && (spectator || !practice.noclip))
                 eye[2] = native::clear_eye_z(core.get(), eye[0], eye[1], eye_hull_top, eye[2]);
             // Only ever down from the eye, so it can't lift the camera into a ceiling.
-            const bool own_eyes = !viewer.active && !external_camera && !spectator && !opt.camera;
             if (own_eyes) {
                 const bool flying = practice.noclip || practice.infinite_flight.on();
                 const double motion = native::motion_scale(menu_reduced_motion);
@@ -4483,8 +4530,8 @@ int run(const native::Options &opt) {
                     race_picker,
                     leave_hold,
                     curr,
-                    float(input.pitch),
-                    float(input.yaw()),
+                    float(camera_input.pitch),
+                    float(camera_input.yaw()),
                     state,
                     display_run,
                     run_state,
@@ -4524,12 +4571,19 @@ int run(const native::Options &opt) {
             const auto pending = *recorder.pending_capture;
             recorder.pending_capture.reset();
             if (renderer && pending.second == map_id && width > 0 && height > 0) {
-                try {
-                    replay_library.attach(pending.first, backbuffer_png(gl, width, height));
-                } catch (const std::exception &e) {
-                    std::cerr << "Local PB screenshot: " << e.what() << '\n';
-                    score_notice = "Replay saved; optional screenshot could not be saved";
-                }
+                still_encoder.submit(
+                        native::StillEncoder::Purpose::screenshot,
+                        native::read_backbuffer(gl, width, height),
+                        pending.first
+                );
+            }
+        }
+        if (auto screenshot = still_encoder.take(native::StillEncoder::Purpose::screenshot)) {
+            if (screenshot->error.empty()) {
+                replay_library.attach(std::move(screenshot->tag), std::move(screenshot->png));
+            } else {
+                std::cerr << "Local PB screenshot: " << screenshot->error << '\n';
+                score_notice = "Replay saved; optional screenshot could not be saved";
             }
         }
         // Separate GTK windows and screenshot runs cannot show the SDL layer:
@@ -4551,7 +4605,8 @@ int run(const native::Options &opt) {
         }
         // Tell the menu what it is drawn over: the home tour (once per map,
         // then fade cuts), or the paused gameplay map. "native" waits for the
-        // frame to be presented; a PNG is read back from this frame first.
+        // frame to be presented; a PNG is read back from this frame and sent
+        // once the encoder has it, if the menu still shows that map.
         std::string backdrop_call;
         bool backdrop_log = false;
         if (menu && menu_ready && width > 0 && height > 0) try {
@@ -4559,22 +4614,24 @@ int run(const native::Options &opt) {
                     return "window.bunnyhopNativeBackdrop?.(" + nlohmann::json(source).dump() + ","
                            + nlohmann::json(id).dump() + ")";
                 };
-                auto png_source = [&] {
-                    backdrop_png = backbuffer_png(gl, width, height);
-                    return "data:image/png;base64," + native::base64(backdrop_png);
-                };
-                if (renderer && gameplay_backdrop_due && menu->visible()) {
-                    gameplay_backdrop_due = false;
+                const bool pause_scene = renderer && gameplay_backdrop_due && menu->visible();
+                const bool home_scene = !renderer && backdrop_drawn && backdrop_shown != backdrop->map();
+                if (pause_scene || home_scene) {
+                    if (pause_scene) {
+                        gameplay_backdrop_due = false;
+                        backdrop_shown = map_id;
+                    } else {
+                        backdrop_shown = backdrop->map();
+                        backdrop_cut = false;
+                    }
                     backdrop_source = backdrop_live ? "native" : "png";
-                    backdrop_shown = map_id;
-                    backdrop_call = call(backdrop_live ? std::string("native") : png_source(), map_id);
-                    backdrop_log = true;
-                } else if (!renderer && backdrop_drawn && backdrop_shown != backdrop->map()) {
-                    backdrop_source = backdrop_live ? "native" : "png";
-                    backdrop_shown = backdrop->map();
-                    backdrop_cut = false;
-                    backdrop_call = call(backdrop_live ? std::string("native") : png_source(), backdrop_shown);
-                    backdrop_log = true;
+                    if (backdrop_live) {
+                        backdrop_call = call("native", backdrop_shown);
+                        backdrop_log = true;
+                    } else {
+                        const auto purpose = native::StillEncoder::Purpose::backdrop;
+                        still_encoder.submit(purpose, native::read_backbuffer(gl, width, height), backdrop_shown);
+                    }
                 } else if (!renderer && backdrop_drawn && backdrop_live
                            && backdrop->cut(backdrop_still) != backdrop_cut) {
                     backdrop_cut = !backdrop_cut;
@@ -4584,6 +4641,17 @@ int run(const native::Options &opt) {
                     backdrop_failed = backdrop->map();
                     std::cerr << "Menu backdrop " << backdrop_failed << ": " << backdrop->error() << '\n';
                     backdrop_call = call("none", backdrop_failed);
+                }
+                if (backdrop_call.empty()) {
+                    if (auto still = still_encoder.take(native::StillEncoder::Purpose::backdrop)) {
+                        if (!still->error.empty()) throw std::runtime_error(still->error);
+                        // A still that finished after the menu closed or moved to another map is stale.
+                        if (menu->visible() && backdrop_source == "png" && still->tag == backdrop_shown) {
+                            backdrop_png = std::move(still->png);
+                            backdrop_call = call(still->data_uri, still->tag);
+                            backdrop_log = true;
+                        }
+                    }
                 }
             } catch (const std::exception &e) {
                 std::cerr << "Menu backdrop: " << e.what() << '\n';
@@ -4599,8 +4667,10 @@ int run(const native::Options &opt) {
             renderer->screenshot(opt.screenshot, width, height);
         }
         display_tryout.draw(hud, width, height, SDL_GetTicksNS());
-        const GLenum gl_error = gl.GetError();
-        if (gl_error != GL_NO_ERROR) throw std::runtime_error("OpenGL error " + std::to_string(gl_error));
+        if (gl_error_check.due(opt.frames || !opt.runtime_smoke.empty())) {
+            const GLenum gl_error = gl.GetError();
+            if (gl_error != GL_NO_ERROR) throw std::runtime_error("OpenGL error " + std::to_string(gl_error));
+        }
         const uint64_t swap_start_ns = SDL_GetTicksNS();
         frame_diagnostics.mark(native::FrameDiagnostics::kRender, swap_start_ns);
         bool swapped = true;
@@ -4765,24 +4835,7 @@ int run(const native::Options &opt) {
                 };
                 native::render_playback_state(state, replay_compare, viewer.session.range.tick_interval, curr);
                 state["ghostGeneration"] = race_ghost_imports.generation();
-                state["ghosts"] = nlohmann::json::array();
-                for (unsigned slot = 0; slot < 4; slot++) {
-                    const auto &g = ghosts.slots[slot];
-                    if (g.loaded())
-                        state["ghosts"].push_back(
-                                {{"slot", slot},
-                                 {"source",
-                                  ghosts.sources[slot] == native_render::GhostSource::pb   ? "pb"
-                                  : ghosts.sources[slot] == native_render::GhostSource::wr ? "wr"
-                                                                                           : "custom"},
-                                 {"id", g.id},
-                                 {"name", g.info.value("player", std::string("Ghost"))},
-                                 {"enabled", g.enabled},
-                                 {"map", map_id},
-                                 {"style", g.info.value("style", std::string("autohop"))},
-                                 {"track", g.info.value("track", 0u)}}
-                        );
-                }
+                state["ghosts"] = ghosts.report(map_id);
                 const auto &m = mouse_diagnostics.last;
                 const int sdl_version = SDL_GetVersion();
                 const nlohmann::json mouse_state = {
@@ -4923,6 +4976,7 @@ int run(const native::Options &opt) {
                 download.valid(),
                 bool(opt.frames),
                 captured,
+                viewer.active && simulation_active,
                 menu && menu->visible(),
                 std::chrono::duration<double>(Clock::now() - frame_started).count(),
                 SDL_DelayNS,

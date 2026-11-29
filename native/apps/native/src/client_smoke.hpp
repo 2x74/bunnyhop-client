@@ -17,6 +17,7 @@ class GameSession;
 class NativeHud;
 class MenuWebView;
 class MenuBackdrop;
+class StillEncoder;
 struct ReplayPlayer;
 struct Input;
 struct MapDownloadResult;
@@ -64,6 +65,7 @@ public:
         const std::string &backdrop_source;
         const std::string &backdrop_shown;
         const std::string &backdrop_png;
+        const StillEncoder &still_encoder;
         const bool &gameplay_backdrop_due;
         const bool &menu_ready;
         const MapJobs<MapDownloadResult> &download;

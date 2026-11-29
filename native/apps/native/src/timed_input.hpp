@@ -26,13 +26,15 @@ namespace native {
 //
 // Holdback: a report reaches the queue a little after its stamp. The holdback makes each tick wait that long in
 // command time, adapted from the share of reports that arrive late. SDL's raw thread shares the pump's clock, so
-// native starts at 1 ms with a 4 ms ceiling (the web uses 2 / 8 ms for browser pipelines).
+// native starts at 0 ms with a 4 ms ceiling (the web uses 0 / 8 ms for browser pipelines). A 1 ms start put 18% of
+// the presses made in the first seconds of a launch a tick late; a machine that needs a holdback reaches one within
+// a window of late reports.
 //
 // Clocks: see stamp(). If reports are still late at the largest holdback for several windows, the stamps are no use
 // on this machine and the session falls back to arrival times.
 class TimedInput {
 public:
-    static constexpr double holdback_start_ms = 1;
+    static constexpr double holdback_start_ms = 0;
     static constexpr double holdback_limit_ms = 4;
     static constexpr uint32_t window = 400;
     static constexpr uint32_t lower_after = 4;
@@ -75,6 +77,13 @@ public:
     double pending_p = 0;
     // Movement-key codes held as of the last tick, in press order.
     std::vector<std::string> keys;
+    // Codes pressed and released again before the last tick's cutoff: a tap shorter than a tick. They hold that one
+    // tick, as CS:S's "impulse down" does (a key pressed since the last usercmd counts for it even if it is up again).
+    // By latest press (|order| places them among |keys|); the website's TimedInput.taps.
+    std::vector<std::string> taps;
+    // Every code the last tick holds (|keys| and |taps|) in the order of its latest press, for null binds' "newest
+    // wins": the keys held since before the tick, then the ones pressed within it. The website's TimedInput.order.
+    std::vector<std::string> order;
     // Pulse bits the last take() gave its command alone.
     uint32_t pulse = 0;
     // Since the session began.
@@ -91,6 +100,9 @@ public:
         edges_.reserve(storage_limit);
         pulses_.reserve(storage_limit);
         keys.reserve(128);
+        taps.reserve(128);
+        order.reserve(256);
+        pressed_since_take_.reserve(128);
     }
 
     void begin_pump(int64_t first_boundary, int64_t tick_ns, bool capped, double pitch = 0) {
@@ -216,6 +228,7 @@ public:
             apply_edge(edges_[edge_head_++]);
         }
         compact(edges_, edge_head_);
+        take_taps();
         pulse = take_pulses(until);
         return taken;
     }
@@ -259,10 +272,42 @@ public:
         return taken;
     }
 
+    // This tick's taps (keys pressed since the last tick, folded edges included, that are already up again) and its
+    // press order. take() does this; --frames, which takes everything with flush(), calls it per tick.
+    void take_taps() {
+        taps.clear();
+        order.clear();
+        for (const auto &code : keys) {
+            if (std::find(pressed_since_take_.begin(), pressed_since_take_.end(), code) == pressed_since_take_.end()) {
+                order.push_back(code);
+            }
+        }
+        for (const auto &code : pressed_since_take_) {
+            if (std::find(keys.begin(), keys.end(), code) == keys.end()) {
+                taps.push_back(code);
+            }
+            order.push_back(code);
+        }
+        pressed_since_take_.clear();
+    }
+
+    // The simulation is stopped this frame (paused, a menu, loading, a race countdown, the replay viewer), after
+    // flush(): the keys pressed and released meanwhile and the pending pulses never reach the first tick after it, as
+    // on the website (TimedInput.idle). The held keys keep what flush() applied.
+    void drop_presses() {
+        taps.clear();
+        order.clear();
+        pressed_since_take_.clear();
+        clear_pulses();
+    }
+
     // No held movement keys and no pending edges.
     void release_keys() {
         folded_edges_ = false;
         keys.clear();
+        taps.clear();
+        order.clear();
+        pressed_since_take_.clear();
         edges_.clear();
         edge_head_ = 0;
     }
@@ -311,6 +356,8 @@ private:
     size_t edge_head_ = 0;
     std::vector<Pulse> pulses_;
     size_t pulse_head_ = 0;
+    // Codes with a press applied since the last tick (take_taps).
+    std::vector<std::string> pressed_since_take_;
     // The newest cutoff: a report stamped at or before it is late.
     int64_t cut_ = 0;
     bool have_cut_ = false;
@@ -432,21 +479,31 @@ private:
         }
     }
 
-    // A press moves the key to the newest.
+    // A press moves the key to the newest, in |keys| and in the presses since the last tick.
     void apply_edge(const Edge &edge) {
         keys.erase(std::remove(keys.begin(), keys.end(), edge.code), keys.end());
-        if (edge.down) {
-            keys.push_back(edge.code);
+        if (!edge.down) {
+            return;
         }
+        keys.push_back(edge.code);
+        const auto pressed = std::remove(pressed_since_take_.begin(), pressed_since_take_.end(), edge.code);
+        pressed_since_take_.erase(pressed, pressed_since_take_.end());
+        pressed_since_take_.push_back(edge.code);
     }
 
     void adapt() {
         const double share = double(window_late_) / window_seen_;
         window_seen_ = 0;
         window_late_ = 0;
+        // Unreliable stamps fall back to arrival time, which is never late, so a holdback would only delay input.
+        if (unreliable) {
+            return;
+        }
         if (holdback_ms >= holdback_max_ms && share > give_up_share) {
             if (++stuck_ >= stuck_windows) {
                 unreliable = true;
+                holdback_ms = 0;
+                return;
             }
         } else {
             stuck_ = 0;

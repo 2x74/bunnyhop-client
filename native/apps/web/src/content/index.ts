@@ -220,11 +220,12 @@ export async function prepareMapContent(
     return { sky: null, extra: [], propMaterials: [] };
   }
   const t0 = performance.now();
-  const world = core.entities().find((e) => e.classname === "worldspawn");
+  const entities = core.entities(); // parsed once (each call re-parses the lump)
+  const world = entities.find((e) => e.classname === "worldspawn");
   const sky = world?.skyname?.trim() || null;
   // Then the map's overlays, decals, sprites and beams (map-dressing.ts).
-  const extra = [...(sky ? skyMaterials(sky) : []), ...effectMaterialNames(core.entities()), ...core.dressingMaterials()];
-  const meshCount = core.mesh().materials.length;
+  const extra = [...(sky ? skyMaterials(sky) : []), ...effectMaterialNames(entities), ...core.dressingMaterials()];
+  const meshCount = core.meshMaterials().length;
   // WindowImposter / Aftershock materials are drawn by the renderer (imposter.ts): not missing.
   const countMissing = () => core.materials().slice(0, meshCount).filter((d) => d.kind === MaterialKind.Missing && !CLIENT_DRAWN_SHADERS.has(d.shader)).length;
 
@@ -312,8 +313,8 @@ export async function prepareMapContent(
   if (opts.bsp && core.propsLoad(opts.bsp).length) {
     propMaterials = core.propsBuild();
     core.contentResolve([...extra, ...propMaterials]);
-    const pm = core.propsMesh();
-    props = { instances: pm.instances, models: pm.models, missingModels: pm.missingModels };
+    const pi = core.propsInfo();
+    props = { instances: pi.instances, models: pi.models, missingModels: pi.missingModels };
   }
 
   const descs = core.materials();

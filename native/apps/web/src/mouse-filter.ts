@@ -73,6 +73,12 @@ export const SPIKE_RUN = 3;
 export const REFUND_RATIO = 1.5;
 /** After the lock is (re)acquired: the first motion event is discarded, and large ones are for this long (ms). */
 export const POST_LOCK_MS = 150;
+// The post-lock window compares an event's time with the lock's (performance.now()). An event time this far behind
+// its arrival, or ahead of it, is another clock (some Firefox sessions: up to 10^6 ms behind) and the arrival time
+// decides instead. Wide on purpose: an event held up by a stalled frame right after the lock (a resize, a shader
+// compile) is still on the page clock and must be judged by its own time, as it always was.
+export const POST_LOCK_CLOCK_MS = 2000;
+const onPageClock = (t: number, now: number) => Number.isFinite(t) && t > 0 && t <= now + 1 && now - t <= POST_LOCK_CLOCK_MS;
 /** Neighbouring reports looked at on each side. */
 const WINDOW = 3;
 
@@ -106,6 +112,7 @@ const MAX_REPORT_GAP_MS = 20;
 export class InputStats {
   static readonly EVENTS = 2048;
   static readonly FRAMES = 240;
+  static readonly WHEELS = 128;
   /** Per motion event: time, accepted magnitude, magnitude before filtering (the dropped report's for spikes), flag. */
   readonly evT = new Float64Array(InputStats.EVENTS);
   readonly evMag = new Float32Array(InputStats.EVENTS);
@@ -125,6 +132,12 @@ export class InputStats {
   readonly frDur = new Float32Array(InputStats.FRAMES);
   readonly frAge = new Float32Array(InputStats.FRAMES);
   frHead = 0;
+  /**
+   * Per wheel notch the game took: how long after its own timestamp the page received it (ms; -1: none). Headless
+   * Chromium delivers wheel events about 25 ms late where keys take 0.1 ms; this is the figure on players' machines.
+   */
+  readonly whAge = new Float32Array(InputStats.WHEELS).fill(-1);
+  whHead = 0;
   /** Motion events, and mouse reports in them (coalesced events; = events where the browser has none). */
   events = 0;
   samples = 0;
@@ -196,6 +209,12 @@ export class InputStats {
     this.lastFrameT = now;
   }
 
+  /** A wheel notch received `ageMs` after its timestamp. */
+  wheel(ageMs: number): void {
+    this.whAge[this.whHead] = Math.max(0, ageMs);
+    this.whHead = (this.whHead + 1) % InputStats.WHEELS;
+  }
+
   longTask(ms: number): void {
     this.longTasks++;
     if (ms > this.maxLongTask) this.maxLongTask = ms;
@@ -249,7 +268,8 @@ export class InputStats {
 
   reset(): void {
     for (const a of [this.evT, this.evMag, this.evRaw, this.evFlag, this.evN, this.evSpan, this.frT, this.frDur, this.frAge]) a.fill(0);
-    this.evHead = this.frHead = 0;
+    this.whAge.fill(-1);
+    this.evHead = this.frHead = this.whHead = 0;
     this.events = this.samples = this.spikes = this.discards = this.mismatches = 0;
     this.maxDelta = this.maxSpike = 0;
     this.framesOver25 = this.framesOver50 = this.maxFrame = this.longTasks = this.maxLongTask = 0;
@@ -401,9 +421,12 @@ export class MouseFilter {
 
   /**
    * One dispatched motion event: its total (`dx`, `dy`), its time, and its coalesced reports when the browser has them
-   * (`null` otherwise). Sets `outX` / `outY`.
+   * (`null` otherwise). Sets `outX` / `outY`. `now`: when it arrived, on the performance.now() clock rearm's time is on.
+   * The post-lock window measures the event's time against the lock's; an event time that isn't on that clock
+   * (POST_LOCK_CLOCK_MS: some Firefox sessions stamp events up to 10^6 ms behind it, which kept the window open for the
+   * whole lock) is taken as `now` for that one comparison.
    */
-  push(dx: number, dy: number, t: number, reports: ArrayLike<MotionSample> | null): void {
+  push(dx: number, dy: number, t: number, reports: ArrayLike<MotionSample> | null, now?: number): void {
     this.outX = dx;
     this.outY = dy;
     this.perReport = false;
@@ -419,7 +442,8 @@ export class MouseFilter {
       st.event(t, m, m, EV_OK, Math.max(1, n), lastReport);
       return;
     }
-    if (this.discardNext || (m >= SPIKE_MIN && t - this.lockedAt < POST_LOCK_MS)) {
+    const lockT = now === undefined || onPageClock(t, now) ? t : now;
+    if (this.discardNext || (m >= SPIKE_MIN && lockT - this.lockedAt < POST_LOCK_MS)) {
       this.discardNext = false;
       this.outX = this.outY = 0;
       this.lastT = t;

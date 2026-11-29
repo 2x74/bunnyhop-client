@@ -178,6 +178,8 @@ int bh_record_loadout_ext(BhContext *ctx, const char *packed_loadout_ext);
 int bh_record_identity(BhContext *ctx, const char *client_build);
 /* Writes a new gzip .bhr from retained native commands/checkpoints. Requires an ended, valid, finished run. */
 int bh_record_write_bhr(BhContext *ctx, const char *path);
+/* bh_record_write_bhr, and the bytes it wrote, valid until the next call on this context. */
+int bh_record_write_bhr_bytes(BhContext *ctx, const char *path, const uint8_t **bytes, size_t *byte_count);
 /* A recording stopped at the length cap (summary reason "command_limit"): every tick played, no finish. Released
    once written. */
 int bh_record_write_capped_bhr(BhContext *ctx, const char *path);
@@ -276,6 +278,10 @@ const BhMaterial *bh_materials(const BhContext *ctx, size_t *material_count);
 int bh_lightmap(BhContext *ctx, BhImage *out);
 /* 1 updated, 0 unchanged; errors are available through bh_last_error. */
 int bh_lightmap_update(BhContext *ctx, BhImage *out);
+/* bh_lightmap_update, plus where the atlas differs from what bh_lightmap or an earlier update handed out: rect_count
+ * rectangles of four values (x, y, width, height in texels), valid until the next call. The rest is unchanged.
+ * An update can have none (a switched style that lights only models). */
+int bh_lightmap_update_rects(BhContext *ctx, BhImage *out, const uint32_t **rects, size_t *rect_count);
 int bh_lightmap_info(BhContext *ctx, BhLightmapInfo *out);
 int bh_texture(BhContext *ctx, uint32_t index, BhImage *out);
 int bh_model_transform(BhContext *ctx, uint32_t model, BhTransform *out);

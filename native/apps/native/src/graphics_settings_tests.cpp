@@ -48,6 +48,16 @@ static void settings_validation() {
     assert(native::GraphicsSettings::read(document).precipitation == .5);
     native::apply_graphics_quality(document, "high");
     assert(native::GraphicsSettings::read(document).samples == 4);
+    assert(native::GraphicsSettings::read(document).hdr_samples == 4);
+    rejects("graphicsHdrMsaa", 8);
+    rejects("graphicsHdrMsaa", "2");
+    assert(native::patch_graphics_setting(document, "graphicsHdrMsaa", 2));
+    assert(native::GraphicsSettings::read(document).hdr_samples == 2);
+    assert(native::GraphicsSettings::read(document).samples == 4);
+    // Without Antialiasing the HDR target has no samples either, as on the website.
+    native::apply_graphics_quality(document, "medium");
+    assert(native::GraphicsSettings::read(document).hdr_samples == 0);
+    native::apply_graphics_quality(document, "high");
     assert(native::GraphicsSettings::read(document).precipitation == 1);
     rejects("graphicsPrecipitation", "heavy");
     rejects("graphicsPrecipitation", true);

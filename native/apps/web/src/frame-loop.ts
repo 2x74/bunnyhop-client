@@ -60,6 +60,8 @@ export class FrameLoop {
   private gen = 0;
   /** This frame has already yielded once to let waiting input in. */
   private yielded = false;
+  /** stop() was called: no more frames. */
+  private stopped = false;
 
   constructor(private o: FrameLoopOptions) {}
 
@@ -70,6 +72,13 @@ export class FrameLoop {
 
   start(): void {
     requestAnimationFrame(this.raf);
+  }
+
+  /** No more frames, for good (a loop of its own, like the benchmark's: bench/web-runner.ts). */
+  stop(): void {
+    this.stopped = true;
+    this.uncappedOn = false;
+    this.gen++;
   }
 
   /** Is a frame due at `now` under a limit of `fps`? Advances the cadence if so. */
@@ -91,6 +100,7 @@ export class FrameLoop {
   }
 
   private raf = (now: number): void => {
+    if (this.stopped) return;
     if (this.o.uncapped() && document.visibilityState !== "hidden") {
       this.uncappedOn = true;
       this.step();
@@ -103,6 +113,7 @@ export class FrameLoop {
   };
 
   private step = (): void => {
+    if (this.stopped) return;
     if (!this.o.uncapped() || document.visibilityState === "hidden") {
       // Back to rAF (menus, hidden tab): drop anything still queued.
       this.uncappedOn = false;

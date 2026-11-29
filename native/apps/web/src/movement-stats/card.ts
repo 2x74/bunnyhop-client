@@ -18,12 +18,12 @@ export interface JumpResult {
 export const CARD_W = 1200;
 export const CARD_H = 630;
 
-const C = { text: "#eef1f6", dim: "#a3abba", faint: "#6f7889", accent: "#ffb43a", bg: "#0b0d12", ink: "#07090d" };
+export const C = { text: "#eef1f6", dim: "#a3abba", faint: "#6f7889", accent: "#ffb43a", bg: "#0b0d12", ink: "#07090d" };
 const FONT = `Inter, ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif`;
-const font = (weight: number, size: number) => `${weight} ${size}px ${FONT}`;
+export const font = (weight: number, size: number) => `${weight} ${size}px ${FONT}`;
 
 /** Draws the photo to cover the card, blurred and darkened (the og cards' blur / dim). */
-function backdrop(x: CanvasRenderingContext2D, img: CanvasImageSource | null): void {
+export function backdrop(x: CanvasRenderingContext2D, img: CanvasImageSource | null): void {
   x.fillStyle = C.bg;
   x.fillRect(0, 0, CARD_W, CARD_H);
   if (img) {
@@ -63,7 +63,7 @@ function backdrop(x: CanvasRenderingContext2D, img: CanvasImageSource | null): v
 }
 
 /** The logo (three hop arcs and the landing dot) and "bunnyhop.lol", baseline at y. */
-function wordmark(x: CanvasRenderingContext2D, left: number, y: number, size: number): void {
+export function wordmark(x: CanvasRenderingContext2D, left: number, y: number, size: number): void {
   const mark = size * 1.35, s = mark / 64;
   x.save();
   x.translate(left, y - size * 0.36 - mark / 2 - size * 0.02);
@@ -89,7 +89,7 @@ function wordmark(x: CanvasRenderingContext2D, left: number, y: number, size: nu
 }
 
 /** Largest size in [min, max] at which `s` fits `maxW` (canvas font set to it). */
-function fit(x: CanvasRenderingContext2D, s: string, weight: number, max: number, min: number, maxW: number): number {
+export function fit(x: CanvasRenderingContext2D, s: string, weight: number, max: number, min: number, maxW: number): number {
   for (let size = max; size > min; size -= 2) {
     x.font = font(weight, size);
     if (x.measureText(s).width <= maxW) return size;

@@ -26,6 +26,12 @@ namespace native {
 // simulation runs, then take_tick() and held() for each tick.
 class InputTimeline {
 public:
+    // Every key on a keyboard and mouse fits, so a press never grows the order.
+    InputTimeline() {
+        press_order_.reserve(held_codes_capacity);
+        held_scratch_.reserve(held_codes_capacity);
+    }
+
     bool timed() const { return timed_; }
 
     const TimedInput &queue() const { return queue_; }
@@ -103,6 +109,9 @@ public:
             const int64_t at = queue_.stamp(int64_t(event_time), int64_t(received), queue_.edge_tail());
             queue_.add_edge(at, code, down);
         }
+        if (changes && !wheel) {
+            note_press_order(code, down);
+        }
         if (down) {
             held_codes.insert(code);
         } else {
@@ -122,10 +131,12 @@ public:
         queue_.add_pulse(at, bits);
     }
 
-    // Before the frame's ticks. When nothing will tick, pending input goes to the view now.
+    // Before the frame's ticks. When nothing will tick, pending input goes to the view now, and what was tapped
+    // meanwhile is dropped: a key tapped during a race countdown is not held on the first tick after "go".
     void begin_frame(Input &input, bool simulating, uint64_t wall_ns) {
         if (!simulating) {
             commit_pending(input);
+            queue_.drop_presses();
             input.consume_all();
         } else if (!timed_) {
             input.arrived(wall_ns);
@@ -138,6 +149,7 @@ public:
         tick_contributed_ = false;
         if (frames_mode) {
             commit_pending(input);
+            queue_.take_taps();
             input.consume_all();
             input.pulse |= queue_.take_pulses(INT64_MAX);
             return;
@@ -158,12 +170,15 @@ public:
 
     bool tick_contributed() const { return tick_contributed_; }
 
-    // The movement buttons a tick holds: its own key state, or (legacy) the keys as last polled.
+    // The movement buttons a tick holds: its own key state and taps, or (legacy) the keys as last polled.
     uint32_t held(const std::set<std::string> &held_codes) const {
         if (camera_) {
             return 0;
         }
-        return (timed_ ? binds_.held(queue_.keys) : binds_.held(held_codes)) | command_held_;
+        if (!timed_) {
+            return binds_.held(held_codes) | command_held_;
+        }
+        return binds_.held(queue_.keys) | binds_.held(queue_.taps) | command_held_;
     }
 
     // ---- free cameras (freecam, spectator free look) ----------------------------------------------------------
@@ -183,6 +198,7 @@ public:
             until_keyup_.insert(code);
         }
         held_codes.clear();
+        press_order_.clear();
         input.held = 0;
         input.pulse = 0;
         input.null_presses.clear();
@@ -233,6 +249,7 @@ public:
     void release(Input &input, std::set<std::string> &held_codes) {
         until_keyup_.clear();
         held_codes.clear();
+        press_order_.clear();
         input.clear();
         queue_.reset();
     }
@@ -245,9 +262,10 @@ public:
         input.clear();
         input.w_release = w_release;
         queue_.reset();
+        // In press order, as the website seeds from its held codes: null binds keep the newest of two opposite keys.
         held_scratch_.clear();
-        for (const auto &code : held_codes) {
-            if (binds_.of(code)) {
+        for (const auto &code : press_order_) {
+            if (held_codes.contains(code) && binds_.of(code)) {
                 held_scratch_.push_back(code);
             }
         }
@@ -259,10 +277,13 @@ public:
         input.held = 0;
         input.pulse = 0;
         held_codes.clear();
+        press_order_.clear();
         queue_.release_keys();
     }
 
 private:
+    static constexpr size_t held_codes_capacity = 256;
+
     bool timed_ = true;
     bool tick_contributed_ = false;
     uint32_t command_held_ = 0;
@@ -271,6 +292,8 @@ private:
     EventStamps stamps_;
     KeyPresses presses_;
     std::vector<std::string> held_scratch_;
+    // The held key and button codes in the order they went down (wheel notches aren't holds).
+    std::vector<std::string> press_order_;
     std::set<std::string> until_keyup_;
     Input *camera_ = nullptr;
 
@@ -278,6 +301,16 @@ private:
         input.motion_events += report.reports;
         input.yaw_counts += report.x;
         input.pitch = std::clamp(input.pitch + report.p, report.pitch_min, report.pitch_max);
+    }
+
+    void note_press_order(const std::string &code, bool down) {
+        const auto held = std::find(press_order_.begin(), press_order_.end(), code);
+        if (held != press_order_.end()) {
+            press_order_.erase(held);
+        }
+        if (down) {
+            press_order_.push_back(code);
+        }
     }
 
     void commit_pending(Input &input) {

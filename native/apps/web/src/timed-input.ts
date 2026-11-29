@@ -23,7 +23,7 @@
 // the page. 8% of Firefox runs had event times that aren't on it at all (input age up to 10^6 ms), and Safari's run
 // ~24 ms behind. A time more than MAX_AGE_MS old (or in the future) counts as received now, never as late. If reports
 // still arrive late at the largest holdback (STUCK_WINDOWS windows over GIVE_UP_SHARE), the stamps are no use here:
-// the session goes back to arrival times, i.e. each command takes what had arrived, as before timed input.
+// the session goes back to arrival times, i.e. each command takes what had arrived, as before timed input (holdback 0).
 
 /** Movement direction bits (input.ts IN_FORWARD | IN_BACK | IN_MOVELEFT | IN_MOVERIGHT): timed like the mouse. */
 export const TIMED_KEY_BITS = (1 << 3) | (1 << 4) | (1 << 9) | (1 << 10);
@@ -36,21 +36,26 @@ export const TIMED_KEY_BITS = (1 << 3) | (1 << 4) | (1 << 9) | (1 << 10);
  * anticheat reads (apps/api/src/input-analysis.ts). Off: those inputs are frame-sampled as before and no flag is written.
  */
 export const TIMED_PRESSES = true;
-/** Holdback at the start of a session (ms). */
-export const HOLDBACK_START = 2;
+/**
+ * Holdback at the start of a session (ms). 0: Chromium stamps reports about 1-2 ms before they reach the page, which
+ * is well inside a tick, and 93% of prod runs end at 0 (11-28). A 2 ms start put 12-21% of the presses made in the
+ * first seconds of every page load a tick late until it decayed; a machine whose reports really are late raises it
+ * within one window (0.4 s of 1 kHz motion).
+ */
+export const HOLDBACK_START = 0;
 export const HOLDBACK_MAX = 8;
 /** Reports per adaptation window. */
 const WINDOW = 400;
 /** Late share over a window that raises the holdback, and the share under which LOWER_AFTER calm windows lower it. */
-const LATE_HIGH = 0.01;
+export const LATE_HIGH = 0.01;
 const LATE_LOW = 0.001;
 const LOWER_AFTER = 4;
 const RAISE_MS = 0.5;
 const LOWER_MS = 0.25;
 /** A timestamp older than this (ms before it was received) is treated as received now: a clock that isn't the page's. */
-const MAX_AGE_MS = 250;
+export const MAX_AGE_MS = 250;
 /** Late share at HOLDBACK_MAX, over this many windows in a row, that gives timed input up for the session. */
-const GIVE_UP_SHARE = 0.05;
+export const GIVE_UP_SHARE = 0.05;
 const STUCK_WINDOWS = 3;
 
 interface Motion {
@@ -79,6 +84,14 @@ export interface Taken {
   pulse: number;
 }
 
+/**
+ * Is event time `t` on the performance.now() clock it was received at (`now`)? Not when it is more than MAX_AGE_MS old,
+ * in the future (by more than 1 ms), or not a time at all: another clock (see CLOCKS).
+ */
+export function plausibleStamp(t: number, now: number): boolean {
+  return Number.isFinite(t) && t > 0 && t <= now + 1 && now - t <= MAX_AGE_MS;
+}
+
 /** Sorted insert from the back (reports arrive in order nearly always). */
 function insert<T extends { t: number }>(q: T[], head: number, v: T): void {
   let i = q.length;
@@ -95,9 +108,30 @@ export class TimedInput {
   pendingP = 0;
   /** Movement-key codes held as of the last command, in press order (null binds keep the newest). */
   readonly keys = new Set<string>();
+  /**
+   * Codes pressed and released again before the last command's cutoff: a tap shorter than a tick. They hold that one
+   * command, as CS:S's "impulse down" does (a kbutton pressed since the last usercmd counts for it even if it is up
+   * again); before, both edges applied at once and the press never reached a command. By latest press (`order` places
+   * them among `keys`).
+   */
+  readonly taps: string[] = [];
+  /**
+   * Every code the last command holds (`keys` and `taps`) in the order of its latest press, for null binds' "newest
+   * wins": the keys held since before the command, then the ones pressed within it. A tap pressed before a key that is
+   * still held is older than that key.
+   */
+  readonly order: string[] = [];
+  /** Codes with a press applied since the last command, by latest press (taps are the ones not held at its cutoff). */
+  private readonly pressedSinceTake: string[] = [];
   /** Diagnostics: reports received and how many arrived after their tick had run, since the session began. */
   reports = 0;
   late = 0;
+  /** Diagnostics: pulses (wheel notches) received, and how many were stamped at or before a command that already ran. */
+  pulseCount = 0;
+  latePulses = 0;
+  /** Diagnostics: key and button presses received, and how many were stamped at or before a command that already ran. */
+  pressCount = 0;
+  latePresses = 0;
   private motion: Motion[] = [];
   private head = 0;
   private edges: Edge[] = [];
@@ -117,7 +151,7 @@ export class TimedInput {
   /** `t` as a usable report time on the performance.now() clock it was received at (`now`). */
   stamp(t: number, now: number): number {
     if (this.unreliable) return now;
-    return Number.isFinite(t) && t > 0 && t <= now + 1 && now - t <= MAX_AGE_MS ? Math.min(t, now) : now;
+    return plausibleStamp(t, now) ? Math.min(t, now) : now;
   }
 
   get pending(): number {
@@ -143,6 +177,10 @@ export class TimedInput {
    * leave the key stuck down.
    */
   addEdge(t: number, code: string, down: boolean): void {
+    if (down) {
+      this.pressCount++;
+      if (t <= this.cut) this.latePresses++;
+    }
     t = Math.max(t, this.lastEdge.get(code) ?? -Infinity);
     this.lastEdge.set(code, t);
     insert(this.edges, this.edgeHead, { t, code, down });
@@ -156,7 +194,10 @@ export class TimedInput {
    * stamped at or before a command that already ran goes into the next one, like a late report.
    */
   addPulse(t: number, bits: number): void {
-    if (bits) insert(this.pulses, this.pulseHead, { t, bits });
+    if (!bits) return;
+    this.pulseCount++;
+    if (t <= this.cut) this.latePulses++;
+    insert(this.pulses, this.pulseHead, { t, bits });
   }
 
   /** Pulses not yet in a command, as bits (timed presses turned off: they go into the next command). */
@@ -166,11 +207,21 @@ export class TimedInput {
     return b;
   }
 
+  /**
+   * Once per WINDOW reports. Given up (unreliable): the holdback is 0 from that window on and never raised again, so each
+   * command takes what had arrived by its boundary, as before timed input (at 8 ms every input landed 8 ms late until
+   * the holdback had decayed, minutes later).
+   */
   private adapt(): void {
     const share = this.winLate / this.winSeen;
     this.winSeen = this.winLate = 0;
+    if (this.unreliable) return;
     if (this.holdbackMs >= HOLDBACK_MAX && share > GIVE_UP_SHARE) {
-      if (++this.stuck >= STUCK_WINDOWS) this.unreliable = true;
+      if (++this.stuck >= STUCK_WINDOWS) {
+        this.unreliable = true;
+        this.holdbackMs = 0;
+        return;
+      }
     } else this.stuck = 0;
     if (share > LATE_HIGH) {
       this.holdbackMs = Math.min(HOLDBACK_MAX, this.holdbackMs + RAISE_MS);
@@ -213,17 +264,48 @@ export class TimedInput {
       this.head = 0;
     }
     const e = this.edges;
-    while (this.edgeHead < e.length && e[this.edgeHead].t <= cut) {
-      const k = e[this.edgeHead++];
-      this.keys.delete(k.code); // a press moves the key to the newest
-      if (k.down) this.keys.add(k.code);
-    }
+    while (this.edgeHead < e.length && e[this.edgeHead].t <= cut) this.applyEdge(e[this.edgeHead++]);
     if (this.edgeHead === e.length) e.length = this.edgeHead = 0;
+    this.takeTaps();
     let pulse = 0;
     const ps = this.pulses;
     while (this.pulseHead < ps.length && ps[this.pulseHead].t <= cut) pulse |= ps[this.pulseHead++].bits;
     if (this.pulseHead === ps.length) ps.length = this.pulseHead = 0;
     return { events, reports, pulse };
+  }
+
+  /** A press moves the key to the newest, in `keys` and in the presses since the last command. */
+  private applyEdge(k: Edge): void {
+    this.keys.delete(k.code);
+    if (!k.down) return;
+    this.keys.add(k.code);
+    const i = this.pressedSinceTake.indexOf(k.code);
+    if (i >= 0) this.pressedSinceTake.splice(i, 1);
+    this.pressedSinceTake.push(k.code);
+  }
+
+  /** This command's taps (keys pressed since the last command that are already up again) and its press order. */
+  private takeTaps(): void {
+    this.taps.length = this.order.length = 0;
+    for (const code of this.keys) if (!this.pressedSinceTake.includes(code)) this.order.push(code);
+    for (const code of this.pressedSinceTake) {
+      if (!this.keys.has(code)) this.taps.push(code);
+      this.order.push(code);
+    }
+    this.pressedSinceTake.length = 0;
+  }
+
+  /**
+   * A frame in which the simulation is stopped (paused, a menu, loading, a countdown, the replay viewer): nothing
+   * ticks, so the key edges apply now (the held keys follow) and the presses made meanwhile are dropped, with the
+   * pending pulses. A key tapped or a notch scrolled while stopped never reaches the first command after it, as on the
+   * desktop client (native InputTimeline::begin_frame).
+   */
+  idle(): void {
+    for (; this.edgeHead < this.edges.length; this.edgeHead++) this.applyEdge(this.edges[this.edgeHead]);
+    this.edges.length = this.edgeHead = 0;
+    this.taps.length = this.order.length = this.pressedSinceTake.length = 0;
+    this.clearPulses();
   }
 
   /** Everything pending into the next command now (`onMotion` per report): a sensitivity change, a release. */
@@ -258,6 +340,7 @@ export class TimedInput {
   /** Keys released (blur, unlock, rebinding): no held keys and no pending edges. Pending pulses stay (clearPulses). */
   releaseKeys(): void {
     this.keys.clear();
+    this.taps.length = this.order.length = this.pressedSinceTake.length = 0;
     this.edges.length = this.edgeHead = 0;
   }
 

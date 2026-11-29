@@ -5,6 +5,7 @@
 #include "render_shaders.hpp"
 #include "scene_draw_list.hpp"
 #include "render_math.hpp"
+#include "world_cells.hpp"
 #include "water_capture.hpp"
 #include "texture_bleed.hpp"
 #include "ghost_trails.hpp"
@@ -57,6 +58,8 @@
 #include "hair_motion.hpp"
 #include "reduced_motion.hpp"
 #include "actor_volumes.hpp"
+#include "bones_ring.hpp"
+#include "lightmap_textures.hpp"
 #include <algorithm>
 #include <cmath>
 #include <deque>
@@ -140,6 +143,7 @@ namespace native {
     X(void, DeleteTextures, (GLsizei, const GLuint *)) \
     X(void, DrawElements, (GLenum, GLsizei, GLenum, const void *)) \
     X(void, DrawElementsInstanced, (GLenum, GLsizei, GLenum, const void *, GLsizei)) \
+    X(void, MultiDrawElements, (GLenum, const GLsizei *, GLenum, const void *const *, GLsizei)) \
     X(void, DrawArraysInstanced, (GLenum, GLint, GLsizei, GLsizei)) \
     X(void, DrawArrays, (GLenum, GLint, GLsizei)) \
     X(void, PixelStorei, (GLenum, GLint)) \
@@ -420,6 +424,7 @@ class Renderer {
                presentationSubmit = 0, viewmodel = 0, mapProps = 0, mapEffects = 0;
         uint64_t mapPropPoses = 0, mapEffectParticles = 0;
         uint64_t groups = 0, survivors = 0, drawCalls = 0, triangles = 0, atlasUpdateBytes = 0, floorCount = 0;
+        uint64_t drawRanges = 0;
         bool hdrAuthored = false, hdrEffective = false;
         size_t waterVolumes = 0;
     } frameProfile;
@@ -451,15 +456,21 @@ class Renderer {
     native_render::WaterCapturePlan waterPlan;
     std::unique_ptr<WaterReflectionTarget> waterReflection;
     bool reflectionDrawn = false, sceneCaptured = false;
+    // The map's first frame draws everything once before the real picture (warm_scene).
+    bool sceneWarmed = false, warmingScene = false, warmRefraction = false;
     static constexpr float no_clip_height = -1e30f;
     float clipHeight = no_clip_height;
     GLuint program = 0, skyProgram = 0, depthProgram = 0, emptyVao = 0, lightmap = 0, white = 0, checker = 0,
            planesTexture = 0;
     std::vector<GLuint> ownedTextures;
+    native::LightmapTextures<Gl> lightmapTextures{gl};
     std::unordered_map<uint64_t, GLuint> textures;
     std::unordered_map<int32_t, std::pair<uint32_t, uint32_t>> textureSizes;
     std::unordered_map<int32_t, std::array<float, 3>> textureAverages;
     std::vector<BhGroup> groups, skyGroups;
+    // The big world groups in cells of space (world_cells.hpp), and the ranges a pass draws of them.
+    native_render::WorldCells worldCells;
+    native_render::DrawRanges sceneRanges, shadowRanges;
     // Window brushes and $alpha-driven materials, faded from the eye each frame (brush_fades.hpp).
     native_render::BrushFades brushFades;
     std::vector<BhPropGroup> propGroups;
@@ -476,6 +487,8 @@ class Renderer {
     std::vector<BhMaterialExtra> extras;
     std::vector<Volume> volumes;
     std::array<int32_t, 6> skyMaterials{-1, -1, -1, -1, -1, -1};
+    // The texture each sky face last set to clamp. Textures live as long as the renderer, so an id is never reused.
+    std::array<GLuint, 6> skyClampedTextures{};
     BhSkyInfo skyInfo{};
     bool hasSky = false;
     // The map's own fog and its light on props (map_light.hpp).
@@ -1093,16 +1106,20 @@ class Renderer {
             graphicsTarget->refraction_source();
         for (int i = 0; i < 2; i++) {
             GLuint &id = i ? refractDepth : refractColor;
-            if (!id) {
+            const bool created = !id;
+            if (created) {
                 gl.GenTextures(1, &id);
                 ownedTextures.push_back(id);
             }
             gl.ActiveTexture(GL_TEXTURE4 + i);
             gl.BindTexture(GL_TEXTURE_2D, id);
-            gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, i ? GL_NEAREST : GL_LINEAR);
-            gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, i ? GL_NEAREST : GL_LINEAR);
-            gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-            gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+            // Nothing else sets these textures' sampling, so it is set once.
+            if (created) {
+                gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, i ? GL_NEAREST : GL_LINEAR);
+                gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, i ? GL_NEAREST : GL_LINEAR);
+                gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+                gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+            }
             if (refractWidth != viewportWidth || refractHeight != viewportHeight)
                 gl.CopyTexImage2D(
                         GL_TEXTURE_2D, 0, i ? GL_DEPTH_COMPONENT24 : GL_RGBA16F, 0, 0, viewportWidth, viewportHeight, 0
@@ -1322,6 +1339,51 @@ class Renderer {
         }
     }
 
+    // The visible cells of this pass's split world draws; a draw with none left is dropped. Runs after the water
+    // check so the refraction capture is taken exactly when it was before.
+    void select_world_cells(const native::Matrix &vp, bool reflection) {
+        auto &draws = sceneDrawList.draws;
+        worldCells.classify(vp, reflection ? std::optional(clipHeight) : std::nullopt);
+        sceneRanges.clear();
+        for (auto &d : draws) {
+            if (!d.cell_group) continue;
+            d.range_first = uint32_t(sceneRanges.size());
+            d.range_count = uint32_t(worldCells.append_visible(d.cell_group - 1, sceneRanges));
+        }
+        const auto empty = std::remove_if(draws.begin(), draws.end(), [](const native_render::SceneDraw &d) {
+            return d.cell_group && !d.range_count;
+        });
+        draws.erase(empty, draws.end());
+    }
+
+    void draw_range(uint32_t first, uint32_t count) {
+        const auto offset = reinterpret_cast<void *>(uintptr_t(first) * sizeof(uint32_t));
+        gl.DrawElements(GL_TRIANGLES, GLsizei(count), GL_UNSIGNED_INT, offset);
+        if (profiling) {
+            frameProfile.drawCalls++;
+            frameProfile.triangles += count / 3;
+        }
+    }
+
+    // One call per group however many cells it shows, so the draw count and the material binds stay as they were.
+    void submit_ranges(const native_render::DrawRanges &ranges, uint32_t first, uint32_t count) {
+        const GLsizei *counts = ranges.counts.data() + first;
+        const void *const *offsets = ranges.offsets.data() + first;
+        if (count == 1)
+            gl.DrawElements(GL_TRIANGLES, counts[0], GL_UNSIGNED_INT, offsets[0]);
+        else
+            gl.MultiDrawElements(GL_TRIANGLES, counts, GL_UNSIGNED_INT, offsets, GLsizei(count));
+    }
+
+    void draw_ranges(const native_render::DrawRanges &ranges, uint32_t first, uint32_t count) {
+        submit_ranges(ranges, first, count);
+        if (!profiling) return;
+        frameProfile.drawCalls++;
+        frameProfile.drawRanges += count;
+        for (uint32_t range = first; range < first + count; ++range)
+            frameProfile.triangles += uint64_t(ranges.counts[range]) / 3;
+    }
+
     // reflection: the mirrored scene for the water reflection, without the water itself.
     void draw_scene(const native::Matrix &vp, const float eye[3], bool sky, double time, bool reflection = false) {
         auto phaseStart = profile_now();
@@ -1352,8 +1414,13 @@ class Renderer {
         ++sceneNumber;
         sceneDrawList.begin(groups.size() + propGroups.size());
         auto &draws = sceneDrawList.draws;
-        for (const auto &g : groups)
-            if (bool(g.sky3d) == sky) sceneDrawList.add({g.material, g.first_index, g.index_count, false, -1, g.model});
+        for (size_t i = 0; i < groups.size(); ++i) {
+            const auto &g = groups[i];
+            if (bool(g.sky3d) != sky) continue;
+            native_render::SceneDraw draw{g.material, g.first_index, g.index_count, false, -1, g.model};
+            if (worldCells.split(i) && !warmingScene) draw.cell_group = uint32_t(i) + 1;
+            sceneDrawList.add(draw);
+        }
         for (const auto &g : propGroups)
             if (bool(g.sky3d) == sky && !frozen_prop_replaced(g.entity))
                 sceneDrawList.add({g.material, g.first_index, g.index_count, true, g.entity, 0});
@@ -1370,6 +1437,7 @@ class Renderer {
                         [&](native_render::SceneDraw &d) {
                             const auto &transform = scene_transform(d.prop, d.entity, d.model);
                             if (!transform.visible) return true;
+                            if (warmingScene) return false;
                             if (d.skinned) return !map_prop_in_view(d, transform, vp, eye, reflection);
                             const auto model = scene_model(d.prop, d.entity, d.model);
                             const uint64_t key = (uint64_t(d.prop) << 63) | d.first;
@@ -1398,6 +1466,9 @@ class Renderer {
                 hasWaterMaterials && std::any_of(draws.begin(), draws.end(), [&](const native_render::SceneDraw &d) {
                     return d.material < materials.size() && materials[d.material].kind == 2;
                 });
+        const auto cellStart = profile_now();
+        select_world_cells(vp, reflection);
+        profile_elapsed(frameProfile.buildCull, cellStart);
         for (int pass = 0; pass < 2; pass++) {
             const double sortBefore = frameProfile.sort;
             phaseStart = profile_now();
@@ -1405,7 +1476,8 @@ class Renderer {
                 if (skinnedBound) gl.Uniform1i(materialUniforms.skinned, 0);
                 skinnedBound = false;
                 draw_dressing(false, sky);
-                if (!sky && !reflection && waterPlan.refract && visibleWater) {
+                const bool refracts = warmingScene ? warmRefraction : waterPlan.refract && visibleWater;
+                if (!sky && !reflection && refracts) {
                     capture_refraction();
                     sceneCaptured = true;
                 }
@@ -1452,16 +1524,10 @@ class Renderer {
                     boundVao = draw_vao(d);
                     gl.BindVertexArray(*boundVao);
                 }
-                gl.DrawElements(
-                        GL_TRIANGLES,
-                        d.count,
-                        GL_UNSIGNED_INT,
-                        reinterpret_cast<void *>(uintptr_t(d.first) * sizeof(uint32_t))
-                );
-                if (profiling) {
-                    frameProfile.drawCalls++;
-                    frameProfile.triangles += d.count / 3;
-                }
+                if (d.cell_group)
+                    draw_ranges(sceneRanges, d.range_first, d.range_count);
+                else
+                    draw_range(d.first, d.count);
             }
             profile_elapsed(frameProfile.submit, phaseStart);
             if (profiling) frameProfile.submit -= frameProfile.sort - sortBefore;
@@ -1472,7 +1538,71 @@ class Renderer {
         gl.DepthMask(GL_TRUE);
         gl.Disable(GL_POLYGON_OFFSET_FILL);
         gl.Disable(GL_BLEND);
-        if (!sky && !reflection) draw_glows(vp, eye, time);
+        if (!sky && !reflection && !warmingScene) draw_glows(vp, eye, time);
+    }
+
+    // A driver compiles a pipeline the first time a surface is drawn in a new state, which can stall one frame for
+    // tens of milliseconds when an animated prop or an unusual material first comes into view mid-run. The state
+    // includes the textures bound on every unit, so the map's first frame draws every world, prop and posed-prop group
+    // unculled, with the units bound as a frame binds them: the sky's faces (on units the refraction capture takes
+    // over), with and without a refraction capture, with and without the water reflection. It then clears its targets.
+    void warm_scene(const native::Matrix &vp, const float eye[3], float aspect, double seconds) {
+        const uint64_t captures = refractionCaptures;
+        sceneWarmed = true;
+        warmingScene = true;
+        if (hasSky) warm_pass(vp, eye, aspect, seconds, true);
+        warm_world(vp, eye, aspect, seconds, false);
+        if (water_captures_enabled()) warm_world(vp, eye, aspect, seconds, true);
+        warmingScene = false;
+        refractionCaptures = captures;
+    }
+
+    void warm_world(const native::Matrix &vp, const float eye[3], float aspect, double seconds, bool refracting) {
+        warmRefraction = refracting;
+        const bool reflected = reflectionDrawn;
+        reflectionDrawn = false;
+        warm_pass(vp, eye, aspect, seconds);
+        if (waterReflection) {
+            reflectionDrawn = true;
+            warm_pass(vp, eye, aspect, seconds);
+        }
+        reflectionDrawn = reflected;
+    }
+
+    void warm_pass(const native::Matrix &vp, const float eye[3], float aspect, double seconds, bool sky = false) {
+        draw_sky_backdrop(eye, vp, aspect, false);
+        gl.ActiveTexture(GL_TEXTURE7);
+        gl.BindTexture(GL_TEXTURE_2D, white);
+        draw_scene(vp, eye, sky, seconds);
+    }
+
+    // The water reflection's target has its own format, winding and clip plane. It is warmed the way
+    // draw_water_reflection draws, before this frame's reflection is drawn there (begin() clears it).
+    void warm_reflection(const float eye[3], float aspect, int width, int height, double seconds) {
+        if (!hasWaterMaterials || !water_reflections_enabled()) return;
+        if (!waterReflection) waterReflection = std::make_unique<WaterReflectionTarget>(gl);
+        GLint drawTarget = 0, readTarget = 0;
+        gl.GetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &drawTarget);
+        gl.GetIntegerv(GL_READ_FRAMEBUFFER_BINDING, &readTarget);
+        const auto vp = camera(eye, lastYaw, lastPitch, aspect);
+        waterReflection->begin(width, height);
+        viewportWidth = waterReflection->width();
+        viewportHeight = waterReflection->height();
+        gl.FrontFace(GL_CW);
+        draw_sky_backdrop(eye, vp, aspect, true);
+        gl.Enable(GL_CLIP_DISTANCE0);
+        gl.ActiveTexture(GL_TEXTURE7);
+        gl.BindTexture(GL_TEXTURE_2D, white);
+        warmingScene = true;
+        draw_scene(vp, eye, false, seconds, true);
+        warmingScene = false;
+        gl.Disable(GL_CLIP_DISTANCE0);
+        gl.FrontFace(GL_CCW);
+        viewportWidth = width;
+        viewportHeight = height;
+        gl.BindFramebuffer(GL_DRAW_FRAMEBUFFER, GLuint(drawTarget));
+        gl.BindFramebuffer(GL_READ_FRAMEBUFFER, GLuint(readTarget));
+        gl.Viewport(0, 0, width, height);
     }
 
     double lastYaw = 0, lastPitch = 0;
@@ -1699,7 +1829,7 @@ class Renderer {
 
     void draw_ghost_trail(const native_render::Actor &actor, const float eye[3]) {
         if (actor.ghost_slot < 0 || actor.ghost_slot >= int(ghostPaths.size())) return;
-        if (ghostOptions.route_only && actor.ghost_slot == selected_route_slot()) return;
+        if (route_only_hides(unsigned(actor.ghost_slot))) return;
         const auto &path = ghostPaths[size_t(actor.ghost_slot)];
         if (!path.enabled || !ghostOptions.visible(path.source)) return;
         const auto points = ghostTrails.recorded(path, actor.frame.tick);
@@ -1943,6 +2073,10 @@ public:
 
     int route_slot() const { return selected_route_slot(); }
 
+    bool route_only_hides(unsigned slot) const {
+        return native_render::route_only_hides(ghostOptions, ghostPaths, selected_route_slot(), slot);
+    }
+
     const native_render::GhostOptions &ghost_options() const { return ghostOptions; }
 
     const std::string &ghost_name(unsigned slot) const { return ghostPaths.at(slot).name; }
@@ -1989,6 +2123,7 @@ public:
                 {"groups", p.groups},
                 {"survivors", p.survivors},
                 {"drawCalls", p.drawCalls},
+                {"drawRanges", p.drawRanges},
                 {"triangles", p.triangles},
                 {"atlasUpdateBytes", p.atlasUpdateBytes},
                 {"hdrAuthored", p.hdrAuthored},
@@ -2223,6 +2358,9 @@ public:
             record_group_bounds(item.first_index, item.first_index, item.index_count, verts, nv, 10, indices, ni);
             co_yield "resource";
         }
+        worldCells.build({verts, nv}, 10, {indices, ni}, groups);
+        sceneRanges.reserve(worldCells.runs().size());
+        shadowRanges.reserve(worldCells.runs().size());
     }
 
     // The brushes not drawn plainly (brush_fades.hpp): each func_areaportalwindow's target, every brush wearing a
@@ -2653,6 +2791,7 @@ public:
         // The atlas is sRGB-encoded linear light times its scale (bunnyhop_core::lightmap): decode, then divide.
         BhImage image{};
         lightmap = bh_lightmap(core, &image) ? upload(image, false, false, true) : white;
+        lightmapTextures.reset(lightmap);
         if (lightmap == white || !bh_lightmap_info(core, &lightmapInfo)) lightmapInfo = {1, 0};
     }
 
@@ -2835,6 +2974,11 @@ public:
         bh_sky_vertices(core, &sv);
         std::cout << "Native renderer: " << nv / 10 << " BSP vertices, " << pv / 8 << " prop vertices, " << sv / 3
                   << " sky vertices, " << volumes.size() << " water volumes, 3D sky=" << hasSky << "\n";
+        size_t split = 0;
+        for (const auto &cells : worldCells.groups())
+            split += cells.run_count > 0;
+        std::cout << "Native world cells: " << worldCells.cells().size() << " cells, " << worldCells.runs().size()
+                  << " runs in " << split << " of " << groups.size() << " groups\n";
     }
 
     ResourceLoading prepare_resources(std::filesystem::path assetRoot) {
@@ -2994,14 +3138,22 @@ public:
         sourceLook = graphics.source;
         if (hdr) hdr->bloom = graphics.bloom;
         if (anisotropySupported) {
-            constexpr GLenum anisotropy = 0x84fe, maximumAnisotropy = 0x84ff;
-            float maximum = 1;
-            gl.GetFloatv(maximumAnisotropy, &maximum);
+            const float level = anisotropy_level();
             for (GLuint texture : ownedTextures) {
                 gl.BindTexture(GL_TEXTURE_2D, texture);
-                gl.TexParameterf(GL_TEXTURE_2D, anisotropy, std::min(float(graphics.anisotropy), maximum));
+                gl.TexParameterf(GL_TEXTURE_2D, texture_max_anisotropy, level);
             }
         }
+    }
+
+    static constexpr GLenum texture_max_anisotropy = 0x84fe;
+
+    // The graphics settings' anisotropic filtering, within what the GPU allows.
+    float anisotropy_level() {
+        constexpr GLenum maximumAnisotropy = 0x84ff;
+        float maximum = 1;
+        gl.GetFloatv(maximumAnisotropy, &maximum);
+        return std::min(float(graphics.anisotropy), maximum);
     }
 
     // The Source look on or off (the Plain look). The Enhanced and Cinematic looks build on the Source look.
@@ -3403,8 +3555,11 @@ public:
             }
             gl.ActiveTexture(GL_TEXTURE0 + i);
             gl.BindTexture(GL_TEXTURE_2D, id);
-            gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-            gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+            if (skyClampedTextures[size_t(i)] != id) {
+                gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+                gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+                skyClampedTextures[size_t(i)] = id;
+            }
             gl.Uniform1i(loc(skyProgram, face_uniforms[i]), i);
         }
         gl.Uniform1iv(loc(skyProgram, "skyPresent"), 6, present);
@@ -3503,7 +3658,8 @@ public:
             uint32_t model,
             const native::Matrix &lightVp,
             float range,
-            bool cutouts
+            bool cutouts,
+            uint32_t cell_group = 0
     ) {
         const auto kind = caster(material);
         if (kind == Caster::none || (kind == Caster::cutout) != cutouts) return;
@@ -3516,11 +3672,16 @@ public:
         const auto matrix = native::model_matrix(transform);
         const auto bounds = groupBounds.find((uint64_t(prop) << 63) | first);
         if (bounds != groupBounds.end() && !native_render::in_light_box(bounds->second, matrix, lightVp, range)) return;
+        shadowRanges.clear();
+        if (cell_group && !worldCells.append_visible(cell_group - 1, shadowRanges)) return;
         const GLuint shader = cutouts ? cutoutDepthProgram : depthProgram;
         if (cutouts) bind_cutout_caster(material);
         gl.BindVertexArray(mesh.vao);
         gl.UniformMatrix4fv(loc(shader, "model"), 1, GL_FALSE, matrix.data());
-        gl.DrawElements(GL_TRIANGLES, count, GL_UNSIGNED_INT, reinterpret_cast<void *>(uintptr_t(first) * 4));
+        if (cell_group)
+            submit_ranges(shadowRanges, 0, uint32_t(shadowRanges.size()));
+        else
+            gl.DrawElements(GL_TRIANGLES, count, GL_UNSIGNED_INT, reinterpret_cast<void *>(uintptr_t(first) * 4));
     }
 
     // A cut-out caster's texture as the scene shows it this frame (scrolled, flipbook frame) and its alpha cutoff.
@@ -3584,6 +3745,8 @@ public:
     // World groups, props and players into the sun's depth map: solid surfaces, then cut-outs by their alpha.
     void draw_shadow_casters(const native::Matrix &lightVp, float range, const float eye[3], double seconds) {
         ++sceneNumber;
+        // The light's box clips what lies outside it, so its cells are culled like a camera's.
+        worldCells.classify(lightVp, std::nullopt);
         for (const bool cutouts : {false, true}) {
             const GLuint shader = cutouts ? cutoutDepthProgram : depthProgram;
             gl.UseProgram(shader);
@@ -3591,20 +3754,24 @@ public:
             if (!cutouts) gl.Uniform1f(loc(shader, "clipHeight"), no_clip_height);
             gl.ActiveTexture(GL_TEXTURE0);
             gl.Uniform1i(loc(shader, "baseTexture"), 0);
-            for (const auto &g : groups)
-                if (!g.sky3d)
-                    cast_group(
-                            worldMesh,
-                            false,
-                            g.material,
-                            g.first_index,
-                            g.index_count,
-                            -1,
-                            g.model,
-                            lightVp,
-                            range,
-                            cutouts
-                    );
+            for (size_t i = 0; i < groups.size(); ++i) {
+                const auto &g = groups[i];
+                if (g.sky3d) continue;
+                const uint32_t cell_group = worldCells.split(i) ? uint32_t(i) + 1 : 0;
+                cast_group(
+                        worldMesh,
+                        false,
+                        g.material,
+                        g.first_index,
+                        g.index_count,
+                        -1,
+                        g.model,
+                        lightVp,
+                        range,
+                        cutouts,
+                        cell_group
+                );
+            }
             for (const auto &g : propGroups)
                 if (!g.sky3d && !frozen_prop_replaced(g.entity))
                     cast_group(
@@ -3785,6 +3952,22 @@ public:
         }
     }
 
+    // Uploads the changed rectangles (x, y, width, height texels) of the light style atlas into the lightmap texture
+    // no recent frame drew with (lightmap_textures.hpp) and draws with that one; returns the bytes sent.
+    uint64_t upload_lightmap_rects(const BhImage &atlas, const uint32_t *rects, size_t rect_count) {
+        if (lightmap == white) return 0;
+        const std::span<const uint32_t> values(rects, rects ? rect_count * lightmapTextures.values_per_rect : 0);
+        // Made after the settings were applied, so it takes their filtering as the loaded texture did.
+        const auto create_texture = [this](const BhImage &image) {
+            const GLuint texture = upload(image, false, false, true);
+            if (anisotropySupported) gl.TexParameterf(GL_TEXTURE_2D, texture_max_anisotropy, anisotropy_level());
+            return texture;
+        };
+        const uint64_t bytes = lightmapTextures.update(atlas, values, create_texture);
+        lightmap = lightmapTextures.drawn();
+        return bytes;
+    }
+
     void
     draw(int width,
          int height,
@@ -3809,6 +3992,7 @@ public:
         if (seconds < 0) seconds = SDL_GetTicks() / 1000.;
         lastYaw = input.yaw();
         lastPitch = input.pitch;
+        if (viewmodel) viewmodel->begin_frame();
         if (viewmodel) viewmodel->view_angles(float(lastYaw), float(lastPitch));
         if (viewmodel) viewmodel->set_actor_context(core, reducedMotion);
         if (actorWarmup && viewmodel) actorWarmup->frame(roomActors, *viewmodel);
@@ -3823,27 +4007,17 @@ public:
         }
         auto phaseStart = profile_now();
         BhImage changedLightmap{};
-        const int lightmapChanged = bh_lightmap_update(core, &changedLightmap);
+        const uint32_t *changedRects = nullptr;
+        size_t changedRectCount = 0;
+        const int lightmapChanged = bh_lightmap_update_rects(core, &changedLightmap, &changedRects, &changedRectCount);
         profile_elapsed(frameProfile.lightmapRefresh, phaseStart);
         phaseStart = profile_now();
         if (lightmapChanged > 0) {
-            if (profiling) frameProfile.atlasUpdateBytes = changedLightmap.byte_count;
             // Models and animated props take the switched lights too (core light_cube styles).
             if (viewmodel) viewmodel->relight_models();
             propCubes.relight();
-            gl.ActiveTexture(GL_TEXTURE1);
-            gl.BindTexture(GL_TEXTURE_2D, lightmap);
-            gl.TexImage2D(
-                    GL_TEXTURE_2D,
-                    0,
-                    GL_SRGB8_ALPHA8,
-                    changedLightmap.width,
-                    changedLightmap.height,
-                    0,
-                    GL_RGBA,
-                    GL_UNSIGNED_BYTE,
-                    changedLightmap.rgba
-            );
+            const auto uploaded = upload_lightmap_rects(changedLightmap, changedRects, changedRectCount);
+            if (profiling) frameProfile.atlasUpdateBytes = uploaded;
         }
         profile_elapsed(frameProfile.lightmapUpload, phaseStart);
         const double dt = lastSeconds < 0 ? 0 : std::max(0., seconds - lastSeconds);
@@ -3856,6 +4030,7 @@ public:
         if (viewmodel) viewmodel->world_look(frame_world_look(eye));
         gl.Viewport(0, 0, width, height);
         plan_water(eye, vp);
+        if (!sceneWarmed) warm_reflection(eye, aspect, width, height, seconds);
         if (waterPlan.reflection_height) draw_water_reflection(eye, aspect, width, height, seconds);
         GLint frameTarget = 0;
         gl.GetIntegerv(GL_FRAMEBUFFER_BINDING, &frameTarget);
@@ -3866,7 +4041,7 @@ public:
             frameLook->samples(graphics.samples);
             frameLook->begin(width, height);
         } else if (pass) {
-            pass->samples(graphics.samples);
+            pass->samples(graphics.hdr_samples);
             pass->begin(width, height);
         }
         phaseStart = profile_now();
@@ -3877,6 +4052,7 @@ public:
             gl.ClearColor(.616f, .733f, .847f, 1);
         else
             gl.ClearColor(.24, .34, .45, 1);
+        if (!sceneWarmed) warm_scene(vp, eye, aspect, seconds);
         gl.Clear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
         draw_sky_backdrop(eye, vp, aspect, false);
         const double skySceneBefore = frameProfile.buildCull + frameProfile.sort + frameProfile.submit;

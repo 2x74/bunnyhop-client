@@ -26,8 +26,29 @@ extern "C" int bh_trace_camera(BhContext *, const float start[3], const float en
     return 1;
 }
 
+// cl_smoothstairs for the runner (replay_stairs.hpp): the in-eye camera adds the offset to the eye; chase and flyby
+// don't move with it.
+static void stair_offset_only_in_the_eyes() {
+    BhState runner{};
+    runner.position[2] = 100;
+    runner.view_offset_z = 64;
+    runner.grounded = 1;
+    for (const char *mode : {"eye", "chase", "flyby"}) {
+        native::ReplayCamera plain, smoothed;
+        plain.set_mode(mode);
+        smoothed.set_mode(mode);
+        native::Input view;
+        float without[3], with[3];
+        plain.sample(nullptr, runner, 0, 0, 0, without, view, 0);
+        smoothed.sample(nullptr, runner, 0, 0, 0, with, view, 0, -6);
+        const bool eye = std::string(mode) == "eye";
+        assert(with[2] == (eye ? without[2] - 6 : without[2]));
+    }
+}
+
 int main(int argc, char **argv) {
     assert(argc == 2);
+    stair_offset_only_in_the_eyes();
     std::ifstream in(argv[1]);
     nlohmann::json oracle;
     in >> oracle;

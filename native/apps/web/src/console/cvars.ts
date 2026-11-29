@@ -205,6 +205,7 @@ export const CVARS: readonly Cvar[] = [
   sw("cl_righthand", "Viewmodel in the right hand (0: left).", (p) => p.viewmodel.hand === "right", (p, v) => (p.viewmodel.hand = v ? "right" : "left")),
   sw("cl_landsettle", "A short camera settle after a hard landing.", (p) => p.viewmodel.landSettle, (p, v) => (p.viewmodel.landSettle = v)),
   sw("cl_speedfov", "A tiny FOV ease at bhop speeds.", (p) => p.viewmodel.speedFov, (p, v) => (p.viewmodel.speedFov = v)),
+  sw("cl_smoothstairs", "The view glides over steps you walk instead of jumping (CS:S).", (p) => p.viewmodel.smoothStairs, (p, v) => (p.viewmodel.smoothStairs = v)),
   // ---- crosshair (cl_crosshair* names; sizes in pixels, alpha 0-255 as in CS:GO)
   { name: "crosshair", help: "Show the crosshair.", bool: true, derived: true, get: (p) => b(p.crosshair.style !== "none"), set: (p, v) => (p.crosshair.style = n(v) ? (p.crosshair.style === "none" ? "cross" : p.crosshair.style) : "none") },
   pick("cl_crosshairstyle", "Crosshair shape: cross, cross-dot, dot, t, circle or none.", CROSSHAIR_STYLES, (p) => p.crosshair.style, (p, v) => (p.crosshair.style = v)),
@@ -259,7 +260,9 @@ export const CVARS: readonly Cvar[] = [
   pick("r_look", "Rendering look: source, classic, enhanced or cinematic.", ["source", "classic", "enhanced", "cinematic"] as const, (p) => p.graphics.preset as "source", (p, v) => (p.graphics.preset = v)),
   sw("r_potato", "Potato graphics.", (p) => p.graphics.potato, (p, v) => (p.graphics.potato = v), ["bh_potato"]),
   num("r_resolutionscale", "Render resolution, 0.25 to 2 of the screen's.", [0.25, 2], (p) => p.graphics.resolutionScale, (p, v) => (p.graphics.resolutionScale = v)),
+  { name: "r_pixeldensity", help: "Most screen pixels per point the game draws: 1, 1.5 or 2 (1 on Medium and below).", range: [1, 2], get: (p) => p.graphics.maxPixelRatio, set: (p, v) => (p.graphics.maxPixelRatio = n(v)), check: (_p, v) => ([1, 1.5, 2].includes(n(v)) ? null : "r_pixeldensity is 1, 1.5 or 2.") },
   sw("mat_antialias", "Antialiasing, after a reload.", (p) => p.graphics.antialias, (p, v) => (p.graphics.antialias = v)),
+  { name: "mat_hdr_antialias", help: "MSAA samples on maps with HDR lighting: 4, 2 or 0 (with mat_antialias 1).", range: [0, 4], int: true, get: (p) => p.graphics.hdrMsaa, set: (p, v) => (p.graphics.hdrMsaa = n(v)), check: (_p, v) => ([0, 2, 4].includes(n(v)) ? null : "mat_hdr_antialias is 4, 2 or 0.") },
   { name: "mat_forceaniso", help: "Texture filtering: 1, 2, 4, 8 or 16.", range: [1, 16], int: true, get: (p) => p.graphics.anisotropy, set: (p, v) => (p.graphics.anisotropy = n(v)), check: (_p, v) => ([1, 2, 4, 8, 16].includes(n(v)) ? null : "mat_forceaniso is 1, 2, 4, 8 or 16.") },
   sw("r_waterreflections", "Reflective water in the Source look.", (p) => p.graphics.waterReflections, (p, v) => (p.graphics.waterReflections = v)),
   sw("r_proplighting", "Props lit by the map; off keeps them bright.", (p) => p.graphics.propLighting, (p, v) => (p.graphics.propLighting = v)),

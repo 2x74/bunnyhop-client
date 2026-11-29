@@ -1,0 +1,51 @@
+/* The benchmark (bench/view.ts): the game's own dialog, figure, chart and tab styles; only layout here. */
+
+/* Running: the game view alone, full screen, at the game's size (main.ts resize; black bars as in game). */
+body.bench-running > :not(#game):not(#bench-run):not(.bench-paused) { visibility: hidden !important; }
+body.bench-running { background: #000; }
+body.bench-running #game { opacity: 1 !important; transform: none !important; transition: none !important; animation: none !important; visibility: visible !important; }
+body.bench-running.game-bars #game { position: fixed; inset: 0; margin: auto; width: var(--game-w); height: var(--game-h); }
+body.bench-running.game-pixelated #game { image-rendering: pixelated; }
+body.bench-running.bench-loading #game { visibility: hidden !important; }
+
+#bench-run { position: fixed; left: var(--sp-4); bottom: var(--sp-4); z-index: 50; width: min(20rem, calc(100vw - 2rem)); padding: var(--sp-3) var(--sp-4); border-radius: var(--radius); background: var(--panel-solid); border: 1px solid var(--line); color: var(--text); font-size: var(--fs-sm); }
+.bench-run-head { display: flex; justify-content: space-between; gap: var(--sp-3); }
+.bench-run-step { color: var(--dim); font-variant-numeric: tabular-nums; }
+.bench-run-title { margin-top: 0.15rem; font-weight: 650; }
+.bench-run-detail { color: var(--dim); font-variant-numeric: tabular-nums; }
+.bench-run-bar { height: 3px; margin: var(--sp-2) 0; border-radius: 2px; background: var(--line); overflow: hidden; }
+.bench-run-bar span { display: block; height: 100%; width: 0; background: var(--accent); }
+.bench-run-keys { color: var(--faint); font-size: var(--fs-xs); }
+
+.bench-paused { position: fixed; inset: 0; z-index: 60; margin: auto; width: min(26rem, calc(100vw - 2rem)); height: fit-content; padding: var(--sp-5); border-radius: var(--radius); background: var(--panel-solid); border: 1px solid var(--line-2); }
+.bench-paused[hidden] { display: none; }
+.bench-paused h3 { margin: 0 0 var(--sp-2); font-size: var(--fs-lg); }
+
+/* Start and results. */
+dialog.acct-dialog.bench-dialog { width: min(56rem, 94vw); }
+.bench-body { gap: var(--sp-4); }
+.bench-lead, .bench-settings, .bench-last, .bench-vs, .bench-advice, .bench-scene-what { margin: 0; line-height: 1.5; font-size: var(--fs-sm); }
+.bench-scenes { margin: 0; padding-left: 1.2rem; display: grid; gap: 0.35rem; font-size: var(--fs-sm); }
+.bench-scenes li span { display: block; color: var(--dim); }
+.bench-figs { gap: var(--sp-4); }
+.bench-sec { display: grid; gap: var(--sp-3); min-width: 0; }
+.bench-sec .st-h { margin: 0; }
+.bench-scene { display: grid; gap: var(--sp-3); }
+.bench-plot { height: 7rem; }
+.bench-env p { margin: 0; font-size: var(--fs-sm); }
+.bench-hist-head, .bench-hist-row { display: grid; grid-template-columns: 8.5rem minmax(0, 1fr) 4.5rem 4.5rem 7rem; gap: var(--sp-3); align-items: baseline; text-align: left; font-size: var(--fs-sm); }
+.bench-hist-head { color: var(--faint); font-size: var(--fs-xs); padding: 0 0.5rem; }
+.bench-hist { display: grid; }
+.bench-hist-row { padding: 0.4rem 0.5rem; border: 0; border-top: 1px solid var(--line); background: none; color: var(--text); border-radius: 0; cursor: pointer; font: inherit; font-size: var(--fs-sm); }
+.bench-hist-row:hover { background: var(--line); }
+.bench-hist-row[aria-current="true"] { cursor: default; color: var(--accent); }
+.bench-hist-set { color: var(--dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bench-small { margin: 0; color: var(--faint); font-size: var(--fs-xs); line-height: 1.5; }
+.bench-card summary { cursor: pointer; color: var(--dim); font-size: var(--fs-sm); }
+.bench-card .lj-shot { margin-top: var(--sp-2); }
+.bench-actions { align-items: center; }
+.bench-gap { flex: 1; }
+@media (max-width: 40rem) {
+  .bench-hist-head, .bench-hist-row { grid-template-columns: 6rem 0 4rem 4rem minmax(0, 1fr); }
+  .bench-hist-set { visibility: hidden; }
+}

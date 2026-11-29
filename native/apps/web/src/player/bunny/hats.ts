@@ -28,7 +28,7 @@
 // headwear() is the one rule for what a bunny wears on its head: the hat when one is on, else the rank crown.
 
 import * as THREE from "three";
-import { add, Builder, cross, dot, frame, norm, ring, scale, sub, type Paint, type Wt } from "./builder";
+import { add, Builder, cross, dot, frame, indexExact, norm, ring, scale, sub, type Paint, type Wt } from "./builder";
 import { crownGeometry } from "./crown";
 import { oniMask } from "./oni-mask";
 import { ponytail, ponytailDown, spaceBuns, spaceBunsDown } from "./wigs";
@@ -1009,14 +1009,20 @@ function maker(key: string): (() => THREE.BufferGeometry) | null {
   return make ? () => onJaw(make()) : null;
 }
 
-/** A hat's geometry (built once each); null for an unknown id. */
+/** A hat's geometry (built once each, indexed: builder.ts indexExact); null for an unknown id. */
 export function hatGeometry(id: string): THREE.BufferGeometry | null {
   const make = maker(id);
   if (!make) return null;
   let g = cache.get(id);
-  if (!g) cache.set(id, (g = make()));
+  if (!g) cache.set(id, (g = indexExact(make())));
   return g;
 }
+
+/** Every hat geometry key built here (its own builds; "@jaw" keys add the jaw items, hat-fit.ts JAW_ITEMS). */
+export const hatKeys = (): string[] => [...Object.keys(BUILD), ...JAW_ITEMS.map((id) => id + JAW)];
+
+/** A hat's triangles as built: non-indexed (what hatGeometry indexes), not cached. */
+export const hatTriangles = (id: string): THREE.BufferGeometry | null => maker(id)?.() ?? null;
 
 /** A hat this build can draw (headwear() falls back to the crown otherwise). */
 export const isHat = (id: string | null | undefined): boolean => !!id && !!BUILD[id];

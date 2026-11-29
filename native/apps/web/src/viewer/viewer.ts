@@ -1582,6 +1582,8 @@ export class ReplayViewer implements ExportSource {
       this.watchCount?.advance(dt, Math.max(0,Math.min(this.t,d.n)-before)*d.interval, document.visibilityState === "visible");
     }
     const vdt = this.playing ? dt * this.speed : dt;
+    // Your cl_smoothstairs decides for the runner's eyes too (viewmodel.smoothStairs).
+    this.rig.smoothStairs = prefs.get().viewmodel.smoothStairs;
     if (this.h2h) {
       // Head to head: the views over the area the panel leaves (viewer/h2h.ts), then the stats.
       const below = this.clean ? 0 : this.panel.offsetHeight;

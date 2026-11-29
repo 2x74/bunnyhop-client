@@ -12,3 +12,7 @@
 .rb-dialog .sb-tabs { margin: 0; }
 .sb-hard { font-variant-numeric: tabular-nums; }
 .sb-hard b { font-weight: 800; }
+/* Level: the XP that orders a level's players, quiet, then the level in the column's own weight. */
+.sb-level { display: inline-flex; align-items: baseline; gap: 0.75rem; font-variant-numeric: tabular-nums; }
+.sb-level b { min-width: 2ch; font-weight: inherit; }
+.sb-xp { color: var(--dim); font-size: var(--fs-sm); font-weight: 500; }

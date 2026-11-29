@@ -324,6 +324,8 @@ export class Attract {
   private effectTime = 12;
   private updateEffects: (time: number) => void = () => {};
   private director: Director | null = null;
+  /** The PB ghost runner, when there is one (disposed in stop()). */
+  private ghost: Ghost | null = null;
   private raf = 0;
   private last = 0;
   private stopped = false;
@@ -514,6 +516,7 @@ export class Attract {
                 loadout: replay.loadout,
               });
               ghost.volumes = volumes;
+              this.ghost = ghost;
               this.scene.add(ghost.root);
               director = new GhostDirector(sim.frames, sim.startTick, sim.endTick, ghost, fade);
               const time = sim.timer.status === "finished" ? sim.timer.timeMs() / 1000 : (sim.endTick - sim.startTick) * Math.fround(replay.header.settings.tickInterval);
@@ -529,7 +532,7 @@ export class Attract {
         setInfo({ map: entry.name, author: entry.author ?? null, kind: "tour", caption: "Map tour" });
       }
       this.director = director;
-      if (this.stopped) return;
+      if (this.stopped) return this.disposeGhost(); // stopped while the replay decoded: stop() never saw this ghost
       addEventListener("resize", this.onResize);
       // Warm up: upload textures with one render before revealing.
       this.size();
@@ -645,10 +648,16 @@ export class Attract {
     removeEventListener("resize", this.onResize);
     document.body.classList.remove("attract-live", "attract-cut");
     if (this.world) dispose(this.world.root);
+    this.disposeGhost();
     this.scene.clear();
     this.world = null;
     this.director = null;
     setInfo(null);
+  }
+
+  private disposeGhost(): void {
+    this.ghost?.dispose();
+    this.ghost = null;
   }
 }
 

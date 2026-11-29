@@ -41,6 +41,9 @@ export class ShadowCasters {
   dispose(): void { for (const [material, release] of this.cleanup) material.removeEventListener("dispose", release); this.cleanup.clear(); for (const depth of this.depths.values()) depth.dispose(); this.depths.clear(); this.invisible.dispose(); }
 }
 
+/** How renderer.render calls a scene's onBeforeRender (the types give Object3D's six-argument form). */
+type SceneHook = (renderer: THREE.WebGLRenderer, scene: THREE.Scene, camera: THREE.Camera, target: THREE.WebGLRenderTarget | null) => void;
+
 /** Nearest two transparent intersections, depth peeled. Opacity/tint attenuate light, never opaque depth. */
 export class ShadowTransmission {
   readonly targets = [0, 1].map(() => { const target = new THREE.WebGLRenderTarget(1, 1, { type: THREE.FloatType, depthBuffer: true, minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter }); target.depthTexture = new THREE.DepthTexture(1, 1); return target; });
@@ -53,6 +56,11 @@ export class ShadowTransmission {
     const swaps: [THREE.Mesh, THREE.Material | THREE.Material[]][] = [], hidden: THREE.Object3D[] = [];
     const viewport = renderer.getViewport(new THREE.Vector4()), scissor = renderer.getScissor(new THREE.Vector4()), scissorTest = renderer.getScissorTest();
     const target = renderer.getRenderTarget(), clear = renderer.getClearColor(new THREE.Color()), alpha = renderer.getClearAlpha(), background = scene.background;
+    // Materials given a transmission material. None (every mesh got `invisible`; visibility isn't looked at, as world.cull
+    // changes it per camera): the draws would draw nothing and leave both layers cleared to white (a = 1: nothing in the
+    // way) with depth 1, so only the clears run, plus the scene's own hook once per skipped draw as renderer.render would
+    // (world.cull also carries view state: glow tracing, fades).
+    let casters = 0;
     try {
       scene.background = null;
       scene.traverse(object => {
@@ -84,6 +92,7 @@ export class ShadowTransmission {
           transmission.opacity = opacity; transmission.side = material.side; transmission.alphaTest = material.alphaTest;
           if (transmission.map !== (m.map ?? null) || transmission.alphaMap !== (m.alphaMap ?? null)) transmission.needsUpdate = true;
           transmission.map = m.map ?? null; transmission.alphaMap = m.alphaMap ?? null;
+          casters++;
           return transmission;
         });
         swaps.push([object, object.material]); object.material = Array.isArray(object.material) ? mapped : mapped[0];
@@ -91,7 +100,11 @@ export class ShadowTransmission {
       for (let layer = 0; layer < 2; layer++) {
         const capture = this.targets[layer], width = atlas?.width ?? size, height = atlas?.height ?? size; if (capture.width !== width || capture.height !== height) capture.setSize(width, height);
         this.uniforms.uPeel.value = layer; this.uniforms.uPeelDepth.value = layer ? this.targets[0].depthTexture : null; this.uniforms.uPeelSize.value.set(width, height);
-        renderer.setRenderTarget(capture); if (atlas) { const rect = atlas.viewport.clone().multiplyScalar(1 / renderer.getPixelRatio()); renderer.setViewport(rect); renderer.setScissor(rect); renderer.setScissorTest(true); } else { renderer.setScissorTest(false); } renderer.setClearColor(0xffffff, 1); renderer.clear(); renderer.render(scene, camera);
+        renderer.setRenderTarget(capture); if (atlas) { const rect = atlas.viewport.clone().multiplyScalar(1 / renderer.getPixelRatio()); renderer.setViewport(rect); renderer.setScissor(rect); renderer.setScissorTest(true); } else { renderer.setScissorTest(false); } renderer.setClearColor(0xffffff, 1);
+        // renderer.render's own clear forces the colour mask on first; the skipped draw must not leave the layers uncleared.
+        if (!casters) renderer.state.buffers.color.setMask(true);
+        renderer.clear();
+        if (casters) renderer.render(scene, camera); else (scene.onBeforeRender as unknown as SceneHook).call(scene, renderer, scene, camera, capture);
       }
     } finally { for (const object of hidden) object.visible = true; for (const [mesh, material] of swaps) mesh.material = material; scene.background = background; renderer.setRenderTarget(target); renderer.setViewport(viewport); renderer.setScissor(scissor); renderer.setScissorTest(scissorTest); renderer.setClearColor(clear, alpha); }
   }

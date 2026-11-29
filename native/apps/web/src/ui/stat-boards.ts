@@ -1,5 +1,5 @@
-// The player leaderboards on Stats → Game stats (apps/api src/stat-boards.ts): world records, hardest clears, maps
-// cleared, finishes, time played, most watched and top gifters. The section shows one board's top ten with the boards as tabs; "See all" opens the whole
+// The player leaderboards on Stats → Game stats (apps/api src/stat-boards.ts): world records, level, hardest clears,
+// maps cleared, finishes, time played, most watched and top gifters. The section shows one board's top ten with the boards as tabs; "See all" opens the whole
 // board in the leaderboard dialog (ui/leaderboard.ts), with the same tabs in its toolbar.
 
 import "./stat-boards.css";
@@ -14,6 +14,15 @@ const n = (x: number) => x.toLocaleString();
 const count = (one: string, many = `${one}s`) => (e: StatBoardEntry) => `${n(e.value)} ${e.value === 1 ? one : many}`;
 const BOARDS: { id: StatBoardId; tab: string; column: string; value: (e: StatBoardEntry) => string | Node; unit: (e: StatBoardEntry) => string }[] = [
   { id: "wrs", tab: "World records", column: "WRs", value: (e) => n(e.value), unit: count("world record") },
+  // Plain like the ranking's Lv column (ui/ranks.ts): levels have no colour of their own. The XP beside it is what
+  // orders players on the same level.
+  {
+    id: "level",
+    tab: "Level",
+    column: "Level",
+    value: (e) => h("span.sb-level", null, h("span.sb-xp", null, `${n(e.xp ?? 0)} XP`), h("b", null, n(e.value))),
+    unit: (e) => `level ${n(e.value)} · ${n(e.xp ?? 0)} XP`,
+  },
   {
     id: "hardest",
     tab: "Hardest clears",
@@ -65,7 +74,8 @@ function row(b: StatBoardId, e: StatBoardEntry, open: () => void, cls = ""): HTM
     { class: [e.rank <= 3 ? `top${e.rank}` : "", cls].filter(Boolean).join(" ") || null },
     h("td.rb-rank", null, String(e.rank)),
     playerCell(e.player, open),
-    h("td.num.rb-strong", null, boardOf(b).value(e)),
+    // The value in words on hover: the Level board's XP is only here.
+    h("td.num.rb-strong", { title: boardOf(b).unit(e) }, boardOf(b).value(e)),
   ) as HTMLTableRowElement;
 }
 

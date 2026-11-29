@@ -42,7 +42,7 @@ struct EvdevSession {
     std::array<EvdevMouse, maximum_mice> mice{};
     size_t count = 0;
     int notifications = -1;
-    InputClockBridge clock;
+    InputClockCalibration clock;
 
     explicit EvdevSession(RawMousePipe &source) : pipe(source) {}
 
@@ -147,9 +147,7 @@ bool calibrate_clock(EvdevSession &session) {
         const uint64_t after = monotonic_ns();
         sample.consider(before, target, after);
     }
-    if (!sample.valid()) return false;
-    session.clock = sample.bridge;
-    return true;
+    return session.clock.update(sample);
 }
 
 void read_mice(EvdevSession &session, uint64_t selection) {

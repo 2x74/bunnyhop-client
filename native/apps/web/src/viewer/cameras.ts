@@ -19,7 +19,8 @@
 // Positions are Source space (z up); three.js space is (x, z, -y).
 
 import * as THREE from "three";
-import { F_TELEPORTED, sampleAt, type RunData, type ViewSample } from "./player";
+import { F_TELEPORTED, sampleAt, stairTrackOf, type RunData, type ViewSample } from "./player";
+import { StairReplay } from "./stair-smooth";
 
 export type CamMode = "eye" | "chase" | "free" | "flyby" | "auto";
 export const CAM_MODES: { id: CamMode; label: string; key: string; title: string }[] = [
@@ -604,12 +605,16 @@ export class SpectatorCamera {
     this.free.set([camera.position.x, -camera.position.z, camera.position.y], (e.y * 180) / Math.PI + 90, (-e.x * 180) / Math.PI);
   }
 
-  /** Places the camera for this frame's target state. Returns true if the target's model should be drawn. */
-  update(camera: THREE.PerspectiveCamera, s: SpectatorTarget, dt: number, mode: SpectatorMode = this.mode): boolean {
+  /**
+   * Places the camera for this frame's target state. Returns true if the target's model should be drawn. `stairs`: the
+   * stair smoothing's offset for the target's eye (stair-smooth.ts), added in their eyes only, after the duck smoothing
+   * and before the ceiling clearance, as the live eye adds it.
+   */
+  update(camera: THREE.PerspectiveCamera, s: SpectatorTarget, dt: number, mode: SpectatorMode = this.mode, stairs = 0): boolean {
     const err = this.eyeSmooth.update(s, dt);
     const eyes = () => {
       const e = eyeOf(s, this.eyeTmp);
-      e[2] += err;
+      e[2] += err + stairs;
       if (this.trace) e[2] = clearEyeZ(this.trace, e[0], e[1], s.pos[2] + hullTop(s.crouched), e[2]);
       setEye(camera, e, s.yaw, s.pitch);
       return false;
@@ -643,6 +648,12 @@ export class CameraRig {
   private tmp: ViewSample | undefined;
   /** The last update placed the camera in the player's eyes (eye mode or an eye shot): exports add the knife / crosshair. */
   firstPerson = false;
+  /**
+   * cl_smoothstairs for the runner's eyes: the viewer sets the watching player's setting, an export its own option. The
+   * offset is a function of the replay's ticks (StairReplay), so cuts, seeks and the shot list need nothing more.
+   */
+  smoothStairs = true;
+  readonly stairs = new StairReplay();
 
   get chase(): ChaseCam {
     return this.spec.chase;
@@ -704,7 +715,8 @@ export class CameraRig {
       if (this.mode === "chase" || this.mode === "flyby") this.preroll(camera, d, t, this.mode);
     }
     const s = (this.tmp = sampleAt(d, t, this.tmp));
-    if (this.mode !== "auto") return this.spec.update(camera, s, dt, this.mode);
+    const stairs = this.smoothStairs ? this.stairs.offset(stairTrackOf(d), t) : 0;
+    if (this.mode !== "auto") return this.spec.update(camera, s, dt, this.mode, stairs);
     const i = this.findShot(t);
     if (i !== this.shotIdx) {
       // A cut: no smoothing carried across.
@@ -723,7 +735,7 @@ export class CameraRig {
       lookFrom(camera, shot.at, l);
       return true;
     }
-    return this.spec.update(camera, s, dt, shot?.kind === "eye" ? "eye" : shot?.kind === "flyby" ? "flyby" : "chase");
+    return this.spec.update(camera, s, dt, shot?.kind === "eye" ? "eye" : shot?.kind === "flyby" ? "flyby" : "chase", stairs);
   }
 
   /** Runs the smoothed camera over [t - PREROLL, t) at 60 Hz (stopping at a teleport: the camera snaps across those). */

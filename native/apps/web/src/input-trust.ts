@@ -4,10 +4,14 @@
 // looks trusted. Not recorded in the replay.
 
 let untrusted = 0;
+/** The last one counted: a second Input on the page (the input check's, input-check/browser-source.ts) sees it too. */
+let last: Event | null = null;
 
-/** Every key, button, wheel and motion event, before anything else reads it. */
+/** Every key, button, wheel and motion event, before anything else reads it. Each event counts once. */
 export function noteInputEvent(e: Event): void {
-  if (!e.isTrusted) untrusted++;
+  if (e.isTrusted || e === last) return;
+  last = e;
+  untrusted++;
 }
 
 export const untrustedInputEvents = (): number => untrusted;

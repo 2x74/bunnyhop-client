@@ -74,6 +74,7 @@ import { allowLeave, attemptInProgress, modalOpen } from "./play-lock";
 import { exitGame, exitGameShown } from "./exit-game";
 import { confirmDialog } from "./ui/settings-transfer";
 import { stopMenuWork, menuIdleAllowed } from "./ui/menu-work";
+import { inputCheckHoldsLock } from "./input-check/active";
 
 // The intro (ui/onboarding.ts) loads on demand: first visits, ?intro=1, or "Replay the intro" in the account panel.
 const loadOnboarding = () => import("./ui/onboarding");
@@ -1387,7 +1388,8 @@ export function initMenu(hooks: ShellHooks): void {
     if (e.target === overlay() && S.inGame && top() === "pause") hooks.resume();
   });
   document.addEventListener("pointerlockchange", () => {
-    if (hooks.watching()) return;
+    // (The input check's own lock: the game wasn't resumed or paused.)
+    if (hooks.watching() || inputCheckHoldsLock()) return;
     if (hooks.locked()) {
       S.started = true;
       setVisible(false);

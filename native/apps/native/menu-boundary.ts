@@ -4,6 +4,7 @@ import { dirname, isAbsolute, relative, resolve } from "node:path";
 import { adaptSocialSource } from "./ui/adapt-social";
 import { adaptSupportSource } from "./ui/adapt-support";
 import { adaptCopySource, hasCopyFix } from "./ui/adapt-copy";
+import { menuAdapters } from "./menu-adapters";
 
 const root = resolve(import.meta.dir, "../..");
 const native = resolve(import.meta.dir, "ui");
@@ -27,37 +28,6 @@ const coreConstantNames = [
   "IN_FLIGHT",
 ];
 
-// Web module (without extension) -> native adapter in ui/.
-const adapters: Record<string, string> = {
-  "gpu-info": "gpu-info.ts",
-  "ui/account-panel": "account-panel.ts",
-  audio: "audio.ts",
-  "audio/index": "audio.ts",
-  "audio/ui": "audio.ts",
-  "audio/announcer": "audio.ts",
-  "tutorial/entry": "tutorial-entry.ts",
-  "copy-start": "copy-start-rules.ts",
-  "player/race": "race-bus.ts",
-  "play-lock": "play-lock.ts",
-  hud: "hud-types.ts",
-  // Only the command bits; importing the Input class or anything else from input.ts fails the build.
-  input: "input-bits.ts",
-  "net/hud": "chat-hud.ts",
-  "ui/loadout-stage": "loadout-stage.ts",
-  "viewmodel/knives/index": "knife-catalog.ts",
-  "notify/item3d": "item-emblem.ts",
-  // The website's controls, with rows the native client can't honour left out (settings-controls.ts).
-  "ui/controls": "settings-controls.ts",
-  // Account sync with the native-only settings in the same document.
-  "platform/settings-sync": "settings-sync.ts",
-  // The Sky picker and Sky packs: the host keeps, fetches and decodes the skies (sky_library.cpp).
-  "sky-packs/settings": "sky-settings.ts",
-  // Cinematic's sky comes from the host; the menu downloads nothing into the browser.
-  "graphics/cinematic-assets": "cinematic-assets.ts",
-  // Voice runs in the game; the menu's voice controls are native (voice-web.ts).
-  "voice/client": "voice-web.ts",
-  "voice/settings": "voice-web-settings.ts",
-};
 // Checked after the adapters: input stays forbidden apart from its command bits.
 const forbiddenGameModules = ["main", "render", "session", "attract", "input"];
 // Shared UI that navigates: it reads the menu's location instead of the page's.
@@ -82,7 +52,7 @@ function resolveBoundary(args: Bun.OnResolveArgs): Bun.OnResolveResult | undefin
   const webModule = relative(web, target).replace(/\.ts$/, "").replaceAll("\\", "/");
   if (webModule === "core") return { path: "native-menu-core-constants", namespace: "native-menu" };
   // An adapter that wraps its web module imports the module itself.
-  const adapter = Object.hasOwn(adapters, webModule) ? resolve(native, adapters[webModule]) : null;
+  const adapter = Object.hasOwn(menuAdapters, webModule) ? resolve(native, menuAdapters[webModule]) : null;
   if (adapter && adapter !== args.importer) return { path: adapter };
   if (forbiddenGameModules.includes(webModule)) {
     throw new Error(`Gameplay module is forbidden in the native menu: ${resolve(web, webModule)}`);

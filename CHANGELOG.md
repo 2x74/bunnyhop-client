@@ -1,5 +1,28 @@
 # Changelog
 
+## v0.9.9 — Native
+
+Matches website v0.0.45. Update from Settings → Updates: press Update, then Restart.
+
+- Ghosts and other players cost much less: with the default PB and WR ghosts a frame is about a third shorter, and a
+  full server no longer drags the frame rate down.
+- Maps with switching lights no longer stutter (bhop_asylum, kz_bhop_indiana and others). Thanks to man for the
+  report.
+- The world is culled by area, as on the website: heavy maps draw far fewer triangles.
+- Shaders are prepared while the map loads, so the first sight of a new effect no longer freezes a frame.
+- cl_ghost_routeonly keeps hiding the ghost after you watch a replay. Thanks to ThrowTop for the report.
+- cl_showpos no longer hides the rest of the HUD, and its panel sits at the right edge at any HUD scale.
+- Pausing and personal-best screenshots no longer hold up the frame while the picture is compressed.
+- Replays play at your FPS limit with the controls showing.
+- Smooth stairs: walking up or down steps, your view glides instead of jumping a step at a time, as in CS:S. It
+  works in play, replays, exports and spectating, and your movement and times are untouched. Settings → Viewmodel →
+  Smooth stairs or `cl_smoothstairs 0` turns it off.
+- Key and button taps shorter than a tick count for that tick. Presses made during a countdown or pause are not
+  carried into the first tick. Shift + wheel counts as a scroll jump.
+- HDR antialiasing (4×, 2×, Off) for maps with HDR lighting.
+- Windows 10: the power-throttling opt-out works. Linux: raw mouse input no longer switches itself off after a noisy
+  clock sample.
+
 ## v0.9.8 — Native
 
 Windows packaging only; the game plays the same as v0.9.7 and Linux is unchanged. Update from Settings → Updates:

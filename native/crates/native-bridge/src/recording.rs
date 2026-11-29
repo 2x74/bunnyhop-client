@@ -65,6 +65,19 @@ impl ReplayData {
             });
         }
     }
+    /// Writes the replay as write_bhr does and returns the bytes written, so a caller need not read the file back.
+    pub fn write_bhr_bytes(&self, path: &Path) -> Result<Vec<u8>, String> {
+        let mut gzip = GzEncoder::new(Vec::new(), Compression::default());
+        gzip.write_all(&self.encode_raw()?).map_err(|e| e.to_string())?;
+        let bytes = gzip.finish().map_err(|e| e.to_string())?;
+        let mut file = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(path)
+            .map_err(|e| format!("{}: {e}", path.display()))?;
+        file.write_all(&bytes).map_err(|e| format!("{}: {e}", path.display()))?;
+        Ok(bytes)
+    }
     pub fn write_bhr(&self, path: &Path) -> Result<(), String> {
         let bytes = self.encode_raw()?;
         let file = OpenOptions::new()

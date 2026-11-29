@@ -282,6 +282,8 @@ export class SourceHdr {
   bloomScale = 1;
   /** Bloom on or off (the Graphics setting); exposure still adapts without it. */
   bloom = true;
+  /** MSAA samples of the scene target while the canvas is antialiased (graphics.hdrMsaa; 4 unless chosen). */
+  private msaa = 4;
 
   constructor(renderer: THREE.WebGLRenderer) {
     this.renderer = renderer;
@@ -313,6 +315,13 @@ export class SourceHdr {
     this.height = height;
     this.disposeTargets();
     this.cssBloom.setSize(width, height);
+  }
+
+  /** The scene target's MSAA samples with an antialiased canvas (4, 2 or 0); a change makes the target anew. */
+  setMsaa(samples: number): void {
+    if (samples === this.msaa) return;
+    this.msaa = samples;
+    this.disposeTargets();
   }
 
   /** Starts compiling every pass's program, so the first HDR frame doesn't link them (GraphicsPipeline.warmPrograms). */
@@ -365,7 +374,7 @@ export class SourceHdr {
 
   private ensureTargets(): void {
     if (this.scene) return;
-    const samples = this.renderer.getContext().getContextAttributes()?.antialias ? 4 : 0;
+    const samples = this.renderer.getContext().getContextAttributes()?.antialias ? this.msaa : 0;
     this.scene = new THREE.WebGLRenderTarget(this.width, this.height, { type: THREE.HalfFloatType, samples, depthBuffer: true, depthTexture: new THREE.DepthTexture(this.width, this.height) });
   }
 

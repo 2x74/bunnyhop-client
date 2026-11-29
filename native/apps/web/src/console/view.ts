@@ -12,6 +12,7 @@ import { icon } from "../ui/icons";
 import { prefs, type Action } from "../ui/settings";
 import { isTextField } from "../input";
 import { complete, ConsoleRunner, setConfigNames, type ConfigStore, type LineKind } from "./exec";
+import { refuseOverPlay } from "../live-play";
 import "./console.css";
 
 const HISTORY_KEY = "bunnyhop:console-history";
@@ -39,6 +40,8 @@ export interface ConsoleHooks {
   menu?(): boolean;
   /** Map names for `map`'s completion and checks (loaded when the console first opens). */
   maps?(): Promise<string[]>;
+  /** `inputcheck`: opens the input check (input-check/screen.ts); why it can't, or null. */
+  inputCheck?(): string | null;
 }
 
 let hooks: ConsoleHooks = {};
@@ -168,6 +171,14 @@ class ConsoleView {
       notice: (t) => hooks.notice?.(t),
       retry: () => hooks.retry?.() ?? false,
       menu: () => hooks.menu?.() ?? false,
+      inputCheck: () => this.openInputCheck(),
+      benchmark: () => {
+        const live = refuseOverPlay("The benchmark");
+        if (live) return live;
+        this.close();
+        void import("../bench/view").then((m) => m.openBenchmark());
+        return null;
+      },
       configs: localConfigs,
       openMap: (name) => {
         const m = name.trim().toLowerCase();
@@ -239,6 +250,17 @@ class ConsoleView {
       this.fromGame = false;
       hooks.resume?.();
     }
+  }
+
+  /** `inputcheck`: the console goes away without resuming the game (the check captures the mouse itself). */
+  private openInputCheck(): string | null {
+    if (!hooks.inputCheck) return "The input check is on the website only.";
+    // (Over the chat's free cursor the console doesn't pause the game: refused before the console closes.)
+    const live = refuseOverPlay("The input check");
+    if (live) return live;
+    this.fromGame = false;
+    this.close();
+    return hooks.inputCheck();
   }
 
   private focusSoon(): void {

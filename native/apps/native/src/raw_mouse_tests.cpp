@@ -31,6 +31,21 @@ void clock_mapping() {
     assert(sample.span == 100 && sample.bridge.target == origin_ns);
 }
 
+void noisy_recalibration_keeps_the_last_bridge() {
+    native::InputClockCalibration calibration;
+    native::InputClockSample noisy;
+    noisy.consider(origin_ns, origin_ns, origin_ns + tick_ns);
+    assert(!calibration.update(noisy));
+    native::InputClockSample good;
+    good.consider(origin_ns, 2 * origin_ns, origin_ns + 100);
+    assert(calibration.update(good));
+    assert(calibration.map(origin_ns + 50) == 2 * origin_ns);
+    native::InputClockSample later_noisy;
+    later_noisy.consider(3 * origin_ns, 0, 3 * origin_ns + tick_ns);
+    assert(calibration.update(later_noisy));
+    assert(calibration.map(origin_ns + 50) == 2 * origin_ns);
+}
+
 void capture_and_overflow() {
     auto pipe = std::make_unique<native::RawMousePipe>();
     pipe->capture(true, origin_ns);
@@ -181,6 +196,7 @@ void threaded_handoff() {
 int main() {
     assert(SDL_Init(SDL_INIT_EVENTS));
     clock_mapping();
+    noisy_recalibration_keeps_the_last_bridge();
     capture_and_overflow();
     axis_grouping_preserves_pitch_reversals();
     backend_barriers_and_exact_ticks();
