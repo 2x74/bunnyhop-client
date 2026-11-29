@@ -9,6 +9,7 @@ import { icon } from "../ui/icons";
 import { keyLabel, prefs } from "../ui/settings";
 import type { Input } from "../input";
 import { BrowserInputCheck } from "./browser-source";
+import { refuseOverPlay } from "../live-play";
 import { registeredSource, type CheckProgress, type InputCheckSource, type ReleaseReason } from "./source";
 import { FIX_LABEL, reportText, STATE_LABEL, verdicts, type FixId, type StepId, type StepResult, type Verdict } from "./rules";
 import "../ui/account.css";
@@ -73,6 +74,9 @@ export function initInputCheck(input: Input): void {
 
 /** Opens the input check (Settings, the console). Returns why it can't, or null. */
 export function openInputCheck(): string | null {
+  // Never over live play (a bind, an alias, the console over the chat's free cursor): its keys would reach the game.
+  const live = refuseOverPlay("The input check");
+  if (live) return live;
   if (current?.isOpen) return null;
   // A dialog's close event comes a task after close(): finish the last check now (its source shares the lock target).
   current?.closed();

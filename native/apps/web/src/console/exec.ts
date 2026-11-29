@@ -43,8 +43,8 @@ export interface ConsoleHost {
   menu?(): boolean;
   /** `inputcheck`: opens the input check; why it can't, or null. Absent: this client has none. */
   inputCheck?(): string | null;
-  /** `benchmark`: Settings → Graphics → Run benchmark. */
-  benchmark?(): void;
+  /** `benchmark`: Settings → Graphics → Run benchmark; why it can't open (live play), or nothing. */
+  benchmark?(): string | null | void;
   /** Saved configs (host_writeconfig / exec): name -> Source config text, kept in this browser. */
   configs?: ConfigStore;
 }
@@ -425,9 +425,12 @@ export class ConsoleRunner {
         if (why) this.out(why, "err");
         return;
       }
-      case "benchmark":
+      case "benchmark": {
         if (!h.benchmark) return this.out("benchmark: only in the game.", "err");
-        return h.benchmark();
+        const why = h.benchmark();
+        if (why) this.out(why, "err");
+        return;
+      }
       case "disconnect":
       case "quit":
       case "exit":

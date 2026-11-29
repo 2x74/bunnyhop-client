@@ -14,7 +14,7 @@ export function settingsLine(run: BenchRun): string {
   const look = e.potato ? "Potato mode" : `${{ source: "Source", classic: "Plain", enhanced: "Enhanced", cinematic: "Cinematic" }[e.look] ?? e.look} look`;
   const quality = e.quality === "custom" ? "Custom" : e.quality ? e.quality[0].toUpperCase() + e.quality.slice(1) : "";
   const aa = e.msaa ? `MSAA ${e.msaa}×` : "No MSAA";
-  const pace = e.pacing === "uncapped" ? "Exceed monitor FPS" : "Display-synced";
+  const pace = e.pacing === "uncapped" ? "Exceed monitor FPS" : e.pacing === "browser" ? "Whole browser uncapped" : "Display-synced";
   return [`${e.width}×${e.height}`, look, quality, aa, pace, e.fpsLimit ? `${e.fpsLimit} FPS limit` : ""].filter(Boolean).join(" · ");
 }
 

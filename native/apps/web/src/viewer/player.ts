@@ -13,7 +13,7 @@
 // (crates/core/tests/snapshot.rs); every stepped tick is also checked against the cache.
 
 import { freeState, hasStateSnapshots, restoreState, snapshotBytes, snapshotState, type Core, type PlayerState } from "../core";
-import { EVENT_JUMPED, EVENT_LANDED, EVENT_TELEPORTED, type BrushTransform } from "../core";
+import { BrushHeights, EVENT_JUMPED, EVENT_LANDED, EVENT_TELEPORTED, type BrushTransform } from "../core";
 import type { Replay } from "../replay";
 import type { PlayerPose } from "../player/pose";
 import { waterLevelAt } from "../player/map-volumes";
@@ -207,17 +207,25 @@ export class ReplayPlayer {
       d.splitCount[t] = timer.splits.length;
     };
 
-    // The stair smoothing's ride check looks at the brushes at every tick spent on the ground (as the live camera does
-    // while you walk), so a step onto a lift is told from a stair.
+    // The stair smoothing's ride check: a tick walked on the ground that moved the feet as far as some brush moved
+    // since the tick before (as the live camera looks while you walk) rides it, so a step onto a lift is told from a
+    // stair. Every ground tick keeps a raw copy of the brush heights; only a walked tick reads its copy and the one
+    // before (a multi-hour replay spent standing would otherwise build brushOrigins' maps millions of times).
     const ride = new RideCheck();
+    let heights = new BrushHeights(), before = new BrushHeights();
     const rideAt = (t: number) => {
       const f = d.flags[t];
       if (!(f & F_GROUNDED) || f & F_LADDER) return;
+      const older = before;
+      before = heights;
+      heights = older;
+      core.brushHeights(heights);
       const z = d.pos[t * 3 + 2];
-      const riding = ride.update(t, z, core.brushOrigins());
-      const before = t > 0 ? d.flags[t - 1] : 0;
-      const walked = t > 0 && !(f & F_TELEPORTED) && before & F_GROUNDED && !(before & F_LADDER) && z !== d.pos[t * 3 - 1];
-      if (walked && riding) d.flags[t] |= F_RIDING;
+      const prev = t > 0 ? d.flags[t - 1] : 0;
+      const walked = t > 0 && !(f & F_TELEPORTED) && prev & F_GROUNDED && !(prev & F_LADDER) && z !== d.pos[t * 3 - 1];
+      if (!walked) return;
+      ride.updateHeights(t - 1, d.pos[t * 3 - 1], before);
+      if (ride.updateHeights(t, z, heights)) d.flags[t] |= F_RIDING;
     };
 
     // Tick 0 (reset + start-zone restart point): simulate's own prologue.
