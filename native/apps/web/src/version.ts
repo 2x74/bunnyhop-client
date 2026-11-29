@@ -45,7 +45,7 @@
    two words, and VERSION stays below 0.1.0 while STAGE is alpha.
    ============================================================ */
 
-export const VERSION = "0.0.44";
+export const VERSION = "0.0.45";
 
 /** Release stage, printed after the number ("v0.0.4 alpha"). */
 export const STAGE = "alpha";
@@ -67,8 +67,8 @@ export interface ChangelogEntry {
 
 /** Notes for the next release, unpublished until promoted into CHANGELOG. */
 export const UPCOMING: ChangelogEntry = {
-  version: "0.0.45",
-  date: "2026-11-27",
+  version: "0.0.46",
+  date: "2026-11-28",
   kind: "minor",
   title: "Next update",
   notes: [],
@@ -76,6 +76,30 @@ export const UPCOMING: ChangelogEntry = {
 
 /** Newest first. */
 export const CHANGELOG: ChangelogEntry[] = [
+  {
+    version: "0.0.45",
+    date: "2026-11-28",
+    kind: "minor",
+    title: "Smooth stairs, a benchmark, an input check and a Level leaderboard",
+    notes: [
+      "Smooth stairs: walking up or down steps, your view glides instead of jumping a step at a time, as in CS:S. Hop chains look the same as before, and your movement, aim and times are untouched. First-person replays, watching someone in a server and exported videos glide too. Settings → Viewmodel → Smooth stairs turns it off (cl_smoothstairs 0).",
+      "A benchmark: Settings → Graphics → Run benchmark plays four fixed scenes (corridors, the same with 12 players, open terrain and water) and shows your average FPS, 1% and 0.1% lows, stutters and a frame-time graph. It keeps your last 10 runs so you can compare settings, and makes a card you can save or copy. It runs from the main menu.",
+      "Detect best settings, under the graphics presets, picks a preset for your GPU again the way a first visit does, and shows what would change before you accept.",
+      "An input check: Settings → Mouse → Input check watches your mouse, keys and scroll wheel for a few seconds and says in plain words whether anything is off (report rate, raw input, late input, the spike filter, the scroll wheel), with a button for what a setting can fix and a report you can copy into a bug report.",
+      "A Level leaderboard on Stats → Game stats, next to World records. /leaderboard in Discord has it too.",
+      "Firefox: fast flicks are no longer thrown away in sessions where the browser's input clock runs behind. If hard turns felt ignored, this was it.",
+      "Input reaches the game sooner in two cases: in the first seconds after you start playing, where key presses could land one tick late, and on browsers with late input timestamps, where input stayed about 8 ms late for a minute or more.",
+      "A key or mouse-button tap shorter than one tick (10 ms) now counts for that tick instead of being dropped. With null binds, the key you pressed last wins.",
+      "Exceed monitor FPS: the mouse no longer gets stuck on once-per-frame motion when you click into the game while moving it.",
+      "The tutorial no longer hitches at every lesson: the demo bunny and your knife are prepared while the map loads.",
+      "Full servers draw faster: bunnies, hats and back items take about a quarter of the memory they did, and other players cost about a third less GPU time in our tests.",
+      "Graphics: a Pixel density setting (1×, 1.5×, 2×) under Resolution. The Medium preset uses 1×, so laptops with display scaling draw fewer pixels; High stays at 2×. If you never changed your graphics settings, Medium moves to 1× once; anything you set yourself is kept.",
+      "HDR antialiasing (4×, 2×, Off) for maps with HDR lighting, where antialiasing costs the most.",
+      "Maps with many see-through props skip the ones off screen (bhop_quiet2 draws about 40% fewer triangles).",
+      "Maps load a little faster, with less repeated work between the download and the first frame.",
+      "Changing a setting mid-run no longer disturbs the keys you are holding.",
+    ],
+  },
   {
     version: "0.0.44",
     date: "2026-11-27",

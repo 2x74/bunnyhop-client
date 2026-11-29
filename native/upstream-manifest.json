@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "repository": "https://github.com/2x74/bunnyhop",
-  "commit": "bf1a59c339bfcba32b7807ac304b64bd657b9d1d",
+  "commit": "d8f1e8fff404ca315716a70d9e3342f656e526fc",
   "areas": [
     "crates/core",
     "crates/vendor",
@@ -19,7 +19,7 @@
     "native-core.patch": "302d020b28d4b24c4e5d8717afed8dd47ed66a8047e0666652e6667818a2ac61",
     "native-web.patch": "41df4221e4b4080cf0e7ca722d5a738da210b3172fcbe276913c67a9db0eff8a"
   },
-  "sourceTreeSha256": "0b6e3288ae554802910613ae20fdf7c838af251a7a71e85bbe4c1002e9e88399",
+  "sourceTreeSha256": "32930cdc4a0365e1ca12cc4d9abf7ae84a3cea517860418f1267f9f1bdc261c3",
   "sources": {
     "apps/web/src/about/about.css": "1a89ee791a663ae8e00840bf284cca40c5dfd3d1786e7808ac57a2fce6a88742",
     "apps/web/src/about/changelog-page.ts": "bfbe95c9fcb55ff795edc5aab6fc52081c9ed401f160cdf0f3af91d96fa9f1c7",
@@ -1092,7 +1092,7 @@
     "apps/web/src/upload-store.ts": "0b534fe38dae238c3b09393576c4f0efb32f36562436dff9aa783f0cd382d7e5",
     "apps/web/src/uploads.ts": "d5747b16d4d64eec9f2c17a53cdb0bc9d9bcdf8a932e351e60ef3aea691254e9",
     "apps/web/src/verifier.ts": "c9665fd3b3c0c782e13c5d9faae49737ecd93081c87bca0fd0bdb3c5c684c976",
-    "apps/web/src/version.ts": "80b028a57edf4e4f31c309df5924047628de753b9b93f58cfc74f10fc1e1db8c",
+    "apps/web/src/version.ts": "468c922b6faa078ed507225c500b72ffac58cda1efe4c2731ef77289a95fc4d3",
     "apps/web/src/video-grade.ts": "1185315b5990ea8d155596ba092e9fd60113c43adf1ad64fcfb03368ddc6c558",
     "apps/web/src/video-settings.ts": "60db218f25f6327dcbdfc08207f71c5cda2a624bdf68286ef64358bb00c7f7ab",
     "apps/web/src/viewer/arms.ts": "13dbb10c27e9491783e051dbc879065047d8512dca648c90b6a46515786261b0",
@@ -2555,7 +2555,7 @@
     "apps/web/src/upload-store.ts": "0b534fe38dae238c3b09393576c4f0efb32f36562436dff9aa783f0cd382d7e5",
     "apps/web/src/uploads.ts": "d5747b16d4d64eec9f2c17a53cdb0bc9d9bcdf8a932e351e60ef3aea691254e9",
     "apps/web/src/verifier.ts": "c9665fd3b3c0c782e13c5d9faae49737ecd93081c87bca0fd0bdb3c5c684c976",
-    "apps/web/src/version.ts": "80b028a57edf4e4f31c309df5924047628de753b9b93f58cfc74f10fc1e1db8c",
+    "apps/web/src/version.ts": "468c922b6faa078ed507225c500b72ffac58cda1efe4c2731ef77289a95fc4d3",
     "apps/web/src/video-grade.ts": "1185315b5990ea8d155596ba092e9fd60113c43adf1ad64fcfb03368ddc6c558",
     "apps/web/src/video-settings.ts": "60db218f25f6327dcbdfc08207f71c5cda2a624bdf68286ef64358bb00c7f7ab",
     "apps/web/src/viewer/arms.ts": "13dbb10c27e9491783e051dbc879065047d8512dca648c90b6a46515786261b0",
