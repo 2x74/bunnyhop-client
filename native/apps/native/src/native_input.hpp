@@ -144,11 +144,7 @@ uint32_t null_bind_buttons(const Timeline &timeline, const NullBindPresses &lega
     if (!timeline.timed()) return legacy.resolve();
     std::array<uint32_t, 128> presses{};
     size_t count = 0;
-    for (const auto &code : timeline.queue().keys) {
-        if (count == presses.size()) break;
-        presses[count++] = timeline.binds().of(code);
-    }
-    for (const auto &code : timeline.queue().taps) {
+    for (const auto &code : timeline.queue().order) {
         if (count == presses.size()) break;
         presses[count++] = timeline.binds().of(code);
     }

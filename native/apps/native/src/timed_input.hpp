@@ -79,8 +79,11 @@ public:
     std::vector<std::string> keys;
     // Codes pressed and released again before the last tick's cutoff: a tap shorter than a tick. They hold that one
     // tick, as CS:S's "impulse down" does (a key pressed since the last usercmd counts for it even if it is up again).
-    // In press order, after |keys|; the website's TimedInput.taps.
+    // By latest press (|order| places them among |keys|); the website's TimedInput.taps.
     std::vector<std::string> taps;
+    // Every code the last tick holds (|keys| and |taps|) in the order of its latest press, for null binds' "newest
+    // wins": the keys held since before the tick, then the ones pressed within it. The website's TimedInput.order.
+    std::vector<std::string> order;
     // Pulse bits the last take() gave its command alone.
     uint32_t pulse = 0;
     // Since the session began.
@@ -98,6 +101,7 @@ public:
         pulses_.reserve(storage_limit);
         keys.reserve(128);
         taps.reserve(128);
+        order.reserve(256);
         pressed_since_take_.reserve(128);
     }
 
@@ -268,11 +272,41 @@ public:
         return taken;
     }
 
+    // This tick's taps (keys pressed since the last tick, folded edges included, that are already up again) and its
+    // press order. take() does this; --frames, which takes everything with flush(), calls it per tick.
+    void take_taps() {
+        taps.clear();
+        order.clear();
+        for (const auto &code : keys) {
+            if (std::find(pressed_since_take_.begin(), pressed_since_take_.end(), code) == pressed_since_take_.end()) {
+                order.push_back(code);
+            }
+        }
+        for (const auto &code : pressed_since_take_) {
+            if (std::find(keys.begin(), keys.end(), code) == keys.end()) {
+                taps.push_back(code);
+            }
+            order.push_back(code);
+        }
+        pressed_since_take_.clear();
+    }
+
+    // The simulation is stopped this frame (paused, a menu, loading, a race countdown, the replay viewer), after
+    // flush(): the keys pressed and released meanwhile and the pending pulses never reach the first tick after it, as
+    // on the website (TimedInput.idle). The held keys keep what flush() applied.
+    void drop_presses() {
+        taps.clear();
+        order.clear();
+        pressed_since_take_.clear();
+        clear_pulses();
+    }
+
     // No held movement keys and no pending edges.
     void release_keys() {
         folded_edges_ = false;
         keys.clear();
         taps.clear();
+        order.clear();
         pressed_since_take_.clear();
         edges_.clear();
         edge_head_ = 0;
@@ -445,27 +479,16 @@ private:
         }
     }
 
-    // A press moves the key to the newest.
+    // A press moves the key to the newest, in |keys| and in the presses since the last tick.
     void apply_edge(const Edge &edge) {
         keys.erase(std::remove(keys.begin(), keys.end(), edge.code), keys.end());
         if (!edge.down) {
             return;
         }
         keys.push_back(edge.code);
-        if (std::find(pressed_since_take_.begin(), pressed_since_take_.end(), edge.code) == pressed_since_take_.end()) {
-            pressed_since_take_.push_back(edge.code);
-        }
-    }
-
-    // This tick's taps: keys pressed since the last tick (folded edges included) that are already up again.
-    void take_taps() {
-        taps.clear();
-        for (const auto &code : pressed_since_take_) {
-            if (std::find(keys.begin(), keys.end(), code) == keys.end()) {
-                taps.push_back(code);
-            }
-        }
-        pressed_since_take_.clear();
+        const auto pressed = std::remove(pressed_since_take_.begin(), pressed_since_take_.end(), edge.code);
+        pressed_since_take_.erase(pressed, pressed_since_take_.end());
+        pressed_since_take_.push_back(edge.code);
     }
 
     void adapt() {

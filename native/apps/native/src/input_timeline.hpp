@@ -122,10 +122,12 @@ public:
         queue_.add_pulse(at, bits);
     }
 
-    // Before the frame's ticks. When nothing will tick, pending input goes to the view now.
+    // Before the frame's ticks. When nothing will tick, pending input goes to the view now, and what was tapped
+    // meanwhile is dropped: a key tapped during a race countdown is not held on the first tick after "go".
     void begin_frame(Input &input, bool simulating, uint64_t wall_ns) {
         if (!simulating) {
             commit_pending(input);
+            queue_.drop_presses();
             input.consume_all();
         } else if (!timed_) {
             input.arrived(wall_ns);
@@ -138,6 +140,7 @@ public:
         tick_contributed_ = false;
         if (frames_mode) {
             commit_pending(input);
+            queue_.take_taps();
             input.consume_all();
             input.pulse |= queue_.take_pulses(INT64_MAX);
             return;

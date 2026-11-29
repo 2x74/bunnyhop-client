@@ -99,6 +99,17 @@ public:
         }
     }
 
+    // A frame with the simulation stopped (a countdown, a menu): input is pumped as always, nothing ticks.
+    void stopped_frame(int64_t now) {
+        InputScheduler pump_schedule = scheduler;
+        pump_schedule.frame(uint64_t(now), true, uint64_t(tick_ns));
+        timeline.begin_pump(input, uint64_t(now), pump_schedule, uint64_t(tick_ns));
+        pump(now);
+        last_frame_ = now;
+        scheduler.frame(uint64_t(now), false, uint64_t(tick_ns));
+        timeline.begin_frame(input, false, uint64_t(now));
+    }
+
     // Frames every |period| ns from the last frame up to |until|; frames inside [gap_from, gap_to) are skipped.
     void run(int64_t until, int64_t period, int64_t gap_from = 0, int64_t gap_to = 0) {
         for (int64_t t = last_frame_ + period; t <= until; t += period) {
