@@ -1,6 +1,7 @@
 // The two lightmap textures against a recording GL: after every change the texture drawn with holds the whole atlas,
 // a change never writes the texture the frame before drew with, and only the first change makes a texture.
 #include "lightmap_textures.hpp"
+#include <algorithm>
 #include <cassert>
 #include <cstdint>
 #include <map>
