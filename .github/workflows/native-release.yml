@@ -92,8 +92,9 @@ jobs:
             -o target/qualification-inputs.tar.gz
       - run: bun apps/native/tools/landfix-release.ts --stage
       - run: bun run wasm
-      - run: bun run check
+      # Before the check: ui/viewmodel-meshes.test.ts reads the exported meshes.
       - run: bun apps/native/src/export-viewmodels.ts
+      - run: bun run check
       - run: bun apps/native/src/export-presentation.ts
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
