@@ -290,8 +290,8 @@ void practice_to_segmented(const std::filesystem::path &root, bool keep_speed, b
 }
 
 // Segmented selected and a bonus played as Normal (client.cpp restart: a bonus track runs autohop): a checkpoint
-// saved there has a Normal path. A teleport to it from a clean Segmented attempt on the main track is refused, as on the
-// website, so the attempt never becomes a Normal run carrying a load (uploaded, then archived as a counted finish).
+// saved there has a Normal path. A teleport to it from a clean Segmented attempt on the main track is refused, as on
+// the website, so the attempt never becomes a Normal run carrying a load (uploaded, then archived as a counted finish).
 void normal_checkpoint_in_segmented(const std::filesystem::path &root) {
     const auto map = root / "fixture.bsp";
     const std::unique_ptr<BhContext, decltype(&bh_destroy)> core(bh_create(), bh_destroy);

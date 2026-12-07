@@ -1031,13 +1031,12 @@ int run(const native::Options &opt) {
                             toast("Checkpoint " + std::to_string(practice.number()) + " of "
                                   + std::to_string(practice.checkpoints.size()));
                     } else {
-                        // In Normal, a teleport that keeps the checkpoint's speed takes this attempt's recording
-                        // back along the checkpoint's path (practice_segmented.hpp).
-                        const native::TeleportFollow place{
-                                practice.segmented, room.spectator_target.has_value(), recorder.replay_map, map_id
-                        };
-                        const bool may_follow =
-                                native::teleport_may_follow(place, cp, prefs.practice_keep_velocity);
+                        // A Normal teleport keeping the checkpoint's speed follows its path (practice_segmented.hpp).
+                        const bool may_follow = native::teleport_may_follow(
+                                {practice.segmented, room.spectator_target.has_value(), recorder.replay_map, map_id},
+                                cp,
+                                prefs.practice_keep_velocity
+                        );
                         const auto restored = practice.restore(core.get(), may_follow);
                         if (restored.followed) {
                             if (const auto notice = practice.activate(core.get(), "teleport")) toast(*notice, 5000);
