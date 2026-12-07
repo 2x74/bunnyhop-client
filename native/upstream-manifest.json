@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "repository": "https://github.com/2x74/bunnyhop",
-  "commit": "0fd06e40dedbdb5cd82cfecc1e955553201d8a5e",
+  "commit": "49c0cf61330940730abad9eddcb7fd224f7d7cc2",
   "areas": [
     "crates/core",
     "crates/vendor",
@@ -19,7 +19,7 @@
     "native-core.patch": "be8f59821da616d79816f97012e5cc490238c00d7bd7acf47d22841473c2515c",
     "native-web.patch": "5a69117aed80587b815ddc87c26713e0599b369ada233dbed5f24dfd885b529c"
   },
-  "sourceTreeSha256": "93e14820a9fc466b78cc5c61a468a58ef929bd014192ff78528b43dc97647bb5",
+  "sourceTreeSha256": "4fc22792709714502e3b7eefe8097d1901433b681817a90203ac8b3b58f79f05",
   "sources": {
     "apps/web/src/about/about.css": "1a89ee791a663ae8e00840bf284cca40c5dfd3d1786e7808ac57a2fce6a88742",
     "apps/web/src/about/changelog-page.ts": "bfbe95c9fcb55ff795edc5aab6fc52081c9ed401f160cdf0f3af91d96fa9f1c7",
@@ -1119,7 +1119,7 @@
     "apps/web/src/upload-store.ts": "0b534fe38dae238c3b09393576c4f0efb32f36562436dff9aa783f0cd382d7e5",
     "apps/web/src/uploads.ts": "d5747b16d4d64eec9f2c17a53cdb0bc9d9bcdf8a932e351e60ef3aea691254e9",
     "apps/web/src/verifier.ts": "1afebe081df00e696693e512a92cbb7cbe4fa9d83bfd173e849575ac51824e01",
-    "apps/web/src/version.ts": "b2919ed55c8c17ef222ef25f4135aa238c38f2659034327013e46f4ec97bec82",
+    "apps/web/src/version.ts": "c35be49087614a607475f635e67c7e878bf71343c24634792e53d0fd3d923180",
     "apps/web/src/video-grade.ts": "1185315b5990ea8d155596ba092e9fd60113c43adf1ad64fcfb03368ddc6c558",
     "apps/web/src/video-settings.ts": "60db218f25f6327dcbdfc08207f71c5cda2a624bdf68286ef64358bb00c7f7ab",
     "apps/web/src/viewer/arms.ts": "13dbb10c27e9491783e051dbc879065047d8512dca648c90b6a46515786261b0",
@@ -2610,7 +2610,7 @@
     "apps/web/src/upload-store.ts": "0b534fe38dae238c3b09393576c4f0efb32f36562436dff9aa783f0cd382d7e5",
     "apps/web/src/uploads.ts": "d5747b16d4d64eec9f2c17a53cdb0bc9d9bcdf8a932e351e60ef3aea691254e9",
     "apps/web/src/verifier.ts": "1afebe081df00e696693e512a92cbb7cbe4fa9d83bfd173e849575ac51824e01",
-    "apps/web/src/version.ts": "b2919ed55c8c17ef222ef25f4135aa238c38f2659034327013e46f4ec97bec82",
+    "apps/web/src/version.ts": "c35be49087614a607475f635e67c7e878bf71343c24634792e53d0fd3d923180",
     "apps/web/src/video-grade.ts": "1185315b5990ea8d155596ba092e9fd60113c43adf1ad64fcfb03368ddc6c558",
     "apps/web/src/video-settings.ts": "60db218f25f6327dcbdfc08207f71c5cda2a624bdf68286ef64358bb00c7f7ab",
     "apps/web/src/viewer/arms.ts": "13dbb10c27e9491783e051dbc879065047d8512dca648c90b6a46515786261b0",
