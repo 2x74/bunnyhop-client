@@ -35,6 +35,7 @@
 // happens before the browser and can't be blocked from a page.
 
 import type { Input } from "./input";
+import type { GuardAction } from "./run-guard";
 import { setPauseMenuVisible } from "./menu";
 import { h } from "./ui/dom";
 import { keyLabel, prefs } from "./ui/settings";
@@ -78,6 +79,8 @@ const S = {
   input: null as Input | null,
   /** A timed attempt is in progress (set once the map's session exists). */
   attempt: null as (() => boolean) | null,
+  /** Long run guard for menu actions (main.ts, run-guard.ts): the run's seconds when `a` should ask first, else null. */
+  runGuard: null as ((a: GuardAction) => number | null) | null,
   /** Fullscreen this page asked for (vs F11 / none). */
   ownFullscreen: false,
   /** The player left fullscreen on purpose while paused: don't force it back on this map. */
@@ -134,6 +137,16 @@ export function initPlayLock(input: Input): void {
 export function setPlayAttempt(fn: () => boolean): void {
   S.attempt = fn;
   maybeShowCtrlWHint();
+}
+
+/** In a map: the long run guard for menu actions (run-guard.ts guardNeeded with the player's settings). */
+export function setRunGuard(fn: (a: GuardAction) => number | null): void {
+  S.runGuard = fn;
+}
+
+/** The run's seconds when menu action `a` should ask first (menu.ts askEndRun), else null (outside a map: null). */
+export function runGuardSeconds(a: GuardAction): number | null {
+  return S.runGuard?.(a) ?? null;
 }
 
 /** A timed attempt is in progress (the leave guard's test, without the recent-lock part): menu.ts Exit game asks then. */

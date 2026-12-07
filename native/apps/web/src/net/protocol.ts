@@ -897,6 +897,12 @@ export interface RosterPlayer {
    * client says so with { t: "practice" }; patched live. Absent from older servers; older clients ignore it.
    */
   practice?: boolean;
+  /**
+   * (0.0.46) The practice timescale they play at while practising slowed (0.1 to 0.99; practice-mode/timescale.ts), from
+   * their { t: "practice", scale }: the tag says "practice · 0.5x". Absent or null: 1x, or not practising. Cosmetic like
+   * `practice`. Older clients and native ignore it.
+   */
+  slow?: number | null;
   /** Voice: muted from talking in this room by staff or the lobby's host (patched live). Absent: not muted. */
   voiceMuted?: boolean;
   /** A supporter's avatar decoration (supporter-looks.ts AVATAR_DECOS), read at join. Absent: none. */
@@ -1018,6 +1024,8 @@ export interface Announcement {
   time: number;
   /** Rank on the global board (verified). */
   rank: number | null;
+  /** The place a PB moved up from, when it moved up (the chat line's "rank #16 → #3"). */
+  prevRank?: number;
   /** Previous server record holder's time, when kind = "sr". */
   prev?: number | null;
 }
@@ -1158,8 +1166,10 @@ export type ClientMsg =
    * (0.0.36) The attempt is practice (on) or a real run again (off): the room patches the roster's `practice` for the
    * others. Cosmetic: the room never trusts it for records (only verified replays are announced). Sent on change (at
    * most about twice a second) and after every welcome. Older servers drop it.
+   * (0.0.46) `scale`: the practice timescale while slowed (TIMESCALE_MIN to below 1, two decimals; absent = 1x), for the
+   * others' tag (roster `slow`). Cosmetic too: the room only clamps and relays it. Older servers ignore the key.
    */
-  | { t: "practice"; on: boolean }
+  | { t: "practice"; on: boolean; scale?: number }
   /**
    * Voice chat (net/voice-wire.ts): this socket wants voice frames (`listen`; voice on in its settings). Sent after
    * every welcome of a room that says `voice` and on change. Without it the room sends this socket no voice at all,
@@ -1177,6 +1187,9 @@ export type ClientMsg =
    * drop it.
    */
   | { t: "logs"; min: number | null };
+
+/** The slowest practice timescale a { t: "practice" } may carry (practice-mode/timescale.ts TIMESCALE_MIN). */
+export const PRACTICE_SCALE_MIN = 0.1;
 
 /** Validates a client control frame. Returns null for anything malformed (the room drops it). */
 export function parseClientMsg(text: string): ClientMsg | null {
@@ -1202,8 +1215,14 @@ export function parseClientMsg(text: string): ClientMsg | null {
       return typeof o.map === "string" && o.map.length <= 64 ? { t: "nominate", map: o.map } : null;
     case "knife":
       return typeof o.knife === "string" && typeof o.finish === "string" && o.knife.length <= 48 && o.finish.length <= 48 ? { t: "knife", knife: o.knife, finish: o.finish } : null;
-    case "practice":
-      return typeof o.on === "boolean" ? { t: "practice", on: o.on } : null;
+    case "practice": {
+      if (typeof o.on !== "boolean") return null;
+      if (o.scale === undefined) return { t: "practice", on: o.on };
+      // Practice timescale (0.0.46): 0.1 to 1 only (a modded client's 2x is refused, never shown); 1 is no scale.
+      if (typeof o.scale !== "number" || !Number.isFinite(o.scale) || o.scale < PRACTICE_SCALE_MIN - 1e-9 || o.scale > 1 + 1e-9) return null;
+      const scale = Math.round(o.scale * 100) / 100;
+      return o.on && scale < 1 ? { t: "practice", on: true, scale } : { t: "practice", on: o.on };
+    }
     case "voice":
       return typeof o.listen === "boolean" ? { t: "voice", listen: o.listen } : null;
     case "logs":

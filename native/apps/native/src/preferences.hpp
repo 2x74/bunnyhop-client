@@ -32,6 +32,7 @@ struct Preferences {
     bool strafe_trainer;
     bool strafe_trainer_hints;
     bool practice_keep_velocity;
+    bool practice_keep_checkpoints;
     bool hold_restart;
     int hold_restart_after_minutes;
     // Other players' hop effects (cl_hopfx) and your Robe's sleeves in first person (cl_firstpersonrobe).

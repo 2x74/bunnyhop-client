@@ -2,6 +2,7 @@
 // gifts, records, the host handover, a kick or a refused join. The room sends only events for these; each client
 // words them. Kinds and tones are net/hud.ts ChatLineOpts: "server" (» ...), "admin", "private" ((to you) ...),
 // "local" and "announce" with a tone.
+import { rankText } from "../../web/src/hud/rank-change";
 import type { Announcement, RoomInfo, ServerMsg } from "../../web/src/net/protocol";
 import { formatTime } from "../../web/src/timer";
 import { styleLabel } from "../../web/src/styles";
@@ -68,7 +69,7 @@ export function announceLine(a: Announcement): RoomChatLine {
   const style = a.style !== "autohop" ? ` (${styleLabel(a.style)})` : "";
   const where = `${a.map}${a.track ? ` ${trackName(a.track)}` : ""}`;
   const time = formatTime(a.time);
-  const rank = a.rank ? ` · rank #${a.rank}` : "";
+  const rank = a.rank ? ` · rank ${rankText(a)}` : "";
   const prev = a.prev ? ` (was ${formatTime(a.prev)})` : "";
   let text: string;
   if (a.kind === "wr") text = `★ NEW WORLD RECORD by ${a.name} on ${where}: ${time}${style}${prev}`;

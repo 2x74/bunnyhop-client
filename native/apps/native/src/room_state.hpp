@@ -8,6 +8,7 @@
 #include <nlohmann/json.hpp>
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 #include <deque>
 #include <limits>
 #include <optional>
@@ -78,6 +79,19 @@ void draw_vote(Hud &hud, int width, int height, float percent, const VoteDisplay
     hud.overlay_end(width, height);
 }
 
+// " · 0.5x" after a slowed player's practice tag (web practice-mode/timescale.ts timescaleLabel: two decimals at most).
+inline void append_timescale(HudLabel<48> &out, double scale) {
+    char number[16];
+    std::snprintf(number, sizeof number, "%.2f", std::round(scale * 100) / 100);
+    std::string_view text(number);
+    while (text.ends_with('0'))
+        text.remove_suffix(1);
+    if (text.ends_with('.')) text.remove_suffix(1);
+    out.append(" · ");
+    out.append(text);
+    out.append("x");
+}
+
 class RoomState {
     struct Sample {
         BhGhostFrame frame;
@@ -103,6 +117,8 @@ class RoomState {
         bool clock = false, spectator = false;
         // Their attempt is practice (roster `practice`, rooms from web 0.0.36): the tag says so instead of a time.
         bool practice = false;
+        // Their practice timescale while slowed (roster `slow`, web 0.0.46): "practice · 0.5x". 0 = 1x.
+        double slow = 0;
         uint32_t rendered = 0;
         double rendered_at = -1;
         // The tick drawn, advanced at real time and eased toward the interpolation target (playback_tick).
@@ -115,6 +131,8 @@ class RoomState {
     bool closed_ = false;
     HudScoreboard display_;
     bool decorated_display_ = false;
+    std::string solo_tier_map_;
+    int solo_tier_ = 0;
 
     void player(const nlohmann::json &p, bool patch = false) {
         const unsigned slot = p.at("slot").get<unsigned>();
@@ -174,6 +192,11 @@ class RoomState {
         if (!patch || p.contains("practice")) {
             const auto practice = p.find("practice");
             peer.practice = practice != p.end() && practice->is_boolean() && practice->get<bool>();
+        }
+        if (!patch || p.contains("slow")) {
+            const auto slow = p.find("slow");
+            const bool slowed = slow != p.end() && slow->is_number() && *slow > 0 && *slow < 1;
+            peer.slow = slowed ? slow->get<double>() : 0;
         }
         if (!patch || p.contains("spec")) {
             peer.spectator = p.contains("spec") && !p["spec"].is_null();
@@ -316,11 +339,20 @@ public:
         decorated_display_ = message.contains("head") && message["head"].is_object();
     }
 
+    // The loaded map's tier for the solo board, from the menu's map index (ui/solo-tier.ts). A room's tier comes
+    // with its map event instead.
+    void map_tier(const std::string &map, int tier) {
+        solo_tier_map_ = map;
+        solo_tier_ = tier;
+        if (id.empty() && display_.head.room == "Solo" && display_.head.map == map) display_.head.tier = tier;
+    }
+
     void solo_display(const std::string &map, const std::string &name, const std::string &style) {
         if (!id.empty()) return;
         display_.clear();
         display_.head.room = "Solo";
         display_.head.map = map;
+        display_.head.tier = solo_tier_map_ == map ? solo_tier_ : 0;
         display_.head.max = 1;
         display_.count = 1;
         auto &row = display_.rows[0];
@@ -735,6 +767,7 @@ public:
         };
         if (peer.practice) {
             detail("practice");
+            if (peer.slow > 0) append_timescale(out, peer.slow);
         } else if (wire.timer == timer_running || wire.timer == timer_finished) {
             const double running =
                     wire.timer == timer_running && peer.meta_at > 0 ? std::max(0., now - peer.meta_at) : 0;

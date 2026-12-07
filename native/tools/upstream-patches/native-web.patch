@@ -1,8 +1,8 @@
 diff --git a/apps/web/src/api.ts b/apps/web/src/api.ts
-index 4029835..b5579cb 100644
+index 5f48c42..9d582d1 100644
 --- a/apps/web/src/api.ts
 +++ b/apps/web/src/api.ts
-@@ -1025,11 +1025,23 @@ const countWrite = (init: RequestInit) => {
+@@ -1050,11 +1050,23 @@ const countWrite = (init: RequestInit) => {
    if (m !== "GET" && m !== "HEAD") writes++;
  };
  
@@ -28,7 +28,7 @@ index 4029835..b5579cb 100644
    } catch (e) {
      if (e instanceof ApiUnavailable) throw e;
      throw new ApiUnavailable();
-@@ -1038,24 +1050,26 @@ async function request(path: string, init: ApiRequestInit = {}): Promise<Respons
+@@ -1063,24 +1075,26 @@ async function request(path: string, init: ApiRequestInit = {}): Promise<Respons
    return res;
  }
  
@@ -61,7 +61,7 @@ index 4029835..b5579cb 100644
    if (!res.ok) {
      if (!body?.error) throw new ApiUnavailable();
      throw new ApiError(res.status, body.error, body.message ?? `HTTP ${res.status}`, body as Record<string, unknown>);
-@@ -1228,19 +1242,19 @@ export const api = {
+@@ -1253,19 +1267,19 @@ export const api = {
     * reserved, ...), 409 "taken" / "held" (body.suggestion; registered players), 429 "rename_limit". Guests asking for a
     * taken name get a numbered variant: the result has nameAdjusted. oldNameHeld: the name left behind is kept for them.
     */
@@ -87,7 +87,7 @@ index 4029835..b5579cb 100644
      setMe(user);
      return user;
    },
-@@ -1264,12 +1278,12 @@ export const api = {
+@@ -1289,12 +1303,12 @@ export const api = {
      return json("/me/links", { cache: "no-cache" });
    },
    /** Strict: 400 bad_links names the platform (`body.platform`) and what's wrong. */
@@ -104,7 +104,7 @@ index 4029835..b5579cb 100644
    },
    /** Your support (Settings → Account, the Support page). 401 without a session. */
    async mySupport(): Promise<MySupport> {
-@@ -1278,29 +1292,29 @@ export const api = {
+@@ -1303,17 +1317,17 @@ export const api = {
    async giftWallet(): Promise<GiftWallet> {
      return json("/me/gifts", { cache: "no-store" });
    },
@@ -126,6 +126,11 @@ index 4029835..b5579cb 100644
 +  async saveNameBadges(settings: { nameBadges: string[]; gifterColors?: string[]; gifterAnimated?: boolean }, dispatch?: RequestDispatch): Promise<NameBadgeSettings> {
 +    return json("/me/name-badges", post(settings), dispatch);
    },
+   /** May this player send stage zones for `map` (Contributors and zones.review staff; apps/api/src/zone-proposals.ts). */
+   async zoneAccess(map: string): Promise<{ allowed: boolean; reason?: string; sha256?: string; base?: string }> {
+@@ -1324,16 +1338,16 @@ export const api = {
+     return json("/zones/proposals", post(p));
+   },
    /** A supporter's name look, badge switch, About listing (403 not_supporter for everyone else). */
 -  async saveSupporter(s: Partial<Pick<SupporterSettings, "nameColor" | "nameEffect" | "nameColor2" | "nameFont" | "nameStyle" | "avatarDeco" | "cardBorder" | "cardEffect" | "hoverFx" | "showBadge" | "showOnBoard" | "playerGlow">>): Promise<SupporterSettings> {
 -    return json("/me/supporter", post(s));
@@ -144,7 +149,7 @@ index 4029835..b5579cb 100644
    },
    /** The About page's thank-you list (names of supporters who opted in). */
    async supporters(): Promise<{ names: string[]; top: TopSupporter[] }> {
-@@ -1311,8 +1325,8 @@ export const api = {
+@@ -1344,8 +1358,8 @@ export const api = {
      return json<AccountView>("/me/account", { cache: "no-store" });
    },
    /** Removes a sign-in method (refused for the last one: ApiError 400 "last_method"). A password needs `current` (or the recovery window). */
@@ -155,7 +160,7 @@ index 4029835..b5579cb 100644
      setMe(v.user);
      return v;
    },
-@@ -1365,23 +1379,28 @@ export const api = {
+@@ -1398,23 +1412,28 @@ export const api = {
      return json<OnboardingState>("/me/onboarding", post(o));
    },
    /** Discord-linked players: show (or hide) their Discord avatar publicly. Off by default; there are no uploads. */
@@ -187,10 +192,10 @@ index 4029835..b5579cb 100644
 +  async reportPlaytime(seconds:number,dispatch?:RequestDispatch):Promise<unknown> {
 +    return json("/me/playtime",post({seconds}),dispatch);
 +  },
-   async playerStats(id: string): Promise<{ totals: { verifiedRuns: number; jumps: number; playtimeSeconds: number; runTimeMs: number; mapsCompleted: number }; styles: { style: string; runs: number; maps: number }[]; maps: { map: string; runs: number }[]; activity: { at: number; runs: number }[] }> {
-     return json(`/players/${encodeURIComponent(id)}/stats`);
-   },
-@@ -1428,7 +1447,7 @@ export const api = {
+   /**
+    * `sync`: the player's average sync over their Normal PB runs, sent for your own stats and for a player who shows it
+    * on their profile (else null). `syncPublic`: your own stats only, the "Show average sync on my profile" switch.
+@@ -1469,7 +1488,7 @@ export const api = {
     * Uploads the server refuses outright (unranked map, zone/build mismatch, rate limit, ...) resolve to
     * { id: "", status: "rejected", reason, code } rather than throwing.
     */
@@ -199,7 +204,7 @@ index 4029835..b5579cb 100644
      // ?room=<id>: played in a multiplayer room, so the room announces the verified result (PB / top 10 / SR / WR).
      // &race=<id>: a run for the room's race you're in (net/race.ts): the room ties it to the race.
      // ?gauntlet=<attemptId>: a run in a gauntlet attempt (gauntlet/): the reply says whether it became the next split.
-@@ -1449,7 +1468,7 @@ export const api = {
+@@ -1490,7 +1509,7 @@ export const api = {
        if (opts.mouse) form.append("mouse", JSON.stringify(opts.mouse));
        init = { method: "POST", body: form };
      }
@@ -208,7 +213,7 @@ index 4029835..b5579cb 100644
      const body = (await res.json().catch(() => null)) as (Submission & { error?: string; message?: string }) | null;
      // A 429 without our JSON (the edge's own limit) is still "not yet", not a verdict on the run (uploads.ts holds).
      if (!res.ok || !body) return { id: "", status: "rejected", reason: body?.message ?? `HTTP ${res.status}`, code: body?.error ?? (res.status === 429 ? "rate_limited" : "error") };
-@@ -1457,8 +1476,8 @@ export const api = {
+@@ -1498,8 +1517,8 @@ export const api = {
      return body;
    },
    /** A run-session heartbeat (run-clock.ts): the server signs what was recorded so far. */
@@ -219,7 +224,7 @@ index 4029835..b5579cb 100644
    },
    // --- the Daily Challenge
    async daily(): Promise<DailyView> {
-@@ -1593,16 +1612,16 @@ export const api = {
+@@ -1644,16 +1663,16 @@ export const api = {
      return json("/me/cosmetics", { cache: "no-cache" });
    },
    /** Partial update; throws ApiError(400, "bad_cosmetic") naming the slot when an item is locked or unknown. */
@@ -243,7 +248,7 @@ index 4029835..b5579cb 100644
    /** Public URL of a verified run's replay (watch links: ?replay=<url>). */
    replayUrl(runId: string): string {
 diff --git a/apps/web/src/assets/audio/manifest.json b/apps/web/src/assets/audio/manifest.json
-index 59538a3..7e0b2bd 100644
+index 3031859..f9996e6 100644
 --- a/apps/web/src/assets/audio/manifest.json
 +++ b/apps/web/src/assets/audio/manifest.json
 @@ -740,24 +740,6 @@
@@ -271,7 +276,7 @@ index 59538a3..7e0b2bd 100644
      "ui_press": {
        "variants": 1,
        "durations": [
-@@ -1141,7 +1123,14 @@
+@@ -1203,7 +1185,14 @@
    ],
    "credits": [
      "Sound effects: original, generated with ElevenLabs Sound Effects for bunnyhop.lol",
@@ -290,7 +295,7 @@ index 59538a3..7e0b2bd 100644
 +  }
  }
 diff --git a/apps/web/src/core.ts b/apps/web/src/core.ts
-index 1c32b6f..a9be659 100644
+index 5f26778..1fd093a 100644
 --- a/apps/web/src/core.ts
 +++ b/apps/web/src/core.ts
 @@ -1,5 +1,6 @@
@@ -300,7 +305,7 @@ index 1c32b6f..a9be659 100644
  
  export interface MeshGroup {
    model: number;
-@@ -480,6 +481,8 @@ export const FLIGHT_EXIT_CAP = 3510;
+@@ -513,6 +514,8 @@ export const FLIGHT_EXIT_CAP = 3510;
  
  interface Exports {
    memory: WebAssembly.Memory;
@@ -309,7 +314,7 @@ index 1c32b6f..a9be659 100644
    alloc(len: number): number;
    load_map(ptr: number, len: number): number;
    load_map_physics?: (ptr: number, len: number) => number;
-@@ -564,6 +567,27 @@ const wasmLoaders = WebAssembly as unknown as WasmLoaders;
+@@ -597,6 +600,27 @@ const wasmLoaders = WebAssembly as unknown as WasmLoaders;
  
  export class Core {
    private constructor(private x: Exports) {}
@@ -337,7 +342,7 @@ index 1c32b6f..a9be659 100644
  
    /** From wasm bytes, a fetch Response, or an already compiled module (Workers can't compile bytes at runtime). */
    static async create(source: BufferSource | WebAssembly.Module | Response | Promise<Response>): Promise<Core> {
-@@ -575,21 +599,21 @@ export class Core {
+@@ -608,21 +632,21 @@ export class Core {
    }
  
    private str(ptr: number, len: number): string {
@@ -363,7 +368,7 @@ index 1c32b6f..a9be659 100644
      if (!this.x.load_map(ptr, bsp.length)) throw new Error(this.lastError());
    }
  
-@@ -600,7 +624,7 @@ export class Core {
+@@ -633,7 +657,7 @@ export class Core {
    loadMapPhysics(bsp: Uint8Array): void {
      this.addPhysicsContent();
      const ptr = this.x.alloc(bsp.length);
@@ -372,7 +377,7 @@ index 1c32b6f..a9be659 100644
      this.commitPhysics(ptr, bsp.length);
    }
  
-@@ -616,7 +640,7 @@ export class Core {
+@@ -649,7 +673,7 @@ export class Core {
          if (done) break;
          if (off + value.length > len) throw new Error(`map stream longer than ${len} bytes`);
          // Re-take the view each chunk: memory.buffer is detached if the wasm memory grew.
@@ -381,7 +386,7 @@ index 1c32b6f..a9be659 100644
          off += value.length;
        }
        if (off !== len) throw new Error(`map stream ended at ${off} of ${len} bytes`);
-@@ -899,7 +923,7 @@ export class Core {
+@@ -937,7 +961,7 @@ export class Core {
      const levels: TextureLevel[] = [];
      for (let i = 0; i < h[1]; i++) {
        const [width, height, offset, size] = h.subarray(2 + i * 4, 6 + i * 4);
@@ -390,7 +395,7 @@ index 1c32b6f..a9be659 100644
      }
      return { format: h[0] as TextureFormat, levels };
    }
-@@ -908,7 +932,7 @@ export class Core {
+@@ -946,7 +970,7 @@ export class Core {
    lightmap(): Lightmap {
      const len = this.x.lightmap_size();
      const [width, height, hdr] = this.u32(this.x.scratch_u32_ptr(), len);
@@ -399,7 +404,7 @@ index 1c32b6f..a9be659 100644
      return { width, height, data, scale: this.x.lightmap_scale(), hdr: hdr === 1 };
    }
  
-@@ -938,12 +962,12 @@ export class Core {
+@@ -976,12 +1000,12 @@ export class Core {
    /** The BSP pakfile lump (a store-only zip of embedded content). */
    pakfile(): Uint8Array {
      const len = this.x.pak_len();
@@ -414,7 +419,7 @@ index 1c32b6f..a9be659 100644
    }
  
    /**
-@@ -1170,7 +1194,7 @@ export class Core {
+@@ -1222,7 +1246,7 @@ export class Core {
    /** Copies bytes into a fresh wasm allocation (ownership passes to the callee). */
    private give(bytes: Uint8Array): [number, number] {
      const ptr = this.x.alloc(bytes.length);
@@ -423,7 +428,7 @@ index 1c32b6f..a9be659 100644
      return [ptr, bytes.length];
    }
  
-@@ -1207,7 +1231,7 @@ export class Core {
+@@ -1259,7 +1283,7 @@ export class Core {
    /** Bytes of a file fetched via `contentProvide`/`contentAddFile` (assembled, CRC-checked), or null. */
    contentFile(path: string): Uint8Array | null {
      const len = this.cx.content_file(...this.giveStr(path));
@@ -432,7 +437,7 @@ index 1c32b6f..a9be659 100644
    }
  
    /** Supplies bytes for a pending request (archive chunk for VPKs, whole file for listings). */
-@@ -1255,7 +1279,7 @@ export class Core {
+@@ -1307,7 +1331,7 @@ export class Core {
    /** Reads a file through the current VFS (pakfile → fetched → mounts), or null (a mount hit becomes pending). */
    contentRead(path: string): Uint8Array | null {
      if (!this.cx.content_read(...this.giveStr(path))) return null;
@@ -441,7 +446,7 @@ index 1c32b6f..a9be659 100644
    }
  
    /** Pending requests of the current VFS (materials and anything read since the last `contentResolve`). */
-@@ -1469,7 +1493,7 @@ export class Core {
+@@ -1527,7 +1551,7 @@ export class Core {
      const levels: TextureLevel[] = [];
      for (let i = 0; i < h[1]; i++) {
        const [width, height, offset, size] = h.subarray(2 + i * 4, 6 + i * 4);
@@ -450,7 +455,7 @@ index 1c32b6f..a9be659 100644
      }
      return { format: h[0] as TextureFormat, levels };
    }
-@@ -1553,6 +1577,8 @@ interface ContentExports {
+@@ -1611,6 +1635,8 @@ interface ContentExports {
  
  interface RestartExports {
    memory: WebAssembly.Memory;
@@ -459,7 +464,7 @@ index 1c32b6f..a9be659 100644
    scratch_f32_ptr(): number;
    set_position?: (x: number, y: number, z: number, yaw: number) => void;
    restart_point?: () => number;
-@@ -1601,9 +1627,10 @@ export function setRestartNames(core: Core, targetname: string, classname: strin
+@@ -1659,9 +1685,10 @@ export function setRestartNames(core: Core, targetname: string, classname: strin
    const name = new TextEncoder().encode(targetname);
    const cls = new TextEncoder().encode(classname);
    const ptr = e.alloc(name.length + cls.length);
@@ -471,7 +476,7 @@ index 1c32b6f..a9be659 100644
    e.set_restart_names(ptr, name.length, cls.length);
    RESTART_NAMES.set(core, { targetname, classname });
  }
-@@ -1620,7 +1647,7 @@ export function restartPoint(core: Core): RestartPoint | null {
+@@ -1678,7 +1705,7 @@ export function restartPoint(core: Core): RestartPoint | null {
    if (!e.restart_point) return null;
    const len = e.restart_point();
    if (len < 4) return null;
@@ -480,7 +485,7 @@ index 1c32b6f..a9be659 100644
    const names = RESTART_NAMES.get(core);
    const p: RestartPoint = { position: [s[0], s[1], s[2]], yaw: s[3] };
    if (names?.targetname) p.targetname = names.targetname;
-@@ -1648,7 +1675,7 @@ export function propCollisionMesh(core: Core): Float32Array {
+@@ -1706,7 +1733,7 @@ export function propCollisionMesh(core: Core): Float32Array {
    const e = restartExports(core);
    if (!e.prop_collision_mesh) return new Float32Array(0);
    const len = e.prop_collision_mesh();
@@ -489,7 +494,7 @@ index 1c32b6f..a9be659 100644
  }
  
  // ---- replay viewer wrappers (appended; exports at the end of crates/core/src/wasm.rs) ----
-@@ -1816,7 +1843,7 @@ export function attackReport(core: Core): AttackReport | null {
+@@ -1874,7 +1901,7 @@ export function attackReport(core: Core): AttackReport | null {
    if (!x.attack_report) return null;
    const len = x.attack_report();
    if (len < 13) return null;
@@ -498,7 +503,7 @@ index 1c32b6f..a9be659 100644
    return {
      weapon: s[0],
      mode: s[1] === 2 ? 2 : 1,
-@@ -1921,7 +1948,7 @@ export function weaponReport(core: Core): WeaponReport | null {
+@@ -1979,7 +2006,7 @@ export function weaponReport(core: Core): WeaponReport | null {
    if (!x.weapon_report) return null;
    const len = x.weapon_report();
    if (len < 9) return null;
@@ -507,7 +512,7 @@ index 1c32b6f..a9be659 100644
    return { flags: s[0], active: s[1], primary: s[2], secondary: s[3], knife: s[4] !== 0, clip: s[5], clipSize: s[6], reloadTicks: s[7], burst: s[8] !== 0, floorChanged: len > 9 && s[9] !== 0, silencer: len > 10 && s[10] !== 0, silencerTicks: len > 11 ? s[11] : 0 };
  }
  
-@@ -1948,6 +1975,7 @@ export function floorWeapons(core: Core): Float32Array {
+@@ -2006,6 +2033,7 @@ export function floorWeapons(core: Core): Float32Array {
    const len = x.floor_weapons ? x.floor_weapons() : 0;
    if (len === 0) return EMPTY_F32;
    const ptr = x.scratch_f32_ptr();
@@ -910,7 +915,7 @@ index 6096588..e991496 100644
    });
    return p;
 diff --git a/apps/web/src/ui/card-editor.ts b/apps/web/src/ui/card-editor.ts
-index 569cb73..20b70a0 100644
+index decc45d..a5520c1 100644
 --- a/apps/web/src/ui/card-editor.ts
 +++ b/apps/web/src/ui/card-editor.ts
 @@ -1,3 +1,4 @@
@@ -1267,7 +1272,7 @@ index 0000000..dfd1a56
 + * API can apply response side effects. Native keeps its document across logins. */
 +export function profileWriteGuard(owner:string):RequestDispatch&{current():boolean} {return captureProfileWrite(owner,{generation:accountGeneration,owner:()=>lastKnownMe()?.id??null});}
 diff --git a/apps/web/src/ui/profile.ts b/apps/web/src/ui/profile.ts
-index 37be491..c57deb5 100644
+index d01740c..80d2bc4 100644
 --- a/apps/web/src/ui/profile.ts
 +++ b/apps/web/src/ui/profile.ts
 @@ -1,3 +1,4 @@
@@ -1275,7 +1280,7 @@ index 37be491..c57deb5 100644
  import { whisper } from "../notify";
  import { playerGlowControls } from "./player-glow-controls";
  import { DOTS } from "../social/dock";
-@@ -37,7 +38,7 @@ import "./profile.css";
+@@ -38,7 +39,7 @@ import "./profile.css";
  import { mouseFromPrefs } from "../mouse-settings";
  import { prefs } from "./settings";
  import { mouseProfileEditor, mouseProfileStats } from "./mouse-profile";
@@ -1284,7 +1289,7 @@ index 37be491..c57deb5 100644
  import { countryPicker } from "./country-picker";
  import { api, ApiError, ApiUnavailable, lastKnownMe, type PlayerGauntlets, type PointsPage, type Profile, type RunCard } from "../api";
  import { COSMETICS, supporterItem, type CosmeticChoice } from "../progression";
-@@ -176,12 +177,15 @@ export function profileScreen(id: string, a: ProfileActions, open: ProfileOpen =
+@@ -177,12 +178,15 @@ export function profileScreen(id: string, a: ProfileActions, open: ProfileOpen =
      root.removeAttribute("aria-busy");
      return root;
    }
@@ -1300,7 +1305,7 @@ index 37be491..c57deb5 100644
          render(root, p, a, open, tabs, p.player.id === early.id ? early : { id: p.player.id });
          if (ownTabs) root.prepend(tabs);
        })
-@@ -209,6 +213,7 @@ export function profileScreen(id: string, a: ProfileActions, open: ProfileOpen =
+@@ -210,6 +214,7 @@ export function profileScreen(id: string, a: ProfileActions, open: ProfileOpen =
  // ---------------------------------------------------------------------------------------------
  
  function render(root: HTMLElement, p: Profile, a: ProfileActions, open: ProfileOpen, tabsHost: HTMLElement, early: EarlyReads): void {
@@ -1308,7 +1313,7 @@ index 37be491..c57deb5 100644
    const lo = new Loadout(p);
    const news = NewTracker.forProfile(p);
    let featuredIds = p.featuredAuto ? [] : p.featured.map((r) => r.runId);
-@@ -577,9 +582,11 @@ function render(root: HTMLElement, p: Profile, a: ProfileActions, open: ProfileO
+@@ -579,9 +584,11 @@ function render(root: HTMLElement, p: Profile, a: ProfileActions, open: ProfileO
      known.set(run.runId, run);
      const next = featuredIds.includes(run.runId) ? featuredIds.filter((x) => x !== run.runId) : [...featuredIds, run.runId].slice(-5);
      try {

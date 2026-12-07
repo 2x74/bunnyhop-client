@@ -1121,6 +1121,68 @@
       "credit": "Original, generated with ElevenLabs Music for bunnyhop.lol"
     }
   ],
+  "wr": [
+    {
+      "id": "wr-overtake",
+      "title": "Overtake",
+      "role": "wr",
+      "duration": 8.77,
+      "bpm": 155,
+      "loopStart": 0,
+      "loopEnd": 0,
+      "credit": "Original, generated with ElevenLabs Music for bunnyhop.lol"
+    },
+    {
+      "id": "wr-podium",
+      "title": "Podium",
+      "role": "wr",
+      "duration": 7.62,
+      "bpm": 150,
+      "loopStart": 0,
+      "loopEnd": 0,
+      "credit": "Original, generated with ElevenLabs Music for bunnyhop.lol"
+    },
+    {
+      "id": "wr-gold",
+      "title": "Gold",
+      "role": "wr",
+      "duration": 7.71,
+      "bpm": 150,
+      "loopStart": 0,
+      "loopEnd": 0,
+      "credit": "Original, generated with ElevenLabs Music for bunnyhop.lol"
+    },
+    {
+      "id": "wr-bounce",
+      "title": "Bounce",
+      "role": "wr",
+      "duration": 7.9,
+      "bpm": 144,
+      "loopStart": 0,
+      "loopEnd": 0,
+      "credit": "Original, generated with ElevenLabs Music for bunnyhop.lol"
+    },
+    {
+      "id": "wr-highscore",
+      "title": "High Score",
+      "role": "wr",
+      "duration": 8.22,
+      "bpm": 150,
+      "loopStart": 0,
+      "loopEnd": 0,
+      "credit": "Original, generated with ElevenLabs Music for bunnyhop.lol"
+    },
+    {
+      "id": "wr-showtime",
+      "title": "Showtime",
+      "role": "wr",
+      "duration": 7.41,
+      "bpm": 160,
+      "loopStart": 0,
+      "loopEnd": 0,
+      "credit": "Original, generated with ElevenLabs Music for bunnyhop.lol"
+    }
+  ],
   "credits": [
     "Sound effects: original, generated with ElevenLabs Sound Effects for bunnyhop.lol",
     "Music: original, generated with ElevenLabs Music for bunnyhop.lol"

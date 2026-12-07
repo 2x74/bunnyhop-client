@@ -31,7 +31,7 @@ import type { SampledInput, SamplerSource } from "./input-sampler";
 import { InputDebug, summary as inputSummary } from "./input-debug";
 import { initInputCheck, openInputCheck } from "./input-check/screen";
 import { setLivePlay } from "./live-play";
-import { allowLeave, attemptInProgress, initPlayLock, resumePlay, setPlayAttempt, showStartPrompt } from "./play-lock";
+import { allowLeave, attemptInProgress, initPlayLock, resumePlay, setPlayAttempt, setRunGuard, showStartPrompt } from "./play-lock";
 import { benchWhileHome, isBenchMenuPage, setBenchLeave, takeBenchParam } from "./bench/runner";
 import { webBenchRunner, type WebBenchRunner } from "./bench/web-runner";
 import { describeHere } from "./bench/env";
@@ -80,7 +80,7 @@ import { GunPresenter } from "./viewmodel/guns/presenter";
 import { EyeFeel } from "./viewmodel/eye-feel";
 import { HitEffects } from "./effects";
 import { scheduleImpactSurfaces } from "./audio/impacts";
-import { isWeaponAction } from "./binds";
+import { isWeaponAction, type BindAction } from "./binds";
 import "./viewmodel/settings"; // Settings -> Viewmodel
 import "./ui/account-settings"; // Settings -> Account (name, sign-in, replay the intro)
 import { initCustomCss } from "./custom-css";
@@ -112,7 +112,8 @@ import { registerSocialCommands } from "./social/commands";
 import { setSharedRenderer } from "./shared-gl";
 import { Practice } from "./practice-mode/controller";
 import { practiceMenuView } from "./practice-mode/menu-view";
-import { practiceUnavailable, thirdPersonBlocked } from "./practice-mode/rules";
+import { isPracticeTool, practiceUnavailable, thirdPersonBlocked } from "./practice-mode/rules";
+import { guardNeeded, type GuardAction, type RunState } from "./run-guard";
 import { giveWeapon, initWeaponCommands, menuOwnsKey, openGunPicker, registerWeaponChatCommands, weaponsAfterRestart, weaponsAfterTick, weaponsBeforeTick } from "./weapon-commands";
 import { startPlaytime } from "./playtime";
 import { mapTime } from "./map-time";
@@ -1009,7 +1010,7 @@ if (viewerStart) void replayViewer.open(viewerStart);
 // Solo play never loads it; the hooks below are all no-ops when mp is null.
 const serverId = params.get("server");
 // The game behind the chat commands (chat-game.ts): your keys for !help, practice mode, styles, !wr / !pb.
-const game = chatGame({ map: mapName, session, practice: practiceMode, freecam: () => toggleFreecam() });
+const game = chatGame({ map: mapName, session, practice: practiceMode, freecam: () => toggleFreecam(), guardAsks: (a) => guardAsks(a) });
 // ?spectate=<player id> (the friends list's Spectate, social/spectate.ts): watch them on arrival. Read once and dropped
 // from the address, so a reload or Leave server doesn't carry it.
 const spectateId = serverId ? params.get("spectate") : null;
@@ -1018,7 +1019,7 @@ if (params.has("spectate")) {
   url.searchParams.delete("spectate");
   history.replaceState(history.state, "", url.pathname + url.search + url.hash);
 }
-const mp = serverId ? (await import("./net/mp")).startMultiplayer({ serverId, map: mapName, scene, core, input, session, restart, impacts: gunView.impacts, game, renderer, spectate: spectateId }) : null;
+const mp = serverId ? (await import("./net/mp")).startMultiplayer({ serverId, map: mapName, scene, core, input, session, restart, impacts: gunView.impacts, game, renderer, spectate: spectateId, spectateGuard: () => (guardAsks("spectate") ? guardRun().runSeconds : null) }) : null;
 // Chat in solo play (solo-chat.ts): the chat key (Y) types the same commands as in rooms (!r, !setstart, !help; chat-commands.ts).
 // Not on the tutorial map, whose lessons own the restart keys.
 const soloChat = mp || tutorial ? null : new SoloChat({ input, session, restart: (t) => restart(t), enabled: () => !replayViewer.active, game });
@@ -1233,7 +1234,29 @@ const restartAction = (a: GuardedAction) => {
   else if (a === "restartMain") restart(0);
   else session.restartBonus();
 };
-const restartGuard = new RestartGuard({ input, fire: restartAction, runSeconds: () => (session.timer.status === "running" ? session.timer.time() : 0) });
+/** The run the long run guard looks at (run-guard.ts): seconds on a running clock, and whether it's already practice. */
+const guardRun = (): RunState => ({ runSeconds: session.timer.status === "running" ? session.timer.time() : 0, practicing: session.practicing });
+/** Whether `a` asks first now (run-guard.ts guardNeeded), for keys, typed commands, the pause menu and spectating. */
+const guardAsks = (a: GuardAction): boolean => {
+  const p = prefs.get();
+  return guardNeeded(a, guardRun(), { always: p.holdRestart, afterMin: p.holdRestartAfter });
+};
+// The pause menu's run-ending rows ask in a dialog past the same threshold (menu.ts askEndRun).
+setRunGuard((a) => (guardAsks(a) ? guardRun().runSeconds : null));
+/**
+ * R / M / B, and past "Protect runs longer than" the style, practice, noclip and checkpoint teleport keys: they fire
+ * after a short hold (restart-guard.ts). The practice keys only ask when they would actually make the run practice.
+ */
+const restartGuard = new RestartGuard({
+  input,
+  needs: (a) => guardAsks(a) && (a === "practice" || isPracticeTool(a) ? practiceMode.wouldTaint(a, false) : true),
+  // A completed hold runs the action itself (runAction), not input.onAction from the top: the branches before the
+  // guard (tutorial, room, freecam ...) already saw this press. Freecam is the one that can change during the hold.
+  fire: (a, code) => {
+    if (freecam.active && FREECAM_BLOCKED.has(a)) return;
+    runAction(a, code);
+  },
+});
 /** Settings -> Keys -> Auto restart: checked once per frame, after the ticks. */
 const autoRestart = new AutoRestart();
 /** Main menu bind (unbound by default): during a timed run it's held to leave, on the restart ring (leave-confirm.ts). */
@@ -1254,6 +1277,8 @@ const leaveHold = new LeaveHold({
 input.ownsKey = (code) => menuOwnsKey(code, input) || voice.ownsKey(code);
 input.onAction = (a, code) => {
   if (replayViewer.active) return;
+  // The zone editor keeps its keys (digits and -) while it's open, whatever they're bound to (slots, !usp, !glock).
+  if (session.editor?.active && (code.startsWith("Digit") || code === "Minus") && session.onKey(code)) return;
   // The chat bind (Settings -> Keys): the room's chat, or solo play's command chat. None on the tutorial map.
   if (a === "chat") return void (mp ? mp.onAction(a) : soloChat?.open());
   if (a === "paint" || a === "paintOnce") return void requestPaint();
@@ -1301,6 +1326,12 @@ input.onAction = (a, code) => {
   if (tutorial?.onAction(a)) return;
   if (a === "mute" || a === "nextTrack") return; // audio/index.ts handles these everywhere (menus, viewer too)
   if (mp?.onAction(a)) return;
+  // Long run guard (run-guard.ts): a key that would end or taint a long timed run is held first.
+  if (restartGuard.press(a, code)) return;
+  runAction(a, code);
+};
+/** A bound action past the long run guard: run now, or when its hold completes (restartGuard fire). */
+function runAction(a: BindAction, code: string): void {
   if (practiceMode.onAction(a, code)) return;
   if (a === "turnLeft" || a === "turnRight" || a === "turnFast") {
     if (!session.practicing && !turnBindsAllowed(session.runStyle)) session.hud.toast("Turn binds are disabled in Legit Scroll. They're available in practice and other styles.", 3500);
@@ -1356,10 +1387,9 @@ input.onAction = (a, code) => {
   if (a === "gunMenu") return void openGunPicker();
   if (a === "setStart") return session.setStartPoint();
   if (a === "clearStart") return session.clearStartPoint();
-  if (restartGuard.press(a)) return;
   if (a === "restart" || a === "restartMain" || a === "restartBonus") restartAction(a);
   else if (a === "cycleStyle") session.cycleStyle();
-};
+}
 input.onKey = (code) => {
   if (tutorial?.onKey(code)) return;
   // V: the run you just finished in the replay viewer.
@@ -1379,7 +1409,8 @@ let last = performance.now();
 const timescale = new Timescale();
 function timescaleContext(): TimescaleContext {
   return {
-    practiceMode: session.practiceMode, inRoom: !!params.get("server") || session.multiplayer, tutorial: mapName === TUTORIAL_MAP,
+    // Rooms allow it since 0.0.46 (net/slow-clock.ts stretches what the others see), never while spectating or racing.
+    practiceMode: session.practiceMode, spectating: !!mp?.isSpectating, racing: !!mp?.racing, tutorial: mapName === TUTORIAL_MAP,
     gauntlet: !!gauntletStart || !!session.modeLock, segmented: isSegmented(session.runStyle), experiment: inputExperiment,
   };
 }
@@ -1454,6 +1485,8 @@ function applyTick(sample: UserCmd, diagnostic?: SampledInput, generatedGive = 0
   const events = core.step(cmd.forwardmove, cmd.sidemove, cmd.yaw, cmd.pitch, cmd.buttons);
   prev = curr;
   curr = session.afterStep(cmd, events);
+  // No slide (practice mode only): a landing without a jump stops dead, set outside the sim like a teleport's speed.
+  practiceMode.afterTick(prev, curr, events);
   firstPlay?.tick(events, curr.position, curr.velocity, input.locked, session.timer.status, () => session.timer.time(), prev.position);
   if (stuckHint?.tick(events, input.locked, session.timer.status === "finished", session.settings.tickInterval)) session.hud.toast(STUCK_LINE, 8000);
   if (standingJumpHint?.tick(events, (input.held & IN_FORWARD) !== 0, Math.hypot(curr.velocity[0], curr.velocity[1]), session.timer.status === "finished")) session.hud.toast(STANDING_JUMP_LINE, 8000);
@@ -1571,7 +1604,7 @@ function frame(now: number) {
     }
     last = now;
   } else {
-    // Practice timescale (practice-mode/timescale.ts): 1 unless solo practice mode chose another, checked every frame.
+    // Practice timescale (practice-mode/timescale.ts): 1 unless practice mode chose another, checked every frame.
     const scale = timescale.frame(timescaleContext());
     session.timescale = scale;
     const elapsed = now - last;

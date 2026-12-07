@@ -55,6 +55,14 @@ public:
         record_started = -100;
     }
 
+    // A finish under the leaderboard's minimum length (run_length.hpp): no PB, no upload, the reason on the card.
+    void too_short(std::string_view line) {
+        stamp = ResultStamp::rejected;
+        delta.reset();
+        status_line.assign(line);
+        status_bad = true;
+    }
+
     bool visible(double now) const { return now >= started && now - started < 14; }
 
     void submission_rewards(const nlohmann::json &message) {
@@ -120,6 +128,12 @@ public:
     }
 
 private:
+    // A PB that moved up the board (web hud/rank-change.ts): the old place is above the new one.
+    static bool rank_moved_up(const nlohmann::json &message) {
+        const auto rank = message.value("rank", 0u);
+        return rank > 0 && message.value("prevRank", 0u) > rank;
+    }
+
     void set_status_line(std::string_view status, const nlohmann::json &message) {
         status_bad = status == "rejected" || status == "error";
         if (status == "checking")
@@ -130,6 +144,8 @@ private:
             );
         else if (status == "pending")
             status_line.assign("Waiting for verification…");
+        else if (status == "verified" && rank_moved_up(message))
+            status_line.format("Rank #%u → #%u", message.value("prevRank", 0u), message.value("rank", 0u));
         else if (status == "verified" && message.value("rank", 0u))
             status_line.format("Rank #%u", message.value("rank", 0u));
         else if (status == "verified")

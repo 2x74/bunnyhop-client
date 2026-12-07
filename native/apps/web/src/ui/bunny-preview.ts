@@ -9,6 +9,7 @@
 
 import * as THREE from "three";
 import { compileModel } from "../player/bunny/prebuild";
+import { warmIfNew } from "../graphics/warm-programs";
 import { cosmetic } from "../progression";
 import type { CosmeticLoadout } from "../loadout";
 import { PlayerModel, type PlayerPose } from "../player/model";
@@ -92,6 +93,13 @@ export class BunnyScene {
   private body: { cx: number; cy: number; reach: number; z0: number; z1: number } | null = null;
   private reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
   dragging = false;
+  /** Loadout previews Still (ui/loadout-stage.ts): no turntable and no flourish spin; a drag's fling still eases out. */
+  still = false;
+  /** Standing: the next frame would differ by itself (a fling easing out, the turn round to the back, the head zoom). */
+  get moving(): boolean {
+    const want = this.look.facing === "back" ? 160 : 0;
+    return Math.abs(this.turnV) > 0.5 || Math.abs(want - this.face) > 0.05 || Math.abs((this.look.focus === "head" ? 1 : 0) - this.zoom) > 0.002;
+  }
 
   constructor(look: BunnyLook) {
     this.look = { ...look };
@@ -123,9 +131,17 @@ export class BunnyScene {
     return m;
   }
 
+  /**
+   * Bumped by set() when the mode or the ghost changes: what it draws may then need programs its first compile didn't
+   * link (the ghost material, the ghost's ring and trail, the hopping model). The Loadout stage warms any new ones before
+   * the next frame (warmNew). (Not for a hat or colourway hovered: those keep drawing, as before.)
+   */
+  revision = 0;
+
   set(look: BunnyLook): void {
     const prev = this.look;
     this.look = { ...look };
+    if (look.mode !== prev.mode || look.ghost !== prev.ghost) this.revision++;
     if ((look.mode === "hop") !== (prev.mode === "hop")) {
       // To or from the hopping bunny: another model (its legs and its hop effects are set when it's made).
       this.model.dispose();
@@ -173,7 +189,7 @@ export class BunnyScene {
 
   /** A little spin when something is equipped. */
   flourish(): void {
-    if (!this.reduced) this.turnV += 420;
+    if (!this.reduced && !this.still) this.turnV += 420;
   }
 
   private standPose(): PlayerPose {
@@ -216,7 +232,7 @@ export class BunnyScene {
     if (this.look.mode !== "ghost" && !this.dragging) {
       // Inertia integrated exactly over the frame (the same turn at any frame rate).
       const damp = Math.exp(-dt * 2.4);
-      this.turn += (this.turnV * (1 - damp)) / 2.4 + (this.reduced ? 0 : this.look.mode === "hop" ? 9 : 14) * dt;
+      this.turn += (this.turnV * (1 - damp)) / 2.4 + (this.reduced || this.still ? 0 : this.look.mode === "hop" ? 9 : 14) * dt;
       this.turnV *= damp;
     }
     if (this.look.mode === "hop") {
@@ -286,12 +302,28 @@ export class BunnyScene {
     return compileModel(r, this.scene, this.camera, this.scene, 3000);
   }
 
+  /**
+   * The programs the current look needs that `r` hasn't linked, compiled outside a frame (graphics/warm-programs.ts): a
+   * promise until they're ready, or null when there are none. (The ghost's material linked inside its first frame:
+   * ~0.2 s at 4x CPU.)
+   */
+  warmNew(r: THREE.WebGLRenderer): Promise<void> | null {
+    this.showParts();
+    return warmIfNew(r, this.scene, this.camera, this.scene);
+  }
+
+  /** The ring and the trail are the ghost view's. */
+  private showParts(): void {
+    const ghost = this.look.mode === "ghost";
+    this.ring.visible = ghost;
+    this.trail.mesh.visible = ghost;
+  }
+
   render(r: THREE.WebGLRenderer, w: number, h: number): void {
     const cam = this.camera;
     cam.aspect = w / Math.max(1, h);
     const ghost = this.look.mode === "ghost";
-    this.ring.visible = ghost;
-    this.trail.mesh.visible = ghost;
+    this.showParts();
     if (this.look.mode === "hop") {
       // The bunny at the top of a hop and the floor its effect spreads over.
       this.frame(HOP_PITCH, HOP_REACH, 0, JUMP_TOP + 72);

@@ -41,7 +41,7 @@ public:
         if (report_ && tick >= until_tick_) report_.reset();
     }
 
-    bool shown() const { return report_ && (!prefs_.cutoff || report_->jump <= prefs_.cutoff); }
+    bool shown() const { return report_ && jhud_shows(*report_, prefs_); }
 
     const JhudLines &lines() const { return lines_; }
 

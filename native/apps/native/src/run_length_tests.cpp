@@ -83,9 +83,22 @@ void vault_summaries_mark_long_and_unfinished_runs() {
     assert(native::RunVault::sanitize(day_and_more).is_object());
 }
 
+// The leaderboard's floor (web run-limits.ts): 10 ticks counts, 9 and a same-tick finish don't.
+void runs_under_ten_ticks_are_too_short() {
+    BhRunState run{};
+    run.start_tick = 100;
+    run.end_tick = 110;
+    assert(!native::too_short(run));
+    run.end_tick = 109;
+    assert(native::too_short(run));
+    run.end_tick = 100;
+    assert(native::too_short(run));
+}
+
 }  // namespace
 
 int main() {
+    runs_under_ten_ticks_are_too_short();
     ranked_length_notice_shows_once_per_recording();
     recording_that_ends_unfinished_is_noticed();
     stop_reasons();

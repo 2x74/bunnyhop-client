@@ -7,6 +7,8 @@
   transition: opacity .2s;
 }
 .st-trainer.st-dim { opacity: .3; }
+/* Hide above (settings): faster than the player's limit, back once they slow down. */
+.st-trainer.st-above { visibility: hidden; }
 .st-rail { position: relative; height: calc(3px * var(--st-h, 1)); margin-block: 5px; background: color-mix(in srgb, currentColor 20%, transparent); box-shadow: 0 1px 2px #0007; }
 .st-band { position: absolute; left: calc(50% - var(--st-good, 5%)); width: calc(2 * var(--st-good, 5%)); inset-block: 0; background: color-mix(in srgb, currentColor 65%, transparent); }
 .st-target { position: absolute; left: 50%; top: -2px; bottom: -2px; border-left: 1px solid currentColor; }

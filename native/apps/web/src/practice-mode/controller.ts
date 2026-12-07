@@ -28,8 +28,9 @@
 // start over. Never in Segmented. They carry no run place (segment / path), so they never resume a Segmented run, and
 // the recording after a teleport to one is tainted: never submitted to Segmented (session.ts practiceRestored).
 
+import { EVENT_RESPAWNED } from "../timer";
 import { whisper } from "../notify";
-import { freeState, hasStateSnapshots, restoreState, snapshotBytes, snapshotState, type Core, type PlayerState } from "../core";
+import { EVENT_JUMPED, EVENT_TELEPORTED, freeState, hasStateSnapshots, restoreState, snapshotBytes, snapshotState, type Core, type PlayerState } from "../core";
 import { IN_DUCK, IN_JUMP, type Input, type UserCmd } from "../input";
 import type { RunSession } from "../session";
 import { setVelocity, SimRun } from "../sim";
@@ -44,7 +45,7 @@ import type { SegmentMark } from "./segments";
 import { YAW_SET_TELEPORT } from "../replay";
 import { replayStartProblem } from "./replay-start";
 import { hasNoclip, noclipExit, noclipMove, noclipSpeed, noclipTick, type NoclipState } from "./noclip";
-import { isPracticeTool, PRACTICE_KEY_HINT, practiceCommandPlan, practiceKeyGate, practiceUnavailable, type PracticeChatCommand, type PracticeContext, type PracticeTool } from "./rules";
+import { isPracticeTool, PRACTICE_KEY_HINT, noSlideLanding, practiceCommandPlan, practiceKeyGate, practiceTaints, practiceUnavailable, type PracticeChatCommand, type PracticeContext, type PracticeTool } from "./rules";
 
 interface CheckpointData {
   /** Style the attempt ran in (styles.ts styleForTrack) and the selected style when it was saved. */
@@ -252,6 +253,48 @@ export class Practice {
     return true;
   }
 
+  /**
+   * Whether the practice key, a tool key or (`typed`) its chat command would turn a real timed run into practice now
+   * (rules.ts practiceTaints): the long run guard (run-guard.ts) asks first then.
+   */
+  wouldTaint(a: PracticeTool | "practice", typed: boolean): boolean {
+    if (this.unavailable) return false;
+    const s = this.h.session;
+    return practiceTaints({ action: a, timedRun: this.timedRun, typed, practiceOn: this.on, menuOpen: this.menuOpen, segmenting: s.segmenting, flying: this.flying, hasCheckpoint: this.cps.count > 0 });
+  }
+
+  /**
+   * After each simulated tick (main.ts applyTick): No slide stops a landing dead in practice mode (rules.ts
+   * noSlideLanding). True when it did; `state`'s horizontal speed is zeroed to match the core.
+   */
+  afterTick(prev: { grounded: boolean }, state: { grounded: boolean; velocity: number[] }, events: number): boolean {
+    // Every tick for every player: nothing read or built unless practice mode and No slide are both on.
+    if (!this.on || !prefs.get().practice.noSlide) return false;
+    const v = state.velocity;
+    const go = noSlideLanding({
+      enabled: true,
+      practiceMode: this.on && this.h.session.practicing,
+      wasGrounded: prev.grounded,
+      grounded: state.grounded,
+      jumped: (events & EVENT_JUMPED) !== 0,
+      teleported: (events & (EVENT_TELEPORTED | EVENT_RESPAWNED)) !== 0,
+      speed: Math.hypot(v[0], v[1]),
+    });
+    if (!go) return false;
+    setVelocity(this.h.core, [0, 0, v[2]]);
+    v[0] = v[1] = 0;
+    this.h.session.practiceSpeedReset();
+    return true;
+  }
+
+  /** !noslide / the practice menu: turns No slide on or off (or to `on`), and says what it does. */
+  setNoSlide(on?: boolean): void {
+    const next = on ?? !prefs.get().practice.noSlide;
+    prefs.update((p) => (p.practice.noSlide = next));
+    if (!next) return void whisper("No slide off", { key: "toggle" });
+    this.toast(this.on ? "No slide on. Landing without a jump stops you dead." : "No slide on. It works in practice mode: !practice", 3500);
+  }
+
   /** A real timed run: the timer has started and the attempt isn't practice. */
   private get timedRun(): boolean {
     const s = this.h.session;
@@ -452,6 +495,26 @@ export class Practice {
     this.h.resync({ yaw: d.yaw, pitch: d.pitch });
     if (r === "stuck") this.toast("You're stuck in a wall. Noclip, or teleport to another checkpoint.", 4000, "bad");
     return true;
+  }
+
+  /**
+   * !s <n> (stages.ts): a practice teleport to a stage zone, like a kept checkpoint's. The attempt becomes practice, the
+   * timer goes idle (a run only starts again from a start zone, and stays practice until a restart), the speed is zero
+   * and the view stays where it is. Returns why it can't, or null.
+   */
+  stage(position: readonly [number, number, number], line: string): string | null {
+    if (this.unavailable) return this.unavailable;
+    const s = this.h.session;
+    s.practiceUse("teleport");
+    this.endNoclip();
+    const yaw = this.h.input.yaw, pitch = this.h.input.pitch;
+    const r = noclipExit(this.h.core, { position: [...position], velocity: [0, 0, 0] }, yaw, pitch);
+    s.timer.stop();
+    s.practiceRestored(s.runStyle, saveTimer(s.timer));
+    this.h.resync({ yaw, pitch });
+    this.toast(r === "stuck" ? "You're stuck in a wall. Noclip out, or try another stage." : line, r === "stuck" ? 4000 : 3500, r === "stuck" ? "bad" : undefined);
+    this.refreshMenu();
+    return null;
   }
 
   /**

@@ -11,6 +11,7 @@
 // Custom CSS (the /custom-css guide promises these): each row is [data-part="server"], with [data-part="map"] (the
 // picture), [data-part="players"] (who is there) and [data-part="player"] (one of them).
 
+import { askEndRun } from "./end-run-ask";
 import "../net/net.css";
 import { api, ApiError, type ListingPerson, type ServerListing } from "../api";
 import { goToLobby, lobbyIdFromParam } from "../net/lobby";
@@ -61,6 +62,7 @@ function lobbyBlock(map: string | null): HTMLElement {
   const say = (text: string) => ((msg.textContent = text), (msg.hidden = !text));
   const create = h("button.srv-lobby-create", { type: "button" }, "Create a private lobby") as HTMLButtonElement;
   create.onclick = async () => {
+    if (!(await askEndRun("menuLeave"))) return;
     create.disabled = true;
     say("Opening your lobby…");
     try {
@@ -207,7 +209,10 @@ export function serverBrowser(o: ServerBrowserOpts): HTMLElement {
 
   const join = (s: ServerListing) => {
     if (!s.map || !s.online) return;
-    location.href = listingUrl(s);
+    // (Joining ends the run you're on: a long one asks first.)
+    void askEndRun("menuLeave").then((ok) => {
+      if (ok) location.href = listingUrl(s);
+    });
   };
 
   /**

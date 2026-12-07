@@ -1,0 +1,3 @@
+[test]
+# The menu build swaps the web play lock for the native one; the tests do too (apps/native/test-preload.ts).
+preload = ["./apps/native/test-preload.ts"]

@@ -31,6 +31,7 @@ import { mapsView, recordsView2, supportersView } from "./boards";
 import { gauntletsView } from "./gauntlets";
 import { dailyView } from "./daily";
 import { mappersView } from "./mappers";
+import { zonesView } from "./zones";
 import { pulseView } from "./pulse";
 import { clientsView, queryView, retentionView } from "./analytics";
 import { logView, teamView } from "./staff";
@@ -121,6 +122,8 @@ const SECTIONS: Section[] = [
       // The Daily Challenge's schedule and pool (the API's /admin/daily is admins and the owner too).
       { id: "daily", label: "Daily", perm: "maps.read" },
       { id: "mappers", label: "Mappers", perm: "player.marks" },
+      // Stage zones Contributors sent with !zones (apps/api src/zone-proposals.ts).
+      { id: "zones", label: "Stage zones", perm: "zones.review" },
       { id: "supporters", label: "Supporters and badges", perm: "player.supporter" },
     ],
   },
@@ -169,6 +172,7 @@ const VIEWS: Record<string, View> = {
   gauntlets: gauntletsView,
   daily: dailyView,
   mappers: mappersView,
+  zones: zonesView,
   supporters: supportersView,
   overview: pulseView,
   analytics: retentionView,
@@ -204,6 +208,14 @@ let baseTitle = document.title;
 let waitingCount = 0;
 /** start() runs again after a pasted token: the live listener is wired once. */
 let liveWired = false;
+/** Boards' number: stage zones Contributors sent that wait on zones.review (Boards → Stage zones). */
+function setZonesBadge(count: number): void {
+  const b = document.getElementById("zones-badge");
+  if (!b) return;
+  b.textContent = count > 99 ? "99+" : String(count);
+  b.hidden = count <= 0;
+  b.title = `${count} stage zone proposal${count === 1 ? "" : "s"} waiting`;
+}
 const paintTitle = () => (document.title = `${waitingCount ? `(${waitingCount > 99 ? "99+" : waitingCount}) ` : ""}${baseTitle}`);
 
 /** Slides the rail's raised marker to the active section (on a phone: under it, in the strip). */
@@ -252,6 +264,7 @@ function paintRail(m: Me): void {
       h("span", { class: "nav-text" }, s.label),
       s.id === "queue" ? h("span", { class: "tab-badge", id: "queue-badge", hidden: true }) : null,
       s.id === "inbox" ? h("span", { class: "tab-badge", id: "fb-badge", hidden: true }) : null,
+      s.id === "boards" ? h("span", { class: "tab-badge", id: "zones-badge", hidden: true }) : null,
       h("kbd", { class: "nav-key", "aria-hidden": "true" }, s.key),
     ),
   );
@@ -413,7 +426,8 @@ async function start(): Promise<void> {
   if (!liveWired) onLive((s, changed, initial) => {
     const fb = s.waiting.feedback;
     if (fb) setFeedbackBadge(fb.waiting);
-    waitingCount = (fb?.waiting ?? 0) + (s.waiting.flags ?? 0);
+    setZonesBadge(s.waiting.zones ?? 0);
+    waitingCount = (fb?.waiting ?? 0) + (s.waiting.flags ?? 0) + (s.waiting.zones ?? 0);
     paintTitle();
     if (!initial && changed.has("waiting") && !location.hash.startsWith("#/queue")) void refreshQueueBadge();
   });

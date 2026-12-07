@@ -62,8 +62,8 @@ inline bool freecam_blocks_action(std::string_view action) {
 // Practice actions that move, stop or set the body (practice mode, checkpoints, noclip), whether a bind, a chat
 // command or the checkpoint menu asks. The menu itself and Keep velocity only change what's on screen or saved.
 inline bool freecam_blocks_practice(std::string_view action) {
-    static constexpr std::array<std::string_view, 8> blocked = {
-            "toggle", "on", "off", "save", "tele", "prev", "next", "noclip"
+    static constexpr std::array<std::string_view, 9> blocked = {
+            "toggle", "on", "off", "save", "tele", "prev", "next", "noclip", "stage"
     };
     return std::find(blocked.begin(), blocked.end(), action) != blocked.end();
 }

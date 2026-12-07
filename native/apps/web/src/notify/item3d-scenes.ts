@@ -19,6 +19,7 @@ import { robeTones } from "../player/robe-fx";
 import { ROBE_ITEM } from "../progression";
 import { playerUniforms, silhouetteMaterial, solidMaterial, type PlayerUniforms } from "../player/materials";
 import { PlayerModel } from "../player/model";
+import { readyAnimRig } from "../player/studio/loader";
 import { laidShape, Trail, trailShapeOf } from "../player/trail";
 import { hopFxOf, linearRgb } from "../player/hop-fx";
 import { HopLayer } from "../player/hop-layer";
@@ -270,11 +271,23 @@ function bunnyScene(spec: PreviewSpec, ghost: boolean): ItemScene {
   m.snap();
   stand(1 / 60);
   pivot.add(holder);
+  // The Loadout stores this picture under "CS:S animations loaded or not" as read when it draws (thumb-key.ts animRig),
+  // and a model built before they loaded can draw after. So once they are loaded the model uses them, even if its own
+  // load failed and a later one's worked (it never switches on its own then), and it is posed as one built after them
+  // would be: snapped and stepped once before this frame. Without this a stored picture could show the other pose.
+  let rigSynced = m.bunnyModel?.animSource === "cs";
   return {
     scene,
     pivot,
     radius: 42,
     frame(dt) {
+      const rig = rigSynced ? null : readyAnimRig();
+      if (rig) {
+        rigSynced = true;
+        m.bunnyModel?.setAnimations(rig);
+        m.snap();
+        stand(1 / 60);
+      }
       stand(dt);
     },
     dispose: () => m.dispose(),

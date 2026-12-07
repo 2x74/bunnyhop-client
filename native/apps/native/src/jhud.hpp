@@ -48,6 +48,8 @@ struct JhudPrefs {
     unsigned speed_colors = 6;
     /** Nothing shows after this jump; 0: no limit (JumpStats' cutoff). */
     unsigned cutoff = 0;
+    /** Nothing shows for a jump that took off faster than this (u/s); 0: never hides. */
+    unsigned hide_above = 0;
     /** JumpStats' defaults, in band order. The colours are the plugins' own. */
     std::array<SemanticColor, jhud_band_count> colors = {
             semantic_rgb(0xff0000),
@@ -59,6 +61,16 @@ struct JhudPrefs {
 
     bool operator==(const JhudPrefs &) const = default;
 };
+
+/** Hide above (JHUD, the strafe trainer): `speed` (horizontal u/s) is over `limit`; 0 never hides. */
+inline bool above_speed(double speed, double limit) {
+    return limit > 0 && speed > limit;
+}
+
+/** Whether JHUD shows `report`: not past "Stop after jump", and not faster than "Hide above". */
+inline bool jhud_shows(const JhudReport &report, const JhudPrefs &prefs) {
+    return (!prefs.cutoff || report.jump <= prefs.cutoff) && !above_speed(report.speed, prefs.hide_above);
+}
 
 /** How long a jump stays up with no newer one (s): the plugins' hud text hold. */
 inline constexpr double jhud_hold_seconds = 1;

@@ -30,6 +30,7 @@ Preferences Preferences::from_settings(const nlohmann::json &settings) {
     preferences.strafe_trainer = strafe_trainer_enabled(settings);
     preferences.strafe_trainer_hints = settings.at("strafeTrainerHints").get<bool>();
     preferences.practice_keep_velocity = settings.at("practiceKeepVelocity").get<bool>();
+    preferences.practice_keep_checkpoints = settings.at("practiceKeepCheckpoints").get<bool>();
     preferences.hold_restart = settings.at("holdRestart").get<bool>();
     preferences.hold_restart_after_minutes = settings.at("holdRestartAfter").get<int>();
     preferences.show_hop_fx = settings.at("showHopFx").get<bool>();

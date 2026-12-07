@@ -6,6 +6,7 @@
 // start reads.
 #include "update_install.hpp"
 #include "update_process.hpp"
+#include "update_stage_log.hpp"
 #include <nlohmann/json.hpp>
 #include <chrono>
 #include <cstdint>
@@ -107,8 +108,21 @@ inline int64_t unix_seconds() {
             .count();
 }
 
+// One line in the stage log (update_stage_log.hpp): what the helper is about to do or just saw.
+inline void stage(const Plan &plan, std::string_view text) noexcept {
+    update_stages::write(update_stages::file_beside(plan.result), text);
+}
+
+inline std::string seconds_since(std::chrono::steady_clock::time_point start) {
+    const auto elapsed = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+    char text[32];
+    std::snprintf(text, sizeof text, "%.1f s", elapsed);
+    return text;
+}
+
 inline void report(const Plan &plan, const std::string &status, const std::string &message) {
     std::cerr << "Update: " << status << (message.empty() ? "" : ": " + message) << '\n';
+    stage(plan, "result " + status + (message.empty() ? "" : ": " + message));
     try {
         write_json(
                 plan.result,
@@ -123,26 +137,36 @@ inline void report(const Plan &plan, const std::string &status, const std::strin
     }
 }
 
-inline void start_game(const fs::path &program, const std::vector<std::string> &arguments) noexcept {
+inline void start_game(const Plan &plan) noexcept {
+    stage(plan, "starting the previous version again");
     try {
-        update_process::Child::start(program, arguments, update_process::Window::own_console);
+        const auto window = update_process::Window::own_console;
+        update_process::Child::start(plan.layout.relaunch, plan.relaunch_arguments, window);
     } catch (const std::exception &e) {
         std::cerr << "Update: " << e.what() << '\n';
+        stage(plan, std::string("could not start the previous version: ") + e.what());
     }
 }
 
 // Starts the new version and reports whether it got past startup.
 inline bool new_version_started(const Plan &plan, std::string &problem) {
     update_process::Child game;
+    stage(plan, "starting the new version " + plan.version);
+    const auto started = std::chrono::steady_clock::now();
     try {
         game = update_process::Child::start(
                 plan.layout.relaunch, plan.relaunch_arguments, update_process::Window::own_console
         );
     } catch (const std::exception &e) {
         problem = e.what();
+        stage(plan, "could not start the new version: " + problem);
         return false;
     }
     const auto code = game.wait_for(launch_watch);
+    if (code)
+        stage(plan, "the new version exited with code " + std::to_string(*code) + " after " + seconds_since(started));
+    else
+        stage(plan, "the new version is still running after " + seconds_since(started) + ": keeping it");
     if (code && *code != 0) {
         problem = "the new version closed at startup (exit code " + std::to_string(*code) + ")";
         return false;
@@ -152,10 +176,16 @@ inline bool new_version_started(const Plan &plan, std::string &problem) {
 
 // Swaps the staged package in. Returns the process exit code; the outcome is in the plan's result file.
 inline int finish(const Plan &plan) {
+    stage(plan,
+          "helper for " + plan.previous_version + " -> " + plan.version + " (" + plan.layout.platform
+                  + "), waiting for the game (process " + std::to_string(plan.game_process) + ") to close");
+    const auto waiting = std::chrono::steady_clock::now();
     if (!update_process::wait_for_exit(plan.game_process, game_exit_timeout)) {
+        stage(plan, "the game was still running after " + seconds_since(waiting));
         report(plan, "failed", "The game didn't close, so nothing was changed.");
         return 1;
     }
+    stage(plan, "the game closed after " + seconds_since(waiting) + "; checking the staged package");
     std::vector<update_install::Replacement> planned;
     try {
         const auto package = update_install::locate_package(plan.staged_folder, plan.layout.platform);
@@ -165,28 +195,34 @@ inline int finish(const Plan &plan) {
             throw std::runtime_error(overlap);
     } catch (const std::exception &e) {
         report(plan, "failed", std::string(e.what()) + ". Nothing was changed.");
-        start_game(plan.layout.relaunch, plan.relaunch_arguments);
+        start_game(plan);
         return 1;
     }
+    stage(plan, "package checked; swapping in " + std::to_string(planned.size()) + " files");
+    const auto swapping = std::chrono::steady_clock::now();
     update_install::Swap swap;
     try {
         swap.apply(planned);
     } catch (const std::exception &e) {
         report(plan, "failed", std::string(e.what()) + ". The previous version was restored.");
-        start_game(plan.layout.relaunch, plan.relaunch_arguments);
+        start_game(plan);
         return 1;
     }
+    stage(plan, "swapped in after " + seconds_since(swapping));
     report(plan, "installed", {});
     std::string problem;
     if (!new_version_started(plan, problem)) {
+        stage(plan, "undoing the swap");
         swap.undo();
         report(plan, "failed", "The update was undone: " + problem + ".");
-        start_game(plan.layout.relaunch, plan.relaunch_arguments);
+        start_game(plan);
         return 1;
     }
+    stage(plan, "removing backups and the staging folder");
     swap.remove_backups(planned);
     std::error_code ec;
     fs::remove_all(plan.layout.staging, ec);
+    stage(plan, "done");
     return 0;
 }
 
@@ -214,6 +250,10 @@ inline int run(const fs::path &plan_path) {
         plan = plan_from_json(read_json(plan_path));
     } catch (const std::exception &e) {
         std::cerr << "Update: " << e.what() << '\n';
+        // The plan sits beside the result file, so its stage log is there too.
+        update_stages::write(
+                plan_path.parent_path() / update_stages::file_name, std::string("could not read the plan: ") + e.what()
+        );
         return 1;
     }
     std::error_code ec;

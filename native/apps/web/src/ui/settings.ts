@@ -1,4 +1,5 @@
 import { videoGrade, VIDEO_LIMITS, type VideoGrade } from "../video-settings";
+import { verticalFov } from "../fov";
 import { sanitizeMapLooks, type MapLook } from "../map-look";
 import { ANGLE_SPEED_KEY_RANGE, YAW_SPEED_RANGE } from "../turn-binds";
 import { HOLD_AFTER_DEFAULT, HOLD_AFTER_RANGE } from "../restart-hold";
@@ -57,6 +58,11 @@ export const PRESET_FROST: Record<GraphicsPreset, boolean> = { lowest: false, lo
  * Medium before (v0.0.45). Not part of matching them either, like snow: saved settings from before it still match.
  */
 export const PRESET_MAX_PIXEL_RATIO: Record<GraphicsPreset, number> = { lowest: 1, low: 1, medium: 1, high: 2 };
+/**
+ * What each Quality preset sets Loadout previews to: Still on Lowest and Low (a software or weak GPU drew the Loadout's
+ * moving 3D view every frame). Not part of matching them either.
+ */
+export const PRESET_LOADOUT_PREVIEWS: Record<GraphicsPreset, LoadoutPreviews> = { lowest: "still", low: "still", medium: "live", high: "live" };
 /**
  * What each Quality preset sets HDR antialiasing to (graphics.hdrMsaa): 2x on Medium (v0.0.45), 4x on High. Lowest and
  * Low leave it as it is (null). Not part of matching them either, like Pixel density. It only applies with Antialiasing
@@ -136,6 +142,9 @@ export type Action =
   | "giveGlock"
   | "gunMenu";
 export type MenuBackground = "live" | "still" | "off";
+/** The Loadout's 3D view (ui/loadout-stage.ts): moving all the time, or drawn only when what it shows changes. */
+export type LoadoutPreviews = "live" | "still";
+export const LOADOUT_PREVIEWS: readonly LoadoutPreviews[] = ["live", "still"];
 /** Shape of the 3D view while playing: the screen's own, or a fixed aspect ratio (Settings → Graphics → Aspect ratio). */
 export type AspectRatio = "native" | "4:3" | "5:4" | "16:10" | "16:9";
 /** A fixed aspect ratio fills the screen stretched (CS's "4:3 stretched") or sits between black bars. */
@@ -212,6 +221,11 @@ export interface AudioPrefs {
   muteInBackground: boolean;
   /** A short sound as a key goes down (audio/keysounds.ts); off by default. */
   keySounds: KeySoundPrefs;
+  /**
+   * World record music (audio/wr-music.ts, snd_wrmusic): a short tune in place of the world record sting on your own
+   * verified world record, at the sting's level. On by default; with music or Effects off or silent the sting plays as before.
+   */
+  wrMusic: boolean;
 }
 
 /**
@@ -466,6 +480,12 @@ export interface Prefs {
     /** Main-menu background: a live 3D map flythrough, a still frame of it, or a plain gradient. */
     menuBackground: MenuBackground;
     /**
+     * The Loadout's 3D view (your hands and knife, your bunny, the guns): live, moving all the time, or still, drawn only
+     * when what it shows changes (a hover, a pick, a drag, an inspect). Set by the Quality presets
+     * (PRESET_LOADOUT_PREVIEWS) but not part of matching them. The tiles' pictures are the same either way.
+     */
+    loadoutPreviews: LoadoutPreviews;
+    /**
      * Go fullscreen when clicking into the game (play-lock.ts). In Chromium it also takes the keyboard (Keyboard Lock),
      * so Ctrl+W can't close the tab mid-run and Esc pauses without leaving fullscreen.
      */
@@ -542,7 +562,8 @@ export interface Prefs {
    * keepCheckpoints (0.0.44): checkpoints are kept on this device per map, style and track and come back on your next
    * visit (practice-mode/cp-store.ts).
    */
-  practice: { keepVelocity: boolean; keepCheckpoints: boolean };
+  /** noSlide: practice mode only, a landing without a jump stops dead (practice-mode/rules.ts noSlideLanding). */
+  practice: { keepVelocity: boolean; keepCheckpoints: boolean; noSlide: boolean };
   /** Physics 27+: the 1.5-unit jump lift, recorded per tick so it can change during a run. */
   landfix: boolean;
   /** Restart keys (R / B / M) need a short hold (restart-hold.ts HOLD_MS) so a stray press can't end a run (restart-guard.ts). */
@@ -645,12 +666,14 @@ export interface TrainerPrefs {
   height: number;
   /** The trainer fades while the pace is under this % (0 = never). */
   dimBelow: number;
+  /** The trainer hides while horizontal speed is over this (u/s, 0 = never); it's back once you slow down. */
+  hideAbove: number;
   /** The number under the trainer. Picking the Gauge look turns it off, leaving it turns it back on (settings-panel.ts). */
   showPace: boolean;
   /** A tick on each jump, pitched by that jump's zone. */
   sound: boolean;
 }
-export const DEFAULT_TRAINER: TrainerPrefs = { color: "#ffffff", hints: false, style: "classic", follow: false, smoothing: 8, zone: 10, height: 1, dimBelow: 0, showPace: true, sound: false };
+export const DEFAULT_TRAINER: TrainerPrefs = { color: "#ffffff", hints: false, style: "classic", follow: false, smoothing: 8, zone: 10, height: 1, dimBelow: 0, hideAbove: 0, showPace: true, sound: false };
 export type TrainerPreset = "beginner" | "standard" | "strict";
 /** What a preset sets; colour, height, dimming and sound stay the player's. */
 const TRAINER_PRESETS: Record<TrainerPreset, Pick<TrainerPrefs, "style" | "follow" | "smoothing" | "zone" | "hints" | "showPace">> = {
@@ -723,6 +746,7 @@ export const DEFAULT_PREFS: Prefs = {
     ghosts: false,
     muteInBackground: true,
     keySounds: { enabled: false, set: "thock", volume: 0.6, keys: "strafe" },
+    wrMusic: true,
   },
   showGhost: true,
   ghost: { pb: true, wr: true, custom: true, opacity: 0.55, trail: true, route: false, routeOnly: false, routeSource: "auto", compare: "auto", routeMode: "jumps", nearFade: true, tag: true },
@@ -738,12 +762,12 @@ export const DEFAULT_PREFS: Prefs = {
   firstPersonGlow: true,
   firstPersonRobe: true,
   mapLooks: {},
-  graphics: { preset: "source", waterReflections: true, mapFog: true, mapDetails: true, precipitation: "full", frost: true, modelLighting: "subtle", propLighting: true, bloom: true, mapProfiles: false, ambienceShowcase: false, lightingProfile: "map", skyMode: "map", skyPackId: null, skyRotation: 0, skyExposure: 0, lightingSource: "map", directContribution: 1, ambientContribution: 1, clouds: false, cloudQuality: "low", cloudCoverage: .45, cloudDensity: 1, contactShading: false, atmosphere: false, sunShafts: false, materialResponse: true, volumetric: false, spatialAA: true, localLights: false, localQuality: "medium", localBudget: 1, localStrength: .2, dynamicGI: false, tracedGI: false, giQuality: "low", giStrength: .25, giRange: 256, dynamicShadows: false, shadowQuality: "medium", shadowDistance: 1024, shadowStrength: .18, resolutionScale: 1, maxPixelRatio: 2, antialias: true, hdrMsaa: 4, aspect: "native", aspectFit: "stretch", pixelated: false, anisotropy: 8, brightness: 1, gamma: 1, vibrance: 1, fullbright: false, menuBackground: "live", fullscreen: true, potato: false, flashlight: false, fpsLimit: 1000, uncapped: false, lowLatency: false, menuFps: 0 },
+  graphics: { preset: "source", waterReflections: true, mapFog: true, mapDetails: true, precipitation: "full", frost: true, modelLighting: "subtle", propLighting: true, bloom: true, mapProfiles: false, ambienceShowcase: false, lightingProfile: "map", skyMode: "map", skyPackId: null, skyRotation: 0, skyExposure: 0, lightingSource: "map", directContribution: 1, ambientContribution: 1, clouds: false, cloudQuality: "low", cloudCoverage: .45, cloudDensity: 1, contactShading: false, atmosphere: false, sunShafts: false, materialResponse: true, volumetric: false, spatialAA: true, localLights: false, localQuality: "medium", localBudget: 1, localStrength: .2, dynamicGI: false, tracedGI: false, giQuality: "low", giStrength: .25, giRange: 256, dynamicShadows: false, shadowQuality: "medium", shadowDistance: 1024, shadowStrength: .18, resolutionScale: 1, maxPixelRatio: 2, antialias: true, hdrMsaa: 4, aspect: "native", aspectFit: "stretch", pixelated: false, anisotropy: 8, brightness: 1, gamma: 1, vibrance: 1, fullbright: false, menuBackground: "live", loadoutPreviews: "live", fullscreen: true, potato: false, flashlight: false, fpsLimit: 1000, uncapped: false, lowLatency: false, menuFps: 0 },
   viewmodel: { show: true, ...VIEWMODEL_POS, bob: VIEWMODEL_BOB, sway: 1, hand: "right", inspect: "tricks", landSettle: false, speedFov: false, smoothStairs: true, rev: VIEWMODEL_REV },
   binds: DEFAULT_BINDS,
   cmdBinds: {},
   aliases: {},
-  practice: { keepVelocity: true, keepCheckpoints: true },
+  practice: { keepVelocity: true, keepCheckpoints: true, noSlide: false },
   landfix: true,
   holdRestart: false,
   holdRestartAfter: HOLD_AFTER_DEFAULT,
@@ -1010,6 +1034,8 @@ export function parsePrefs(raw: string | null): Prefs {
   if (!PRECIPITATION_LEVELS.includes(savedPrecip as PrecipitationLevel)) p.graphics.precipitation = PRESET_PRECIPITATION[graphicsPreset(p.graphics) ?? "high"];
   // Frost the same way: saved before it existed (or broken), what the preset they match sets.
   if (typeof (m.graphics as Record<string, unknown> | undefined)?.frost !== "boolean") p.graphics.frost = PRESET_FROST[graphicsPreset(p.graphics) ?? "high"];
+  // Loadout previews too (a Low PC from before it existed starts on Still).
+  if (!LOADOUT_PREVIEWS.includes((m.graphics as Record<string, unknown> | undefined)?.loadoutPreviews as LoadoutPreviews)) p.graphics.loadoutPreviews = PRESET_LOADOUT_PREVIEWS[graphicsPreset(p.graphics) ?? "high"];
   return p;
 }
 
@@ -1157,6 +1183,7 @@ export function applyGraphicsPreset(g: Prefs["graphics"], preset: GraphicsPreset
   g.precipitation = PRESET_PRECIPITATION[preset];
   g.frost = PRESET_FROST[preset];
   g.maxPixelRatio = PRESET_MAX_PIXEL_RATIO[preset];
+  g.loadoutPreviews = PRESET_LOADOUT_PREVIEWS[preset];
   const hdrMsaa = PRESET_HDR_MSAA[preset];
   if (hdrMsaa !== null) g.hdrMsaa = hdrMsaa;
 }
@@ -1180,11 +1207,7 @@ export function gameView(g: Prefs["graphics"], vw: number, vh: number): { cssW: 
   return { cssW, cssH, bufW: Math.max(1, Math.round(cssW * pr)), bufH: Math.max(1, Math.round(cssH * pr)), aspect: a };
 }
 
-/** Vertical FOV (degrees) for a CS:S fov_desired (horizontal at 4:3). Source is Hor+. */
-export function verticalFov(fovDesired: number): number {
-  const half = (fovDesired * Math.PI) / 360;
-  return (2 * Math.atan(Math.tan(half) * 0.75) * 180) / Math.PI;
-}
+export { verticalFov };
 
 /** Horizontal FOV actually seen at a given aspect ratio. */
 export function horizontalFovAt(fovDesired: number, aspect: number): number {

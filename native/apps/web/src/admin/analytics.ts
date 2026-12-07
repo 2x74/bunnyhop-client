@@ -10,7 +10,10 @@
 // Shares are donuts, ranked lists and buckets circular bars, the funnel bars, in a tight grid so the page stays short. Every
 // chart has a table, and a readout on hover, focus and touch. Colours follow the entity across charts: chart-colors.ts.
 
-import { api, compact, fill, h, plural, table, NotAdmin, showAuth, dayName, n, type Child, type View } from "./core";
+import { api, compact, fill, h, plural, table as listTable, NotAdmin, showAuth, dayName, n, type Child, type View } from "./core";
+
+/** Analytics tables are numbers in columns: they stay tables on a phone and scroll inside their own box. */
+const table = (head: (string | [string, string])[], rows: HTMLTableRowElement[], empty?: string) => listTable(head, rows, empty, true);
 import { columns, donut, hbars, lines, radial, type BarRow } from "./charts";
 import { arrangeParts, arrangeRings } from "./chart-colors";
 import { glyph } from "./glyphs";

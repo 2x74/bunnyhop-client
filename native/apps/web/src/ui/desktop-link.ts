@@ -32,6 +32,10 @@ const RELEASES = "https://github.com/8tp/bunnyhop-client/releases/latest";
 const SOURCE = "https://github.com/8tp/bunnyhop-client";
 /** luna's native client (C++, its own engine around the same game core): the other desktop option. */
 const NATIVE_RELEASES = "https://github.com/2x74/bunnyhop-client/releases";
+/** The API's /download/native sends the zip (Windows) or tar.gz (Linux) of the latest release (apps/api/src/native-download.ts). */
+export function nativeDownloadUrl(os: "win" | "linux" | "mac"): string {
+  return API_URL ? `${API_URL}/download/native?os=${os}` : NATIVE_RELEASES;
+}
 
 function osName(): string | null {
   const p = ((navigator as Navigator & { userAgentData?: { platform?: string } }).userAgentData?.platform ?? navigator.userAgent).toLowerCase();
@@ -52,7 +56,7 @@ const ROWS: [string, Cells][] = [
     "The same site in its own window (Electron), with a few extras. Open source, by the bunnyhop.lol team.",
     "A separate client by luna: C++ on the same Rust movement and timer code, with its own menus and no browser.",
   ]],
-  ["Platforms", ["Any desktop browser", "Windows, macOS, Linux", "Windows x64, Linux x64, macOS 15 or later on Apple silicon"]],
+  ["Platforms", ["Any desktop browser", "Windows, macOS, Linux", "Windows x64 and Linux x64 (no macOS build right now)"]],
   ["Updates", [
     "Always the latest version.",
     "The game is always the latest. The app says when a new app version is out; you install it.",
@@ -80,7 +84,13 @@ export function openDesktopApp(): void {
   const d = h("dialog.acct-dialog.desktop-dialog", { "aria-label": "Ways to play" }) as HTMLDialogElement;
   const ext = (label: string, href: string) => h("a.link-btn", { href, target: "_blank", rel: "noopener" }, label);
   const COLS = ["Browser", "Desktop app", "Native client"];
-  const head = h("tr", null, h("td"), ...COLS.map((c, i) => h("th", { scope: "col" }, c, i === 1 ? version : i === 0 ? h("small.desktop-here", null, "you're here") : h("small.desktop-ver", null, "beta"))));
+  // Windows and Linux get a direct file; macOS a plain line until a release has a Mac build again (/download/native/info).
+  const nativeBtn = (label: string, to: "win" | "linux" | "mac") =>
+    h("a.btn", { href: nativeDownloadUrl(to), rel: "noopener" }, label);
+  const macLine = h("span.dim.desktop-nomac", null, "No macOS build right now");
+  const nativeGet = h("span.desktop-native", null, nativeBtn("Download for Windows", "win"), nativeBtn("Download for Linux", "linux"), macLine);
+  const nativeVer = h("small.desktop-ver", null, "beta");
+  const head = h("tr", null, h("td"), ...COLS.map((c, i) => h("th", { scope: "col" }, c, i === 1 ? version : i === 0 ? h("small.desktop-here", null, "you're here") : nativeVer)));
   const row = (what: string, cells: (string | HTMLElement)[]) =>
     h("tr", null, h("th", { scope: "row" }, what), ...cells.map((c, i) => h("td", { "data-col": COLS[i] }, c)));
   d.append(
@@ -103,7 +113,7 @@ export function openDesktopApp(): void {
             h("th", { scope: "row" }, "Get it"),
             h("td", { "data-col": COLS[0] }, h("span.dim", null, "You're playing it")),
             h("td", { "data-col": COLS[1] }, h("a.btn.primary", { href: desktopDownloadUrl(), rel: "noopener" }, os ? `Download for ${os}` : "Download"), h("span.desktop-links", null, ext("Other downloads", RELEASES), ext("Source code", SOURCE))),
-            h("td", { "data-col": COLS[2] }, h("a.btn", { href: NATIVE_RELEASES, target: "_blank", rel: "noopener" }, "Native releases")),
+            h("td", { "data-col": COLS[2] }, nativeGet, h("span.desktop-links", null, ext("All releases", NATIVE_RELEASES))),
           ),
         ),
       ),
@@ -118,5 +128,10 @@ export function openDesktopApp(): void {
   if (API_URL)
     void fetch(`${API_URL}/download/desktop/info`).then((r) => r.json()).then((j: { version?: string | null }) => {
       if (j.version) version.textContent = `v${j.version}`;
+    }).catch(() => {});
+  if (API_URL)
+    void fetch(`${API_URL}/download/native/info`).then((r) => r.json()).then((j: { version?: string | null; assets?: { mac?: string | null } }) => {
+      if (j.version) nativeVer.textContent = `v${j.version} beta`;
+      if (j.assets?.mac) macLine.replaceWith(nativeBtn("Download for macOS", "mac"));
     }).catch(() => {});
 }

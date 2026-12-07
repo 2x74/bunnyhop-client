@@ -437,17 +437,37 @@ export function ask(o: { title: string; text?: string; lead?: Child; fields?: Fi
 // ---------------------------------------------------------------------------------------------
 // Tables, states, links
 
-export function table(head: (string | [string, string])[], rows: HTMLTableRowElement[], empty = "Nothing here."): HTMLElement {
+/**
+ * A table. On a phone its rows read as lists (admin.css, "The panel on a phone": table.cards), so every cell after the
+ * first carries its column's heading in data-th, which the phone layout writes before the value. grid: a table of
+ * numbers that must stay a table there (the case's comparison, analytics): it scrolls sideways inside its own box.
+ */
+export function table(head: (string | [string, string])[], rows: HTMLTableRowElement[], empty = "Nothing here.", grid = false): HTMLElement {
+  if (!grid) labelCells(head.map((c) => (Array.isArray(c) ? c[0] : c)), rows);
   return h(
     "div",
     { class: "tablewrap" },
     h(
       "table",
-      null,
+      { class: grid ? undefined : "cards" },
       h("thead", null, h("tr", null, head.map((c) => (Array.isArray(c) ? h("th", { class: c[1] }, c[0]) : h("th", null, c))))),
       h("tbody", null, rows.length ? rows : h("tr", null, h("td", { colspan: String(head.length), class: "empty" }, empty))),
     ),
   );
+}
+
+/** Writes each cell's column heading into data-th (not the first cell, which is what the row is; not the actions).
+ *  A cell with nothing in it is marked data-blank, so a phone doesn't print a heading with no value after it. */
+export function labelCells(head: string[], rows: HTMLTableRowElement[]): void {
+  for (const tr of rows) {
+    if (tr.children.length !== head.length) continue;
+    head.forEach((text, i) => {
+      const td = tr.children[i] as HTMLElement;
+      if (!i || !text || td.classList.contains("acts")) return;
+      if (!td.dataset.th) td.dataset.th = text;
+      if (!td.textContent?.trim() && !td.querySelector("img, svg, canvas, input, select, textarea, button, a, .map-art")) td.dataset.blank = "";
+    });
+  }
 }
 
 /** A state: a word with a mark (never a pill). kind: ok | bad | warn | acc | info | "". */

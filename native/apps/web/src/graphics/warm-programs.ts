@@ -280,6 +280,20 @@ function hiddenDrawBuffer(renderer: THREE.WebGLRenderer): DrawBuffer {
   return buffer;
 }
 
+/**
+ * Makes the private framebuffer drawHiddenPrograms draws into, now. Making it asks the GPU process for the sample count
+ * and the framebuffer's status, two calls that wait for everything it has queued: made by a model's first hidden draw,
+ * that was behind the shader links just started (the Loadout's open: one 0.4 s task at 4x CPU). Right after a context is
+ * made there's nothing queued. Safe to call more than once; any failure is left for the first hidden draw to report.
+ */
+export function prepareHiddenDraws(renderer: THREE.WebGLRenderer): void {
+  try {
+    hiddenDrawBuffer(renderer);
+  } catch {
+    /* drawn without it: drawHiddenPrograms throws as before */
+  }
+}
+
 async function presentedFrame(renderer: THREE.WebGLRenderer): Promise<void> {
   await new Promise<void>(resolve => {
     const timer = setTimeout(resolve,100);

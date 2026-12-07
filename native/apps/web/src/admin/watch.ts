@@ -11,11 +11,13 @@ export interface LiveParts {
   feedback: number | null;
   cases: number;
   flags: string | null;
+  /** Open stage-zone proposals (zones.review; apps/api src/zone-proposals.ts). Null without the permission. */
+  zones?: string | null;
 }
 
 export interface LiveState {
   parts: LiveParts;
-  waiting: { feedback: { new: number; player: number; waiting: number } | null; flags: number | null };
+  waiting: { feedback: { new: number; player: number; waiting: number } | null; flags: number | null; zones?: number | null };
   latest: { id: string; user_name: string | null; category: string; reply: boolean; at: number } | null;
   at: number;
 }
@@ -59,7 +61,7 @@ export function pollLive(): Promise<void> {
       const next = await api<LiveState>("/admin/live");
       const changed: Changed = new Set();
       if (last) {
-        for (const k of ["feedback", "cases", "flags"] as const) if (last.parts[k] !== next.parts[k]) changed.add(k);
+        for (const k of ["feedback", "cases", "flags", "zones"] as const) if (last.parts[k] !== next.parts[k]) changed.add(k);
         if (JSON.stringify(last.waiting) !== JSON.stringify(next.waiting)) changed.add("waiting");
       } else changed.add("waiting");
       const prev = last;

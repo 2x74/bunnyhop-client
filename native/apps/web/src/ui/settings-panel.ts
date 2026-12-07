@@ -22,11 +22,14 @@
 // the message. Scrolling by hand moves the rail marker; the last section can always reach the top (a measured tail of
 // padding), so its rail item never lies about where you are.
 
+import { fpsSelect } from "./fps-select";
+import { FPS_MAX_RANGE, FPS_MENU_RANGE } from "../console/cvars";
+import { HIDE_ABOVE_MAX } from "../ssj/jhud";
 import { cinematicSettings } from "../graphics/cinematic-preset";
 import { composerPreset } from "../graphics/presets";
 import { hybridStatusNode } from "../graphics/hybrid-status";
 import { importSkyFile, skyFileKind, skyGroup } from "../sky-packs/settings";
-import { DEFAULT_PREFS, gameView, horizontalFovAt, HDR_MSAA_LEVELS, MAX_PIXEL_RATIOS, keyLabel, prefs, ACTIONS, assignBindSlot, bindIsDefault, resetBind, type Action, type CrosshairStyle, applyGraphicsPreset, graphicsPreset, applyTrainerPreset, pickTrainerStyle, trainerPreset, type TrainerPreset, type TrainerStyle, type AspectFit, type AspectRatio, type GraphicsPreset, type MenuBackground, type PlaceReadout, type PrecipitationLevel, type Prefs } from "./settings";
+import { DEFAULT_PREFS, gameView, horizontalFovAt, HDR_MSAA_LEVELS, MAX_PIXEL_RATIOS, keyLabel, prefs, ACTIONS, assignBindSlot, bindIsDefault, resetBind, type Action, type CrosshairStyle, applyGraphicsPreset, graphicsPreset, applyTrainerPreset, pickTrainerStyle, trainerPreset, type TrainerPreset, type TrainerStyle, type AspectFit, type AspectRatio, type GraphicsPreset, type LoadoutPreviews, type MenuBackground, type PlaceReadout, type PrecipitationLevel, type Prefs } from "./settings";
 import { arrowNav, h } from "./dom";
 import * as ui from "./controls";
 import { actions, group, range, rowDesc, segmented, select, toggle, check, color, row, button, syncSwitches, SWATCHES } from "./controls";
@@ -524,6 +527,7 @@ function hudSection(ctx: Ctx): SettingsContent {
           range("On-pace zone", () => P().hud.strafeTrainer.zone, (v) => tp((t) => (t.zone = v)), { when: () => P().hud.strafeTrainer.style !== "bar", min: 2, max: 30, step: 1, unit: "%", desc: "How close to 100% counts as on pace. Amber reaches three times as far.", keywords: "strafetrainer strafe trainer zone width green tolerance" }),
           range("Height", () => P().hud.strafeTrainer.height, (v) => tp((t) => (t.height = v)), { min: 0.5, max: 3, step: 0.1, scale: 100, unit: "%", desc: "Thickness of the gauge, or of the Gauge look's needle. Edit layout changes the whole size.", keywords: "strafetrainer strafe trainer thick thickness bar size" }),
           range("Dim below", () => P().hud.strafeTrainer.dimBelow, (v) => tp((t) => (t.dimBelow = v)), { min: 0, max: 90, step: 5, unit: "%", desc: "The trainer fades while your pace is under this, and between strafes. 0 never fades it.", keywords: "strafetrainer strafe trainer dim fade threshold opacity" }),
+          range("Hide above", () => P().hud.strafeTrainer.hideAbove, (v) => tp((t) => (t.hideAbove = v)), { min: 0, max: 2000, step: 10, unit: "u/s", inputRange: [0, HIDE_ABOVE_MAX], inputStep: 1, desc: "The trainer hides while you're faster than this and comes back when you slow down. 0 never hides it.", keywords: "strafetrainer strafe trainer hide max speed above fast velocity limit cutoff hud_trainer_hideabove" }),
           color("Trainer colour", () => P().hud.strafeTrainer.color, (v) => tp((t) => (t.color = v)), { desc: "Colour of the marker or needle, percentage and hints. Bar fill uses fixed gain colours. Pick a preset or any colour.", keywords: "strafetrainer strafe trainer colour color" }),
           check("Percentage", () => P().hud.strafeTrainer.showPace, (v) => tp((t) => (t.showPace = v)), { desc: "Show the pace number under the gauge. The Bar look shows your last jump's average instead of the live pace.", keywords: "strafetrainer strafe trainer number percent text" }),
           check("Turn hints", () => P().hud.strafeTrainer.hints, (v) => tp((t) => (t.hints = v)), { desc: "Show small turn more and ease turn hints beside the percentage.", keywords: "strafetrainer strafe trainer coaching feedback hints" }),
@@ -930,6 +934,11 @@ function keysSection(ctx: Ctx): SettingsContent {
             desc: "On: a checkpoint teleport gives you back the speed you saved it with. Off: you arrive standing still.",
             keywords: "checkpoint teleport velocity speed keep zero stop practice",
           }),
+          toggle("No slide", () => P().practice.noSlide, (v) => up((p) => (p.practice.noSlide = v)), {
+            hint: "!noslide",
+            desc: "Practice mode only. Landing without a jump stops you dead, for small blocks and KZ jumps. Never in a run that counts.",
+            keywords: "noslide no slide stop dead landing kz block friction practice cl_noslide",
+          }),
           toggle("Keep checkpoints", () => P().practice.keepCheckpoints, (v) => up((p) => (p.practice.keepCheckpoints = v)), {
             desc: "On: your checkpoints stay on this device and come back when you return to the map. Doors and buttons reset. Not for Segmented.",
             keywords: "checkpoint save keep persist remember reload leave map practice cl_cp_keep",
@@ -943,13 +952,13 @@ function keysSection(ctx: Ctx): SettingsContent {
           ...run[1].map(bindRow),
           pushToTalkRow(ui, true),
           toggle("Hold to restart", () => P().holdRestart, (v) => up((p) => (p.holdRestart = v)), {
-            desc: "Restart, bonus and main track keys only act after a short hold (half a second); a quick tap does nothing. Off: they act on press. Chat !r / !b stay instant.",
+            desc: "Restart, bonus and main track keys only act after a short hold (half a second); a quick tap does nothing. Off: they act on press. Chat !r / !b stay instant. On, everything a long run is protected from asks on any timed run.",
             keywords: "hold restart reset accident accidental confirm protect long run r",
           }),
-          select<number>("Hold after", () => P().holdRestartAfter, (v) => up((p) => (p.holdRestartAfter = v)), holdAfterOptions(P().holdRestartAfter), {
+          select<number>("Protect runs longer than", () => P().holdRestartAfter, (v) => up((p) => (p.holdRestartAfter = v)), holdAfterOptions(P().holdRestartAfter), {
             when: () => !P().holdRestart,
-            desc: "Once a timed run has gone this long, the restart keys need the hold anyway.",
-            keywords: "hold restart after minutes long run protect accidental threshold cl_holdrestart_after",
+            desc: "Once a timed run has gone this long, anything that would end it or make it practice asks first. Keys need the short hold, typed commands typing again, menus a yes or no.",
+            keywords: "hold restart after minutes long run protect accidental threshold guard practice noclip style f3 z b m spectate cl_holdrestart_after",
           }),
           select<AutoRestartWhen>("Auto restart", () => P().autoRestart.when, (v) => up((p) => (p.autoRestart.when = v)), [["off", "Off"], ["pb", "Past your PB"], ["wr", "Past the world record"], ["ghost", "Past the custom ghost"]], {
             desc: "Restarts a timed run once its time passes that one. Not in practice or during a !race.",
@@ -1253,10 +1262,14 @@ function graphicsSection(ctx: Ctx): SettingsContent {
             ["still", "Still"],
             ["off", "Off"],
           ], { desc: "A live map flythrough (or your PB ghost) behind the main menu. It drops to a still frame by itself if your GPU can't keep up.", keywords: "attract menu background main menu performance" }),
+          segmented<LoadoutPreviews>("Loadout previews", () => G().loadoutPreviews, (v) => up((p) => (p.graphics.loadoutPreviews = v)), [
+            ["live", "Live"],
+            ["still", "Still"],
+          ], { desc: "Still draws the Loadout's 3D view only when what it shows changes, instead of keeping it moving. Easier on a slow PC. Low and Lowest pick Still.", keywords: "loadout preview 3d still live cosmetics knife bunny performance lag stutter slow" }),
         ),
         group(
           "Frame rate",
-          select("FPS limit", () => G().fpsLimit, (v) => up((p) => (p.graphics.fpsLimit = v)), [
+          fpsSelect("FPS limit", () => G().fpsLimit, (v) => up((p) => (p.graphics.fpsLimit = v)), [
             [60, "60"],
             [100, "100"],
             [144, "144"],
@@ -1266,9 +1279,10 @@ function graphicsSection(ctx: Ctx): SettingsContent {
             [720, "720"],
             [1000, "1000"],
             [0, "Unlimited"],
-          ], {
-            desc: "Above your refresh rate needs Exceed monitor FPS.",
-            keywords: "fps cap limit max frame rate frames framerate unlimited uncapped vsync 1000",
+          ], FPS_MAX_RANGE, {
+            zero: true,
+            desc: "Custom… takes any number from 30 to 1000. Above your refresh rate needs Exceed monitor FPS.",
+            keywords: "fps cap limit max frame rate frames framerate unlimited uncapped vsync 1000 custom typed number fps_max",
           }),
           toggle("Exceed monitor FPS", () => G().uncapped, (v) => up((p) => (p.graphics.uncapped = v)), {
             desc: "Needs Low-latency canvas, or a browser started with --disable-gpu-vsync --disable-frame-rate-limit.",
@@ -1278,12 +1292,12 @@ function graphicsSection(ctx: Ctx): SettingsContent {
             desc: "Applies after a reload.",
             keywords: "low latency desynchronized canvas vsync fps tearing uncapped",
           }),
-          select("FPS limit in menus", () => G().menuFps, (v) => up((p) => (p.graphics.menuFps = v)), [
+          fpsSelect("FPS limit in menus", () => G().menuFps, (v) => up((p) => (p.graphics.menuFps = v)), [
             [0, "Same as playing"],
             [30, "30"],
             [60, "60"],
             [120, "120"],
-          ], { desc: "Replays play at the FPS limit above.", keywords: "menu fps cap battery power pause replay" }),
+          ], FPS_MENU_RANGE, { zero: true, desc: "Custom… takes any number from 10 to 1000. Replays play at the FPS limit above.", keywords: "menu fps cap battery power pause replay custom fps_max_menu" }),
         ),
         group(
           "Benchmark",

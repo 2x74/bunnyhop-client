@@ -47,6 +47,9 @@ pub struct Playback {
     pub data: Decoded,
     pub index: usize,
     pub error: Option<String>,
+    /// Loaded for watching from another build of this map (bh_replay_load_watch): re-simulated on this one, stopped
+    /// with a plain line at the first desync, and never continued as practice.
+    pub other_build: bool,
     pub(crate) keyframes: replay_keyframes::Keyframes,
 }
 #[repr(C)]
@@ -573,8 +576,10 @@ impl Decoded {
     }
 }
 impl Map {
-    fn prepare_replay(&mut self, d: &Decoded) -> Result<(), String> {
-        if d.map_sha != self.map_sha256 {
+    /// `other_build`: a replay recorded on another build of this map may play here (the viewer and ghosts only, as on
+    /// the website): it is re-simulated on this build and its checkpoints decide. Everything else stays strict.
+    fn prepare_replay(&mut self, d: &Decoded, other_build: bool) -> Result<(), String> {
+        if d.map_sha != self.map_sha256 && !other_build {
             return Err("replay BSP digest mismatch".into());
         }
         self.invalidate_jump_observation();
@@ -632,6 +637,7 @@ impl Map {
         self.advance_canonical(cmd, None, false, next_yaw(&p.data.commands, p.index))?;
         p.index += 1;
         if let Err(error) = self.check_replay(&p.data) {
+            let error = other_build_desync(p, error, self.game.tick);
             p.error = Some(error.clone());
             return Err(error);
         }
@@ -651,7 +657,7 @@ impl Map {
                     p.index = keyframe.tick as usize;
                 }
                 None => {
-                    self.prepare_replay(&p.data)?;
+                    self.prepare_replay(&p.data, p.other_build)?;
                     p.index = 0;
                 }
             }
@@ -677,24 +683,55 @@ impl Map {
         }
     }
 }
+/// The ghost errors a player reads (website ghost.ts wording), for a ghost from another build of this map.
+pub const GHOST_DESYNC: &str = "That ghost doesn't play back on this version of the map.";
+pub const GHOST_UNFINISHED: &str = "That ghost never finishes on this version of the map, so it's hidden.";
+/// The viewer's line when a replay from another build stops matching this one (website viewer.ts).
+fn other_build_desync(p: &Playback, error: String, tick: u32) -> String {
+    if p.other_build {
+        format!("Desync at tick {tick}: this build of the map doesn't reproduce the recording exactly.")
+    } else {
+        error
+    }
+}
+fn mark_different_build(info: &CString) -> Result<CString, String> {
+    let mut value: serde_json::Value = serde_json::from_slice(info.as_bytes()).map_err(|error| error.to_string())?;
+    value["differentBuild"] = json!(true);
+    CString::new(value.to_string()).map_err(|error| error.to_string())
+}
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn bh_replay_load(ctx: *mut BhContext, path: *const c_char) -> c_int {
+    unsafe { load_replay(ctx, path, false) }
+}
+/// The replay viewer's load (website viewer.ts): a replay from another build of this map plays too, re-simulated
+/// here, with `"differentBuild": true` in its info, and stops at the first checkpoint this build doesn't reproduce.
+/// Scores, copy start, practice from a replay and exports keep bh_replay_load's exact-build check.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn bh_replay_load_watch(ctx: *mut BhContext, path: *const c_char) -> c_int {
+    unsafe { load_replay(ctx, path, true) }
+}
+unsafe fn load_replay(ctx: *mut BhContext, path: *const c_char, watch: bool) -> c_int {
     unsafe {
         call(ctx, |c| {
-            let d = Decoded::load(Path::new(string(path)?))?;
+            let mut d = Decoded::load(Path::new(string(path)?))?;
             let settings = d.settings;
             let style = d.style.clone();
             let m = c.map()?;
-            if d.map_sha != m.map_sha256 {
+            let other_build = d.map_sha != m.map_sha256;
+            if other_build && !watch {
                 return Err("replay BSP digest mismatch".into());
+            }
+            if other_build {
+                d.info = mark_different_build(&d.info)?;
             }
             m.finish_record(false, "replay_loaded")?;
             m.end_flight();
-            m.prepare_replay(&d)?;
+            m.prepare_replay(&d, other_build)?;
             m.playback = Some(Playback {
                 data: d,
                 index: 0,
                 error: None,
+                other_build,
                 keyframes: Default::default(),
             });
             c.settings = settings;
@@ -977,13 +1014,16 @@ impl Map {
         drop(bsp);
         check_cancel(cancel, data)?;
         let saved = std::mem::replace(&mut self.game, ghost_game);
+        // Ghosts from another build of this map are re-simulated on this one and kept only if they still match
+        // (website ghost.ts); their info says so for the one-time note.
+        let other_build = d.map_sha != self.map_sha256;
         let timer = self.timer.clone();
         let filter = self.filter.clone();
         let cmd = self.last_command;
         let jump_observation = self.jump_observation;
         let result = (|| {
             check_cancel(cancel, data)?;
-            self.prepare_replay(d)?;
+            self.prepare_replay(d, true)?;
             let first = d.commands.first().copied().unwrap_or(BhCmd {
                 yaw: self.game.teleport_angles[1],
                 pitch: self.game.teleport_angles[0],
@@ -993,11 +1033,18 @@ impl Map {
             for (i, &cmd) in d.commands.iter().enumerate() {
                 check_cancel(cancel, data)?;
                 self.advance_canonical(cmd, None, false, next_yaw(&d.commands, i))?;
-                self.check_replay(d)?;
+                self.check_replay(d).map_err(|error| if other_build { GHOST_DESYNC.to_string() } else { error })?;
                 frame(self.ghost_frame(cmd))?;
             }
             let mut info: serde_json::Value =
                 serde_json::from_slice(d.info.as_bytes()).map_err(|error| error.to_string())?;
+            let finished = self.timer.as_ref().is_some_and(|timer| timer.state.status == 2);
+            if other_build && info["endTick"].as_u64().unwrap_or(0) > 0 && !finished {
+                return Err(GHOST_UNFINISHED.into());
+            }
+            if other_build {
+                info["differentBuild"] = json!(true);
+            }
             if let Some(timer) = &self.timer {
                 if timer.state.status == 2 {
                     info["timeMs"] = json!(timer.time_ms());

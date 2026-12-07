@@ -115,7 +115,8 @@ pub(crate) struct MaxVelocity {
 /// Maps built for more than the 3500 u/s default. Each of the first four runs `sv_maxvelocity 10000` from a logic_auto
 /// OnMapSpawn through a point_servercommand (which the core doesn't execute); Momentum Mod's zone files set
 /// `maxVelocity: 10000` for icetrap and all three sandtraps. v19 adds mapper requests and newly audited map commands;
-/// see research/MAX-VELOCITY.md and research/MAX-VELOCITY-V19.md.
+/// see research/MAX-VELOCITY.md and research/MAX-VELOCITY-V19.md. v31 adds two new maps whose public recordings run
+/// above 3500 on one axis for seconds at a time (research/PHYSICS-31.md).
 pub(crate) const MAX_VELOCITY: &[MaxVelocity] = &[
     MaxVelocity {
         map: "bhop_sandtrap",
@@ -187,6 +188,22 @@ pub(crate) const MAX_VELOCITY: &[MaxVelocity] = &[
         max_velocity: 20000.0,
         min_physics: 19,
         reason: "WR spends 24.96 s at the vertical cap; public reference route reaches 10482 u/s on Z, so 10k is insufficient; v19 audit",
+    },
+    MaxVelocity {
+        map: "bhop_grid_tf2",
+        worldspawn: &[("world_mins", "-15072 -16128 -10976"), ("world_maxs", "16256 14272 3584"), ("mapversion", "1")],
+        max_velocity: 10000.0,
+        min_physics: 31,
+        reason: "no map command; both public offstyles.net recordings hold up to 5447 u/s on one axis for stretches of 219 / 314 \
+                 ticks (servers above 3500), so the existing 10k standard; v0.0.46 batch, research/PHYSICS-31.md",
+    },
+    MaxVelocity {
+        map: "bhop_oldhoppers2",
+        worldspawn: &[("world_mins", "-15360 -15872 -12288"), ("world_maxs", "12032 15872 14848"), ("skyname", "hybrid")],
+        max_velocity: 10000.0,
+        min_physics: 31,
+        reason: "no map command (half surf); both public offstyles.net recordings hold up to 4224 u/s horizontal for stretches of \
+                 489 / 230 ticks (servers above 3500), so the existing 10k standard; v0.0.46 batch, research/PHYSICS-31.md",
     },
 ];
 
@@ -284,6 +301,16 @@ pub(crate) const PLAYER_IO: &[PlayerIo] = &[
                  (Checkpoint9 iso_checkpoint9* -> tele9, else Checkpoint8 -> tele8 / tele7; Checkpoint11 -> tele11 / tele10) \
                  and the one-jump pad *50 (OnEndTouch OneJumpUsed) sends a second exit to tele9; without them a fall is \
                  not caught and the pit floor under *49 leads to the one-jump shaft",
+    },
+    PlayerIo {
+        map: "bhop_enlightened",
+        // GameBanana 124947 = the main.fastdl.me build, BSP sha256 50c3fb4180bfcf50aaa267cedebd8ee73cc743bc8323146d40b6f1bc436d4567.
+        worldspawn: &[("world_mins", "-12032 -15584 -15776"), ("world_maxs", "13504 15248 512"), ("mapversion", "344")],
+        min_physics: 31,
+        reason: "the same collect-N prefab as wonderland / lego3, as an anti-glitch check: 11 checkpoint triggers \
+                 (filter anti_glitch_filter_d_1..11) give the player OnUser1 testactivator outputs and feed counter \
+                 (max 11) through TestActivator OnFail; its max renames the player ng0_pass, the only name the gate \
+                 trigger_teleport *197 (filter anti_glitch_filter_0_passed) sends on to s7; v0.0.46 batch",
     },
 ];
 
@@ -649,7 +676,16 @@ pub(crate) const EVENT_CLOCK_V29: &[EventClock] = event_clock![
 /// GetTickInterval())`; past 2^31 ticks that is INT_MIN on x86 (cvttss2si), which its `OnPlayerRunCmd` fires on the next
 /// command, as a 0 delay. SourceJump, KawaiiClan and eufrag, where the map's tier comes from, run the plugin. The rest of
 /// the map's player outputs (the room's gravity 44 slam, the 1-hop teleporters) move to that clock too, as on those servers.
-pub(crate) const EVENT_CLOCK_V30: &[EventClock] = event_clock!["bhop_4triedsame" 0x0c832785,];
+///
+/// bhop_enlightened (added in v0.0.46, MAP_MIN_PHYSICS 31, so no run of it is older than v31): its anti-glitch gate (`PLAYER_IO`)
+/// is `checking_trigger` (`*3`, 48 u deep), which names the player `ng0` and 0.02 s later plays back their `OnUser1`
+/// checkpoints into `counter`, whose `OnHitMax` names them `ng0_pass`; the teleport `*197` right behind it lets only that name
+/// through. With the player clock lead the name lands 6 commands after the touch, when a player at 1250 u/s is already past
+/// the gate (the offstyles.net recordings go through it 3 commands after entering `*3`); on this clock the chain lands in time.
+pub(crate) const EVENT_CLOCK_V30: &[EventClock] = event_clock![
+    "bhop_4triedsame" 0x0c832785,
+    "bhop_enlightened" 0xfc70ef41,
+];
 
 /// Builds whose triggers the player touches with the previous tick's hull from physics v30 (`Game::touch_hull`), as
 /// CS:S does on every map: `CPlayerMove::RunCommand` runs ProcessMovement, then `ProcessImpacts` ->

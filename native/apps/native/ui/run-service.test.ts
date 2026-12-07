@@ -748,6 +748,36 @@ test("a Segmented run finished again after a checkpoint load uploads both finish
   expect(f.uploads.map((upload) => upload.beats)).toEqual([[], []]);
 });
 
+// !submitseg (practice_segmented.hpp): a practice finish that was actual segments goes up as a Segmented run of its
+// own, whatever attempt is on screen by then.
+const segmentedFinish = (generation: number) => ({
+  ...finish(generation),
+  type: "segmentedFinish",
+  style: "segmented",
+  replayId: "bhop_test-1.bhr",
+});
+
+test("a practice finish sent to Segmented uploads on its own and leaves the current attempt's session alone", async () => {
+  const f = fixture();
+  await reset(f.service, 3);
+  await f.service.receive(segmentedFinish(2));
+  expect(f.uploads).toHaveLength(1);
+  expect(f.uploads[0].beats).toEqual([]);
+  expect(f.statuses.at(-1)).toMatchObject({ generation: 2, status: "verified" });
+  // The attempt on screen still finishes and uploads as itself.
+  await f.service.receive(finish(3));
+  expect(f.uploads).toHaveLength(2);
+});
+
+test("only a Segmented-style practice finish goes up that way", async () => {
+  const f = fixture();
+  await reset(f.service);
+  await f.service.receive({ ...segmentedFinish(1), style: "autohop" });
+  await f.service.receive({ ...segmentedFinish(1), map: "../escape" });
+  expect(f.uploads).toHaveLength(0);
+  expect(f.statuses.map((status) => status.status)).toEqual(["reset"]);
+});
+
 test("Segmented still requires an admitted native build", async () => {
   const f = fixture(async () => ({ wasm: identity.wasm, native: [] }));
   await reset(f.service);
@@ -806,6 +836,36 @@ describe("a build the server may not list", () => {
     await service.receive(finish(generation));
   }
 
+  test("a practice finish sent to Segmented carries no room, race or gauntlet of the attempt on screen", async () => {
+    const f = waitingFixture([allowed]);
+    await f.service.receive(segmentedFinish(4));
+    expect(f.uploads).toHaveLength(1);
+    expect(f.uploads[0].options.room).toBeUndefined();
+    expect(f.uploads[0].options.gauntlet).toBeUndefined();
+  });
+
+  test("a PB that moved up the board passes its old place on; a same place or a refusal doesn't", async () => {
+    const f = waitingFixture([allowed]);
+    f.api.submitRun = async () => ({ id: "run", status: "verified", rank: 3, prevRank: 16 });
+    await finishWithBeat(f.service);
+    expect(f.statuses.at(-1)).toMatchObject({ status: "verified", rank: 3, prevRank: 16 });
+    const same = waitingFixture([allowed]);
+    same.api.submitRun = async () => ({ id: "run", status: "verified", rank: 3, prevRank: 3 });
+    await finishWithBeat(same.service);
+    expect(same.statuses.at(-1)?.prevRank).toBeUndefined();
+  });
+  test("a too_short refusal is final: the run is never sent again", async () => {
+    const f = waitingFixture([allowed]);
+    let sent = 0;
+    f.api.submitRun = async () => {
+      sent++;
+      return { id: "", status: "rejected", code: "too_short", reason: "run is 7 ticks, under the 10-tick minimum" };
+    };
+    await finishWithBeat(f.service);
+    expect(sent).toBe(1);
+    expect(f.statuses.at(-1)?.status).toBe("rejected");
+    expect(f.pendingWakes()).toBe(0);
+  });
   test("an older build the server still lists uploads after the website's verifier moves on", async () => {
     expect(nativeBuildAllowed(retained, identity, Date.now())).toBe(true);
     const f = waitingFixture([retained]);

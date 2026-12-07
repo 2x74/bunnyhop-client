@@ -521,12 +521,16 @@ impl Map {
                     .map_err(|e| format!("{}: {e}", path.display()))
             })
             .transpose()?;
-        if style == "segmented" {
-            if settings.physics < 19 || timer.options.rules < 2 {
-                return Err("Segmented needs physics v19 and timer rules 2".into());
-            }
-            self.segments.begin();
+        let path_style = style == "segmented" || style == "autohop";
+        let path_rules = settings.physics >= 19 && timer.options.rules >= 2;
+        if style == "segmented" && !path_rules {
+            return Err("Segmented needs physics v19 and timer rules 2".into());
         }
+        self.path_logging = path_style && path_rules;
+        self.path_tainted = false;
+        // Every attempt starts a path, as on the web, so events before its first tick are kept alike.
+        let needed = self.checkpoints.iter().flatten().filter_map(|cp| cp.segment.as_ref());
+        self.segments.begin(needed);
         let mut recorder = Recorder {
             writer,
             checkpoint_interval,
@@ -578,7 +582,8 @@ impl Map {
         if checkpoint {
             recorder.data.checkpoint(super::BhState::from(&self.game));
         }
-        if self.filter.id == "segmented" && self.record_valid {
+        // A Normal attempt's ticks go into the log only at a save (History::sync).
+        if self.path_logging && self.record_valid && self.filter.id == "segmented" {
             self.segments.push(cmd, look, if checkpoint {
                 recorder.data.checkpoints.last().cloned()
             } else { None });
@@ -683,8 +688,8 @@ unsafe fn record_event(ctx: *mut super::BhContext, kind: u32, inspect: bool) -> 
                 &mut recorder.data.cosmetic
             };
             if events.len() < 20_000 {
-                if m.filter.id == "segmented" && m.record_valid {
-                    m.segments.event(kind as u8, inspect);
+                if m.record_valid {
+                    m.segments.event(kind as u8, inspect, recorder.data.commands.len());
                 }
                 events.push(super::replay::CosmeticEvent {
                     tick: recorder.data.commands.len() as u32,

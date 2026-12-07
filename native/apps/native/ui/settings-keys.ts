@@ -5,9 +5,10 @@
 
 import { DEFAULT_PREFS } from "../../web/src/ui/settings";
 import { KINDS, TRIGGER_OPACITY, TRIGGER_THICKNESS } from "../../web/src/triggers/volumes";
-import { JHUD_BANDS } from "../../web/src/ssj/jhud";
+import { HIDE_ABOVE_MAX, JHUD_BANDS } from "../../web/src/ssj/jhud";
 import { SSJ_FIELDS } from "../../web/src/ssj/stats";
 import { VIDEO_LIMITS } from "../../web/src/video-settings";
+import { FPS_MENU_RANGE } from "../../web/src/console/cvars";
 
 export type KeyRule =
   | { kind: "boolean" }
@@ -57,6 +58,7 @@ export const REQUESTED_KEYS: readonly RequestedKey[] = [
   hud("autoRestart.when", choice("off", "pb", "wr", "ghost")),
   hud("autoRestart.action", choice("restart", "sound")),
   hud("holdRestartAfter", number(0, 60, true)),
+  hud("practice.keepCheckpoints", boolean),
   hud("hud.place", choice("off", "place", "top")),
   hud("hud.edgeGlow", boolean),
   hud("hud.hiddenKeeps", choice("speedKeys", "nothing")),
@@ -71,6 +73,7 @@ export const REQUESTED_KEYS: readonly RequestedKey[] = [
   hud("hud.strafeTrainer.zone", number(2, 30, true)),
   hud("hud.strafeTrainer.height", number(0.5, 3)),
   hud("hud.strafeTrainer.dimBelow", number(0, 90, true)),
+  hud("hud.strafeTrainer.hideAbove", number(0, HIDE_ABOVE_MAX, true)),
   hud("hud.strafeTrainer.color", color),
   hud("hud.strafeTrainer.showPace", boolean),
   hud("hud.strafeTrainer.sound", boolean),
@@ -82,6 +85,7 @@ export const REQUESTED_KEYS: readonly RequestedKey[] = [
   hud("hud.jhud.analyzer", boolean),
   hud("hud.jhud.speedColors", number(1, 16, true)),
   hud("hud.jhud.cutoff", number(0, 30, true)),
+  hud("hud.jhud.hideAbove", number(0, HIDE_ABOVE_MAX, true)),
   ...JHUD_BANDS.map((band) => hud(`hud.jhud.colors.${band}`, color)),
   hud("ghost.compare", choice("auto", "pb", "wr", "custom")),
   hud("hud.movement.fjtChat", boolean),
@@ -136,7 +140,8 @@ export const REQUESTED_KEYS: readonly RequestedKey[] = [
   render("graphics.aspect", choice("native", "4:3", "5:4", "16:10", "16:9")),
   render("graphics.aspectFit", choice("stretch", "bars")),
   render("graphics.pixelated", boolean),
-  render("graphics.menuFps", choice(0, 30, 60, 120)),
+  // 0 or 10–1000: Settings' Custom… and fps_max_menu never send 1–9.
+  render("graphics.menuFps", number(0, FPS_MENU_RANGE[1], true)),
   render("graphics.bloom", boolean),
   render("graphics.materialResponse", boolean),
   render("graphics.skyExposure", number(-4, 4)),

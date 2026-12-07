@@ -277,20 +277,23 @@ export const runsView: View = async (root, params) => {
             },
           }, glyph("undo"), r.status === "rejected" ? "Restore" : "Re-verify")
         : null;
+    // (The r- classes are the phone layout's hooks: admin.css, "The panel on a phone".)
+    const client = clientCell(r.diagnostics, r.client);
+    client.classList.add("r-client");
     return h(
       "tr",
       { "data-id": r.id },
-      manage ? h("td", null, cb) : null,
-      h("td", { class: "nowrap" }, playerLink(r.user_id, r.user_name)),
-      h("td", null, mapLine(r.map, { track: r.track })),
-      h("td", null, styleWord(r.style)),
-      h("td", { class: "num" }, h("a", { class: "t-run", href: r.status === "verified" ? `/replay/${encodeURIComponent(r.id)}?stats=1` : `/?replay=run:${encodeURIComponent(r.id)}&stats=1`, target: "_blank", rel: "noopener", title: "Watch" }, fmtTime(r.time))),
-      h("td", { class: "nowrap" }, statusBadge(r.status), r.pb ? badge("PB", "acc") : null, r.physics === 1 ? badge("physics 1") : null),
-      h("td", { class: "msg" }, r.reason ?? "", r.room_id ? h("div", { class: "faint" }, `in ${r.room_id}`) : null),
-      h("td", { class: "num", title: attemptText(r.session) ?? "No attempt counter (an older client)" }, r.session ? `#${r.session.attempt}` : "—", h("div", null, h("a", { href: `#/suspicious?run=${encodeURIComponent(r.id)}`, class: "faint" }, "analysis"))),
-      h("td", { class: "time", title: when(r.created_at) }, ago(r.created_at), r.attempts > 1 ? h("div", { class: "faint" }, `${r.attempts} tries`) : null),
-      clientCell(r.diagnostics, r.client),
-      h("td", { class: "acts" }, restore, h("span", { class: "mono faint id", title: `${r.id}\nverifier ${r.verifier_build ?? "—"}, physics ${r.physics ?? 1}` }, short(r.id))),
+      manage ? h("td", { class: "r-pick" }, h("label", null, cb)) : null,
+      h("td", { class: "nowrap r-who" }, playerLink(r.user_id, r.user_name)),
+      h("td", { class: "r-map" }, mapLine(r.map, { track: r.track })),
+      h("td", { class: "r-style" }, styleWord(r.style)),
+      h("td", { class: "num r-time" }, h("a", { class: "t-run", href: r.status === "verified" ? `/replay/${encodeURIComponent(r.id)}?stats=1` : `/?replay=run:${encodeURIComponent(r.id)}&stats=1`, target: "_blank", rel: "noopener", title: "Watch" }, fmtTime(r.time))),
+      h("td", { class: "nowrap r-status" }, statusBadge(r.status), r.pb ? badge("PB", "acc") : null, r.physics === 1 ? badge("physics 1") : null),
+      h("td", { class: "msg r-why" }, r.reason ?? "", r.room_id ? h("div", { class: "faint" }, `in ${r.room_id}`) : null),
+      h("td", { class: "num r-try", title: attemptText(r.session) ?? "No attempt counter (an older client)" }, r.session ? `#${r.session.attempt}` : "—", h("div", null, h("a", { href: `#/suspicious?run=${encodeURIComponent(r.id)}`, class: "faint" }, "analysis"))),
+      h("td", { class: "time r-sent", title: when(r.created_at) }, ago(r.created_at), r.attempts > 1 ? h("div", { class: "faint" }, `${r.attempts} tries`) : null),
+      client,
+      h("td", { class: "acts r-acts" }, restore, h("span", { class: "mono faint id", title: `${r.id}\nverifier ${r.verifier_build ?? "—"}, physics ${r.physics ?? 1}` }, short(r.id))),
     );
   };
   const load = async (reset: boolean) => {
@@ -368,7 +371,7 @@ export const runsView: View = async (root, params) => {
       { class: "tablewrap" },
       h(
         "table",
-        { class: "runs-table" },
+        { class: "runs-table cards" },
         h("thead", null, h("tr", null, manage ? h("th", null, all) : null, ["Player", "Map", "Style", "Time", "Status", "Reason", "Attempt", "Sent", "Client", ""].map((t) => h("th", { class: t === "Time" || t === "Attempt" ? "num" : undefined }, t)))),
         body,
       ),

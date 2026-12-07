@@ -106,8 +106,9 @@ export interface ChatGame {
   practice(cmd: PracticeCommand, reply: (text: string) => void): void;
   /** The selected style (main track). */
   style(): StyleId;
-  /** Switches style like the pause menu / F3 (restarts on the main track). */
-  setStyle(id: StyleId): void;
+  /** Switches style like the pause menu / F3 (restarts on the main track). With `reply`, a long timed run asks first
+   * (run-guard.ts): false, and `reply` said to type it again. */
+  setStyle(id: StyleId, reply?: (text: string) => void): boolean | void;
   /** !wr / !pb for the current map, track and style. */
   record(kind: "wr" | "pb", reply: (text: string) => void): void;
   /** !freecam: toggles freecam (freecam.ts), or the free look while spectating in a room. */
@@ -116,12 +117,20 @@ export interface ChatGame {
   copyStart?(arg: string, reply: (text: string) => void): void;
   /** Per-player landfix, shared with Settings and the console. */
   landfix?(enabled?: boolean): boolean;
+  /** !noslide: No slide on / off (or toggled), practice mode only (practice-mode/rules.ts noSlideLanding). */
+  noSlide?(on?: boolean): void;
   /** Turn bind speed (Settings -> Keys -> Turn speed, cl_yawspeed), degrees per second: sets it when given, returns it. */
   turnSpeed?(degPerSec?: number): number;
   /** !keepreplay: this attempt so far kept as a practice replay on this device (session.ts keepAttempt). */
   keepReplay?(reply: (text: string) => void): void;
   /** !submitseg: the last practice finish, when it was actual segments, sent to the Segmented board (session.ts submitSegmented). */
   submitSegmented?(reply: (text: string) => void): void;
+  /** !s <n> / !stage <n>: to the start of stage n on this track (stages.ts stagePlan decides; a teleport is practice). */
+  stage?(arg: string, reply: (text: string) => void): "restart" | void;
+  /** !stages: this track's stages with your PB's split at each (stages.ts stagesLine). */
+  stages?(reply: (text: string) => void): void;
+  /** !zones: opens or closes the zone editor for stage zones (Contributors; chat-game.ts, apps/api/src/zone-proposals.ts). */
+  zones?(reply: (text: string) => void): void;
 }
 
 export interface ChatCommand {
@@ -338,7 +347,8 @@ function switchStyle(ctx: ChatContext, id: StyleId): void {
   if (!ctx.game) return ctx.reply(NO_GAME);
   if (spectating(ctx)) return ctx.reply("You're spectating. !r to play.");
   if (ctx.game.style() === id) return ctx.reply(`Already ${styleDef(id)!.name}. !r restarts.`);
-  ctx.game.setStyle(id);
+  // (A long timed run asks first: false, and the reply said to type it again. run-guard.ts)
+  if (ctx.game.setStyle(id, (t) => ctx.reply(t)) === false) return;
   // The way back (JollyGain9 got into Low Gravity with !lg and couldn't find it). Not when the switch was refused.
   if (id !== "autohop" && ctx.game.style() === id) ctx.reply(`${styleDef(id)!.name}. !n goes back to Normal.`);
 }
@@ -518,6 +528,21 @@ const BUILT_IN: ChatCommand[] = [
     run: practice("noclip"),
   },
   {
+    name: "noslide",
+    help: "no slide on landing",
+    about: "practice mode only: landing without a jump stops you dead, for small blocks and KZ jumps. Never in a run that counts.",
+    group: "practice",
+    panelOnly: true,
+    where: "both",
+    args: "[on|off]",
+    run: (ctx, arg) => {
+      const mode = arg.trim().toLowerCase();
+      if (mode && mode !== "on" && mode !== "off") return ctx.reply("Use !noslide [on|off]");
+      if (!ctx.game?.noSlide) return ctx.reply(NO_GAME);
+      ctx.game.noSlide(mode ? mode === "on" : undefined);
+    },
+  },
+  {
     name: "cp",
     aliases: ["cps", "checkpoint", "checkpoints"],
     help: "checkpoint menu",
@@ -578,6 +603,49 @@ const BUILT_IN: ChatCommand[] = [
     },
   },
   // No zone teleports: one line about what there is.
+  // Stages (stages.ts): bhoptimer's !s / !stage. A stage teleport makes the attempt practice and stops the timer, as a
+  // typed !tele does; stage 1 is a restart. A timed run past Hold after asks first (stagePlan).
+  {
+    name: "stages",
+    help: "list the stages",
+    about: "this track's stages, with your PB's time at each. !s <n> takes you to one.",
+    group: "practice",
+    where: "both",
+    run: (ctx) => {
+      if (!ctx.game?.stages) ctx.reply(NO_GAME);
+      else ctx.game.stages((t) => ctx.reply(t));
+      return "log";
+    },
+  },
+  {
+    name: "s",
+    aliases: ["stage"],
+    args: "<n>",
+    help: "go to a stage",
+    about: "to the start of stage n on maps with stage zones. The run becomes practice until you restart; !s 1 is a restart.",
+    group: "practice",
+    panelOnly: true,
+    where: "both",
+    run: (ctx, arg) => {
+      if (!ctx.game?.stage) ctx.reply(NO_GAME);
+      else if (spectating(ctx)) ctx.reply("You're spectating. !r to play.");
+      else if (ctx.game.stage(arg, (t) => ctx.reply(t)) === "restart") ctx.restart();
+      return "log";
+    },
+  },
+  // Contributors (and zones.review staff): the zone editor for stage zones. The server says who may (GET /zones/access).
+  {
+    name: "zones",
+    aliases: ["zone"],
+    about: "Contributors: the zone editor for stage zones. 5 sends them to staff.",
+    hidden: true,
+    where: "solo",
+    elsewhere: "The zone editor works in solo play. Open the map from Maps",
+    run: (ctx) => {
+      if (!ctx.game?.zones) ctx.reply(NO_GAME);
+      else ctx.game.zones((t) => ctx.reply(t));
+    },
+  },
   { name: "end", aliases: ["goend"], where: "both", hidden: true, run: (ctx) => ctx.reply("No teleport to the end. !noclip gets you anywhere, and the run becomes practice.") },
   // Styles (styles.ts): !style lists them or switches by name; bhoptimer's shortcuts switch straight away.
   {

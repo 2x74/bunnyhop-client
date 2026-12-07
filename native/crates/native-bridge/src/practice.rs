@@ -26,6 +26,9 @@ pub unsafe extern "C" fn bh_practice_from_replay(
             if playback.error.is_some() {
                 return Err("desynced replay is watch-only".into());
             }
+            if playback.other_build {
+                return Err("a replay from another build of this map is watch-only".into());
+            }
             let info: serde_json::Value = serde_json::from_slice(playback.data.info.as_bytes())
                 .map_err(|e| e.to_string())?;
             let expected_style = if info["track"].as_u64().unwrap_or(0) > 0 {
@@ -78,6 +81,11 @@ pub struct Checkpoint {
     command: BhCmd,
     yaw: f32,
     pitch: f32,
+}
+impl Checkpoint {
+    pub(crate) fn filter_id(&self) -> &str {
+        &self.filter.id
+    }
 }
 /// sv_maxspeed the noclip flight multiplies (CS:S `FullNoClipMove`).
 const NOCLIP_MAX_SPEED: f64 = 320.0;
@@ -283,6 +291,13 @@ pub unsafe extern "C" fn bh_practice_noclip_exit(
 }
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn bh_practice_save(ctx: *mut BhContext, yaw: f32, pitch: f32) -> u32 {
+    unsafe { bh_practice_save_v2(ctx, yaw, pitch, 0) }
+}
+/// As bh_practice_save. `tainted` != 0: the attempt can't count for a reason a checkpoint load doesn't undo (third
+/// person, a practice spawn, timescale, a gun, ...), so a recording that follows this checkpoint's path never goes to
+/// Segmented (bh_practice_segmented).
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn bh_practice_save_v2(ctx: *mut BhContext, yaw: f32, pitch: f32, tainted: u32) -> u32 {
     let mut handle = 0;
     unsafe {
         call(ctx, |c| {
@@ -295,7 +310,7 @@ pub unsafe extern "C" fn bh_practice_save(ctx: *mut BhContext, yaw: f32, pitch: 
                 ));
             }
             let game = m.game.save_state();
-            let segment = m.segment_mark()?;
+            let segment = m.segment_mark(tainted != 0)?;
             let bytes = game.approx_bytes() + segment.as_ref().map_or(0, segments::Mark::bytes);
             let retained: usize = m.checkpoints.iter().flatten().map(|cp| cp.bytes).sum();
             if !fits_budget(retained, bytes, CHECKPOINT_BUDGET_BYTES) {
@@ -320,6 +335,9 @@ pub unsafe extern "C" fn bh_practice_save(ctx: *mut BhContext, yaw: f32, pitch: 
                 .iter()
                 .position(Option::is_none)
                 .unwrap_or(m.checkpoints.len());
+            if checkpoint.segment.is_some() {
+                m.segments.charge();
+            }
             if at == m.checkpoints.len() {
                 m.checkpoints.push(Some(checkpoint));
             } else {
@@ -338,16 +356,36 @@ pub unsafe extern "C" fn bh_practice_restore(
     view: *mut BhCmd,
     out: *mut BhSnapshot,
 ) -> c_int {
-    unsafe { restore(ctx, handle, view, out, false) }
+    unsafe { restore(ctx, handle, view, out, false, false, ptr::null_mut()) }
+}
+/// A practice teleport. `follow` != 0 (the speed stays as saved): a checkpoint with a path in a Normal recording takes
+/// the recording back to it, as a Segmented load does, and `followed` says so; otherwise, or without a path, the
+/// recording ends as with bh_practice_restore.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn bh_practice_restore_v2(
+    ctx: *mut BhContext,
+    handle: u32,
+    follow: u32,
+    view: *mut BhCmd,
+    out: *mut BhSnapshot,
+    followed: *mut u32,
+) -> c_int {
+    unsafe { restore(ctx, handle, view, out, false, follow != 0, followed) }
 }
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn bh_segment_restore(
     ctx: *mut BhContext, handle: u32, view: *mut BhCmd, out: *mut BhSnapshot,
 ) -> c_int {
-    unsafe { restore(ctx, handle, view, out, true) }
+    unsafe { restore(ctx, handle, view, out, true, false, ptr::null_mut()) }
 }
 unsafe fn restore(
-    ctx: *mut BhContext, handle: u32, view: *mut BhCmd, out: *mut BhSnapshot, segmented: bool,
+    ctx: *mut BhContext,
+    handle: u32,
+    view: *mut BhCmd,
+    out: *mut BhSnapshot,
+    segmented: bool,
+    follow: bool,
+    followed: *mut u32,
 ) -> c_int {
     unsafe {
         call(ctx, |c| {
@@ -362,12 +400,26 @@ unsafe fn restore(
             {
                 return Err("invalid practice checkpoint".into());
             }
+            // All or nothing: the log follows the checkpoint and `followed` is set only once nothing can fail.
+            if !followed.is_null() {
+                output(followed, 0)?;
+            }
+            let path = if follow { m.practice_path_recording(handle) } else { None };
+            let follows = path.is_some();
             let recording = if segmented {
                 Some(m.segment_recording(handle)?)
+            } else if let Some((recorder, tainted)) = path {
+                m.finish_record(false, "practice_restore")?;
+                m.path_logging = true;
+                m.path_tainted = tainted;
+                Some(recorder)
             } else {
                 invalidate_recording(m, "practice_restore")?;
                 None
             };
+            if recording.is_some() {
+                m.follow_checkpoint(handle);
+            }
             m.playback = None;
             m.end_flight();
             let s = m.checkpoints[handle as usize - 1].as_ref().unwrap();
@@ -402,6 +454,9 @@ unsafe fn restore(
             }
             c.settings = settings;
             c.style_id = style;
+            if !followed.is_null() {
+                output(followed, u32::from(follows))?;
+            }
             Ok(())
         })
     }

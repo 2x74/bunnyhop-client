@@ -28,6 +28,7 @@ import { probeFromTrace } from "../player/bunny/legs";
 import { LadderGuess, waterLevelAt } from "../player/map-volumes";
 import { uiHidden } from "../ui/hide-ui";
 import { formatTime } from "../timer";
+import { practiceSlow, practiceTag } from "../hud/practice-line";
 import { styleDef } from "../styles";
 import { blankState, RemoteTrack, type InterpState } from "./interp";
 import { SpatialMover } from "../audio";
@@ -86,10 +87,13 @@ const D2R = Math.PI / 180;
 const SHOT_RANGE = 8192;
 
 /** Current run time of a remote player from their latest meta (display only; never trusted for records). */
-export function remoteTime(p: Pick<RemotePlayer, "meta" | "metaAt">, now: number): { status: number; seconds: number } | null {
+export function remoteTime(p: Pick<RemotePlayer, "meta" | "metaAt"> & { info?: { practice?: boolean; slow?: number | null } }, now: number): { status: number; seconds: number } | null {
   const m = p.meta;
   if (!m) return null;
-  if (m.timer === TIMER_RUNNING) return { status: m.timer, seconds: m.timerTicks / 100 + Math.max(0, (now - p.metaAt) / 1000) };
+  // Their timer shows game time: a slowed player's (roster `slow`, 0.0.46) runs at their scale between metas, so a
+  // spectator's clock doesn't run ahead and jump back at each meta.
+  const rate = p.info ? (practiceSlow(p.info) ?? 1) : 1;
+  if (m.timer === TIMER_RUNNING) return { status: m.timer, seconds: m.timerTicks / 100 + Math.max(0, ((now - p.metaAt) / 1000) * rate) };
   if (m.timer === TIMER_FINISHED) return { status: m.timer, seconds: m.timerTicks / 100 };
   return { status: m.timer, seconds: 0 };
 }
@@ -379,8 +383,9 @@ export class RemotePlayers {
         const rt = remoteTime(p, now);
         const style = styleAt(p.meta?.style ?? -1) ?? p.info.style;
         const styleTag = style !== "autohop" ? `${styleDef(style)?.short ?? style} · ` : "";
-        // A practice attempt (roster `practice`, 0.0.36): its time isn't a run, so the tag says practice instead.
-        const time = p.info.practice ? `${styleTag}practice` : !rt ? "" : rt.status === TIMER_RUNNING || rt.status === TIMER_FINISHED ? styleTag + formatTime(rt.seconds) : rt.status === TIMER_START ? `${styleTag}start` : styleTag.replace(/ · $/, "");
+        // A practice attempt (roster `practice`, 0.0.36): its time isn't a run, so the tag says practice instead, with
+        // the timescale while slowed ("practice · 0.5x", roster `slow`, 0.0.46).
+        const time = p.info.practice ? styleTag + practiceTag(p.info) : !rt ? "" : rt.status === TIMER_RUNNING || rt.status === TIMER_FINISHED ? styleTag + formatTime(rt.seconds) : rt.status === TIMER_START ? `${styleTag}start` : styleTag.replace(/ · $/, "");
         // Staff shield / Verified / Creator / Booster marks: from the room's roster, never from the client.
         // LIVE: streaming right now (src/live.ts); the list is the client's, refreshed once a minute.
         tag.set(p.info.name, time, null, false, p.info, !!liveOf(p.info.id), voice.isTalking(p.slot));

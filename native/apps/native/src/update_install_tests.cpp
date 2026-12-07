@@ -3,6 +3,7 @@
 #include "update_helper.hpp"
 #include "update_install.hpp"
 #include "update_schedule.hpp"
+#include <algorithm>
 #include <cassert>
 #include <fstream>
 #include <iostream>
@@ -277,6 +278,21 @@ void refuses_data_inside_replaced_entries() {
     assert(update_install::data_overlap(bundle, {install.temp.path / "Bunnyhop Data"}).empty());
 }
 
+// The stage log's lines without their timestamps.
+std::vector<std::string> stages(const update_helper::Plan &plan) {
+    std::ifstream in(update_stages::file_beside(plan.result));
+    std::vector<std::string> lines;
+    for (std::string line; std::getline(in, line);) {
+        assert(line.size() > 25 && line[4] == '-' && line[10] == 'T' && line[23] == 'Z' && line[24] == ' ');
+        lines.push_back(line.substr(25));
+    }
+    return lines;
+}
+
+bool has_stage(const std::vector<std::string> &lines, std::string_view start) {
+    return std::any_of(lines.begin(), lines.end(), [&](const std::string &line) { return line.starts_with(start); });
+}
+
 update_helper::Plan plan_for(const Install &install) {
     update_helper::Plan plan;
     plan.game_process = 0;  // not the helper's parent: counts as already closed
@@ -312,6 +328,19 @@ void helper_installs_and_relaunches() {
     const auto outcome = update_helper::take_outcome(plan.result, "0.6.3");
     assert(outcome && outcome->status == "installed");
     assert(!update_helper::take_outcome(plan.result, "0.6.3"));
+    // Every stage, in order, for the next report (ThrowTop's update hung and rolled back with no trace of where).
+    const auto lines = stages(plan);
+    assert(lines.front().starts_with("helper for 0.6.2 -> 0.6.3"));
+    assert(has_stage(lines, "the game closed after "));
+    assert(has_stage(lines, "package checked; swapping in "));
+    assert(has_stage(lines, "result installed"));
+    assert(has_stage(lines, "starting the new version 0.6.3"));
+    assert(has_stage(lines, "the new version exited with code 0 after "));
+    assert(lines.back() == "done");
+    // The next start copies them into its log; the file goes only once the helper is done.
+    const auto file = update_stages::file_beside(plan.result);
+    assert(update_stages::copy_into_log(file, false) == lines.size() && fs::exists(file));
+    assert(update_stages::copy_into_log(file, true) == lines.size() && !fs::exists(file));
 #endif
 }
 
@@ -326,6 +355,11 @@ void helper_undoes_a_version_that_fails_to_start() {
     assert(install.data_untouched());
     const auto outcome = update_helper::take_outcome(plan.result, "0.6.2");
     assert(outcome && outcome->status == "failed" && outcome->message.find("exit code 3") != std::string::npos);
+    const auto lines = stages(plan);
+    assert(has_stage(lines, "the new version exited with code 3 after "));
+    assert(has_stage(lines, "undoing the swap"));
+    assert(has_stage(lines, "result failed: The update was undone"));
+    assert(lines.back() == "starting the previous version again");
     let_relaunch_start();
 #endif
 }

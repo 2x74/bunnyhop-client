@@ -7,7 +7,7 @@
 //   - a PB: "New PB" stamps beside the delta; the corner PB readout is struck through and replaced (hud.ts pbLedger).
 //   - faster than the world record we know of (session.ts fetches it once per map / style / track): the time turns gold
 //     at once and breathes slowly while the server checks it. Verified as the record, it slams (stamp, one sheen,
-//     confetti from the time itself, the WR sting) and the word becomes "World record". No separate banner in game.
+//     confetti from the time itself, the WR sting or the world record tune) and the word becomes "World record". No separate banner in game.
 // Under it: one quiet submission line, the reward reel (hud/reel.ts) and, after two seconds, "R to go again".
 // While it's up its bottom edge is published as --endcard-bottom (it grows as lines arrive: the submission, a mode's
 // line, the reel), and in-game whispers (notify.css: "♪ track", "Flashlight on") sit under it instead of on it.
@@ -15,7 +15,7 @@
 
 import { h } from "../ui/dom";
 import { formatTime } from "../timer";
-import { duckMusic, sfx } from "../audio";
+import { sfx, wrMusic } from "../audio";
 import { countUp, landIn, ring, stamp } from "../notify";
 import { burst } from "../notify/confetti";
 import { spring, SPRINGS } from "../notify/spring";
@@ -23,6 +23,7 @@ import { noteVerifiedRun } from "../ui/share";
 import { celebrateRun, openCustomise, runRewards } from "../ui/unlocks";
 import { hideUiHint, hideUiKey, uiHidden } from "../ui/hide-ui";
 import { countWord, formatDelta, splitLead } from "./time-face";
+import { rankChange } from "./rank-change";
 import { hasRewards, playReel } from "./reel";
 import { playedText } from "../map-time";
 import type { Submission } from "../api";
@@ -73,15 +74,22 @@ export class ResultCard {
     this.cancel();
     this.result = r;
     this.lastVerified = "";
-    const final = formatTime(r.time);
-    const [lead, rest] = splitLead(final);
+    // A finish under the leaderboard's minimum (stacked zones) has no time worth showing: "Too short", no PB, no delta.
+    const short = !!r.tooShort;
+    const pb = r.newPB && !short;
+    const final = short ? "Too short" : formatTime(r.time);
+    const [lead, rest] = short ? ["", final] : splitLead(final);
     const restNode = document.createTextNode(rest);
-    this.provisional = r.newPB && o.wr !== null && r.time < o.wr;
-    const delta = r.previousPB === null ? null : r.time - r.previousPB;
-    const time = (this.time = h("div.ec-time", null, h("span.t-lead", null, lead), h("span.t-rest", null, restNode)));
-    this.word = r.newPB ? h("b.ec-word", null, r.previousPB === null ? "First PB" : "New PB") : null;
+    this.provisional = pb && o.wr !== null && r.time < o.wr;
+    // It may be the record: fetch the next world record tune now (if that's on), so it's ready for the verdict.
+    if (pb && (o.wr === null || r.time < o.wr)) void wrMusic.prefetch();
+    const delta = r.previousPB === null || short ? null : r.time - r.previousPB;
+    const time = (this.time = short
+      ? h("div.ec-time.ec-short", null, final)
+      : h("div.ec-time", null, h("span.t-lead", null, lead), h("span.t-rest", null, restNode)));
+    this.word = pb ? h("b.ec-word", null, r.previousPB === null ? "First PB" : "New PB") : null;
     const deltaEl = delta === null ? null : h("span.ec-d", null, formatDelta(delta));
-    const deltaRow = this.word || deltaEl ? h(`div.ec-delta${r.newPB ? ".ahead" : ".behind"}`, null, this.word, deltaEl) : null;
+    const deltaRow = this.word || deltaEl ? h(`div.ec-delta${pb ? ".ahead" : ".behind"}`, null, this.word, deltaEl) : null;
     this.note = this.provisional ? h("div.ec-note", null, "Faster than the world record. Checking it…") : null;
     // The map's attempts and time played on this device follow the run's own numbers.
     const onMap = r.onMap;
@@ -94,7 +102,7 @@ export class ResultCard {
       onMap?.attempts ? h("span", null, h("b", null, String(onMap.attempts)), onMap.attempts === 1 ? " attempt" : " attempts") : null,
       onMap && onMap.seconds >= 60 ? h("span", null, h("b", null, playedText(onMap.seconds)), " played") : null,
     );
-    this.el.className = this.provisional ? "wr-prov" : r.newPB ? "pb" : "slow";
+    this.el.className = this.provisional ? "wr-prov" : pb ? "pb" : "slow";
     this.sub.className = "endcard-sub";
     this.sub.replaceChildren();
     this.reel.hidden = true;
@@ -126,7 +134,7 @@ export class ResultCard {
       flash.animate({ opacity: [1, 1, 0], offset: [0, 0.27, 1] }, { duration: 300, easing: "ease-out" }).finished.then(() => flash.remove(), () => flash.remove());
     }
     // 0–280 ms: the digits roll, then lock left to right (minutes, seconds, milliseconds), a tick each, rising.
-    this.roll(restNode, rest);
+    if (!short) this.roll(restNode, rest);
     // ~320 ms: the delta slides out from under the time; a PB stamps its word.
     if (deltaRow) landIn(deltaRow, "translateY(-6px)", 320);
     if (this.word) stamp(this.word, 430);
@@ -272,14 +280,19 @@ export class ResultCard {
     }
   }
 
-  /** "Rank #3   +120 pts": the place stamps (a top-10 place rings once), the points count up. A WR slams the time. */
+  /**
+   * "Rank #3   +120 pts": the place stamps (a top-10 place rings once), the points count up. A WR slams the time. A PB
+   * that moved you up reads "Rank #16 → #3": the old place quiet, the new one stamps as always (hud/rank-change.ts).
+   */
   private showVerified(s: Submission): void {
     const r = this.result;
     const wr = s.announcer === "wr" || (s.announcer == null && s.rank === 1 && !!r?.newPB);
     const rank = s.rank ? h(`b.ec-rank${s.rank <= 10 ? ".top" : ""}`, null, `#${s.rank}`) : null;
+    const moved = rankChange(s);
+    const was = moved ? [h("span.ec-was", null, `#${moved.from}`), " → "] : [];
     const pts = s.points ? h("b.ec-n", null, "+0") : null;
     this.sub.className = "endcard-sub ok";
-    this.sub.replaceChildren(...(rank ? ["Rank ", rank] : ["Verified"]), ...(pts ? [h("span.ec-gap"), pts, " pts"] : []));
+    this.sub.replaceChildren(...(rank ? ["Rank ", ...was, rank] : ["Verified"]), ...(pts ? [h("span.ec-gap"), pts, " pts"] : []));
     if (rank) {
       stamp(rank, 80);
       if (!wr && s.rank! <= 10) window.setTimeout(() => rank.isConnected && ring(rank, "var(--gain)"), 300);
@@ -289,7 +302,7 @@ export class ResultCard {
     else this.unprovisional();
   }
 
-  /** The verified world record: the time stamps, one sheen crosses it, confetti leaves from it, the WR sting. */
+  /** The verified world record: the time stamps, one sheen crosses it, confetti leaves from it, the WR sting or tune. */
   private slam(s: Submission): void {
     const time = this.time;
     if (!time) return;
@@ -302,8 +315,8 @@ export class ResultCard {
       this.word = h("b.ec-word", null, "World record");
       time.after(h("div.ec-delta.ahead", null, this.word));
     }
-    sfx("finish_wr");
-    duckMusic(0.25, 3);
+    // The world record tune when it's on (only for the record the server names, never a tie), else the WR sting.
+    wrMusic.worldRecord(s.announcer === "wr");
     const t = this.result?.time ?? s.time;
     if (t !== undefined) this.onRecord?.(t);
     if (reduced()) return;

@@ -32,7 +32,8 @@ import { formatTime } from "../timer";
 import { IN_WEAPON_COMMAND_MASK } from "../weapon-rules";
 import { ATTACK_STAB } from "../viewmodel/events";
 import { strafeKeys, styleDef, styleLabel, type StyleId } from "../styles";
-import { watchedPractice } from "../hud/practice-line";
+import { practiceTag, watchedPractice } from "../hud/practice-line";
+import { rankText } from "../hud/rank-change";
 import { copyRunStart, playerRunOn } from "../copy-start-request";
 import { tierLabel } from "../tiers";
 import { trackName } from "../zones";
@@ -56,8 +57,6 @@ import { friendsView } from "../social/state";
 import {
   CLOSE,
   IR_START_PRE,
-  SAMPLE_TICKS,
-  SEND_TICKS,
   SF_CROUCHED,
   SF_SLASH,
   SF_STAB,
@@ -88,6 +87,7 @@ import {
 } from "./protocol";
 import { RoomConnection, type RoomStatus } from "./room";
 import { RaceUi } from "./race";
+import { NetClock, practiceMessage } from "./slow-clock";
 import type { GunImpacts } from "../viewmodel/guns/impacts";
 import { announce, keySounds, sfx } from "../audio";
 import { celebrateRun, openCustomise, runRewards } from "../ui/unlocks";
@@ -95,6 +95,8 @@ import type { StaffRole } from "../progression";
 import { staffBadgeOf, type PlayerMarks } from "../creators";
 import { scoreOrder } from "./score-order";
 import { banner as notifyBanner } from "../notify";
+import { AskAgain } from "../run-guard";
+import { askEndRun } from "../ui/end-run-ask";
 import { normalizeChatLine, runChatLine, suggestChat, type ChatContext, type ChatGame, type ReplyOpts } from "../chat-commands";
 
 export interface MultiplayerInit {
@@ -110,6 +112,8 @@ export interface MultiplayerInit {
   impacts?: GunImpacts | null;
   /** The game behind the chat commands (chat-game.ts): keys for !help, practice, styles, records. */
   game?: ChatGame | null;
+  /** Long run guard (run-guard.ts): the run's seconds when spectating (which ends it) should ask first, else null. */
+  spectateGuard?: () => number | null;
   /** Other players' models compile their shaders with it before they're drawn (net/players.ts). */
   renderer?: THREE.WebGLRenderer | null;
   /** ?spectate=<player id> (the friends list's Spectate, social/spectate.ts): watch them on arrival instead of spawning. */
@@ -150,7 +154,8 @@ export class Multiplayer {
   private nominations: Nomination[] = [];
   private pool: PoolEntry[] = [];
   // Local sampling
-  private netTick = 1000;
+  /** The net clock of your samples: stretched while practice timescale slows you (net/slow-clock.ts). */
+  private clock = new NetClock();
   private jumped = false;
   /** SF_SLASH / SF_STAB since the last sample. */
   private attackFlags = 0;
@@ -167,6 +172,8 @@ export class Multiplayer {
   private lastSample: NetSample | null = null;
   // Spectating
   private spectating: number | null = null;
+  /** Long run guard: the second spectate pick that goes (run-guard.ts AskAgain). */
+  private specAgain = new AskAgain();
   /** A welcome came on this page already: the next one follows a dropped connection (net/room.ts reconnects). */
   private welcomed = false;
   /** Reconnect attempts since the connection was last open (the banner waits out the first, quick one). */
@@ -197,6 +204,8 @@ export class Multiplayer {
   private knifeTimer = 0;
   /** What the room was last told about practice ({ t: "practice" }; a new connection starts as not practising). */
   private practiceSent = false;
+  /** The timescale last sent with it (1: none). */
+  private scaleSent = 1;
   private practiceAt = -Infinity;
   /** The room takes input blocks (welcome room.inputs, 0.0.42); older rooms refuse them. */
   private roomInputs = false;
@@ -338,8 +347,12 @@ export class Multiplayer {
       watch: (id) => {
         const slot = spectateSlot(this.roster(), id, this.you);
         if (slot === null) return;
-        this.startSpectate(slot);
-        void resumePlay();
+        // (A click in a menu: a long run asks in the dialog, ui/end-run-ask.ts.)
+        void askEndRun("spectate").then((ok) => {
+          if (!ok) return;
+          this.startSpectate(slot, true);
+          void resumePlay();
+        });
       },
       nominate: () => this.openNominateMenu(),
       race: () => this.race.pickPlayer(),
@@ -370,14 +383,20 @@ export class Multiplayer {
     this.silenced = silenced;
     // (A reload still waiting when the gun went away is dropped: SF_STAB with the knife would be a stab.)
     if (weapon === null || weapon < 2) this.gunReload = false;
-    this.netTick++;
-    if (this.inputs.on) this.inputs.commit(this.netTick);
+    // Practice timescale (0.0.46): the net clock keeps the wall clock's pace, so the others see you move slowly and
+    // smoothly (net/slow-clock.ts). 1 outside practice mode, and then the clock is the one before.
+    const scale = this.o.session.timescale;
+    const step = this.clock.step(scale);
+    const netTick = step.tick;
+    // The input block's records are consecutive net ticks: a stretched clock skips ticks, so none is sent while
+    // slowed (the spectators' keys and jump readouts hide, as for a native sender).
+    if (this.inputs.on && scale === 1) this.inputs.commit(netTick);
     else this.inputs.clear();
     // From the next tick on: kept while someone watches you and the room relays it (net/spectate-input.ts).
-    this.inputs.on = this.roomInputs && this.status === "open" && this.watched();
+    this.inputs.on = this.roomInputs && this.status === "open" && scale === 1 && this.watched();
     if (events & EVENT_JUMPED) this.jumped = true;
     if (events & EVENT_TELEPORTED) this.teleported = true;
-    if (this.netTick % SAMPLE_TICKS === 0) {
+    if (step.sample) {
       const p = s.position;
       const v = s.velocity;
       const prev = this.lastSample;
@@ -390,14 +409,16 @@ export class Multiplayer {
       let flags = (s.grounded ? SF_GROUNDED : 0) | (s.crouched ? SF_CROUCHED : 0) | (this.jumped ? SF_JUMPED : 0) | this.attackFlags | ((this.inspectSig || (this.inspectHeld ? 3 : 0)) << SF_INSPECT_SHIFT);
       // Restarts reset the core without an event: catch any jump the movement can't explain.
       if (this.teleported || !prev || Math.hypot(p[0] - prev.x, p[1] - prev.y, p[2] - prev.z) > Math.hypot(v[0], v[1], v[2]) * 0.05 + 48) flags |= SF_TELEPORT;
-      const smp: NetSample = { tick: this.netTick, x: p[0], y: p[1], z: p[2], vx: v[0], vy: v[1], vz: v[2], yaw: cmd.yaw, pitch: cmd.pitch, flags };
+      // Velocity on the wire is per real second while slowed: the others' interpolation tangents, legs and gap
+      // extrapolation then match the slowed body (the teleport check above keeps game speed: its distance is per tick).
+      const smp: NetSample = { tick: netTick, x: p[0], y: p[1], z: p[2], vx: v[0] * scale, vy: v[1] * scale, vz: v[2] * scale, yaw: cmd.yaw, pitch: cmd.pitch, flags };
       this.lastSample = smp;
       this.jumped = this.teleported = false;
       this.attackFlags = 0;
       this.inspectSig = 0;
       this.conn.pushSample(smp);
     }
-    if (this.netTick % SEND_TICKS === 0) {
+    if (step.send) {
       this.syncPractice();
       const t = this.o.session.timer;
       const timer = t.status === "running" ? TIMER_RUNNING : t.status === "finished" ? TIMER_FINISHED : t.inStart ? TIMER_START : TIMER_IDLE;
@@ -427,12 +448,14 @@ export class Multiplayer {
    * At most every PRACTICE_SEND_MS, so restart spam on a practice spawn sends the latest state, not every flip.
    */
   private syncPractice(): void {
-    const on = this.o.session.practicing;
+    // With the timescale while slowed (0.0.46): the others' tag says "practice · 0.5x".
+    const msg = practiceMessage(this.o.session.practicing, this.o.session.timescale);
     const now = performance.now();
-    if (on === this.practiceSent || this.status !== "open" || this.you < 0 || now - this.practiceAt < PRACTICE_SEND_MS) return;
-    this.practiceSent = on;
+    if ((msg.on === this.practiceSent && (msg.scale ?? 1) === this.scaleSent) || this.status !== "open" || this.you < 0 || now - this.practiceAt < PRACTICE_SEND_MS) return;
+    this.practiceSent = msg.on;
+    this.scaleSent = msg.scale ?? 1;
     this.practiceAt = now;
-    this.conn.send({ t: "practice", on });
+    this.conn.send(msg);
   }
 
   /** `poseBehind`: players behind the camera are posed too (RemotePlayers.frame). */
@@ -594,6 +617,11 @@ export class Multiplayer {
     return this.spectating !== null;
   }
 
+  /** In a !race duel or a room race (net/race.ts racing): no practice timescale then. */
+  get racing(): boolean {
+    return this.race.racing;
+  }
+
   /** Your viewmodel swung (cosmetic): sent with the next sample so the others see the third-person slash / stab. */
   onAttack(kind: number): void {
     if (this.spectating !== null) return;
@@ -674,6 +702,7 @@ export class Multiplayer {
         for (const p of m.players) this.players.upsert(p);
         // A new connection: the room knows nothing of practice yet (the next state batch says so if it is).
         this.practiceSent = false;
+        this.scaleSent = 1;
         this.practiceAt = -Infinity;
         this.roomInputs = m.room.inputs === 1;
         this.roomLogs = typeof m.room.logs === "number" ? m.room.logs : null;
@@ -911,7 +940,7 @@ export class Multiplayer {
     const style = a.style !== "autohop" ? ` (${styleLabel(a.style)})` : "";
     const where = `${a.map}${a.track ? ` ${trackName(a.track)}` : ""}`;
     const time = formatTime(a.time);
-    const rank = a.rank ? ` · rank #${a.rank}` : "";
+    const rank = a.rank ? ` · rank ${rankText(a)}` : "";
     const prev = a.prev ? ` (was ${formatTime(a.prev)})` : "";
     const text =
       a.kind === "wr"
@@ -1215,8 +1244,15 @@ export class Multiplayer {
   // -------------------------------------------------------------------------------------------
   // Spectating
 
-  private startSpectate(slot: number): void {
+  /** `asked`: the long run guard already asked (a menu dialog). */
+  private startSpectate(slot: number, asked = false): void {
     if (slot === this.you || !this.players.players.has(slot)) return;
+    // Long run guard (run-guard.ts): spectating ends your run, so a long one needs the same pick again.
+    const guardSecs = this.spectating === null && !asked ? (this.o.spectateGuard?.() ?? null) : null;
+    if (guardSecs !== null && !this.specAgain.confirm("spec", this.o.session.runKey, Date.now())) {
+      this.chat.add({ kind: "local", text: `Your run is ${formatTime(guardSecs)} in. Do that again to spectate` });
+      return;
+    }
     this.rewatch = null; // (a choice of your own replaces waiting for the one you watched before a drop)
     const was = this.spectating;
     this.spectating = slot;
@@ -1352,8 +1388,9 @@ export class Multiplayer {
         status = `SPEC → ${target !== null ? this.name(target) : "?"}`;
         kind = "spec";
       } else if (you ? sess.practicing : p.info.practice) {
-        // A practice attempt (practice mode, a checkpoint teleport, noclip): never a run, so no time.
-        (status = "practice"), (kind = "practice");
+        // A practice attempt (practice mode, a checkpoint teleport, noclip): never a run, so no time; "practice · 0.5x"
+        // while slowed (0.0.46: the roster's `slow`, or your own timescale).
+        (status = practiceTag(you ? { practice: true, slow: sess.timescale } : p.info)), (kind = "practice");
       } else if (you) {
         const t = sess.timer;
         if (t.status === "running") (status = formatTime(t.time())), (kind = "running");

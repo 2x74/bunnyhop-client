@@ -15,7 +15,8 @@ import "./audio.css";
 import type * as THREE from "three";
 import { keyLabel, prefs, type Prefs } from "../ui/settings";
 import { isTextField } from "../input";
-import { BUSES, AudioEngine, decodeAudio, sliderGain } from "./engine";
+import { BUSES, AudioEngine, decodeAudio, loadAsset, sliderGain } from "./engine";
+import { WrMusic, wrMusicOn, WrRotation } from "./wr-music";
 import { MusicPlayer, type MusicScene } from "./music";
 import { ClassicSounds } from "./classic";
 import { MoveSounds, windFor, type SoundSink } from "./movement";
@@ -24,7 +25,7 @@ import { mountNowPlaying, trackName, type NowPlaying } from "./now-playing";
 export { toggleSound, uiOpen, uiClose, uiSound } from "./ui";
 import { viewmodelEvents } from "./events";
 import type { SfxId } from "./catalog";
-import { manifest } from "./assets";
+import { manifest, wrPath } from "./assets";
 import { setNotifySound, whisper } from "../notify";
 import { registerChatCommand } from "../chat-commands";
 import { mapSoundContent } from "../content/sounds";
@@ -46,6 +47,30 @@ export const keySounds = new KeySounds(engine);
 /** The perfect jump sound (keysounds.ts): session.ts feeds your ticks, the replay viewer its run's perfect jumps. */
 export const perfectSounds = new PerfectSounds(engine);
 const PERFSOUND_ARGS = `[on|off|${PERFECT_SOUND_SETS.map(([s]) => s).join("|")}]`;
+
+/** World record music (wr-music.ts): hud/result.ts prefetches on a run faster than the record, plays on the verdict. */
+export const wrMusic = new WrMusic(
+  new WrRotation(
+    (manifest.wr ?? []).map((m) => m.id),
+    (() => {
+      try {
+        return typeof localStorage !== "undefined" ? localStorage : null;
+      } catch {
+        return null;
+      }
+    })(),
+  ),
+  {
+    enabled: () => wrMusicOn(prefs.get()),
+    load: async (id) => {
+      const buffer = await loadAsset(wrPath(id));
+      return buffer ? { id, duration: buffer.duration, data: buffer } : null;
+    },
+    play: (s) => engine.playSong(s.data as AudioBuffer),
+    duck: (depth, hold) => duckMusic(depth, hold),
+    sting: () => sfx("finish_wr"),
+  },
+);
 
 const trackers = new Set<MoveSounds>();
 let chrome: AudioChrome | null = null;

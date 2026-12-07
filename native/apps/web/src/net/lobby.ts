@@ -1,6 +1,7 @@
 // Private lobbies (apps/api/src/rooms/config.ts): a room a signed-in player opens for friends, joined by invite link
 // (bunnyhop.lol/?lobby=<code>; the room id is "p-<code>"). Not in the server list; the creator is the host.
 
+import { askEndRun } from "../ui/end-run-ask";
 import { api } from "../api";
 import { roomUrl } from "./presence";
 import { WAVEDASH } from "../platform/env";
@@ -39,5 +40,6 @@ export async function goToLobby(id: string): Promise<void> {
   const l = await api.lobby(id);
   const map = l.changing ?? l.map;
   if (!map) throw new Error("This lobby has no map to play.");
-  location.href = roomUrl(l.id, map);
+  // (Joining ends the run you're on: a long one asks first, ui/end-run-ask.ts.)
+  if (await askEndRun("menuLeave")) location.href = roomUrl(l.id, map);
 }

@@ -33,8 +33,8 @@ export function randomMap(names: readonly string[], selected: string | null, ran
   return pool.length ? pool[Math.min(pool.length - 1, Math.floor(rand() * pool.length))] : null;
 }
 
-/** A tier key's place in the set menu: T1 to T6, then unrated. */
-const TIER_ORDER = ["1", "2", "3", "4", "5", "6", "x"];
+/** A tier key's place in the set menu: T1 to T10, then unrated. */
+const TIER_ORDER = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "x"];
 
 /**
  * The set's maps done per tier, for the set menu's "T2 · 34 of 120" lines: tiers with maps in the set only, easiest
@@ -50,4 +50,18 @@ export function doneByTier(names: readonly string[], tierKey: (name: string) => 
     by.set(tier, t);
   }
   return [...by.values()].sort((a, b) => TIER_ORDER.indexOf(a.tier) - TIER_ORDER.indexOf(b.tier));
+}
+
+/**
+ * "Nobody's finished yet" (the set menu): a ranked map with no player on its main-track board in the page's style,
+ * from the maps index the list already has (api.maps(style): `runners`, `wr`). An older API without `runners` puts
+ * nothing in the set. Players hidden from the boards aren't in the index's count, so they never show here either.
+ */
+export function nobodyFinished(m: { ranked?: boolean; runners?: number; wr?: unknown } | null | undefined): boolean {
+  return !!m && !!m.ranked && m.runners === 0 && !m.wr;
+}
+
+/** "Hardest first": the highest tier down, unrated maps (null) last, A to Z inside a tier. */
+export function hardestFirst(a: { name: string; tier: number | null }, b: { name: string; tier: number | null }): number {
+  return (b.tier ?? 0) - (a.tier ?? 0) || a.name.localeCompare(b.name);
 }

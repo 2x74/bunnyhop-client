@@ -98,11 +98,25 @@ export class CamoStage {
     if (key !== this.warmKey) {
       this.warmKey = key;
       const scene = side ? this.side : this.vm.scene;
+      // The gun's effects (shell pool, muzzle flash) are made on its first frame (GunViewmodel.fx): made now, so their
+      // programs compile here too. (The shell pool's linked inside the first gun frame: ~0.4 s at 4x CPU.)
+      if (!side) void this.vm.fx;
       const wait = warmIfNew(r, scene, side ? this.sideCam : this.vm.camera, scene);
       this.warming = !!wait;
       void wait?.catch(() => {}).finally(() => this.warmKey === key && (this.warming = false));
     }
     return !this.warming;
+  }
+
+  /** A clip (draw, inspect) playing, or just handed back to idle (its crossfade). */
+  private get playing(): boolean {
+    const a = this.vm.anim;
+    return a.clip !== "idle" || a.clipTime < 0.3;
+  }
+
+  /** The next frame would differ (Loadout previews Still draws only then): a clip, a spin easing out, programs compiling. */
+  get moving(): boolean {
+    return this.playing || Math.abs(this.spinV) > 0.01 || this.warming;
   }
 
   /** Gloves, colourway accents and the camo shown. */
@@ -123,9 +137,10 @@ export class CamoStage {
   }
 
   /** First person: the viewmodel over a clear background, the virtual 16:9 screen cropped to the gun. */
-  drawFirstPerson(r: THREE.WebGLRenderer, dt: number, w: number, h: number, reduced: boolean): void {
+  drawFirstPerson(r: THREE.WebGLRenderer, dt: number, w: number, h: number, reduced: boolean, hold = false): void {
     this.t += dt;
-    this.vm.update(dt);
+    // (`hold`: Loadout previews Still, the hands keep their idle pose while nothing plays.)
+    this.vm.update(hold && !this.playing ? 0 : dt);
     const W0 = 1600, H0 = 900;
     // The gun sits low and right of the screen's middle (about 0.74, 0.76 of it): a crop around it with the canvas'
     // aspect, closer in on a tall stage (small widths) so the gun still fills it, kept inside the screen.

@@ -49,11 +49,15 @@ inline std::filesystem::path write_plan(const update_helper::Plan &plan) {
 
 // Called from main() after the game has shut down. The helper waits for this process to end.
 inline bool start_helper(const std::filesystem::path &executable, const std::filesystem::path &plan) {
+    const auto stages = plan.parent_path() / update_stages::file_name;
+    update_stages::write(stages, "game shut down; starting the update helper");
     try {
         update_process::Child::start(executable, {update_helper::finish_flag, data_location::utf8(plan)});
+        update_stages::write(stages, "update helper started; the game is closing");
         return true;
     } catch (const std::exception &e) {
         std::cerr << "Update: " << e.what() << '\n';
+        update_stages::write(stages, std::string("could not start the update helper: ") + e.what());
         return false;
     }
 }
@@ -95,6 +99,7 @@ public:
     // The outcome of the last update, once, and cleanup of what it left behind once its helper is done.
     std::string startup_notice() {
         const bool helper_done = update_helper::settled(result_file_);
+        update_stages::copy_into_log(update_stages::file_beside(result_file_), helper_done);
         const auto outcome = update_helper::take_outcome(result_file_, version_);
         if (layout_) update_install::retire_packaged_windows_libraries(*layout_);
         if (helper_done && layout_) update_install::remove_leftovers(*layout_);
@@ -154,6 +159,9 @@ private:
         } catch (const std::exception &e) {
             return {e.what(), false};
         }
+        std::cerr << "Update: restart to update " << plan->previous_version << " -> " << plan->version
+                  << " confirmed; the game closes for the helper\n";
+        update_stages::write(update_stages::file_beside(plan->result), "restart to update confirmed; game closing");
         return {{}, true};
     }
 };

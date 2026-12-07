@@ -1571,3 +1571,179 @@ svg .seg.s-1 { fill: var(--s-1); } svg .seg.s-2 { fill: var(--s-2); }
 .an-result .an-notes { margin-bottom: 10px; color: var(--faint); font-size: var(--t-label); }
 .an-meta { margin: 0; color: var(--faint); font-size: 12px; }
 tr.an-total td { color: var(--dim); }
+
+/* Boards → Stage zones (zones.ts): one card per proposal, the map from above. */
+.zone-proposal { margin-bottom: 16px; }
+.zone-proposal h2 small { color: var(--faint); font-weight: 400; }
+.zone-preview { display: block; width: 100%; max-width: 640px; height: auto; background: var(--sunk); border: 1px solid var(--line); border-radius: 6px; margin: 8px 0 4px; }
+
+
+/* ---------------------------------------------------------------------------------------------------------------------
+   The panel on a phone (under 56rem; research: bh-archive v0046 requests A7). Nothing here applies above 56rem.
+   - A table reads as a list: table.cards rows become a few lines each, like the feedback rows above (grid areas, a
+     hairline between rows, no boxes). The first line says what the row is, the rest follow in the reading order.
+   - A row's actions get a line of their own under it, show without hover, and are a thumb high (--tap).
+   - Controls are a thumb high too (--control), and text you type into is 16 px so iOS doesn't zoom the page on focus. */
+@media (max-width: 56rem) {
+  :root { --control: 40px; --tap: 40px; }
+  input[type="text"], input[type="search"], input[type="number"], input[type="password"], input[type="datetime-local"], select:not(.tier-sel), textarea, .filters input[type="date"] { font-size: 16px; }
+  textarea.mono { font-size: 14px; }
+
+  table.cards, table.cards > tbody { display: block; }
+  table.cards > thead { display: none; }
+  table.cards > tbody > tr { display: flex; flex-wrap: wrap; align-items: baseline; gap: 3px 12px; padding: 12px var(--gutter); box-shadow: inset 0 -1px 0 var(--line); }
+  table.cards > tbody > tr:last-child { box-shadow: none; }
+  table.cards > tbody > tr > td { display: block; min-width: 0; max-width: none; padding: 0 !important; border-radius: 0 !important; background: none !important; box-shadow: none !important; }
+  table.cards > tbody > tr > td:empty { display: none; }
+  table.cards > tbody > tr.cur { background: var(--ink-2); box-shadow: inset 2px 0 0 var(--accent), inset 0 -1px 0 var(--line); }
+  table.cards > tbody > tr > td.empty { flex: 1 0 100%; padding: 10px 0 !important; }
+  /* the row's actions: their own line, always there, a thumb high. The quiet ones stay words (as on a desktop), set
+     flush with the text above them. */
+  table.cards td.acts { flex: 1 0 100%; display: flex; flex-wrap: wrap; align-items: center; gap: 0 6px; text-align: left; white-space: normal; }
+  table.cards td.acts > * { margin: 0; }
+  table.cards .hover-acts { display: flex; flex-wrap: wrap; gap: 0; opacity: 1; }
+  table.cards td.acts :is(button, .btn) { min-height: var(--tap); padding-inline: 12px; font-size: 13px; }
+  table.cards td.acts > .hover-acts, table.cards td.acts > .ghost:first-child { margin-left: -12px; }
+  table.cards > tbody > tr:has(> td.acts:not(:empty)) { padding-bottom: 4px; }
+
+  /* Live → chat log (live.ts chatRow): who, where and when on one line, the message under it, then the actions */
+  table.cards > tbody > tr.chat-row { display: grid; grid-template-columns: fit-content(58%) minmax(0, 1fr) auto; grid-template-areas: "who room when" "msg msg msg" "flags flags flags" "acts acts acts"; gap: 4px 10px; }
+  table.cards > tbody > tr.chat-row:not(:has(> .c-who)) { grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "room when" "msg msg" "flags flags" "acts acts"; }
+  tr.chat-row > .c-who { grid-area: who; overflow: hidden; text-overflow: ellipsis; font-size: var(--t-strong); }
+  tr.chat-row > .c-room { grid-area: room; overflow: hidden; text-overflow: ellipsis; color: var(--dim); font-size: var(--t-label); }
+  tr.chat-row > .c-room > div { display: inline; margin-left: 6px; }
+  tr.chat-row > .c-when { grid-area: when; font-size: var(--t-label); }
+  tr.chat-row > .c-msg { grid-area: msg; font-size: var(--t-strong); overflow-wrap: anywhere; }
+  tr.chat-row > .c-flags { grid-area: flags; }
+  tr.chat-row > .c-acts { grid-area: acts; }
+  table.cards > tbody > tr.ctx-detail { display: block; padding: 10px var(--gutter); background: var(--sunk); }
+  .ctx-line { flex-wrap: wrap; gap: 0 8px; }
+  .ctx-line > span:nth-of-type(2) { flex: 1 0 100%; overflow-wrap: anywhere; }
+  .ctx-lines { gap: 8px; }
+
+  /* Live → rooms and lobbies: the roster (number, name, style, idle on one line; mute, kick and ban under it) */
+  table.roster.cards > tbody > tr { flex-wrap: wrap; padding: 9px var(--gutter); }
+  table.roster .ro-who { flex: 1 1 0; }
+  table.roster .ro-style { color: var(--dim); font-size: var(--t-label); white-space: nowrap; }
+  table.roster.cards tr:focus { background: var(--ink-2); box-shadow: inset 2px 0 0 var(--accent), inset 0 -1px 0 var(--line); }
+  .chat-tail { max-height: min(70vh, 560px); }
+
+  /* Every other table (core.ts table): the first cell is the row's own line; the rest follow, each with its column's
+     heading before it (data-th), wrapping as they need; long text takes a line. */
+  table.cards:not(.roster) > tbody > tr > td:first-child, table.cards td.msg { flex: 1 1 100%; }
+  table.cards td[data-th]::before { content: attr(data-th) " "; color: var(--faint); font-weight: 500; }
+  table.cards td.num { text-align: left; }
+  /* Nothing in the cell (and still nothing: a cell filled later shows): no heading on its own. */
+  table.cards td[data-blank]:not(:has(> :not(:empty))) { display: none; }
+  /* A filled button in a row keeps clear of the line under it (the quiet words carry their own space). */
+  table.cards td.acts :is(button, .btn):not(.ghost) { margin-block: 4px 8px; }
+  table.log-table td[data-th]:not(.l-who)::before, tr.chat-row > td[data-th]::before { content: none; }
+
+  /* Anticheat → Runs (runs.ts): who and the time, the map with its style and when it was sent, the status and the
+     attempt, the reason, then the client's self-check with Restore and the run id. The pick box sits beside the lines. */
+  table.runs-table.cards > tbody > tr[data-id] { position: relative; display: grid; grid-template-columns: auto minmax(0, 1fr) auto; grid-template-areas: "who who time" "map map sent" "status style try" "why why why" "client client acts"; align-items: center; gap: 4px 10px; padding-bottom: 10px; }
+  table.runs-table.cards > tbody > tr[data-id]:has(> .r-acts button) { grid-template-areas: "who who time" "map map sent" "status style try" "why why why" "client client client" "acts acts acts"; padding-bottom: 4px; }
+  table.runs-table.cards > tbody > tr:has(> .r-pick) { padding-left: calc(var(--gutter) + 34px); }
+  table.runs-table .r-pick { position: absolute; left: 0; top: 0; }
+  table.runs-table .r-pick label { display: grid; place-items: center; width: calc(var(--gutter) + 34px); height: 46px; }
+  table.runs-table .r-pick input { width: 18px; height: 18px; }
+  table.runs-table .r-who { grid-area: who; overflow: hidden; text-overflow: ellipsis; font-size: var(--t-strong); }
+  table.runs-table .r-time { grid-area: time; }
+  table.runs-table .r-map { grid-area: map; overflow: hidden; }
+  table.runs-table .r-map .map-line { display: flex; }
+  table.runs-table .r-map .map-art { width: 34px; height: 19px; }
+  table.runs-table .r-style { grid-area: style; color: var(--dim); font-size: var(--t-label); white-space: nowrap; }
+  table.runs-table .r-sent { grid-area: sent; font-size: var(--t-label); text-align: right; }
+  table.runs-table .r-status { grid-area: status; }
+  table.runs-table .r-try { grid-area: try; font-size: var(--t-label); white-space: nowrap; }
+  table.runs-table :is(.r-sent, .r-try) > div { display: inline; margin-left: 8px; }
+  table.runs-table .r-try a { display: inline-block; padding: 9px 0 9px 6px; margin: -9px 0; }
+  table.runs-table .r-why { grid-area: why; overflow-wrap: anywhere; }
+  table.runs-table .r-client { grid-area: client; align-self: start; }
+  table.runs-table .r-client .badge { margin-right: 8px; }
+  table.runs-table .r-client details { display: inline-block; vertical-align: top; }
+  table.runs-table .r-client details[open] { display: block; }
+  table.runs-table .r-client summary { margin: 0; padding: 4px 0; }
+  table.runs-table .r-acts { grid-area: acts; align-self: start; }
+  table.runs-table .r-acts .id { margin: 0 0 0 auto; font-size: var(--t-label); }
+
+  /* the moderation log (staff.ts modTable): what was done to whom and when, who did it, the details, then Undo */
+  table.log-table.cards > tbody > tr { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; grid-template-areas: "what target when" "who who who" "msg msg msg" "acts acts acts"; gap: 3px 10px; }
+  table.log-table .l-what { grid-area: what; }
+  table.log-table .l-target { grid-area: target; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  table.log-table .l-when { grid-area: when; font-size: var(--t-label); }
+  table.log-table .l-who { grid-area: who; color: var(--faint); font-size: var(--t-label); }
+  table.log-table .l-who::before { content: "by "; }
+  table.log-table .l-who a.pl { color: var(--dim); }
+  table.log-table .l-who .sub-line { display: inline; margin-left: 6px; }
+  table.log-table .l-msg { grid-area: msg; overflow-wrap: anywhere; }
+  table.log-table td.acts { grid-area: acts; }
+  table.log-table .l-msg .log-links { margin-left: 0; display: flex; }
+  table.log-table .l-msg .log-links:empty { display: none; }
+  table.log-table .log-link { display: inline-block; padding: 10px 14px 10px 0; margin: 0; }
+  table.log-table > tbody > tr.log-member { padding-left: calc(var(--gutter) + 14px); }
+
+  /* Boards → Maps and tiers (boards.ts): the map and its tier, its state and record, the counts, then what the owner
+     can do with it. Undoes the 80rem column cuts: a card has room for Finishers and Flags again. */
+  table.maps-table.cards > tbody > tr[data-map] { display: grid; grid-template-columns: auto auto minmax(0, 1fr) auto; grid-template-areas: "name name name tier" "state state wr wr" "fin flags fb fb" "acts acts acts acts"; align-items: center; gap: 3px 14px; }
+  table.maps-table.cards td:first-child { max-width: none; }
+  table.maps-table.cards .m-name { grid-area: name; font-size: var(--t-strong); }
+  table.maps-table.cards .m-name .faint { font-size: var(--t-label); }
+  table.maps-table.cards .m-tier { grid-area: tier; }
+  table.maps-table.cards .tier-sel { min-height: var(--tap); margin: -6px -8px -6px 0; }
+  table.maps-table.cards .m-state { grid-area: state; }
+  table.maps-table.cards .m-wr { grid-area: wr; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: right; }
+  table.maps-table.cards .m-fin { grid-area: fin; }
+  table.maps-table.cards .m-flags { grid-area: flags; }
+  table.maps-table.cards .m-fb { grid-area: fb; }
+  table.maps-table.cards :is(.m-fin, .m-flags, .m-fb) { display: block; font-size: var(--t-label); text-align: left; }
+  table.maps-table.cards td.acts { grid-area: acts; width: auto; }
+  table.maps-table.cards .hover-acts { position: static; transform: none; padding: 0; background: none; }
+  /* Paste run ids, and badges for many players: the reason field fits the screen (it was 22rem at least) */
+  .paste-go label input { min-width: 0; }
+  .paste-go > label { flex: 1 1 100%; }
+  .paste .actions, .bulk .actions { margin-bottom: 12px; }
+
+  /* a strip of choices in a view's own line scrolls inside the line (it used to push the page wider than the screen),
+     and a section's tabs keep their words on one line */
+  .view-bar .tools, .view-bar .tools > .seg, .filters > .seg { min-width: 0; }
+  .subtab { flex: none; white-space: nowrap; }
+  /* the map picture behind a room's head stops at the page's own margin (it made the page 8 px wider than the screen) */
+  .room-hero { inset-inline: -16px; }
+
+  /* --- Controls a thumb can hit, and forms that fit --- */
+  button.small, .btn.small, .seg button { min-height: 36px; }
+  /* A choice in a dialog wraps to the next line; it never scrolls out of sight ("How long": Custom). */
+  dialog div.seg { flex-wrap: wrap; overflow-x: visible; }
+  /* Post to Discord: a long name wraps inside the message preview as it does in Discord, and the preview is short
+     enough to leave Cancel and Post on the screen. */
+  dialog .dpreview { max-height: 44vh; }
+  dialog .dpreview .embed { grid-template-columns: minmax(0, 1fr); }
+  dialog .dpreview .embed > :not(.fields) { overflow-wrap: anywhere; }
+  /* A boxed field's input may not hold the box wider than the screen (two carry an inline min-width for the desktop). */
+  .filters > label:not(.check) > :is(input, select) { min-width: 0 !important; }
+  .filters > label > input[type="checkbox"] { flex: none; }
+  /* Records, "Posting by itself": one setting a line, its words wrapping beside a short number box. */
+  .rec-auto > label { flex: 1 1 100%; }
+  .rec-auto > label:not(.check) { white-space: normal; line-height: 1.25; padding-block: 4px; }
+  .rec-auto > label:not(.check) > input { flex: 0 0 6rem; margin-left: auto; }
+  .staff-add input[type="text"] { min-width: 0; }
+  /* The boards' columns bleed to the screen edge and no further (main's side padding is 16px here). */
+  .kboard { margin-inline: -16px; padding-inline: 16px; }
+  /* The reply box's buttons wrap under it; the keyboard hint is for a keyboard. */
+  .tl-new-acts { flex-wrap: wrap; justify-content: flex-end; gap: 6px; }
+  .tl-new-acts .tl-hint { display: none; }
+  .peek-body { padding-inline: 16px; }
+  /* A gauntlet's maps: up, down and remove stay on one line beside the map. */
+  .gauntlet-maps td.acts { white-space: nowrap; }
+  .gauntlet-maps td.acts > * { margin-block: 0; }
+  .gauntlet-maps td.acts button { padding-inline: 8px; }
+  .gauntlet-maps td.num { width: 1.25rem; }
+}
+/* A room's last chat lines on touch: the actions always show there, so they sit under the line they act on instead of
+   over the end of the message. */
+@media (hover: none) {
+  .tail-line .hover-acts { position: static; flex: 1 0 100%; gap: 0; margin: 0 0 0 -12px; padding: 0; background: none; }
+  .tail-line .hover-acts button { min-height: 40px; padding-inline: 12px; font-size: 13px; }
+  .tail-line { padding-bottom: 0; }
+}

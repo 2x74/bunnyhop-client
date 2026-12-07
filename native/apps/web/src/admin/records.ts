@@ -5,7 +5,7 @@
 
 import { DISCORD_MOCK_CSS, messageHtml, type PayloadLike } from "./discord-embed";
 import { mapLine } from "./art";
-import { help } from "./core";
+import { help, labelCells } from "./core";
 import { TIERS, tierLabel } from "../tiers";
 import { STYLE_DEFS } from "../styles";
 
@@ -159,7 +159,7 @@ export function recordsView(d: RecordsDeps): View {
     const form = h(
       "form",
       {
-        class: "filters",
+        class: "filters rec-auto",
         onsubmit: async (e: Event) => {
           e.preventDefault();
           const next: Record<string, unknown> = {};
@@ -208,6 +208,7 @@ export function recordsView(d: RecordsDeps): View {
       posted: h("select", null, [["", "All current WRs"], ["0", "Not posted yet"], ["1", "Posted to Discord"]].map(([v, l]) => h("option", { value: v, selected: (params.get("posted") ?? "") === v }, l))),
     };
     const runIn = h("input", { type: "search", placeholder: "run id", class: "mono" });
+    const HEAD = ["Map", "Style", "Time", "Player", "Finishers", "Set", "Discord", ""];
     const body = h("tbody");
     const moreBtn = h("button", { type: "button" }, "Load older");
     const count = h("span", { class: "sub" });
@@ -236,7 +237,7 @@ export function recordsView(d: RecordsDeps): View {
         },
         r.posted?.status === "posted" ? "Post again" : "Post to Discord",
       );
-      return h(
+      const tr = h(
         "tr",
         null,
         h("td", null, mapLine(r.map, { tier: r.tier, track: r.track })),
@@ -248,6 +249,8 @@ export function recordsView(d: RecordsDeps): View {
         status,
         h("td", { class: "acts" }, h("span", { class: "hover-acts" }, btn, h("a", { class: "btn small ghost", href: `/replay/${encodeURIComponent(r.runId)}`, target: "_blank", rel: "noopener" }, "Watch"))),
       );
+      labelCells(HEAD, [tr]);
+      return tr;
     };
     const load = async (reset: boolean) => {
       const r = await api<{ records: RecordRow[]; next: string | null }>(`/admin/discord/records?${query(reset ? null : next)}`);
@@ -296,7 +299,7 @@ export function recordsView(d: RecordsDeps): View {
       h(
         "div",
         { class: "tablewrap" },
-        h("table", null, h("thead", null, h("tr", null, ["Map", "Style", "Time", "Player", "Finishers", "Set", "Discord", ""].map((t) => h("th", { class: t === "Time" || t === "Finishers" ? "num" : undefined }, t)))), body),
+        h("table", { class: "cards" }, h("thead", null, h("tr", null, HEAD.map((t) => h("th", { class: t === "Time" || t === "Finishers" ? "num" : undefined }, t)))), body),
       ),
       h("div", { class: "more" }, moreBtn),
       settingsCard(st.settings, st.configured, st.queued),

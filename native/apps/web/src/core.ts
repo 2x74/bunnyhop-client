@@ -412,7 +412,7 @@ export const PHYSICS_V16 = 16;
 /** RNGFix parity: uphill / downhill inclines, edge bugs, trigger jumping and telehops as on RNGFix servers. */
 export const PHYSICS_V17 = 17;
 /** The physics version new runs are played and recorded with. */
-export const PHYSICS_VERSION = 30;
+export const PHYSICS_VERSION = 31;
 /** Climbable surface properties used by bhop_synthetic_fix. */
 export const PHYSICS_V18 = 18;
 /** Scoped entity makers and known velocity-script equivalents. */
@@ -438,6 +438,8 @@ export const PHYSICS_V28 = 28;
 export const PHYSICS_V29 = 29;
 /** Low Gravity as bhoptimer runs it (gravity 400 in the header = sv_gravity 800 x player gravity 0.5, map gravity at full strength), the out-of-world line at 16,352 on x / y, and per-map: bhop_iso's checkpoint chains, bhop_4triedsame's booster (EventQueueFix clock), bhop_theory_hard's trigger touch with the previous tick's hull. Everything else plays as v29. */
 export const PHYSICS_V30 = 30;
+/** Per-map (research/PHYSICS-31.md): trigger_teleport targets resolve to a point destination first (bhop_edge_re, bhop_cluster_fix, bhop_peachrace, bhop_boxes_snowy, bhop_doms), the player's AddOutput gravity reads like atof (bhop_floccidrift), trigger_proximity (bhop_eosin's door). Everything else plays as v30. */
+export const PHYSICS_V31 = 31;
 /** Versions this code knows (the wasm build must support them too, see Core.setSettings). */
 export const isPhysicsVersion = (v: unknown): v is number => Number.isInteger(v) && (v as number) >= PHYSICS_V1 && (v as number) <= PHYSICS_VERSION;
 

@@ -14,7 +14,9 @@
 #include "client_util.hpp"
 #include "data_location.hpp"
 #include "replay_practice.hpp"
+#include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <fstream>
 #include <iostream>
 #include <stdexcept>
@@ -35,9 +37,12 @@ constexpr std::array<float, 3> free_camera_position_units{11, 22, 33};
 constexpr float free_camera_yaw_degrees = 42;
 constexpr float free_camera_pitch_degrees = 17;
 constexpr float overlay_scale_percent = 100;
+constexpr int practice_path_ticks = 10;
 constexpr double fixture_fps = 60;
 constexpr float leave_progress_fraction = .5f;
 constexpr uint32_t seek_probe_ticks = 10;
+// A kept checkpoint's teleport leaves noclip where it was saved, or in free space just beside it.
+constexpr float kept_teleport_tolerance_units = 64;
 constexpr auto worker_shutdown_timeout = std::chrono::seconds(1);
 
 void check(bool ok, const char *why) {
@@ -61,11 +66,13 @@ RuntimeSmoke::RuntimeSmoke(RuntimeSmokeState state, RuntimeSmokeActions actions)
 int RuntimeSmoke::run() {
     prepare();
     check_practice();
+    check_practice_path();
     draw_hud_fixture();
     check_gauntlet();
     check_replay();
     check_leave();
     check_workers();
+    check_kept_checkpoints();
     write_result();
     return 0;
 }
@@ -110,6 +117,7 @@ void RuntimeSmoke::check_practice() {
           "save changed recording");
     // Gate exactly like a live timed run, without altering canonical movement.
     check(!practice.key_allowed("tele", true) && practice.key_allowed("save", true), "timed key guard");
+    check(!practice.key_allowed("noclip", true), "timed noclip key guard");
     practice_action("menu");
     check(practice.menu_open && practice.key_allowed("noclip", true), "checkpoint menu guard");
     practice_action("tele");
@@ -136,6 +144,32 @@ void RuntimeSmoke::check_practice() {
     check(!practice.noclip && practice.active, "noclip exit cleared practice");
     practice_action("menu");
     if (!practice.menu_open) practice_action("menu");
+}
+
+// Practice mode records Normal, and a teleport that keeps the checkpoint's speed takes the recording back to it
+// (practice_segmented.hpp) instead of ending it.
+void RuntimeSmoke::check_practice_path() {
+    practice_action("toggle");
+    actions_.reset();
+    BhRunState run{};
+    bh_run_state(core.get(), &run);
+    check(practice.mode && practice.active && run.recording && run.recording_valid, "practice mode did not record");
+    const BhCmd still{};
+    for (int tick = 0; tick < practice_path_ticks; ++tick)
+        require(bh_step(core.get(), &still, &curr), core.get(), "Smoke practice path step");
+    practice_action("save");
+    bh_run_state(core.get(), &run);
+    const auto saved_commands = run.total_commands;
+    for (int tick = 0; tick < practice_path_ticks; ++tick)
+        require(bh_step(core.get(), &still, &curr), core.get(), "Smoke practice path step");
+    practice_action("tele");
+    bh_run_state(core.get(), &run);
+    check(run.recording && run.recording_valid && run.total_commands == saved_commands,
+          "practice teleport did not follow the checkpoint's path");
+    check(practice.active, "followed teleport was not practice");
+    practice_action("toggle");
+    actions_.reset();
+    check(!practice.mode && !practice.active, "leaving practice mode did not reset");
 }
 
 void RuntimeSmoke::draw_hud_fixture() {
@@ -204,9 +238,12 @@ void RuntimeSmoke::check_gauntlet() {
 }
 
 void RuntimeSmoke::check_replay() {
+    // Watching a replay resets practice but keeps the checkpoints for when you play again (since 0.9.7).
+    const auto checkpoints = practice.checkpoints.size();
+    check(checkpoints > 0, "replay check needs a checkpoint");
     actions_.open_replay(data_location::from_utf8(opt.replay), "play", 0, true);
-    check(viewer.active && !practice.active && !practice.mode && practice.checkpoints.empty(),
-          "replay retained practice state");
+    check(viewer.active && !practice.active && !practice.mode && practice.checkpoints.size() == checkpoints,
+          "replay reset practice or lost the checkpoints");
     viewer.camera.set_mode("free");
     viewer.camera.initialized = true;
     viewer.camera.position = free_camera_position_units;
@@ -353,10 +390,37 @@ void RuntimeSmoke::check_workers() {
     check(gl.GetError() == GL_NO_ERROR, "OpenGL error");
 }
 
+// The checkpoints saved on the gauntlet's second map come back on the next visit to it, without snapshots. A
+// teleport to one is a practice teleport that stops the timer. Clear all forgets them for later visits too.
+void RuntimeSmoke::check_kept_checkpoints() {
+    actions_.load_map(opt.map, opt.content_root, "native-runtime-fixture-next", detail);
+    const auto &list = practice.checkpoints;
+    check(!list.empty() && std::all_of(list.begin(), list.end(), [](const auto &cp) { return cp.kept(); }),
+          "kept checkpoints did not come back on the next visit");
+    check(!practice.active && practice.number() > 0, "kept checkpoints tainted the attempt");
+    const auto &cp = list[practice.current];
+    practice_action("tele");
+    BhRunState timing{};
+    bh_run_state(core.get(), &timing);
+    check(practice.active && practice.tool == "teleport" && !practice.noclip && timing.status != 1,
+          "kept checkpoint teleport was not a practice teleport");
+    float distance_squared = 0;
+    for (size_t k = 0; k < 3; ++k)
+        distance_squared += float(std::pow(curr.position[k] - cp.position[k], 2));
+    check(distance_squared < kept_teleport_tolerance_units * kept_teleport_tolerance_units,
+          "kept checkpoint teleport went elsewhere");
+    practice_action("clear");
+    actions_.leave_map();
+    actions_.load_map(opt.map, opt.content_root, "native-runtime-fixture-next", detail);
+    check(practice.checkpoints.empty(), "Clear all left kept checkpoints");
+}
+
 void RuntimeSmoke::write_result() {
     const nlohmann::json result = {
             {"pass", true},
             {"practice", true},
+            {"keptCheckpoints", true},
+            {"practicePath", true},
             {"restart", true},
             {"newMap", true},
             {"replay", true},

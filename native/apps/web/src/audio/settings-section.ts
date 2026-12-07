@@ -92,6 +92,10 @@ export function registerAudioSettings(): void {
                 readout: playing,
                 keywords: "music skip song next track",
               }),
+              ui.toggle("World record music", () => P().audio.wrMusic, (v) => up((p) => (p.audio.wrMusic = v)), {
+                desc: "A short tune plays when you set a world record, a different one each time. With music off you hear the usual sound.",
+                keywords: "wr world record song tune jingle victory music celebration snd_wrmusic",
+              }),
             ),
             ui.group(
               "Sounds",

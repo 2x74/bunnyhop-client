@@ -191,6 +191,17 @@ void check_readout_hold_and_cutoff() {
     assert(!readout.shown());
 
     prefs.cutoff = 0;
+    // Hide above (web jhudShows): a 450 u/s take-off hides under a 449 limit, shows at 450 and with 0.
+    prefs.hide_above = 449;
+    readout.configure(prefs);
+    assert(!readout.shown());
+    prefs.hide_above = 450;
+    readout.configure(prefs);
+    assert(readout.shown());
+    prefs.hide_above = 0;
+    readout.configure(prefs);
+    assert(readout.shown());
+    assert(native::above_speed(300.5, 300) && !native::above_speed(300, 300) && !native::above_speed(5000, 0));
     // 450 u/s on jump 3 is the speed table's "good".
     prefs.colors[size_t(native::JhudBand::good)] = native::semantic_rgb(0x123456);
     readout.configure(prefs);

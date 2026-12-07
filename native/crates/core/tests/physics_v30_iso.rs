@@ -50,7 +50,7 @@ fn drop_from(game: &mut Game, from: [f32; 3], name: &str, ticks: u32) -> ([f32; 
 #[cfg_attr(ci, ignore = "map library")]
 #[test]
 fn the_entry_matches_iso_only_and_from_v30() {
-    assert_eq!(map_player_io_table(), ["bhop_synthetic_fix", "bhop_wonderland", "bhop_lego3", "bhop_iso"]);
+    assert_eq!(map_player_io_table(), ["bhop_synthetic_fix", "bhop_wonderland", "bhop_lego3", "bhop_iso", "bhop_enlightened"]);
     let Some(game) = load(PHYSICS_V30) else { return };
     assert_eq!(map_player_io_for(&game.entities), Some("bhop_iso"));
     for other in ["bhop_eazy", "bhop_synthetic", "bhop_lego", "bhop_hex"] {

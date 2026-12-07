@@ -19,7 +19,7 @@ import { check, color, group, range, segmented, toggle } from "../ui/controls";
 import { h } from "../ui/dom";
 import { prefs, type Prefs } from "../ui/settings";
 import "../ui/settings.css";
-import { DEFAULT_JHUD, JHUD_BANDS, JhudTracker, type JhudBand, type JhudReport } from "./jhud";
+import { DEFAULT_JHUD, HIDE_ABOVE_MAX, JHUD_BANDS, JHUD_SPEED_JUMPS, jhudSpeedLines, speedThresholds, JhudTracker, type JhudBand, type JhudReport } from "./jhud";
 import { SSJ_FIELDS, SsjTracker, ssjItems, ssjPassesGain, ssjText, type SsjField, type SsjMode, type SsjReport, type SsjState, StartPreTracker } from "./stats";
 import { ssjNodes } from "./view";
 import { GainLogs, GainLogTracker, logsCommand } from "./logs";
@@ -201,8 +201,18 @@ export function jhudRows(): HTMLElement[] {
       check("JSS", () => J().jss, (v) => up((p) => (p.hud.jhud.jss = v)), { desc: "How fast you turned against the turn that gains the most at your speed. 100% is ideal.", keywords: "jhud jss strafe speed turn" }),
       check("Strafe analyzer", () => J().analyzer, (v) => up((p) => (p.hud.jhud.analyzer = v)), { desc: "An arrow by the gain: down when you turned too fast, up when too slow.", keywords: "jhud analyzer arrow fast slow" }),
     ),
-    range("Speed colours until jump", () => J().speedColors, (v) => up((p) => (p.hud.jhud.speedColors = v)), { min: 1, max: 16, step: 1, desc: "Up to this jump the colour says if your speed is on pace; after it, how good the gain was. The plugins use 6, or 16 for Extra Jumps.", keywords: "jhud extra jumps speed colours colors" }),
+    range("Speed colours until jump", () => J().speedColors, (v) => up((p) => (p.hud.jhud.speedColors = v)), {
+      min: 1,
+      max: 16,
+      step: 1,
+      desc: () => {
+        const n = Math.min(J().speedColors, JHUD_SPEED_JUMPS);
+        return `Up to this jump the colour says if your speed is on pace; after it, how good the gain was. The plugins use 6, or 16 for Extra Jumps. Jump ${n}: ${speedThresholds(n, J().colors)}. !jhud speeds lists every jump.`;
+      },
+      keywords: "jhud extra jumps speed colours colors thresholds white table speeds",
+    }),
     range("Stop after jump", () => J().cutoff, (v) => up((p) => (p.hud.jhud.cutoff = v)), { min: 0, max: 30, step: 1, desc: "Hides it after this jump, for when you only care about the start. 0 never hides it.", keywords: "jhud cutoff limit" }),
+    range("Hide above", () => J().hideAbove, (v) => up((p) => (p.hud.jhud.hideAbove = v)), { min: 0, max: 2000, step: 10, unit: "u/s", inputRange: [0, HIDE_ABOVE_MAX], inputStep: 1, desc: "Hides jumps faster than this, and shows them again once you slow down. 0 never hides it.", keywords: "jhud hide max speed above fast velocity limit cutoff hud_jhud_hideabove" }),
     ...JHUD_BANDS.map((b) => color(BAND_LABELS[b], () => J().colors[b], (v) => up((p) => (p.hud.jhud.colors[b] = v)), { swatches: Object.values(DEFAULT_JHUD.colors), keywords: "jhud colour color gain" })),
   ];
 }
@@ -252,15 +262,16 @@ function openPanel(title: string, rows: HTMLElement[]): void {
 
 registerChatCommand({
   name: "jhud",
-  args: "[on|off]",
+  args: "[on|off|speeds]",
   help: "JHUD",
-  about: "speed and gain of every jump near the crosshair, coloured by how it went. !jhud opens its settings; !jhud on or off just switches it.",
+  about: "speed and gain of every jump near the crosshair, coloured by how it went. !jhud opens its settings; !jhud on or off just switches it; !jhud speeds lists the speed each colour starts at, for each jump.",
   group: "more",
   where: "both",
   run: (ctx, arg) => {
     const v = arg.toLowerCase();
     if (!v) return openJhudPanel();
-    if (v !== "on" && v !== "off") return void ctx.reply("Usage: !jhud [on|off]");
+    if (v === "speeds" || v === "speed") return void jhudSpeedLines(J()).forEach((l) => ctx.reply(l));
+    if (v !== "on" && v !== "off") return void ctx.reply("Usage: !jhud [on|off|speeds]");
     up((p) => (p.hud.layout.jhud.on = v === "on"));
     ctx.reply(`JHUD ${v}. !jhud for its settings; Edit layout moves it.`);
   },

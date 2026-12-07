@@ -201,7 +201,7 @@ pub const PHYSICS_V16: u32 = 16;
 /// slope or a ledge no longer depends on where inside a tick the player meets it.
 pub const PHYSICS_V17: u32 = 17;
 /// The version new recordings use.
-pub const PHYSICS_LATEST: u32 = PHYSICS_V30;
+pub const PHYSICS_LATEST: u32 = PHYSICS_V31;
 /// v18: ladder surface properties, preserving historical replay behavior.
 pub const PHYSICS_V18: u32 = 18;
 /// v19: scoped map mechanics (template instances and explicit velocity scripts). No new movement fix bits.
@@ -264,6 +264,23 @@ pub const PHYSICS_V29: u32 = 29;
 ///   clock with its overflowing output delay (`EVENT_CLOCK_V30`); bhop_theory_hard tests triggers with the previous
 ///   tick's hull (`STALE_TOUCH_HULL_V30`). Every other map and style plays exactly as on v29.
 pub const PHYSICS_V30: u32 = 30;
+/// v31 (research/PHYSICS-31.md). No new fix bits: every change is gated on the version number.
+/// - A trigger_teleport's target resolves to a point destination (info_teleport_destination, info_target, info_landmark)
+///   before any other entity with the name (`Game::teleport_destination`): bhop_edge_re, bhop_cluster_fix,
+///   bhop_peachrace, bhop_boxes_snowy and bhop_doms. Every other live teleport resolves as on v30.
+/// - The player's `AddOutput gravity` value is read with atof (`c_atof`): bhop_floccidrift's `-0.4.5` is -0.4, as on
+///   CS:S, instead of 1.
+/// - trigger_proximity (`TriggerKind::Proximity`): bhop_eosin's `*335` breaks the door after the purple stage. The two
+///   other live ones (bhop_dtt_trainning2, bhop_exceptional) have no measure target, so CS:S disables them, as v31 does.
+/// - sv_maxvelocity 10000 (`map_fixes::MAX_VELOCITY`, min_physics 31) on two new maps whose public recordings run above
+///   3500 on one axis for seconds: bhop_grid_tf2 and bhop_oldhoppers2.
+/// - The player's own outputs and TestActivator chains (`map_fixes::PLAYER_IO`, min_physics 31) on bhop_enlightened,
+///   whose anti-glitch gate needs them, with its outputs on EventQueueFix's clock (`map_fixes::EVENT_CLOCK_V30`; the map
+///   has no run older than v31).
+pub const PHYSICS_V31: u32 = 31;
+/// v31: the point entity classes a trigger_teleport target resolves to before any other entity with the name
+/// (`Game::teleport_destination`).
+const TELEPORT_DESTINATION_CLASSES_V31: &[&str] = &["info_teleport_destination", "info_target", "info_landmark"];
 /// Command bit 25: stock ground jump, without the 1.5-unit landfix lift (physics 27+ only).
 /// The state is carried on every command, so replay seeking and mid-run toggles need no side channel.
 pub const IN_NO_LANDFIX: u32 = 1 << 25;
@@ -604,7 +621,7 @@ pub fn physics_fixes(version: u32) -> Option<u32> {
         PHYSICS_V15 => Some(PHYSICS_FIX_V15),
         PHYSICS_V16 => Some(PHYSICS_FIX_V16),
         PHYSICS_V17 => Some(PHYSICS_FIX_V17),
-        PHYSICS_V18 | PHYSICS_V19 | PHYSICS_V20 | PHYSICS_V21 | PHYSICS_V22 | PHYSICS_V23 | PHYSICS_V24 | PHYSICS_V25 | PHYSICS_V26 | PHYSICS_V27 | PHYSICS_V28 | PHYSICS_V29 | PHYSICS_V30 => Some(PHYSICS_FIX_ALL),
+        PHYSICS_V18 | PHYSICS_V19 | PHYSICS_V20 | PHYSICS_V21 | PHYSICS_V22 | PHYSICS_V23 | PHYSICS_V24 | PHYSICS_V25 | PHYSICS_V26 | PHYSICS_V27 | PHYSICS_V28 | PHYSICS_V29 | PHYSICS_V30 | PHYSICS_V31 => Some(PHYSICS_FIX_ALL),
         v if v & !PHYSICS_DIAG_FIXES == PHYSICS_DIAG && v & PHYSICS_DIAG_FIXES & !PHYSICS_FIX_ALL == 0 => Some(v & PHYSICS_DIAG_FIXES),
         _ => None,
     }
@@ -948,6 +965,13 @@ enum TriggerKind {
     PlayerMovement {
         auto_duck: bool,
         no_auto_movement: bool,
+    },
+    /// trigger_proximity (v31): while a player touches it, MeasureThink fires `NearestEntityDistance` every tick the
+    /// player is closer than radius + 100 to the measure target. Without a measure target CS:S disables it at Activate.
+    Proximity {
+        radius: f32,
+        measure_name: String,
+        measure: Option<usize>,
     },
 }
 
@@ -1890,6 +1914,7 @@ impl Game {
             parented_props,
         };
         game.link_hierarchy();
+        game.link_proximity_triggers();
         game.link_templates();
         game.link_kinematics();
         game.attach_dynamic_props();
@@ -2877,6 +2902,65 @@ impl Game {
                 }
             }
         }
+        if self.proximity_on() {
+            self.proximity_think();
+        }
+    }
+
+    /// v31: trigger_proximity is simulated (`TriggerKind::Proximity`).
+    fn proximity_on(&self) -> bool {
+        (PHYSICS_V31..=PHYSICS_LATEST).contains(&self.settings.physics_version)
+    }
+
+    /// CTriggerProximity::Activate: the measure target is the first entity with the name; without one the trigger is
+    /// disabled. Only read from v31 (`proximity_on`).
+    fn link_proximity_triggers(&mut self) {
+        for i in 0..self.ents.len() {
+            let Data::Trigger(Trigger { kind: TriggerKind::Proximity { measure_name, .. }, .. }) = &self.ents[i].data else { continue };
+            let found = if measure_name.is_empty() { None } else { self.find_named(&measure_name.clone()) };
+            let t = self.trigger_mut(i);
+            if let TriggerKind::Proximity { measure, .. } = &mut t.kind {
+                *measure = found;
+            }
+            if found.is_none() {
+                t.enabled = false;
+            }
+            // `NearestEntityDistance` isn't an "On" output, so the lump parse skipped it. It fires only from
+            // `proximity_think` (v31), so older versions never see it.
+            let extra: Vec<Output> = self.entities[i]
+                .pairs
+                .iter()
+                .filter(|(k, _)| k.eq_ignore_ascii_case("nearestentitydistance"))
+                .filter_map(|(k, v)| Output::parse_named(k, v))
+                .collect();
+            if !extra.is_empty() {
+                std::sync::Arc::make_mut(&mut self.ents[i].outputs).extend(extra);
+            }
+        }
+    }
+
+    /// CTriggerProximity::MeasureThink (v31), with the other entity thinks after the player's move: while the player
+    /// touches the trigger (StartTouch passed its filters), `NearestEntityDistance` fires with the player as activator
+    /// whenever their origin is closer than radius + 100 to the measure target. The value (the distance clamped to the
+    /// radius) is not carried: the only live user, bhop_eosin's `doorbreak,Break`, takes no parameter.
+    fn proximity_think(&mut self) {
+        for k in 0..self.triggers.len() {
+            let i = self.triggers[k];
+            let Data::Trigger(Trigger { kind: TriggerKind::Proximity { radius, measure: Some(m), .. }, enabled: true, touching: true, .. }) =
+                &self.ents[i].data
+            else {
+                continue;
+            };
+            if self.ents[i].removed {
+                continue;
+            }
+            let (radius, target) = (*radius, self.ents[*m].origin);
+            let d = self.state.position;
+            let distance = ((d[0] - target[0]).powi(2) + (d[1] - target[1]).powi(2) + (d[2] - target[2]).powi(2)).sqrt();
+            if distance < radius + 100.0 {
+                self.fire_output(i, "nearestentitydistance", Actor::Player);
+            }
+        }
     }
 
     /// Fast-forwards zero-length doors that open and close each other in a zero-delay loop, returning how many events it
@@ -3064,7 +3148,14 @@ impl Game {
                     // CBaseEntity::KeyValue "classname" sets m_iClassname (filter_activator_class reads it).
                     "classname" => self.player_class = value.to_string(),
                     "gravity" => {
-                        let g = value.parse::<f32>().unwrap_or(1.0);
+                        // v31: atof, as CBaseEntity::KeyValue reads it: bhop_floccidrift's booster sends `gravity -0.4.5`,
+                        // which is -0.4 on CS:S. Before v31 a value Rust's float parser refused read as 1. The 120 other
+                        // gravity values in the catalogue read the same both ways (research/PHYSICS-31.md).
+                        let g = if (PHYSICS_V31..=PHYSICS_LATEST).contains(&self.settings.physics_version) {
+                            c_atof(value)
+                        } else {
+                            value.parse::<f32>().unwrap_or(1.0)
+                        };
                         // CBaseEntity::KeyValue "gravity" is a plain atof: negative values make StartGravity /
                         // FinishGravity accelerate the player upward (bhop_alt_saimaa's jump pad: -0.5 for 0.55 s,
                         // apex 570.8 on the real engine, tools/parity). Only the 0 -> 1 default is special.
@@ -3849,6 +3940,8 @@ impl Game {
             let e = &self.ents[i];
             if matches!(t.kind, TriggerKind::TeleportRelative { .. })
                 && !(self.mechanics_on() && self.map_mechanics.is_some_and(|m| m.map == "bhop_collective")) { continue; }
+            // v31: trigger_proximity. Older versions never touch it (no StartTouch / EndTouch outputs either).
+            if matches!(t.kind, TriggerKind::Proximity { .. }) && !self.proximity_on() { continue; }
             // v8 per-map fix: the box replaces the brush (`game/map_fixes.rs`).
             let map_box = map_boxes.iter().find(|(j, _)| *j == i).map(|(_, b)| b);
             let overlapping = !e.removed
@@ -3989,7 +4082,7 @@ impl Game {
                     // SetGravity; 0 means "default" for the player (StartGravity: g ? g : 1).
                     self.gravity_scale = if gravity == 0.0 || !gravity.is_finite() { 1.0 } else { gravity };
                 }
-                TriggerKind::PlayerMovement { .. } => {}
+                TriggerKind::PlayerMovement { .. } | TriggerKind::Proximity { .. } => {}
                 TriggerKind::Hurt { damage, next_tick } => {
                     if self.tick < next_tick {
                         continue;
@@ -4117,6 +4210,23 @@ impl Game {
         self.ents.iter().position(|e| !e.removed && name_matches(name, &e.name))
     }
 
+    /// The entity a trigger_teleport sends the player to. Up to v30 the first entity with the name, in lump order. From
+    /// v31 the first point destination with the name (`TELEPORT_DESTINATION_CLASSES_V31`), then the first entity as before:
+    /// on 5 live maps a trigger is named after its own target (bhop_edge_re, bhop_cluster_fix, bhop_peachrace) or named
+    /// lights come first (bhop_boxes_snowy, bhop_doms), so the player was sent to the trigger's own origin (inside it,
+    /// teleported again every tick) or to a light. Every other live teleport resolves as before (research/PHYSICS-31.md).
+    fn teleport_destination(&self, target: &str) -> Option<usize> {
+        if (PHYSICS_V31..=PHYSICS_LATEST).contains(&self.settings.physics_version) {
+            let point = self.ents.iter().position(|e| {
+                !e.removed && TELEPORT_DESTINATION_CLASSES_V31.contains(&e.class.as_str()) && name_matches(target, &e.name)
+            });
+            if point.is_some() {
+                return point;
+            }
+        }
+        self.find_named(target)
+    }
+
     /// CTriggerTeleport::Touch body (filters already checked). Returns true if the player moved.
     fn teleport_through(&mut self, trigger: usize) -> bool {
         let Data::Trigger(Trigger { kind: TriggerKind::Teleport { target, landmark }, spawnflags, .. }) =
@@ -4134,7 +4244,7 @@ impl Game {
             None
         };
         let target = edited.unwrap_or(target.as_str());
-        let Some(dest) = self.find_named(target) else { return false };
+        let Some(dest) = self.teleport_destination(target) else { return false };
         if std::env::var_os("PARITY_DEBUG").is_some() {
             eprintln!("tick {} teleport via {trigger} ({}) to {target} at {:?} from {:?}", self.tick, self.ents[trigger].name, self.ents[dest].origin, self.state.position);
         }
@@ -4557,7 +4667,7 @@ impl Game {
                     target: target.clone(),
                     filter,
                     required_name,
-                    destination: self.find_named(target).map(|d| self.ents[d].origin),
+                    destination: self.teleport_destination(target).map(|d| self.ents[d].origin),
                 })
             })
             .collect()
@@ -4986,6 +5096,15 @@ fn build_entity(e: &Entity, models: &[Model], tick_interval: f32, outputs: Vec<O
         "trigger_playermovement" => trigger(TriggerKind::PlayerMovement {
             auto_duck: spawnflags & 2048 != 0,
             no_auto_movement: spawnflags & 128 != 0,
+        }),
+        "trigger_proximity" => trigger(TriggerKind::Proximity {
+            // CTriggerProximity::Spawn: "Avoid divide by zero in MeasureThink!"
+            radius: match e.float("radius").unwrap_or(0.0) {
+                r if r == 0.0 => 32.0,
+                r => r,
+            },
+            measure_name: e.get("measuretarget").unwrap_or("").to_string(),
+            measure: None,
         }),
         "point_teleport" => Data::PointTeleport { target: e.get("target").unwrap_or("").to_string() },
         "prop_dynamic" | "prop_dynamic_override" => {

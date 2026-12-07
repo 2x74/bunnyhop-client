@@ -1,5 +1,7 @@
 import { nativeProfileFixture } from "./profile-fixture";
 import { test, expect } from "bun:test";
+import { jhudSpeedLines } from "../../web/src/ssj/jhud";
+import { DEFAULT_PREFS } from "../../web/src/ui/settings";
 import { chromium, type Page } from "playwright";
 import { readFile, mkdir } from "node:fs/promises";
 import { resolve } from "node:path";
@@ -875,6 +877,7 @@ test("!jhud opens its settings, and on or off switches it in the host", async ()
       window.bunnyhopNativeMenu.onChatSubmit!("!jhud on");
       window.bunnyhopNativeMenu.onChatSubmit!("!jhud off");
       window.bunnyhopNativeMenu.onChatSubmit!("!jhud sideways");
+      window.bunnyhopNativeMenu.onChatSubmit!("!jhud speeds");
     });
     const line = (text: string) => ({ type: "chatLine", kind: "local", text, ms: 12000 });
     expect(await sent(page, from)).toEqual([
@@ -883,8 +886,13 @@ test("!jhud opens its settings, and on or off switches it in the host", async ()
       line("JHUD on. !jhud for its settings; Edit layout moves it."),
       { type: "chatAction", action: "movementStat", stat: "jhud", on: false },
       line("JHUD off. !jhud for its settings; Edit layout moves it."),
-      line("Usage: !jhud [on|off]"),
+      line("Usage: !jhud [on|off|speeds]"),
+      // The website's own lines for the default JHUD settings.
+      ...jhudSpeedLines(DEFAULT_PREFS.hud.jhud).map(line),
     ]);
+    expect(jhudSpeedLines(DEFAULT_PREFS.hud.jhud)[1]).toBe(
+      "1: white 289+, cyan 287+, green 282+, orange 280+, red under",
+    );
     expect(errors).toEqual([]);
   } finally {
     await browser.close();

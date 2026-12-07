@@ -1,6 +1,7 @@
 // WebAudio engine: buses, preloaded buffers, pooled voices (flat and positional), loops and ducking.
 //
 //   master ── music (── duck)   streamed tracks (audio/music.ts)
+//          ├─ song               the world record tune (audio/wr-music.ts): the finish_wr sting's level, not ducked
 //          ├─ sfx                gameplay, run feedback, viewmodel; positional voices (other players, ghosts) too
 //          ├─ ui                 menus, rooms, progression
 //          ├─ ambience           wind, water loops
@@ -21,8 +22,16 @@ import { supporterGiftWave } from "./gift";
 import { UnlockPress } from "./unlock-press";
 import { SFX, SFX_IDS, type SfxId } from "./catalog";
 import { assetUrl, manifest, otherFormat, preferredFormat, sfxPath, type AudioFormat } from "./assets";
+import { mergeDuck, type DuckState } from "./wr-music";
 
 export type BusId = "music" | "sfx" | "ui" | "ambience" | "map";
+
+/**
+ * The world record tune replaces the finish_wr sting, so it plays where the sting would: the Effects level times the
+ * sting's own gain. Both files are mastered to the same loudness (-14.6 LUFS, tools/audio/process.ts WR_LUFS), so the
+ * tune sits with the sting at any slider setting.
+ */
+export const wrSongGain = (levels: { sfx: number }): number => levels.sfx * SFX.finish_wr.gain;
 export const BUSES: BusId[] = ["music", "sfx", "ui", "ambience", "map"];
 
 interface Voice {
@@ -87,6 +96,11 @@ export class AudioEngine {
   readonly buses = {} as Record<BusId, GainNode>;
   /** Music ducking stage (announcements, fanfares). */
   duckNode: GainNode | null = null;
+  /** The duck in effect (a short one inside a longer one doesn't end it early). */
+  private ducked: DuckState | null = null;
+  /** The world record tune's own stage: the finish_wr sting's level (wrSongGain), beside the duck (playSong). */
+  song: GainNode | null = null;
+  private songSrc: AudioBufferSourceNode | null = null;
   /** Shipped sounds: id -> decoded variants. */
   private bank = new Map<string, AudioBuffer[]>();
   /** Replacements (Classic CS:S sounds): id -> variants. */
@@ -183,6 +197,8 @@ export class AudioEngine {
     this.duckNode = ctx.createGain();
     this.buses.music.connect(this.duckNode);
     this.duckNode.connect(this.master);
+    this.song = ctx.createGain();
+    this.song.connect(this.master);
     for (const b of ["sfx", "ui", "ambience", "map"] as const) this.buses[b].connect(this.master);
     for (const b of ["sfx", "ui", "ambience"] as const) {
       this.pools[b] = [];
@@ -282,18 +298,49 @@ export class AudioEngine {
     };
     set(this.master.gain, this.levels.master);
     for (const b of BUSES) set(this.buses[b].gain, this.levels[b]);
+    if (this.song) set(this.song.gain, wrSongGain(this.levels));
   }
 
-  /** Pulls the music down to `depth` for `hold` seconds (announcements, fanfares). */
+  /**
+   * Pulls the music down to `depth` for `hold` seconds (announcements, fanfares, a world record song). On top of a duck
+   * in effect it keeps the lower level until the later end (mergeDuck).
+   */
   duck(depth = 0.35, hold = 2): void {
     const ctx = this.ctx;
     const g = this.duckNode?.gain;
     if (!ctx || !g) return;
     const t = ctx.currentTime;
+    const d = (this.ducked = mergeDuck(t, this.ducked, depth, hold));
     g.cancelScheduledValues(t);
     g.setValueAtTime(g.value, t);
-    g.setTargetAtTime(depth, t, 0.06);
-    g.setTargetAtTime(1, t + hold, 0.5);
+    g.setTargetAtTime(d.depth, t, 0.06);
+    g.setTargetAtTime(1, d.until, 0.5);
+  }
+
+  /** Plays a world record tune at the sting's level, past the duck; a new one cuts the one before. */
+  playSong(buffer: AudioBuffer): boolean {
+    const ctx = this.ctx;
+    if (!ctx || !this.song || !this.unlocked) return false;
+    this.stopSong();
+    const src = ctx.createBufferSource();
+    src.buffer = buffer;
+    src.connect(this.song);
+    src.onended = () => {
+      src.disconnect();
+      if (this.songSrc === src) this.songSrc = null;
+    };
+    src.start();
+    this.songSrc = src;
+    return true;
+  }
+
+  stopSong(): void {
+    try {
+      this.songSrc?.stop();
+    } catch {
+      /* already stopped */
+    }
+    this.songSrc = null;
   }
 
   // ---------------------------------------------------------------------------------------------

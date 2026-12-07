@@ -7,7 +7,7 @@ import {
 } from "./chat-input";
 import { dispatchNativeChat } from "./chat-routing";
 import { NativeCopyStart } from "./copy-start";
-import { prefs } from "../../web/src/ui/settings";
+import { keyLabel, prefs } from "../../web/src/ui/settings";
 import { api } from "../../web/src/api";
 import {
   findChatCommand,
@@ -21,6 +21,7 @@ import { registerSocialCommands } from "../../web/src/social/commands";
 import { weaponByName } from "../../web/src/weapon-rules";
 import { getPB } from "../../web/src/pb";
 import { formatTime } from "../../web/src/timer";
+import { jhudSpeedLines } from "../../web/src/ssj/jhud";
 import { copyLobbyInvite } from "../../web/src/net/lobby";
 import { state, send } from "./bridge";
 import { openGiftDialog } from "../../web/src/ui/gifting";
@@ -30,6 +31,12 @@ import { parseTimescale } from "../../web/src/practice-mode/timescale";
 import { registerStrafeTrainerCommand } from "./chat-features";
 import { registerMapLookCommands } from "./map-looks";
 import type { NativeRoomService } from "./room-service";
+import type { NativeRunGuard } from "./run-guard-native";
+import { styleLabel, type StyleId } from "../../web/src/styles";
+import { NativeStages, ZONE_EDITOR_WEBSITE_ONLY, type StageView } from "./stages-native";
+
+/** No slide stops a practice landing outside the simulation; the desktop client has no such practice hook yet. */
+export const NO_SLIDE_WEBSITE_ONLY = "No slide is on the website only.";
 
 // Kept explicit so the host can validate actions without accepting arbitrary
 // console commands or JS. The native host remains authoritative for all rules.
@@ -112,11 +119,14 @@ let registered = false;
 export class NativeChatService {
   private hidden = false;
   private accountEpoch = 0;
+  private stages = new NativeStages();
   readonly copyStart: NativeCopyStart;
   private suggestions = new ChatSuggestionFence();
   constructor(
     private room: NativeRoomService,
     private openRoom: () => void,
+    /** Long run guard for typed commands (run-guard-native.ts); none: they act at once. */
+    private guard: NativeRunGuard | null = null,
   ) {
     this.copyStart = new NativeCopyStart({
       context: () => ({ map: state.map, style: state.style, track: state.track, loading: !!state.loading }),
@@ -197,19 +207,23 @@ export class NativeChatService {
       });
       registerChatCommand({
         name: "jhud",
-        args: "[on|off]",
+        args: "[on|off|speeds]",
         where: "both",
         group: "more",
         help: "jump hud",
         about:
-          "speed and gain of every jump near the crosshair, coloured by how it went. !jhud opens its settings; !jhud on or off just switches it.",
+          "speed and gain of every jump near the crosshair, coloured by how it went. !jhud opens its settings; !jhud on or off just switches it; !jhud speeds lists the speed each colour starts at, for each jump.",
         run: (ctx, arg) => {
           const value = arg.toLowerCase();
           if (!value) {
             emit({ type: "chatAction", action: "jumpStats" });
             return;
           }
-          if (value !== "on" && value !== "off") return ctx.reply("Usage: !jhud [on|off]");
+          if (value === "speeds" || value === "speed") {
+            for (const line of jhudSpeedLines(prefs.get().hud.jhud)) ctx.reply(line);
+            return;
+          }
+          if (value !== "on" && value !== "off") return ctx.reply("Usage: !jhud [on|off|speeds]");
           emit({ type: "chatAction", action: "movementStat", stat: "jhud", on: value === "on" });
           ctx.reply(`JHUD ${value}. !jhud for its settings; Edit layout moves it.`);
         },
@@ -268,6 +282,13 @@ export class NativeChatService {
         return !state.gauntlet.id && !state.loading;
       },
     );
+    // A style switch ends the run: a long one wants the command typed again (web chat-game.ts setStyle).
+    const setStyle = (id: StyleId): boolean => {
+      if (this.guard && !this.guard.typed(`style:${id}`, "typedStyle", null, `switch to ${styleLabel(id)}`, reply))
+        return false;
+      styleSwitch.set(id);
+      return true;
+    };
     const player = (query: string) => {
       const q = query.trim().toLowerCase();
       return (
@@ -293,17 +314,22 @@ export class NativeChatService {
           return prefs.get().yawSpeed;
         },
         keepReplay: (reply) => reply("The desktop client doesn't keep practice replays yet."),
-        submitSegmented: (reply) =>
-          reply(
-            "The desktop client can't send practice runs to Segmented yet. Play the Segmented style to submit one.",
-          ),
+        noSlide: () => reply(NO_SLIDE_WEBSITE_ONLY),
+        stages: (answer) => answer(this.stages.list(this.stageView())),
+        stage: (arg, answer) => this.stages.go(arg, this.stageView(), answer, (request) => send(request)),
+        zones: (answer) => answer(ZONE_EDITOR_WEBSITE_ONLY),
+        // The host holds the last practice finish that counts for Segmented (practice_segmented.hpp) and answers.
+        submitSegmented: () => send({ type: "submitSegmented" }),
         key: (action) => state.settings.binds[action]?.[0] ?? null,
         copyStart: (arg, answer) => {
           void this.copyStart.command(arg, answer);
         },
         style: () => styleSwitch.style(),
-        setStyle: (id) => styleSwitch.set(id),
-        practice: (action) => send({ type: "practice", action }),
+        setStyle,
+        practice: (action, answer) => {
+          if (this.guard && !this.guard.typedPractice(action, answer)) return;
+          send({ type: "practice", action });
+        },
         // The website's !freecam / !fc / !freelook: the host flies the camera (freecam.hpp), or free look while watching.
         freecam: () => send({ type: "chatAction", action: "freecam" }),
         record: (kind, answer) => {
@@ -334,8 +360,10 @@ export class NativeChatService {
                 return;
               }
               const p = player(query);
-              if (p && p.slot !== this.room.view.you) this.room.command({ t: "spec", target: p.slot });
-              else reply(`No player "${query}".`);
+              if (!p || p.slot === this.room.view.you) return reply(`No player "${query}".`);
+              const watching = this.room.view.players.find((q) => q.slot === this.room.view.you)?.spec != null;
+              if (!watching && this.guard && !this.guard.spectate(reply)) return;
+              this.room.command({ t: "spec", target: p.slot });
             },
             hidePlayers: (toggle) => {
               this.hidden = toggle ? !this.hidden : false;
@@ -381,6 +409,20 @@ export class NativeChatService {
         : null,
     };
     dispatchNativeChat(text, ctx, (message) => this.room.command(message));
+  }
+  private stageView(): StageView {
+    const p = prefs.get();
+    const restart = state.settings.binds.restart?.[0];
+    return {
+      map: state.map,
+      style: state.style,
+      track: state.track,
+      zones: state.stages ?? [],
+      unavailable: state.practice.unavailable,
+      timedRun: this.guard?.timedRun ?? null,
+      hold: { always: p.holdRestart, afterMin: p.holdRestartAfter },
+      restartKey: restart ? keyLabel(restart) : null,
+    };
   }
   control(value: unknown): void {
     if (!value || typeof value !== "object") return;

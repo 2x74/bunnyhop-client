@@ -172,15 +172,76 @@ export function zonesEqual(a: readonly Zone[], b: readonly Zone[]): boolean {
   );
 }
 
+/** Stage and checkpoint zones: they only record splits (timer.ts), never when a run starts, stops or finishes. */
+export const isSplitZone = (z: Pick<Zone, "kind">): boolean => z.kind === "stage" || z.kind === "checkpoint";
+
+/** The zones that time a run (start, end, anti-skip), in file order. */
+export function timingZones(zones: readonly Zone[]): Zone[] {
+  return zones.filter((z) => !isSplitZone(z));
+}
+
 /**
- * Whether a replay's zones match the official ones. Native clients up to v0.9.0 drop anti-skip zones when they load a
- * map, so their headers carry the official set minus its anti-skip zones. Timing never trusts header zones (the
- * verifier re-simulates against the official set, anti-skip included), so that one gap is accepted.
+ * Whether a replay's zones match the official ones. Two gaps are accepted, because timing never trusts header zones
+ * (the verifier re-simulates against the official set):
+ * - Stage and checkpoint zones (0.0.46). They only record splits (timer.ts: a split zone pushes a split and nothing
+ *   else; the verifier and the server keep no splits), so a run timed before stage zones were added or moved times the
+ *   same against the new set. That lets stage zones change on a live board (tools/zones/add-stages.ts) without
+ *   refusing the runs of tabs and native clients that loaded the old set.
+ * - Native clients up to v0.9.0 drop anti-skip zones when they load a map, so their headers carry the official set
+ *   minus its anti-skip zones.
  */
 export function zonesMatchOfficial(official: readonly Zone[], timed: readonly Zone[]): boolean {
   if (zonesEqual(official, timed)) return true;
-  const kept = official.filter((z) => z.kind !== "anti-skip");
-  return kept.length < official.length && zonesEqual(kept, timed);
+  const o = timingZones(official), t = timingZones(timed);
+  if (zonesEqual(o, t)) return true;
+  const kept = o.filter((z) => z.kind !== "anti-skip");
+  return kept.length < o.length && zonesEqual(kept, t);
+}
+
+/**
+ * `next` changes only stage zones of `prev`: the same timing zones in the same order, the same checkpoints, and the
+ * stage zones may differ. What the stages-only path (tools/zones/add-stages.ts, the Contributor proposals) requires.
+ */
+export function stagesOnlyChange(prev: readonly Zone[], next: readonly Zone[]): boolean {
+  const keep = (zs: readonly Zone[]) => zs.filter((z) => z.kind !== "stage");
+  return zonesEqual(keep(prev), keep(next));
+}
+
+/** At most this many stage zones on a map, each at least STAGE_MIN and at most STAGE_MAX units across. */
+export const MAX_STAGE_ZONES = 64;
+export const STAGE_MIN = 8;
+export const STAGE_MAX = 4096;
+
+/**
+ * Why `next` can't replace `live` as a stages-only change (tools/zones/add-stages.ts, the Contributor proposals,
+ * apps/api src/zone-proposals.ts), or null: the other zones must be the live ones in order, and the stage boxes sane
+ * (at most MAX_STAGE_ZONES, STAGE_MIN to STAGE_MAX across, one box per track and index).
+ */
+export function stageZonesProblem(live: readonly Zone[], next: readonly Zone[]): string | null {
+  if (!stagesOnlyChange(live, next)) return "the start / end / anti-skip / checkpoint zones differ from the live ones: not a stages-only change";
+  const stages = next.filter((z) => z.kind === "stage");
+  if (stages.length > MAX_STAGE_ZONES) return `${stages.length} stage zones: at most ${MAX_STAGE_ZONES}`;
+  for (const z of stages) {
+    const size = [0, 1, 2].map((i) => z.maxs[i] - z.mins[i]);
+    if (size.some((v) => v < STAGE_MIN)) return `stage ${z.index} is thinner than ${STAGE_MIN} units (${size.join(" x ")})`;
+    if (size.some((v) => v > STAGE_MAX)) return `stage ${z.index} is bigger than ${STAGE_MAX} units across (${size.join(" x ")})`;
+  }
+  const seen = new Set<string>();
+  for (const z of stages) {
+    const k = `${trackOf(z)}:${z.index ?? 0}`;
+    if (seen.has(k)) return `two stage zones with index ${z.index}${trackOf(z) ? ` on bonus ${trackOf(z)}` : ""}`;
+    seen.add(k);
+  }
+  return null;
+}
+
+/**
+ * `base` with its stage zones replaced by `stages` (only their stage zones are taken): the other zones keep their
+ * order, the stages go after them, by track and index.
+ */
+export function withStages(base: readonly Zone[], stages: readonly Zone[]): Zone[] {
+  const add = stages.filter((z) => z.kind === "stage").slice().sort((a, b) => trackOf(a) - trackOf(b) || (a.index ?? 0) - (b.index ?? 0));
+  return [...base.filter((z) => z.kind !== "stage"), ...add];
 }
 
 // ---------------------------------------------------------------------------

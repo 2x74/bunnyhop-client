@@ -7,6 +7,8 @@
 #include "room_state.hpp"
 #include "room_modes.hpp"
 #include "leave_hold.hpp"
+#include "start_point.hpp"
+#include <algorithm>
 #include "voice_hud.hpp"
 #include <chrono>
 #include <cstdio>
@@ -94,7 +96,7 @@ void HudFrame::draw_status(const BhCmd &shown, const BhWeaponReport &weapon) con
             gauntlet_line,
             gauntlet_delta,
             gauntlet_good,
-            leave_hold.progress(epoch_ms()),
+            std::max(leave_hold.progress(epoch_ms()), restart_guard.progress(epoch_ms())),
             prefs.show_pos,
             view_pitch,
             view_yaw

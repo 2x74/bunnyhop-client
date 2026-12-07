@@ -105,6 +105,9 @@ impl Game {
                 Some(if *damage >= MAX_HEALTH { OVERLAY_TELEPORT } else { output_kind(e, &teleporter).unwrap_or(OVERLAY_OTHER) })
             }
             TriggerKind::PlayerMovement { .. } => Some(output_kind(e, &teleporter).unwrap_or(OVERLAY_OTHER)),
+            // v31 only, and only with a measure target (`Game::link_proximity_triggers`).
+            TriggerKind::Proximity { .. } if self.proximity_on() && t.enabled => Some(output_kind(e, &teleporter).unwrap_or(OVERLAY_OTHER)),
+            TriggerKind::Proximity { .. } => None,
             TriggerKind::Multiple { .. } => output_kind(e, &teleporter).or_else(|| {
                 if !self.objectives_on() {
                     return None;

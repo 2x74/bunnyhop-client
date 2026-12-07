@@ -207,6 +207,67 @@ describe("a failed upload survives a restart", () => {
   });
 });
 
+// !submitseg (practice_segmented.hpp): the offer's own upload, detached from the attempt on screen.
+describe("a practice finish sent to Segmented", () => {
+  const segmented = { ...identity, style: "segmented" as const };
+  async function submitted(f: ReturnType<typeof fixture>) {
+    await f.service.receive({ type: "reset", generation: 2 });
+    await f.service.receive({
+      type: "segmentedFinish",
+      generation: 1,
+      ...segmented,
+      replayId,
+      replayBase64: btoa(bytes),
+    });
+    await settle();
+  }
+
+  test("is sent again as itself, never as a Normal run, and only once it's taken", async () => {
+    const f = fixture([() => Promise.reject(httpError(503))]);
+    await submitted(f);
+    expect(f.uploads).toEqual([
+      { bytes, beats: [] },
+      { bytes, beats: [] },
+    ]);
+    expect(f.store.records.size).toBe(0);
+    // The attempt on screen still uploads as itself.
+    await f.service.receive({
+      type: "finish",
+      generation: 2,
+      ...identity,
+      replayId: "other.bhr",
+      replayBase64: btoa("x"),
+    });
+    expect(f.uploads).toHaveLength(3);
+  });
+
+  test("a refusal is final: no resend and no Normal upload", async () => {
+    const f = fixture([() => Promise.reject(httpError(422, "bad_segments", "segment load mismatch"))]);
+    await submitted(f);
+    expect(f.uploads).toHaveLength(1);
+    expect(f.store.records.size).toBe(0);
+    expect(f.statuses.at(-1)?.message).toContain("The server refused this run");
+  });
+
+  test("survives a restart as a Segmented record and goes up once", async () => {
+    const first = fixture(
+      [() => Promise.reject(httpError(500))],
+      new MemoryStore(),
+      "user-1",
+      () => new Promise(() => {}),
+    );
+    await submitted(first);
+    const [record] = await first.store.list();
+    expect(record).toMatchObject({ id: replayId, style: "segmented", beats: [], gaps: 0 });
+    const next = fixture([], first.store, "user-1");
+    // A second account check while it's being sent doesn't send it twice.
+    next.signIn("user-1");
+    await settle();
+    expect(next.uploads).toEqual([{ bytes, beats: [] }]);
+    expect(first.store.records.size).toBe(0);
+  });
+});
+
 test("the backoff doubles from 30 s to half an hour", () => {
   expect([0, 1, 2, 5, 6, 12].map((round) => retryDelayMs(round, 0.5))).toEqual([
     30_000, 60_000, 120_000, 960_000, 1_800_000, 1_800_000,

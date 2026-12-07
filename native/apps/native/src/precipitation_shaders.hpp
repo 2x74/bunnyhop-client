@@ -1,4 +1,5 @@
 #pragma once
+
 // The website's precipitation shaders (map-effects/precipitation.ts) for the native renderer: the same evaluation in
 // Source space with the view-projection matrix in place of three.js's model-view and projection. A clip position's w
 // is the view depth, sprites face the camera along its right / up axes, and a streak's width is across the line from

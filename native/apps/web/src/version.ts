@@ -45,7 +45,7 @@
    two words, and VERSION stays below 0.1.0 while STAGE is alpha.
    ============================================================ */
 
-export const VERSION = "0.0.45";
+export const VERSION = "0.0.46";
 
 /** Release stage, printed after the number ("v0.0.4 alpha"). */
 export const STAGE = "alpha";
@@ -67,8 +67,8 @@ export interface ChangelogEntry {
 
 /** Notes for the next release, unpublished until promoted into CHANGELOG. */
 export const UPCOMING: ChangelogEntry = {
-  version: "0.0.46",
-  date: "2026-11-28",
+  version: "0.0.47",
+  date: "2026-12-07",
   kind: "minor",
   title: "Next update",
   notes: [],
@@ -76,6 +76,37 @@ export const UPCOMING: ChangelogEntry = {
 
 /** Newest first. */
 export const CHANGELOG: ChangelogEntry[] = [
+  {
+    version: "0.0.46",
+    date: "2026-12-07",
+    kind: "minor",
+    title: "Stages, a 2026 recap, world record music, protected long runs and 50 new maps",
+    notes: [
+      "Stages: !stages lists a map's stages with your PB's time at each, and !s 3 (or !stage 3) takes you to one as practice. The first maps get their stages a few days after this update, among them bhop_alvo2, bhop_sqee, bhop_edge_re, bhop_badges_mini and bh_aztec.",
+      "Contributors can zone stages in game with !zones. Staff approve them, and new stages never reset a board.",
+      "Your 2026 recap: your runs, maps, play time, records and every day you played since launch, at /recap, with a card to share. It's on the home screen and your profile from December 15 to January 15. In Discord, /recap posts your card or a member's.",
+      "World record music: when you set a world record a short tune plays in place of the usual sound, six of them taking turns. Settings → Audio turns it off. Thanks to sdot for the suggestion.",
+      "Long runs are protected: past Settings → Protect runs longer than (5 minutes by default) the style key, practice, noclip and checkpoint teleports need the same hold as restart, typed commands want typing again and the pause menu asks first. Thanks to PewPewPwnLazer and Экролин for the reports.",
+      "50 new maps. Tier 1: bhop_awtop4, bhop_awtop7, bhop_cancer_1, bhop_cancer_4, bhop_glocktop2, bhop_glocktop3, bhop_glocktop4, bhop_glocktop6, bhop_glocktop7, bhop_glocktop8, bhop_glocktop9, bhop_horseshit_7, bhop_jellyfish, bhop_lined, bhop_metric, bhop_spaceship and bhop_wondrous. Tier 2: bhop_0, bhop_4appa, bhop_appaisaniceman, bhop_bacho_css, bhop_egyptian_ruins, bhop_forevertranslucent, bhop_horseshit_8, bhop_paradoxum, bhop_spookyland, bhop_stupid and bhop_waterworks. Tier 3: bhop_dangobango_v2, bhop_dunes, bhop_flatzone, bhop_getgo, bhop_glocktop_final, bhop_grid_tf2, bhop_indev2, bhop_kz_tiles, bhop_oldhoppers2, bhop_pym, bhop_relentless and bhop_remia. Tier 4: bhop_blacktop_fix, bhop_boulder, bhop_enlightened, bhop_fool_2_css, bhop_future_city_css, bhop_hollow, bhop_hyperion, bhop_oldhoppers, bhop_seryeth and bhop_unreality2. Thanks to evil ddlghl for the map sheet, ^_0 for the glocktop, awtop, jellyfish and cancer maps, and GothQueen for her list.",
+      "bhop_grid_tf2 and bhop_oldhoppers2 run with the 10000 u/s speed cap their servers use, so their routes play as recorded. On bhop_enlightened, collect all 11 checkpoints and the gate lets you through.",
+      "The end card shows how far a PB moved you up the board: Rank #16 → #3. In a server, the line that announces your run shows it too. Thanks to sdot for the suggestion.",
+      "Stats → Your stats shows your average sync over your Normal PBs. A switch puts it on your profile; it's off unless you turn it on. Thanks to sdot for the suggestion.",
+      "Map list: a Nobody's finished yet set with the maps no one has finished in the style you picked, and a Hardest first sort. Thanks to Throw and r!ter!nd for the suggestion.",
+      "Timescale works in multiplayer servers in practice mode. Others see you move in slow motion with \"practice · 0.5x\" on your name. Not while spectating or in a race. Thanks to hena for the suggestion.",
+      "Loadout opens without the short freeze it had on slower PCs, and the Hilt, Gun camo and Ghost views no longer hitch the first time they open. Its pictures stay saved between updates, so after a release the tiles show at once instead of drawing again for several seconds.",
+      "Settings → Graphics → Loadout previews (Live or Still): Still draws the Loadout's 3D view only when something changes. Low and Lowest use Still. Thanks to PewPewPwnLazer for the report.",
+      "A Hide above speed for the strafe trainer and the JHUD: they hide while you're faster and come back when you slow down. !jhud speeds lists the speed each JHUD colour starts at for every jump. Thanks to Экролин for the suggestions.",
+      "Custom FPS limit: type any number from 30 to 1000 in Settings. Thanks to Экролин for the suggestion.",
+      "!noslide: in practice mode, landing without a jump stops you dead, for KZ-style blocks. Thanks to teto for the suggestion.",
+      "Runs under 0.1 seconds no longer count. The end card says Too short instead of a time.",
+      "bhop_edge_re, bhop_cluster_fix, bhop_peachrace, bhop_boxes_snowy and bhop_doms: teleports that sent you into the floor or to the wrong place go to their real destination. bhop_floccidrift's booster lifts you again, and the door after the purple stage on bhop_eosin opens. Thanks to PewPewPwnLazer, oath and Wheat for the reports.",
+      "bhop_green_fixx: a gap that let runs skip the map is closed, and the runs through it are removed.",
+      "The Daily map no longer picks a map whose board is broken, or one that two or more players reported in the last two weeks.",
+      "New maps take the middle tier of SourceJump, KawaiiClan and Momentum when all three rate them.",
+      "The native client is easier to get: Ways to play has direct Windows and Linux downloads, and the resources channel in Discord has a post for it. Thanks to sornin, PewPewPwnLazer and hena.",
+      "Custom CSS: the recap screen is body[data-screen=\"recap\"] and its home line is the recap menu item.",
+    ],
+  },
   {
     version: "0.0.45",
     date: "2026-11-28",

@@ -44,7 +44,7 @@ import { textDialog } from "./settings-transfer";
 import { icon } from "./icons";
 import { firstMapOfTheDay } from "./first-map";
 import { menuIdleAllowed } from "./menu-work";
-import { doneByTier, listed, randomMap } from "../map-list";
+import { doneByTier, hardestFirst, listed, nobodyFinished, randomMap } from "../map-list";
 import { readQueue, startQueue, stopQueue } from "../map-queue";
 import { attemptsText, mapTime, playedText } from "../map-time";
 import "./maps.css";
@@ -155,10 +155,11 @@ export async function mapTier(name: string): Promise<number | null> {
 
 type TierFilter = "all" | `${Tier}` | "x";
 const TIER_FILTERS: TierFilter[] = ["all", ...TIERS.map((t) => String(t) as TierFilter), "x"];
-type Sort = "popular" | "tier" | "newest" | "name" | "unplayed" | "unfinished";
+type Sort = "popular" | "tier" | "hardest" | "newest" | "name" | "unplayed" | "unfinished";
 const SORTS: [Sort, string][] = [
   ["popular", "Popular"],
   ["tier", "Easiest first"],
+  ["hardest", "Hardest first"],
   ["newest", "Newest"],
   ["name", "Name"],
   ["unplayed", "Not played yet"],
@@ -178,6 +179,11 @@ const COLLECTIONS: [id: string, label: string][] = [
 ];
 /** The set menu's own entry: the player's starred maps. */
 const FAVORITES = "favorites";
+/**
+ * The set menu's "Nobody's finished yet": ranked maps with no finisher in the page's style (map-list.ts nobodyFinished,
+ * from the maps index the list already loads). Picking it sorts hardest first; its first finish is the world record.
+ */
+const NOBODY = "nobody";
 /** The set menu's value for one of the player's groups: this + the group's id. */
 const GROUP = "group:";
 const groupOf = (collection: string): MapGroupView | null => (collection.startsWith(GROUP) ? mapGroup(collection.slice(GROUP.length)) : null);
@@ -320,7 +326,7 @@ export function mapBrowser(o: { current: string | null; focus?: string | null; s
   let sort: Sort = SORTS.some(([s]) => s === saved.sort) ? (saved.sort as Sort) : "tier";
   let tierFilter: TierFilter = TIER_FILTERS.includes(saved.tier as TierFilter) ? (saved.tier as TierFilter) : "all";
   let collection =
-    saved.collection === FAVORITES || COLLECTIONS.some(([id]) => id === saved.collection) || (saved.collection && groupOf(saved.collection)) ? saved.collection! : "all";
+    saved.collection === FAVORITES || saved.collection === NOBODY || COLLECTIONS.some(([id]) => id === saved.collection) || (saved.collection && groupOf(saved.collection)) ? saved.collection! : "all";
   let query = "";
   let style: StyleId = isStyleId(o.style) ? o.style : selectedStyle();
 
@@ -356,6 +362,8 @@ export function mapBrowser(o: { current: string | null; focus?: string | null; s
 
   const list = h("div.mb-list", { role: "listbox", "aria-label": "Maps", tabindex: "-1" });
   const empty = h("p.mb-empty", { hidden: true });
+  // One line over the list while "Nobody's finished yet" is on show: what a first finish is.
+  const note = h("p.mb-note", { hidden: true }, "The first finish on a map is its world record");
   const detail = h("aside.mb-detail", { "aria-live": "polite", "aria-label": "Selected map" });
   const head = h(
     "div.mb-head",
@@ -377,7 +385,7 @@ export function mapBrowser(o: { current: string | null; focus?: string | null; s
       // Gauntlets (ui/gauntlets.ts): fixed lists of maps run in one go.
       o.gauntlets ? h("button.link-btn.mb-gauntlets", { type: "button", onclick: o.gauntlets }, "Gauntlets", icon("chevronRight")) : null,
     ),
-    h("div.mb-body", null, h("div.mb-col", null, head, list, empty), h("div.mb-detail-wrap", null, detail)),
+    h("div.mb-body", null, h("div.mb-col", null, note, head, list, empty), h("div.mb-detail-wrap", null, detail)),
   );
 
   const persist = () => {
@@ -526,7 +534,8 @@ export function mapBrowser(o: { current: string | null; focus?: string | null; s
     const favs = maps.filter((m) => isFavorite(m.name));
     // The set on show, tier by tier (disabled lines: read, not picked).
     const group = groupOf(collection);
-    const setName = collection === "all" ? "All maps" : collection === FAVORITES ? "Favorites" : (group?.name ?? COLLECTIONS.find(([id]) => id === collection)?.[1] ?? "");
+    const nobody = online ? maps.filter((m) => nobodyFinished(online!.get(m.name))) : [];
+    const setName = collection === "all" ? "All maps" : collection === FAVORITES ? "Favorites" : collection === NOBODY ? "Nobody's finished yet" : (group?.name ?? COLLECTIONS.find(([id]) => id === collection)?.[1] ?? "");
     const onShow = maps.filter((m) => inSet(m.name));
     const tierLines = doneByTier(
       onShow.map((m) => m.name),
@@ -541,6 +550,10 @@ export function mapBrowser(o: { current: string | null; focus?: string | null; s
         return h("option", { value: GROUP + g.id }, inSet.length ? done(g.name, inSet) : g.name);
       }),
       ...present.map(([id, label]) => h("option", { value: id, title: id === "csgo" ? CSGO_NOTE : null }, done(label, maps.filter((m) => m.collections?.includes(id))))),
+      // (No "done" count: nobody has finished these. Only while there are some, or it's the set on show.)
+      ...(nobody.length || collection === NOBODY
+        ? [h("option", { value: NOBODY, title: `Ranked maps with no ${styleLabel(style)} finish yet` }, `Nobody's finished yet, ${nobody.length} ${nobody.length === 1 ? "map" : "maps"}`)]
+        : []),
       ...(tierLines.length ? [h("optgroup", { label: `${setName} by tier` }, ...tierLines)] : []),
     );
     setSel.value = collection;
@@ -555,12 +568,14 @@ export function mapBrowser(o: { current: string | null; focus?: string | null; s
   /** The map is in the set on show (all maps, Favorites, a group or a collection). */
   function inSet(name: string): boolean {
     const group = groupOf(collection);
+    if (collection === NOBODY) return nobodyFinished(online?.get(name));
     return collection === FAVORITES ? isFavorite(name) : group ? group.maps.has(name) : collection === "all" || !!byName.get(name)?.collections?.includes(collection);
   }
   /** Maps in the list's sort order (sorted in place). */
   function sorted(list: MapEntry[]): MapEntry[] {
     return list.sort((a, b) => {
       if (sort === "popular") return popularity(b) - popularity(a) || byTier(a, b);
+      if (sort === "hardest") return hardestFirst({ name: a.name, tier: tierOf(a, online?.get(a.name)) }, { name: b.name, tier: tierOf(b, online?.get(b.name)) });
       if (sort === "newest") return addedAt(b) - addedAt(a) || a.name.localeCompare(b.name);
       if (sort === "name") return a.name.localeCompare(b.name);
       if (sort === "unplayed") return Number(played.has(a.name)) - Number(played.has(b.name)) || byTier(a, b);
@@ -575,7 +590,10 @@ export function mapBrowser(o: { current: string | null; focus?: string | null; s
     if (seq !== browserSeq) return;
     // The group on show was deleted (here, or on another device): back to every map.
     if (collection.startsWith(GROUP) && !groupOf(collection)) collection = "all";
+    // Offline (no maps index from the server): nothing can say who has finished what.
+    if (collection === NOBODY && maps.length && !online) collection = "all";
     const group = groupOf(collection);
+    note.hidden = collection !== NOBODY;
     persist();
     renderTiers();
     renderSets();
@@ -596,6 +614,7 @@ export function mapBrowser(o: { current: string | null; focus?: string | null; s
     // (No favorites yet is said even under the pinned tutorial: the list would look like the filter did nothing.)
     const noFavorites = maps.length > 0 && collection === FAVORITES && !maps.some((m) => isFavorite(m.name));
     const emptyGroup = maps.length > 0 && !!group && !maps.some((m) => group.maps.has(m.name));
+    const allFinished = maps.length > 0 && collection === NOBODY && !maps.some((m) => inSet(m.name));
     empty.hidden = visible.length > 0 && !noFavorites && !emptyGroup;
     empty.textContent = !maps.length
       ? "No maps found. Run tools/scripts/gen-map-index.ts to build maps/index.json."
@@ -603,7 +622,9 @@ export function mapBrowser(o: { current: string | null; focus?: string | null; s
         ? "No favorites yet. Star a map to add it."
         : emptyGroup
           ? "No maps in this group yet. Add one with Groups, next to the star. "
-          : "No maps match. Try another search, tier or set.";
+          : allFinished
+            ? `Every ranked map has a ${styleLabel(style)} finish.`
+            : "No maps match. Try another search, tier or set.";
     // (An empty group has no map panel to reach its Groups menu from, so its delete is here.)
     if (emptyGroup) empty.append(h("button.link-btn", { type: "button", onclick: () => deleteShown(group) }, "Delete group"));
     if (!selected || !visible.includes(selected)) select(visible.find((n) => n !== TUTORIAL_MAP) ?? visible[0] ?? null, { scroll: false });
@@ -824,6 +845,8 @@ export function mapBrowser(o: { current: string | null; focus?: string | null; s
   });
   setSel.addEventListener("change", () => {
     collection = setSel.value;
+    // "Nobody's finished yet" opens hardest first (the sort menu shows it, and still changes it).
+    if (collection === NOBODY) sortSel.value = sort = "hardest";
     refilter();
   });
   root.addEventListener("keydown", (e) => {

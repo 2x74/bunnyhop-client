@@ -1,15 +1,25 @@
-// The Loadout's rendered thumbnails kept across page loads (IndexedDB), so only the first visit draws them: every knife
-// in every finish, gloves, hats, colourways each cost a model build, sometimes a shader compile and a GPU readback,
-// and the grid used to draw them all again on every page load (slow on first open, worst on Windows / older PCs).
+// The Loadout's rendered thumbnails kept across page loads and releases (IndexedDB), so only the first visit draws them:
+// every knife in every finish, gloves, hats, colourways each cost a model build, sometimes a shader compile and a GPU
+// readback, and the grid used to draw them all again on every page load (slow on first open, worst on Windows / older
+// PCs), and again after every release.
 //
-// A thumbnail is stored under its key (what it shows, loadout-stage.ts ThumbJob.key plus what else it depends on) in a
-// store tagged with `version`: the stage passes its own hashed chunk URL, which changes whenever its code or any model
-// code it imports changes, and a store of another version is cleared on open. Anything failing (no IndexedDB, private
+// A thumbnail is stored under its key (ui/thumb-key.ts: its family's look hash, what it shows and the run-time state its
+// pixels depend on), so a release that doesn't change how a family looks keeps its pictures, and one that does never
+// shows an old one. Keys of a look this page doesn't have (an older release's) are pruned in idle time after the
+// Loadout opens, and the store is held to MAX_ENTRIES (oldest saves go first). Anything failing (no IndexedDB, private
 // mode, quota) just means drawing them again, as before.
 
 const DB = "bunnyhop-thumbs";
+/** 2: keys by look (thumb-key.ts), values { b: Blob, t: saved at }. Version 1 (keyed per build) is dropped on upgrade. */
+const DB_VERSION = 2;
 const STORE = "thumbs";
-const VERSION_KEY = "\u0000version";
+/** At most this many stored thumbnails (~15-25 kB each). Every tile of every tab is ~300. */
+export const MAX_ENTRIES = 1500;
+
+interface Entry {
+  b: Blob;
+  t: number;
+}
 
 let open: Promise<IDBDatabase | null> | null = null;
 
@@ -19,42 +29,51 @@ const req = <T>(r: IDBRequest<T>): Promise<T> =>
     r.onerror = () => reject(r.error);
   });
 
-function db(version: string): Promise<IDBDatabase | null> {
+/**
+ * The connection, or null (this page draws every thumbnail, as before the store). An upgrade blocked by an older tab
+ * answers null at once, so the Loadout never waits on it; the open still pending then may finish later (the old tab
+ * closed) and is closed unused, so it can't block a later upgrade. A kept connection closes when another tab upgrades.
+ */
+function db(): Promise<IDBDatabase | null> {
   open ??= new Promise<IDBDatabase | null>((resolve) => {
+    let settled = false;
+    const done = (d: IDBDatabase | null) => {
+      settled = true;
+      resolve(d);
+    };
     try {
-      const r = indexedDB.open(DB, 1);
-      r.onupgradeneeded = () => r.result.createObjectStore(STORE);
-      r.onerror = () => resolve(null);
-      r.onblocked = () => resolve(null);
+      const r = indexedDB.open(DB, DB_VERSION);
+      r.onupgradeneeded = () => {
+        const d = r.result;
+        if (d.objectStoreNames.contains(STORE)) d.deleteObjectStore(STORE);
+        d.createObjectStore(STORE);
+      };
+      r.onerror = () => done(null);
+      r.onblocked = () => done(null);
       r.onsuccess = () => {
         const d = r.result;
-        // Another version's thumbnails can never be shown again: drop them.
-        const tx = d.transaction(STORE, "readwrite");
-        const s = tx.objectStore(STORE);
-        const v = s.get(VERSION_KEY);
-        v.onsuccess = () => {
-          if (v.result === version) return;
-          s.clear();
-          s.put(version, VERSION_KEY);
+        if (settled) return d.close();
+        d.onversionchange = () => {
+          d.close();
+          open = Promise.resolve(null);
         };
-        tx.oncomplete = () => resolve(d);
-        tx.onerror = tx.onabort = () => resolve(null);
+        done(d);
       };
     } catch {
-      resolve(null);
+      done(null);
     }
   });
   return open;
 }
 
 /** A stored thumbnail as a canvas (a software one, like the stage's own), or null. */
-export async function loadThumb(version: string, key: string): Promise<HTMLCanvasElement | null> {
+export async function loadThumb(key: string): Promise<HTMLCanvasElement | null> {
   try {
-    const d = await db(version);
+    const d = await db();
     if (!d) return null;
-    const blob = (await req(d.transaction(STORE).objectStore(STORE).get(key))) as Blob | undefined;
-    if (!(blob instanceof Blob)) return null;
-    const bmp = await createImageBitmap(blob);
+    const e = (await req(d.transaction(STORE).objectStore(STORE).get(key))) as Entry | undefined;
+    if (!(e?.b instanceof Blob)) return null;
+    const bmp = await createImageBitmap(e.b);
     const c = document.createElement("canvas");
     c.width = bmp.width;
     c.height = bmp.height;
@@ -71,7 +90,7 @@ export async function loadThumb(version: string, key: string): Promise<HTMLCanva
  * a thumbnail, ~3 ms on a slow PC), and the stage draws a few thumbnails a frame while a category fills in: the saves
  * wait for idle time instead.
  */
-const pending: { version: string; key: string; c: HTMLCanvasElement }[] = [];
+const pending: { key: string; c: HTMLCanvasElement }[] = [];
 let idleQueued = false;
 /** Idle time a save needs left in the idle period (ms). */
 const SAVE_MS = 4;
@@ -79,13 +98,14 @@ const SAVE_MS = 4;
 function flush(deadline?: IdleDeadline): void {
   idleQueued = false;
   while (pending.length && (!deadline || deadline.didTimeout || deadline.timeRemaining() > SAVE_MS)) {
-    const { version, key, c } = pending.shift()!;
+    const { key, c } = pending.shift()!;
     try {
       c.toBlob(
         (blob) => {
           if (!blob) return;
-          void db(version)
-            .then((d) => d && req(d.transaction(STORE, "readwrite").objectStore(STORE).put(blob, key)))
+          const e: Entry = { b: blob, t: Date.now() };
+          void db()
+            .then((d) => d && req(d.transaction(STORE, "readwrite").objectStore(STORE).put(e, key)))
             .catch(() => {});
         },
         "image/webp",
@@ -99,15 +119,72 @@ function flush(deadline?: IdleDeadline): void {
   if (pending.length) queueFlush();
 }
 
+const idle = (fn: (d?: IdleDeadline) => void, timeout: number) =>
+  typeof requestIdleCallback === "function" ? requestIdleCallback(fn, { timeout }) : setTimeout(fn, 200);
+
 function queueFlush(): void {
   if (idleQueued) return;
   idleQueued = true;
-  if (typeof requestIdleCallback === "function") requestIdleCallback(flush, { timeout: 3000 });
-  else setTimeout(flush, 200);
+  idle(flush, 3000);
 }
 
 /** Stores a thumbnail (in idle time, encoded off the main thread by toBlob), fire and forget. */
-export function saveThumb(version: string, key: string, c: HTMLCanvasElement): void {
-  pending.push({ version, key, c });
+export function saveThumb(key: string, c: HTMLCanvasElement): void {
+  pending.push({ key, c });
   queueFlush();
+}
+
+let pruned = false;
+
+/**
+ * Once a page, in idle time: deletes the stored thumbnails this build can never show (`live` false: an older look), then
+ * the oldest saves past `max`. Walks keys first (no pictures read), then only the save times when over the limit.
+ */
+export function pruneThumbs(live: (key: string) => boolean, max = MAX_ENTRIES): Promise<void> {
+  if (pruned) return Promise.resolve();
+  pruned = true;
+  return new Promise<void>((resolve) => {
+    idle(() => {
+      void pruneNow(live, max).finally(resolve);
+    }, 10_000);
+  });
+}
+
+/** pruneThumbs' work, now (tests). Returns how many it deleted. */
+export async function pruneNow(live: (key: string) => boolean, max = MAX_ENTRIES): Promise<number> {
+  try {
+    const d = await db();
+    if (!d) return 0;
+    const keys = (await req(d.transaction(STORE).objectStore(STORE).getAllKeys())) as IDBValidKey[];
+    const dead = keys.filter((k) => typeof k !== "string" || !live(k));
+    const kept = keys.length - dead.length;
+    let gone = dead;
+    if (kept > max) {
+      // Over the limit: the oldest saves among the rest go too.
+      const times: [IDBValidKey, number][] = [];
+      await new Promise<void>((resolve, reject) => {
+        const c = d.transaction(STORE).objectStore(STORE).openCursor();
+        c.onsuccess = () => {
+          const cur = c.result;
+          if (!cur) return resolve();
+          if (typeof cur.key === "string" && live(cur.key)) times.push([cur.key, (cur.value as Entry)?.t ?? 0]);
+          cur.continue();
+        };
+        c.onerror = () => reject(c.error);
+      });
+      times.sort((a, b) => a[1] - b[1]);
+      gone = [...dead, ...times.slice(0, kept - max).map(([k]) => k)];
+    }
+    if (!gone.length) return 0;
+    const tx = d.transaction(STORE, "readwrite");
+    const s = tx.objectStore(STORE);
+    for (const k of gone) s.delete(k);
+    await new Promise<void>((resolve, reject) => {
+      tx.oncomplete = () => resolve();
+      tx.onerror = tx.onabort = () => reject(tx.error);
+    });
+    return gone.length;
+  } catch {
+    return 0;
+  }
 }

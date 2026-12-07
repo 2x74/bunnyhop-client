@@ -10,6 +10,7 @@ import { isSegmented, STYLE_DEFS, styleDef, stylePrespeedCap, styleSettings, tra
 import { isTimerRules } from "./timer";
 import type { RunTiming } from "./run-timing";
 import { HULL_HEIGHT, zonesMatchOfficial, type Zone } from "./zones";
+import { MIN_RUN_TICKS, tooShort } from "./run-limits";
 import { disallowedCommand, RANKED_COMMAND_WEAPONS } from "./weapon-rules";
 
 /** Ranked styles (styles.ts) and their canonical physics settings. */
@@ -286,6 +287,9 @@ function concludeVerify(replay: Replay, problems: string[], sim: SimResult, simM
       problems.push(`no valid start under the current start-zone rules (timer rules 1 run, ${rt.endTick > 0 ? `retimed ${rt.startTick}..${rt.endTick} track ${rt.track}` : "never started"})`);
     }
   }
+
+  // Stacked start and end zones can time a run at a tick or two (run-limits.ts); the server refuses such an upload too.
+  if (finished && tooShort(ranked.ticks)) problems.push(`run is ${ranked.ticks} ticks, under the ${MIN_RUN_TICKS}-tick minimum`);
 
   return {
     valid: problems.length === 0,
