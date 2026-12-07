@@ -335,6 +335,9 @@ pub unsafe extern "C" fn bh_practice_save_v2(ctx: *mut BhContext, yaw: f32, pitc
                 .iter()
                 .position(Option::is_none)
                 .unwrap_or(m.checkpoints.len());
+            if checkpoint.segment.is_some() {
+                m.segments.charge();
+            }
             if at == m.checkpoints.len() {
                 m.checkpoints.push(Some(checkpoint));
             } else {

@@ -583,7 +583,8 @@ impl Map {
         if checkpoint {
             recorder.data.checkpoint(super::BhState::from(&self.game));
         }
-        if self.path_logging && self.record_valid {
+        // A Normal attempt's ticks go into the log only at a save (History::sync).
+        if self.path_logging && self.record_valid && self.filter.id == "segmented" {
             self.segments.push(cmd, look, if checkpoint {
                 recorder.data.checkpoints.last().cloned()
             } else { None });
@@ -689,7 +690,7 @@ unsafe fn record_event(ctx: *mut super::BhContext, kind: u32, inspect: bool) -> 
             };
             if events.len() < 20_000 {
                 if m.path_logging && m.record_valid {
-                    m.segments.event(kind as u8, inspect);
+                    m.segments.event(kind as u8, inspect, recorder.data.commands.len());
                 }
                 events.push(super::replay::CosmeticEvent {
                     tick: recorder.data.commands.len() as u32,

@@ -7,6 +7,8 @@ use super::{
 pub const MAX_LOG_TICKS: usize = 1_440_000;
 pub const MAX_LOADS: usize = 100_000;
 pub const MAGIC: u32 = 0x47534842;
+/// What one logged tick holds, as a checkpoint's budget counts it.
+pub const TICK_BYTES: usize = std::mem::size_of::<Tick>();
 
 #[derive(Clone, Debug)]
 pub struct Load {
@@ -27,12 +29,19 @@ pub struct History {
     ranges: Vec<std::ops::Range<usize>>,
     generation: u64,
     full: bool,
+    /// Log ticks already counted in a checkpoint's bytes.
+    charged: usize,
+    /// A shorter length limit than MAX_LOG_TICKS, for tests.
+    #[cfg(test)]
+    pub(crate) limit: Option<usize>,
 }
 pub struct Mark {
     generation: u64,
     ranges: Vec<std::ops::Range<usize>>,
     data: ReplayData,
     interval: u32,
+    /// The log ticks this mark's save added, which it pays for in the checkpoint budget.
+    log_bytes: usize,
     /// Saved in an attempt that can't count (web SegmentMark.tainted): a recording that follows it never goes to
     /// Segmented.
     pub tainted: bool,
@@ -43,6 +52,7 @@ impl Mark {
     pub fn bytes(&self) -> usize {
         let loadout = &self.data.packed_loadout;
         std::mem::size_of::<Self>()
+            + self.log_bytes
             + self.ranges.capacity() * std::mem::size_of::<std::ops::Range<usize>>()
             + self.data.segments.capacity() * std::mem::size_of::<Load>()
             + self.data.header.to_string().len()
@@ -56,11 +66,22 @@ impl History {
     pub fn logged(&self) -> usize {
         self.ticks.len()
     }
-    /// A new attempt's path. Only the ticks a live checkpoint's path still holds are kept (web segments.ts begin): an
-    /// attempt nobody saved a checkpoint in gives its ticks back, so logging every Normal attempt doesn't grow the log.
+    #[cfg(test)]
+    pub fn is_full(&self) -> bool {
+        self.full
+    }
+    #[cfg(test)]
+    fn max_ticks(&self) -> usize {
+        self.limit.unwrap_or(MAX_LOG_TICKS)
+    }
+    #[cfg(not(test))]
+    fn max_ticks(&self) -> usize {
+        MAX_LOG_TICKS
+    }
+    /// A new attempt's path. Only the ticks a live checkpoint's path still holds are kept (web segments.ts begin).
     pub fn begin<'a>(&mut self, live: impl Iterator<Item = &'a Mark>) {
         if self.full {
-            self.ticks.clear();
+            self.ticks = Vec::new();
             self.cosmetic.clear();
             self.inspect.clear();
             self.generation += 1;
@@ -79,15 +100,25 @@ impl History {
                 self.inspect.retain(|&at, _| at < needed as isize);
             }
         }
+        self.charged = self.charged.min(self.ticks.len());
         self.ranges.clear();
     }
+    /// Recorded ticks on the current path.
+    fn path_ticks(&self) -> usize {
+        self.ranges.iter().map(|range| range.len()).sum()
+    }
+    /// A load: the current path becomes `mark`'s.
+    pub fn follow(&mut self, mark: &Mark) {
+        self.ranges = mark.ranges.clone();
+    }
+    /// A Segmented attempt's tick, logged as it's recorded.
     pub fn push(
         &mut self,
         command: BhCmd,
         look: Option<BhLookSampleV2>,
         checkpoint: Option<Checkpoint>,
     ) {
-        if self.full || self.ticks.len() >= MAX_LOG_TICKS {
+        if self.full || self.ticks.len() >= self.max_ticks() {
             self.full = true;
             return;
         }
@@ -103,8 +134,10 @@ impl History {
             self.ranges.push(index..index + 1);
         }
     }
-    pub fn event(&mut self, kind: u8, inspect: bool) {
-        if self.full {
+    /// A cosmetic or inspect event after the recording's `recorded` ticks. One recorded past what the log holds (a
+    /// Normal attempt between saves) is copied with those ticks at the next save (sync).
+    pub fn event(&mut self, kind: u8, inspect: bool, recorded: usize) {
+        if self.full || recorded != self.path_ticks() {
             return;
         }
         let at = self
@@ -128,6 +161,39 @@ impl History {
             }
         }
     }
+    /// A Normal attempt's save: the recording's ticks since the path's end go into the log, with their replay
+    /// checkpoints and events, as the web logs them tick by tick. Only attempts with a save cost the log anything, so a
+    /// long Normal run never fills it. False, with the log unchanged, past the log's length limit.
+    pub fn sync(&mut self, data: &ReplayData, interval: u32) -> bool {
+        let from = self.path_ticks();
+        let to = data.commands.len();
+        if self.full || to < from || data.looks.len() != to || self.ticks.len() + (to - from) > self.max_ticks() {
+            return false;
+        }
+        let base = self.ticks.len();
+        self.ticks.reserve_exact(to - from);
+        for index in from..to {
+            let tick = index as u32 + 1;
+            let checkpoint = data
+                .checkpoints
+                .binary_search_by_key(&tick, |cp| cp.tick)
+                .ok()
+                .filter(|_| tick % interval == 0)
+                .map(|at| data.checkpoints[at].clone());
+            self.push(data.commands[index], data.looks[index], checkpoint);
+        }
+        for (events, log) in [(&data.cosmetic, &mut self.cosmetic), (&data.inspect, &mut self.inspect)] {
+            for event in events.iter().filter(|event| event.tick as usize > from) {
+                let at = base + event.tick as usize - from - 1;
+                log.entry(at as isize).or_default().push(event.kind);
+            }
+        }
+        true
+    }
+    /// The checkpoint holding a new mark was kept: the log ticks it added are paid for.
+    pub fn charge(&mut self) {
+        self.charged = self.ticks.len();
+    }
     pub fn mark(&self, data: &ReplayData, interval: u32, tick: usize, tainted: bool) -> Result<Mark, String> {
         if self.full {
             return Err(
@@ -143,6 +209,7 @@ impl History {
             ranges: self.ranges.clone(),
             data: data.metadata(),
             interval,
+            log_bytes: self.ticks.len().saturating_sub(self.charged) * TICK_BYTES,
             tainted,
         })
     }
@@ -185,7 +252,7 @@ impl Map {
             && self.record_valid
             && (self.recorder.is_some() || self.completed_record.is_some())
     }
-    pub fn segment_mark(&self, tainted: bool) -> Result<Option<Mark>, String> {
+    pub fn segment_mark(&mut self, tainted: bool) -> Result<Option<Mark>, String> {
         if !self.segmenting() {
             return Ok(self.path_mark(tainted));
         }
@@ -203,12 +270,15 @@ impl Map {
     /// A Normal attempt's path for a checkpoint saved now (web session.ts pathMark): none when the recording doesn't
     /// play back to here (noclip, a teleport it can't follow, a speed reset, a finish), the log is full or out of step.
     /// A checkpoint without one still saves; a teleport to it is practice as ever.
-    fn path_mark(&self, tainted: bool) -> Option<Mark> {
+    fn path_mark(&mut self, tainted: bool) -> Option<Mark> {
         if !self.path_logging || !self.record_valid || self.filter.id != "autohop" {
             return None;
         }
         let data = &self.recorder.as_ref()?.data;
         let interval = data.header["checkpointInterval"].as_u64()? as u32;
+        if data.commands.len() != self.game.tick as usize || !self.segments.sync(data, interval) {
+            return None;
+        }
         self.segments
             .mark(data, interval, self.game.tick as usize, tainted || self.path_tainted)
             .ok()
@@ -224,7 +294,7 @@ impl Map {
         }
         let recorder = self.segments.rebuild(mark).ok()?;
         let tainted = mark.tainted;
-        self.segments.ranges = mark.ranges.clone();
+        self.segments.follow(mark);
         Some((recorder, tainted))
     }
     pub fn segment_recording(&mut self, handle: u32) -> Result<Recorder, String> {
@@ -246,7 +316,7 @@ impl Map {
             })
             .ok_or("That checkpoint was saved in practice. Save a new one, or use practice.")?;
         let recorder = self.segments.rebuild(mark)?;
-        self.segments.ranges = mark.ranges.clone();
+        self.segments.follow(mark);
         Ok(recorder)
     }
 }

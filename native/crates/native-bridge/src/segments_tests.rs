@@ -478,7 +478,9 @@ fn segmented_paths_count_toward_the_checkpoint_budget() {
         let bytes = |handle: u32| m.checkpoints[handle as usize - 1].as_ref().unwrap().bytes;
         let per_load =
             std::mem::size_of::<segments::Load>() + std::mem::size_of::<std::ops::Range<usize>>();
-        assert!(bytes(newest) >= bytes(first) + LOADS as usize * per_load);
+        // The first save paid for the 5 ticks before it; each later one for the 2 ticks its cycle logged.
+        let ticks = |count: usize| count * segments::TICK_BYTES;
+        assert!(bytes(newest) - ticks(2) >= bytes(first) - ticks(5) + LOADS as usize * per_load);
         bh_destroy(ctx);
     }
 }

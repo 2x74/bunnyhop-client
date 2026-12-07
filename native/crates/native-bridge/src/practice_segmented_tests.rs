@@ -229,7 +229,8 @@ fn a_restart_keeps_only_the_ticks_a_checkpoint_still_needs() {
         let held = bh_practice_save_v2(ctx, 0.0, 0.0, 0);
         step(ctx, 1000, 40);
         let ticks = |ctx: *mut BhContext| (*ctx).map.as_ref().unwrap().segments.logged();
-        assert_eq!(ticks(ctx), 70);
+        // A Normal attempt's ticks go into the log only at a save.
+        assert_eq!(ticks(ctx), 30);
         let options = BhRunOptions {
             rules: 2,
             ..BhRunOptions::default()
@@ -241,7 +242,7 @@ fn a_restart_keeps_only_the_ticks_a_checkpoint_still_needs() {
             assert_eq!(bh_record_begin(ctx, ptr::null(), c"autohop".as_ptr(), c"test".as_ptr(), 10), 1);
         };
         restart(ctx);
-        // The checkpoint's 30 ticks stay; the 40 after it go.
+        // The checkpoint's 30 ticks stay.
         assert_eq!(ticks(ctx), 30);
         step(ctx, 2000, 10);
         assert!(load(ctx, held, false));
@@ -284,6 +285,71 @@ fn a_normal_checkpoint_never_continues_a_segmented_attempt() {
         assert_eq!(m.filter.id, "segmented");
         assert_eq!(m.recorder.as_ref().unwrap().data.commands.len(), 5);
         assert_eq!(bh_segment_loads(ctx), 0);
+        bh_destroy(ctx);
+    }
+}
+
+unsafe fn restart(ctx: *mut BhContext, style: &CStr) {
+    let options = BhRunOptions {
+        rules: 2,
+        ..BhRunOptions::default()
+    };
+    unsafe {
+        assert_eq!(bh_record_end(ctx), 1);
+        assert_eq!(bh_reset(ctx), 1);
+        assert_eq!(bh_run_configure(ctx, &options, timer_zones().as_ptr(), 2), 1);
+        assert_eq!(bh_style_set(ctx, style.as_ptr()), 1);
+        assert_eq!(bh_record_begin(ctx, ptr::null(), style.as_ptr(), c"test".as_ptr(), 10), 1);
+    }
+}
+
+fn history(ctx: *mut BhContext) -> &'static mut segments::History {
+    unsafe { &mut (*ctx).map.as_mut().unwrap().segments }
+}
+
+#[test]
+fn an_ordinary_normal_attempt_logs_nothing_and_a_save_pays_for_its_ticks() {
+    let fixture = Fixture::new();
+    unsafe {
+        let ctx = begin(&fixture, c"autohop");
+        step(ctx, 0, 30);
+        assert_eq!(bh_record_cosmetic(ctx, 4), 1);
+        step(ctx, 1000, 30);
+        assert_eq!(history(ctx).logged(), 0);
+        // A save copies the attempt's ticks into the log and counts them; one more at the same tick adds none.
+        let first = bh_practice_save_v2(ctx, 0.0, 0.0, 0);
+        let second = bh_practice_save_v2(ctx, 0.0, 0.0, 0);
+        assert_eq!(history(ctx).logged(), 60);
+        let m = (*ctx).map.as_ref().unwrap();
+        let bytes = |handle: u32| m.checkpoints[handle as usize - 1].as_ref().unwrap().bytes;
+        assert_eq!(bytes(first) - bytes(second), 60 * segments::TICK_BYTES);
+        bh_destroy(ctx);
+    }
+}
+
+#[test]
+fn a_normal_attempt_past_the_log_limit_never_fills_or_clears_it() {
+    let fixture = Fixture::new();
+    unsafe {
+        let ctx = begin(&fixture, c"segmented");
+        step(ctx, 0, 20);
+        let segmented = bh_practice_save_v2(ctx, 0.0, 0.0, 0);
+        assert_ne!(segmented, 0);
+        assert_eq!(history(ctx).logged(), 20);
+        history(ctx).limit = Some(50);
+        // A Normal attempt longer than the log can still take: its save keeps no path, and the log stays usable.
+        restart(ctx, c"autohop");
+        step(ctx, 0, 40);
+        let normal = bh_practice_save_v2(ctx, 0.0, 0.0, 0);
+        assert_ne!(normal, 0, "{}", error(ctx));
+        assert!((*ctx).map.as_ref().unwrap().checkpoints[normal as usize - 1].as_ref().unwrap().segment.is_none());
+        assert!(!history(ctx).is_full());
+        assert_eq!(history(ctx).logged(), 20);
+        restart(ctx, c"segmented");
+        step(ctx, 0, 3);
+        assert_eq!(history(ctx).logged(), 23);
+        assert!(load(ctx, segmented, true));
+        assert_eq!(bh_segment_loads(ctx), 1);
         bh_destroy(ctx);
     }
 }

@@ -240,6 +240,10 @@ for (const { map, spawn } of cases.filter((c) => !values.only || c.map === value
     actions.push(inspect ? { inspect: kind } : { cosmetic: kind });
     trace();
   };
+  // Events before the first tick and right after a load come before any tick of their own: replays rebuilt through
+  // them show them at tick 0 or at the load's tick.
+  event(5);
+  event(6, true);
   play(0, 50);
   const a = save();
   event(7);
@@ -247,6 +251,7 @@ for (const { map, spawn } of cases.filter((c) => !values.only || c.map === value
   event(1, true);
   const b = save();
   load(a);
+  event(4);
   play(0, 40, wander);
   event(2);
   load(a);
