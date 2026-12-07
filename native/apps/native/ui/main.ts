@@ -15,7 +15,7 @@ import { api } from "../../web/src/api";
 import { accountChanged, setReplayIntro } from "../../web/src/ui/account-state";
 import { localName } from "../../web/src/ui/account";
 import { h } from "../../web/src/ui/dom";
-import { fetchMapIndex, mapBrowser, closeMapPanel } from "../../web/src/ui/maps";
+import { fetchMapIndex, mapBrowser, closeMapPanel, mapTier } from "../../web/src/ui/maps";
 import { MapZoneWarning } from "./map-zone-warning";
 import { onNavigate } from "../../web/src/ui/nav";
 import { h2hFromPath, onViewerRequest } from "../../web/src/viewer/request";
@@ -89,6 +89,7 @@ import { gainLogs } from "../../web/src/ssj";
 
 import { pauseScreen } from "./pause-menu";
 import { NativeRunGuard } from "./run-guard-native";
+import { SoloTier } from "./solo-tier";
 import { setGameInfo } from "../../web/src/feedback/state";
 import { latestMouseDiagnostics } from "./mouse-diagnostics";
 import { installMenuBackdrop, requestBackdrop, syncBackdrop } from "./menu-backdrop";
@@ -812,6 +813,9 @@ const mapZoneWarning = new MapZoneWarning(
   (text, ms) => send({ type: "hudToast", text, ms }),
 );
 
+/** The solo Tab board's tier (solo-tier.ts). */
+const soloTier = new SoloTier(mapTier, (map, tier) => send({ type: "mapTier", map, tier }));
+
 function receive(value: unknown): void {
   const report = value as Record<string, unknown> | null;
   const board = report ? reportedBoard(report) : undefined;
@@ -867,6 +871,7 @@ function receive(value: unknown): void {
   const applied = applyState(value);
   updateRaceGhosts();
   mapZoneWarning.mapChanged(state.map);
+  soloTier.mapChanged(state.map);
   // The vendored Settings and pause rows for this map's own look read it from here (web main.ts sets it per page).
   setLookMapNow(state.map);
   applyReplayHostState(value);

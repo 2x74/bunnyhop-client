@@ -115,6 +115,8 @@ class RoomState {
     bool closed_ = false;
     HudScoreboard display_;
     bool decorated_display_ = false;
+    std::string solo_tier_map_;
+    int solo_tier_ = 0;
 
     void player(const nlohmann::json &p, bool patch = false) {
         const unsigned slot = p.at("slot").get<unsigned>();
@@ -316,11 +318,20 @@ public:
         decorated_display_ = message.contains("head") && message["head"].is_object();
     }
 
+    // The loaded map's tier for the solo board, from the menu's map index (ui/solo-tier.ts). A room's tier comes
+    // with its map event instead.
+    void map_tier(const std::string &map, int tier) {
+        solo_tier_map_ = map;
+        solo_tier_ = tier;
+        if (id.empty() && display_.head.room == "Solo" && display_.head.map == map) display_.head.tier = tier;
+    }
+
     void solo_display(const std::string &map, const std::string &name, const std::string &style) {
         if (!id.empty()) return;
         display_.clear();
         display_.head.room = "Solo";
         display_.head.map = map;
+        display_.head.tier = solo_tier_map_ == map ? solo_tier_ : 0;
         display_.head.max = 1;
         display_.count = 1;
         auto &row = display_.rows[0];

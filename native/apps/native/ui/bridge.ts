@@ -194,6 +194,8 @@ export type MenuMessage =
   | { type: "gauntlet"; id: string | null; map?: string; progress?: GauntletHudProgress }
   /** The Daily Challenge's HUD line while on the day's map (daily-native.ts); null clears it. */
   | { type: "daily"; line: string | null }
+  /** The loaded map's tier for the solo Tab board (solo-tier.ts); 0 = unrated. */
+  | { type: "mapTier"; map: string; tier: number }
   /** One line on the in-game HUD's toast (gauntlet split lines). */
   | { type: "hudToast"; text: string; ms: number; tone?: "good" | "bad"; key?: "gauntlet" | "practice" }
   /** The soundtrack's previous / play-pause / next (now-playing). */

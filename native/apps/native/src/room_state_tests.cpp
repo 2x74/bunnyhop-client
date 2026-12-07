@@ -339,6 +339,24 @@ void test_vote_shows_tiers() {
     assert(room->vote_display.needs[2] == 3 && room->vote_display.needs[0] == 0);
 }
 
+// The solo Tab board showed "T?" on every map: the host now keeps the tier the menu sends for the loaded map.
+void test_solo_board_tier() {
+    const auto room = std::make_unique<native::RoomState>();
+    room->solo_display("bhop_eazy", "Self", "autohop");
+    assert(room->display().head.room == "Solo" && room->display().head.tier == 0);
+    room->map_tier("bhop_eazy", 1);
+    assert(room->display().head.tier == 1);
+    // A restart redraws the board and keeps it; another map starts unrated until its tier comes.
+    room->solo_display("bhop_eazy", "Self", "legit");
+    assert(room->display().head.tier == 1);
+    room->solo_display("bhop_tomb2", "Self", "autohop");
+    assert(room->display().head.tier == 0);
+    room->map_tier("bhop_eazy", 2);
+    assert(room->display().head.tier == 0);
+    room->map_tier("bhop_tomb2", 8);
+    assert(room->display().head.tier == 8);
+}
+
 // Watching a replay of another map from a room keeps the room (v0.8.0); closing it goes back to the room's map.
 void test_closing_a_replay_returns_to_the_room_map() {
     const auto room = std::make_unique<native::RoomState>();
@@ -520,6 +538,7 @@ int main() {
     test_leaving_ends_spectating_them();
     test_closing_a_replay_returns_to_the_room_map();
     test_vote_shows_tiers();
+    test_solo_board_tier();
     test_unknown_slot_keeps_map_changes();
     test_null_fields_never_break_the_display();
     test_null_loadout_fields_use_defaults();

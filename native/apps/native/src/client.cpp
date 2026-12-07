@@ -2642,6 +2642,8 @@ int run(const native::Options &opt) {
                         );
                     } else if (type == "roomScoreboard" || type == "scoreboard")
                         room.display_contract(message);
+                    else if (type == "mapTier")
+                        room.map_tier(message.at("map").get<std::string>(), message.value("tier", 0));
                     else if (type == "hudData")
                         hud.receive_data(message, heartbeat.generation, map_id, active_style, active_track);
                     else if (type == "hudToast")
