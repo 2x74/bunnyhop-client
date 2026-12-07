@@ -14,6 +14,9 @@ const { values } = parseArgs({
     "edge-re": { type: "string" },
     floccidrift: { type: "string" },
     eosin: { type: "string" },
+    // Optional: the two maps the server refuses below physics 31 (apps/api runs.ts MAP_MIN_PHYSICS).
+    "cluster-fix": { type: "string" },
+    doms: { type: "string" },
     output: { type: "string", default: "target/v31-probes" },
   },
 });
@@ -124,6 +127,21 @@ async function eosin(map: string, physics: number) {
   return { probe, westmost: west };
 }
 
+// bhop_cluster_fix and bhop_doms need physics 31 to submit: play each from its spawn, running and jumping in a slow
+// circle so it crosses the map's triggers, and require native and the verifier to agree tick for tick at physics 31.
+const wander_ticks = 1500;
+const wander_turn_degrees_per_tick = 0.6;
+async function wander(map: string, physics: number) {
+  const probe = await start(map, physics);
+  let teleports = 0;
+  for (let tick = 0; tick < wander_ticks; tick++) {
+    const yaw = (tick * wander_turn_degrees_per_tick) % 360;
+    if (step(probe, tick % 2 ? jump_button : 0, forward_speed, yaw) & EVENT_TELEPORTED) teleports++;
+  }
+  if (physics < 31) throw new Error(`${map}: the wander probe runs at physics 31 only`);
+  return { probe, teleports, end: probe.core.state().position.map((v) => Math.round(v)) };
+}
+
 function compare(name: string, probe: Probe) {
   const prefix = join(output, name);
   writeFileSync(`${prefix}.commands`, probe.lines.join("\n") + "\n");
@@ -147,10 +165,15 @@ const probes = [
   ["bhop_eosin", values.eosin, eosin],
 ] as const;
 const results: unknown[] = [];
-for (const [map, path, probe] of probes) {
+const minimumPhysicsMaps = [
+  ["bhop_cluster_fix", values["cluster-fix"], wander],
+  ["bhop_doms", values.doms, wander],
+] as const;
+for (const [map, path, probe] of [...probes, ...minimumPhysicsMaps]) {
+  if (!path) continue;
   const mapPath = resolve(path);
   const sha256 = new Bun.CryptoHasher("sha256").update(readFileSync(mapPath)).digest("hex");
-  for (const physics of versions) {
+  for (const physics of probe === wander ? [31] : versions) {
     const { probe: run, ...behavior } = await probe(mapPath, physics);
     const states = compare(`${map}-v${physics}`, run);
     const summary = { map, sha256, physics, states, ...behavior };
