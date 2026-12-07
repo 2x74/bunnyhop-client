@@ -110,7 +110,8 @@ const cases: { map: string; spawn?: RestartPoint }[] = [
   { map: "bhop_treason", spawn: { position: [8416, 4096, 7820], yaw: 0 } },
   { map: "bhop_ceaseless" },
   { map: "bhop_profane" },
-  { map: "bhop_rpg" },
+  // Not bhop_rpg: from its start zone the scripted path walks into a wall and finishes 5 ticks after the timer
+  // starts, and the website has refused runs under 10 ticks since 0.0.46 (run-limits.ts MIN_RUN_TICKS).
 ];
 // Just above the floor of the map's main start zone.
 const startZonePoint = (map: string): RestartPoint => {
