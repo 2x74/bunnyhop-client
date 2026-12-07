@@ -5,6 +5,7 @@ import {
   type AnnouncerEvent,
   type AnnouncerLine,
 } from "./audio-settings";
+import { parseHostStages, type HostStageZone, type StageRequest } from "./stages-native";
 import type { NativeChatMessage } from "./chat-service";
 import { validHudLayout, type HudLayout } from "./hud-layout";
 import type { RunServiceStatus } from "./run-service";
@@ -188,6 +189,8 @@ export type MenuMessage =
   | { type: "menuBackdrop"; map: string | null; replay?: { runId: string; replayBase64: string } }
   /** Practice tools (web practice-mode/controller.ts). Sent from the menu, so the timed-run key gate doesn't apply. */
   | { type: "practice"; action: PracticeAction; value?: boolean }
+  /** !s <n>: a practice teleport to a stage's start (stage_zones.hpp checks the message). */
+  | StageRequest
   /** !submitseg: the host sends its last practice finish that counts for Segmented (practice_segmented.hpp). */
   | { type: "submitSegmented" }
   /** Pause menu → Main menu: release the map, back to the home screen (state map:null). */
@@ -650,6 +653,8 @@ export interface MapLoadProgress {
 }
 export interface NativeMenuState {
   bonusTracks?: number[];
+  /** The map's stage zones, for !s / !stages (stages-native.ts). */
+  stages?: HostStageZone[];
   loadProgress?: MapLoadProgress | null;
   map: string | null;
   loading: boolean | string;
@@ -1310,6 +1315,7 @@ export function applyState(value: unknown): boolean {
   if (typeof next.paused === "boolean") state.paused = next.paused;
   if (isStyleId(next.style)) state.style = next.style;
   if (Number.isSafeInteger(next.track) && Number(next.track) >= 0) state.track = Number(next.track);
+  if (Array.isArray(next.stages)) state.stages = parseHostStages(next.stages);
   if (Array.isArray(next.bonusTracks))
     state.bonusTracks = next.bonusTracks
       .filter((track): track is number => Number.isSafeInteger(track) && Number(track) > 0 && Number(track) <= 64)

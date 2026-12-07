@@ -30,6 +30,8 @@ const BROWSER_FRAMES =
   "A browser frame-loop option. The desktop client paces frames with FPS limit and Display → VSync.";
 const NEARBY_LIGHTS =
   "The map's lamps as real lights. The desktop client's Enhanced and Cinematic looks don't draw them yet.";
+const NO_SLIDE =
+  "It stops a practice landing outside the simulation. The desktop client's practice mode has no such stop yet.";
 const BOUNCE = "Bounced light. The desktop client's Enhanced and Cinematic looks don't draw it yet.";
 const CLOUDS = "Volumetric clouds. The desktop client's Enhanced and Cinematic looks don't draw them yet.";
 
@@ -105,6 +107,7 @@ const ROWS: Record<string, Gate> = {
   "hud/Strafe trainer/On-pace zone": needs("hudStrafeTrainerZone"),
   "hud/Strafe trainer/Height": needs("hudStrafeTrainerHeight"),
   "hud/Strafe trainer/Dim below": needs("hudStrafeTrainerDimBelow"),
+  "hud/Strafe trainer/Hide above": needs("hudStrafeTrainerHideAbove"),
   "hud/Strafe trainer/Trainer colour": needs("hudStrafeTrainerColor"),
   "hud/Strafe trainer/Percentage": needs("hudStrafeTrainerShowPace"),
   "hud/Strafe trainer/Turn hints": needs("strafeTrainerHints"),
@@ -182,6 +185,7 @@ const ROWS: Record<string, Gate> = {
   "hud/JHUD/Strafe analyzer": needs("hudJhudAnalyzer"),
   "hud/JHUD/Speed colours until jump": needs("hudJhudSpeedColors"),
   "hud/JHUD/Stop after jump": needs("hudJhudCutoff"),
+  "hud/JHUD/Hide above": needs("hudJhudHideAbove"),
   "hud/JHUD/Under 60%": needs("hudJhudColorsReallyBad"),
   "hud/JHUD/60-70%": needs("hudJhudColorsBad"),
   "hud/JHUD/70-80%": needs("hudJhudColorsMeh"),
@@ -195,8 +199,9 @@ const ROWS: Record<string, Gate> = {
   "keys/Movement/Fast turn": needs("angleSpeedKey"),
   "keys/Practice/Teleport keeps speed": needs("practiceKeepVelocity"),
   "keys/Practice/Keep checkpoints": needs("practiceKeepCheckpoints"),
+  "keys/Practice/No slide": excluded(NO_SLIDE),
   "keys/Run/Hold to restart": needs("holdRestart"),
-  "keys/Run/Hold after": needs("holdRestartAfter"),
+  "keys/Run/Protect runs longer than": needs("holdRestartAfter"),
   "keys/Run/Push to talk": needs("bind:voiceRecord"),
   "keys/Run/Auto restart": needs("autoRestartWhen"),
   "keys/Run/When it passes": needs("autoRestartWhen", "autoRestartAction"),
@@ -266,6 +271,9 @@ const ROWS: Record<string, Gate> = {
   "graphics/Display/Fit": needs("graphicsAspect", "graphicsAspectFit"),
   "graphics/Display/Sharp pixels": needs("graphicsPixelated"),
   "graphics/Display/Menu background": needs("graphicsMenuBackground"),
+  "graphics/Display/Loadout previews": excluded(
+    "The desktop client draws Loadout previews in the game and redraws them only when something changes.",
+  ),
   "graphics/Frame rate/FPS limit": needs("fpsLimit"),
   "graphics/Frame rate/Exceed monitor FPS": excluded(BROWSER_FRAMES),
   "graphics/Frame rate/Low-latency canvas": excluded("A browser canvas mode. The desktop client draws to its window."),
@@ -324,6 +332,9 @@ const ROWS: Record<string, Gate> = {
   "audio/Music/Play music": needs("audioMusicMode"),
   "audio/Music/Shuffle": needs("audioShuffle"),
   "audio/Music/Next track": menuOnly,
+  "audio/Music/World record music": excluded(
+    "The world record tunes play on the website only. The desktop client plays its world record sound.",
+  ),
   "audio/Sounds/Footsteps": needs("footsteps"),
   "audio/Sounds/Wind": needs("wind"),
   "audio/Sounds/Other players": needs("othersAudio"),

@@ -80,6 +80,8 @@ inline constexpr int viewmodel_framing_revision = 3;
 // before 4 defaulted to CS:S.
 inline constexpr double viewmodel_default_bob = .5;
 inline constexpr double viewmodel_bob_before_revision_4 = 1;
+// "Hide above" (JHUD and the strafe trainer) tops out here, as the website's HIDE_ABOVE_MAX.
+inline constexpr double hide_above_max_units_per_second = 10000;
 
 inline Json default_settings() {
     Json result = {
@@ -204,6 +206,7 @@ inline Json default_settings() {
             {"hudJhudAnalyzer", false},
             {"hudJhudSpeedColors", 6},
             {"hudJhudCutoff", 0},
+            {"hudJhudHideAbove", 0},
             {"hudJhudColorsReallyBad", "#ff0000"},
             {"hudJhudColorsBad", "#ffa500"},
             {"hudJhudColorsMeh", "#00ff00"},
@@ -246,6 +249,7 @@ inline Json default_settings() {
             {"hudStrafeTrainerZone", 10.0},
             {"hudStrafeTrainerHeight", 1.0},
             {"hudStrafeTrainerDimBelow", 0.0},
+            {"hudStrafeTrainerHideAbove", 0},
             {"hudStrafeTrainerColor", "#ffffff"},
             {"hudStrafeTrainerShowPace", true},
             {"hudStrafeTrainerSound", false},
@@ -389,6 +393,7 @@ inline Json hud_capabilities() {
              "hudJhudAnalyzer",
              "hudJhudSpeedColors",
              "hudJhudCutoff",
+             "hudJhudHideAbove",
              "hudJhudColorsReallyBad",
              "hudJhudColorsBad",
              "hudJhudColorsMeh",
@@ -404,6 +409,7 @@ inline Json hud_capabilities() {
              "hudStrafeTrainerZone",
              "hudStrafeTrainerHeight",
              "hudStrafeTrainerDimBelow",
+             "hudStrafeTrainerHideAbove",
              "hudStrafeTrainerColor",
              "hudStrafeTrainerShowPace",
              "hudStrafeTrainerSound",
@@ -725,6 +731,9 @@ inline Json patch_settings(const Json &current, const Json &patch, bool switch_l
                 throw std::runtime_error("JHUD speed colours must be a whole number 1–16");
             if (key == "hudJhudCutoff" && (n != std::floor(n) || n < 0 || n > 30))
                 throw std::runtime_error("JHUD cutoff must be a whole number 0–30");
+            if ((key == "hudJhudHideAbove" || key == "hudStrafeTrainerHideAbove") &&
+                (n != std::floor(n) || n < 0 || n > hide_above_max_units_per_second))
+                throw std::runtime_error("Hide above must be a whole number 0–10000");
             if (key == "holdRestartAfter" && (n != std::floor(n) || n < 0 || n > 60))
                 throw std::runtime_error("Hold after must be a whole number of minutes 0–60");
             if (key == "fpsLimit" && (n != std::floor(n) || (n != 0 && (n < 30 || n > 1000))))

@@ -22,16 +22,16 @@ const clock = (o: Partial<RunClock> = {}): RunClock => ({
   ...o,
 });
 
-test("the rule matches the website's guardNeeded for actions that aren't restart keys", () => {
-  expect(guardNeeded("ends", { seconds: 299.99, practicing: false }, FIVE_MIN)).toBe(false);
-  expect(guardNeeded("ends", { seconds: 300, practicing: false }, FIVE_MIN)).toBe(true);
+test("the rule is the website's guardNeeded on the host's clock", () => {
+  expect(guardNeeded("menuLeave", { seconds: 299.99, practicing: false }, FIVE_MIN)).toBe(false);
+  expect(guardNeeded("menuLeave", { seconds: 300, practicing: false }, FIVE_MIN)).toBe(true);
   // Practice attempts: an end still asks, a taint has nothing left to lose.
-  expect(guardNeeded("ends", { seconds: 400, practicing: true }, FIVE_MIN)).toBe(true);
-  expect(guardNeeded("taints", { seconds: 400, practicing: true }, FIVE_MIN)).toBe(false);
+  expect(guardNeeded("menuLeave", { seconds: 400, practicing: true }, FIVE_MIN)).toBe(true);
+  expect(guardNeeded("menuPractice", { seconds: 400, practicing: true }, FIVE_MIN)).toBe(false);
   // 0 = off; Hold to restart = any running clock; no clock = never.
-  expect(guardNeeded("ends", { seconds: 3600, practicing: false }, { always: false, afterMin: 0 })).toBe(false);
-  expect(guardNeeded("ends", { seconds: 1, practicing: false }, { always: true, afterMin: 0 })).toBe(true);
-  expect(guardNeeded("ends", { seconds: 0, practicing: false }, { always: true, afterMin: 5 })).toBe(false);
+  expect(guardNeeded("menuLeave", { seconds: 3600, practicing: false }, { always: false, afterMin: 0 })).toBe(false);
+  expect(guardNeeded("menuLeave", { seconds: 1, practicing: false }, { always: true, afterMin: 0 })).toBe(true);
+  expect(guardNeeded("menuLeave", { seconds: 0, practicing: false }, { always: true, afterMin: 5 })).toBe(false);
 });
 
 test("typed practice commands ask only when they would make the run practice", () => {
@@ -40,9 +40,9 @@ test("typed practice commands ask only when they would make the run practice", (
   expect(typedPracticeTaints("practice", { ...long, practiceOn: true })).toBe(false);
   expect(typedPracticeTaints("noclip", long)).toBe(true);
   expect(typedPracticeTaints("noclip", { ...long, flying: true })).toBe(false);
-  expect(typedPracticeTaints("teleport", long)).toBe(false);
-  expect(typedPracticeTaints("teleport", { ...long, checkpoints: 2 })).toBe(true);
-  expect(typedPracticeTaints("teleport", { ...long, checkpoints: 2, segmenting: true })).toBe(false);
+  expect(typedPracticeTaints("cpTeleport", long)).toBe(false);
+  expect(typedPracticeTaints("cpTeleport", { ...long, checkpoints: 2 })).toBe(true);
+  expect(typedPracticeTaints("cpTeleport", { ...long, checkpoints: 2, segmenting: true })).toBe(false);
   expect(typedPracticeTaints("noclip", { ...long, practicing: true })).toBe(false);
 });
 
@@ -88,7 +88,7 @@ test("the guard: typed commands, spectating and pause-menu rows", async () => {
   guard.update(clock({ seconds: 60 }));
   expect(guard.typedPractice("noclip", reply)).toBe(true);
   let went = 0;
-  await guard.menu("ends", () => went++);
+  await guard.menu("menuLeave", () => went++);
   expect(went).toBe(1);
 
   // A long run: !noclip twice, !practice off (toggle with practice on) never asks.
@@ -106,20 +106,23 @@ test("the guard: typed commands, spectating and pause-menu rows", async () => {
   expect(guard.spectate(reply)).toBe(true);
 
   // Pause menu: one dialog; Cancel leaves the run alone.
-  await guard.menu("ends", () => went++);
+  await guard.menu("menuLeave", () => went++);
   expect(asked).toEqual(["End your 32:10.000 run?"]);
+  await guard.menu("menuPractice", () => went++);
+  expect(asked.at(-1)).toBe("Make your 32:10.000 run practice?");
+  asked.pop();
   expect(went).toBe(1);
   answer = true;
-  await guard.menu("ends", () => went++);
+  await guard.menu("menuLeave", () => went++);
   expect(went).toBe(2);
 
   // The pause screen's own timer report, and leaving the map.
   guard.timer(10, true, false);
-  await guard.menu("ends", () => went++);
+  await guard.menu("menuLeave", () => went++);
   expect(went).toBe(3);
   expect(asked.length).toBe(2);
   guard.timer(1930, true, true);
-  expect(guard.needed("taints")).toBe(false);
+  expect(guard.needed("menuPractice")).toBe(false);
   guard.clear();
-  expect(guard.needed("ends")).toBe(false);
+  expect(guard.needed("menuLeave")).toBe(false);
 });

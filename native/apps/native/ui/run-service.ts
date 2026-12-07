@@ -1,6 +1,7 @@
 // Account/network transport only. Native code owns ticks, command hashes,
 // heartbeat cadence, replay bytes and the local replay archive. This module
 // never owns the gameplay clock, simulation, WebGL context or WASM verifier.
+import { rankChange } from "../../web/src/hud/rank-change";
 import type { Submission, RequestDispatch, GauntletSplitResult } from "../../web/src/api";
 import { parseMouseSettings, type MouseSettings } from "../../web/src/mouse-settings";
 import { isStyleId, type StyleId } from "../../web/src/styles";
@@ -50,6 +51,8 @@ export interface RunServiceStatus extends RunProgression {
   id?: string;
   progress?: number;
   rank?: number;
+  /** The place a PB moved up from (web hud/rank-change.ts); only when it moved up. */
+  prevRank?: number;
   time?: number;
   announcer?: "pb" | "wr";
   code?: string;
@@ -875,6 +878,7 @@ export class NativeRunService {
       id: result.id,
       progress: result.progress,
       rank: result.rank,
+      ...(rankChange(result) ? { prevRank: result.prevRank } : {}),
       time: result.time,
       pb: result.pb,
       ...announcer,

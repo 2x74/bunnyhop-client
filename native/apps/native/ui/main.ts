@@ -18,6 +18,7 @@ import { h } from "../../web/src/ui/dom";
 import { fetchMapIndex, mapBrowser, closeMapPanel, mapTier } from "../../web/src/ui/maps";
 import { MapZoneWarning } from "./map-zone-warning";
 import { onNavigate } from "../../web/src/ui/nav";
+import { recapPath } from "../../web/src/recap";
 import { h2hFromPath, onViewerRequest } from "../../web/src/viewer/request";
 import { onRaceRequest } from "../../web/src/player/race";
 import { applyState, openAuth, openExternal, runSeconds, send, state, onBeforeSend, LIVE_ORIGIN } from "./bridge";
@@ -171,6 +172,15 @@ function openProfile(id: string, tab?: string | null, slot?: string | null): voi
   };
   show("profile");
 }
+/**
+ * The year recap (profile row) opens on the website: its card is an image the page downloads as a file, which the
+ * menu's webview can't save. Your own recap goes by your id, so it opens whether or not the browser is signed in.
+ */
+async function openRecap(id: string | null): Promise<void> {
+  const player = id ?? (await api.me().catch(() => null))?.id ?? null;
+  const url = LIVE_ORIGIN + (player ? recapPath(player) : "/recap");
+  if (!openExternal(url)) notice("The recap is on the website.");
+}
 async function ownProfile(tab?: string, slot?: string): Promise<void> {
   const generation = renderGeneration;
   const user = await api.me();
@@ -265,7 +275,7 @@ const nativeDaily = new NativeDaily({ line: (line) => send({ type: "daily", line
 let styleBeforeDaily: StyleId | null = null;
 function playDaily(day: string, map: string, style?: string, endsAt?: number): void {
   if (state.map && map !== state.map) {
-    void runGuard.menu("ends", () => playDailyNow(day, map, style, endsAt));
+    void runGuard.menu("menuLeave", () => playDailyNow(day, map, style, endsAt));
     return;
   }
   playDailyNow(day, map, style, endsAt);
@@ -298,7 +308,7 @@ function selectMap(id: string, ask = true): void {
 }
 function selectMapIn(id: string, style: StyleId, remember = true, ask = true): void {
   if (ask && state.map && id !== state.map) {
-    void runGuard.menu("ends", () => selectMapIn(id, style, remember, false));
+    void runGuard.menu("menuLeave", () => selectMapIn(id, style, remember, false));
     return;
   }
   pickMap(id, {
@@ -480,7 +490,7 @@ function render(): void {
                 send({ type: "resume" });
               };
               if (state.practice.mode) toggle();
-              else void runGuard.menu("taints", toggle);
+              else void runGuard.menu("menuPractice", toggle);
             },
             checkpoints: () => {
               send({ type: "practice", action: "menu" });
@@ -495,8 +505,8 @@ function render(): void {
       room: !!roomService.view.id,
       restartKey: state.settings.binds.restart?.[0],
       resume: () => send({ type: "resume" }),
-      restart: () => void runGuard.menu("ends", () => send({ type: "restart" })),
-      leave: () => void runGuard.menu("ends", leaveMap),
+      restart: () => void runGuard.menu("menuRestart", () => send({ type: "restart" })),
+      leave: () => void runGuard.menu("menuLeave", leaveMap),
       quit: () => exitFromMenu(true),
       practice,
       binds: state.settings.binds,
@@ -504,7 +514,7 @@ function render(): void {
       mainTrack:
         state.track && !gauntlet.id
           ? () =>
-              void runGuard.menu("ends", () =>
+              void runGuard.menu("menuTrack", () =>
                 send({ type: "selectMap", id: state.map!, style: state.style, track: 0 }),
               )
           : null,
@@ -550,7 +560,7 @@ function render(): void {
           render();
         };
         if (id === state.style) pick();
-        else void runGuard.menu("ends", pick);
+        else void runGuard.menu("menuStyle", pick);
       },
       web: openWeb,
     });
@@ -1204,7 +1214,7 @@ window.bunnyhopNativeMenu = {
   onPracticeFromReplayResult: (value) => practiceFromReplay.receive(value),
   joinRoom: (id) => {
     if (typeof id !== "string" || !/^(?:[a-z0-9][a-z0-9-]{0,31}|p-[a-z2-7]{10})$/.test(id)) return;
-    void runGuard.menu("ends", () => {
+    void runGuard.menu("menuLeave", () => {
       void roomService.join(id).catch(() => notice("Couldn't join that room."));
       show("room");
     });
@@ -1235,6 +1245,7 @@ onNavigate((request) => {
   else if (request.screen === "gauntlets") show("gauntlets");
   else if (request.screen === "gauntlet") openGauntlet(request.slug, request.attempt ?? null);
   else if (request.screen === "support") show("support");
+  else if (request.screen === "recap") void openRecap(request.id ?? null);
   else notice("This screen is not available in the native menu yet.");
 });
 // These existing UI request buses must never fall back to a web-game navigation.
@@ -1303,7 +1314,7 @@ window.addEventListener("bunnyhop:navigate", (event) => {
   }
   const room = url.searchParams.get("server") ?? url.searchParams.get("lobby");
   if (room) {
-    void runGuard.menu("ends", () => {
+    void runGuard.menu("menuLeave", () => {
       show("room");
       void roomService.join(room).catch((error) => notice(error.message));
     });

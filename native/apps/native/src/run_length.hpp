@@ -17,6 +17,14 @@ inline constexpr const char *capped_recording_notice =
         "Recording stopped at 24 hours. What was recorded is saved to your replays.";
 inline constexpr unsigned run_length_notice_ms = 8000;
 
+// The shortest run the leaderboard takes (web run-limits.ts MIN_RUN_TICKS): stacked start and end zones let a run
+// finish a tick or two after it starts. The server refuses a shorter replay as too_short, so it is never uploaded,
+// never a PB, and the end card says why.
+inline constexpr uint32_t min_run_ticks = 10;
+inline constexpr const char *too_short_line = "Under 0.1 s, too short to count";
+
+inline bool too_short(const BhRunState &run) { return run.end_tick - run.start_tick < min_run_ticks; }
+
 class RunLength {
 public:
     enum class Stop { none, capped, failed };

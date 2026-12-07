@@ -39,6 +39,7 @@
 #include "hud_demo.hpp"
 #include "capabilities.hpp"
 #include "practice_controller.hpp"
+#include "stage_zones.hpp"
 #include "practice_segmented.hpp"
 #include "kept_checkpoints.hpp"
 #include "practice_mode.hpp"
@@ -609,6 +610,7 @@ int run(const native::Options &opt) {
     native::RunHeartbeat heartbeat;
     auto &zones = game.zones;
     std::vector<unsigned> bonus_tracks;
+    nlohmann::json stage_zones = nlohmann::json::array();
     auto &progress_mutex = map_download.mutex;
     auto &download = map_download.jobs;
     native::MapJobs<bool> prefetch;
@@ -891,7 +893,10 @@ int run(const native::Options &opt) {
         run_event(practice.enter(core.get(), tool, recorder, heartbeat, score_notice));
     };
     auto practice_action =
-            [&](const std::string &action, bool bound = false, std::optional<bool> value = std::nullopt) {
+            [&](const std::string &action,
+                bool bound = false,
+                std::optional<bool> value = std::nullopt,
+                const std::optional<native::StageTarget> &stage = std::nullopt) {
                 const auto unavailable = practice_reason();
                 if (!unavailable.empty()) {
                     toast(unavailable);
@@ -984,6 +989,20 @@ int run(const native::Options &opt) {
                     if (prefs.practice_keep_checkpoints) kept_checkpoints.persist(practice, map_id);
                     kept_checkpoints.flush(json_writer);
                     toast("Checkpoint " + std::to_string(practice.number()) + " saved");
+                    return;
+                }
+                if (action == "stage") {
+                    if (!stage) return;
+                    // !s <n> (web stages.ts): practice from a stage's start, standing still, the view kept.
+                    practice_use("teleport");
+                    const bool placed = practice.teleport_to(
+                            core.get(), stage->position, float(input.yaw()), float(input.pitch), curr, prev
+                    );
+                    stair_camera.reset();
+                    if (placed)
+                        toast(stage->line, 3500);
+                    else
+                        toast("You're stuck in a wall. Noclip out, or try another stage.", 4000);
                     return;
                 }
                 if (action == "noclip") {
@@ -1208,6 +1227,7 @@ int run(const native::Options &opt) {
         race_ghost_imports.reset();
         ghosts.slots = {};
         zones = next_zones;
+        stage_zones = native::stage_zones_json(zones);
         bonus_tracks.clear();
         for (const auto &zone : zones) {
             if (zone.kind == 0 && zone.track
@@ -2996,7 +3016,8 @@ int run(const native::Options &opt) {
                                 message.at("action").get<std::string>(),
                                 false,
                                 message.contains("value") ? std::optional<bool>(message.at("value").get<bool>())
-                                                          : std::nullopt
+                                                          : std::nullopt,
+                                native::stage_target(message)
                         );
                     else if (type == "music") {
                         const auto action = message.at("action").get<std::string>();
@@ -4221,14 +4242,17 @@ int run(const native::Options &opt) {
             } else if (run_state.status == 0 && heartbeat.start) {
                 run_event(heartbeat.invalidate(native::RunHeartbeat::Reset::start));
             }
-            if (!viewer.active && run_state.status == 2 && !recorder.ended)
+            const bool run_too_short = run_state.status == 2 && native::too_short(run_state);
+            if (!viewer.active && run_state.status == 2 && !recorder.ended) {
                 hud.result.finish(
                         heartbeat.generation,
                         run_state.seconds,
                         double(SDL_GetTicksNS()) / 1e9,
                         hud.extras.personal_best,
-                        practice.counts() && !turn_admission.local_only
+                        practice.counts() && !turn_admission.local_only && !run_too_short
                 );
+                if (run_too_short && practice.counts()) hud.result.too_short(native::too_short_line);
+            }
             const bool practice_attempt = !practice.counts();
             if (practice_attempt && !viewer.active && run_state.status == 2 && !recorder.ended) {
                 recorder.ended = true;
@@ -4299,12 +4323,13 @@ int run(const native::Options &opt) {
                                  {"view", runner_view},
                                  {"eligible",
                                   !turn_admission.local_only && bool(run_state.recording_valid)
-                                          && !run_length.too_long(run_state)},
+                                          && !run_length.too_long(run_state) && !run_too_short},
                                  {"rankedTooLong", run_length.too_long(run_state)}},
                                 prefs.capture_pb_screenshots
                         );
                         refresh_replays();
-                        if (!turn_admission.local_only && active_style == "autohop" && run_state.track == 0) {
+                        if (!turn_admission.local_only && !run_too_short && active_style == "autohop"
+                            && run_state.track == 0) {
                             const auto old = backdrop_pbs.find(map_id);
                             if (old == backdrop_pbs.end() || !old->is_object()
                                 || native::score_ms(run_state.seconds) < native::score_ms(*old, "seconds")) {
@@ -4321,7 +4346,9 @@ int run(const native::Options &opt) {
                         }
                         auto play = run_history.play(activity, map_id, prefs, recorder.input.turns);
                         play["view"] = runner_view;
-                        if (run_length.too_long(run_state))
+                        if (run_too_short)
+                            run_event(heartbeat.invalidate());
+                        else if (run_length.too_long(run_state))
                             run_event(native::RunRecorder::too_long_finish_event(run_state.track));
                         else
                             run_event(recorder.finish_event(
@@ -5143,6 +5170,7 @@ int run(const native::Options &opt) {
             }
             if (!state.is_null()) {
                 state["bonusTracks"] = bonus_tracks;
+                state["stages"] = stage_zones;
                 const auto script = menu_state.publish(std::move(state), visible, preferences, replay_list);
                 if (!script.empty()) menu->evaluate_js(script);
             }

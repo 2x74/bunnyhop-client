@@ -28,7 +28,9 @@ static void settings_validation() {
     rejects("graphicsGamma", 3);
     rejects("graphicsBrightness", std::numeric_limits<double>::infinity());
     rejects("graphicsAnisotropy", 12);
-    rejects("graphicsMenuFps", 90);
+    rejects("graphicsMenuFps", 5);
+    rejects("graphicsMenuFps", 90.5);
+    rejects("graphicsMenuFps", 1001);
     rejects("graphicsAspect", "3:2");
     rejects("graphicsFullbright", "yes");
     rejects("graphicsSkyExposure", -5);

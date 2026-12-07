@@ -844,6 +844,28 @@ describe("a build the server may not list", () => {
     expect(f.uploads[0].options.gauntlet).toBeUndefined();
   });
 
+  test("a PB that moved up the board passes its old place on; a same place or a refusal doesn't", async () => {
+    const f = waitingFixture([allowed]);
+    f.api.submitRun = async () => ({ id: "run", status: "verified", rank: 3, prevRank: 16 });
+    await finishWithBeat(f.service);
+    expect(f.statuses.at(-1)).toMatchObject({ status: "verified", rank: 3, prevRank: 16 });
+    const same = waitingFixture([allowed]);
+    same.api.submitRun = async () => ({ id: "run", status: "verified", rank: 3, prevRank: 3 });
+    await finishWithBeat(same.service);
+    expect(same.statuses.at(-1)?.prevRank).toBeUndefined();
+  });
+  test("a too_short refusal is final: the run is never sent again", async () => {
+    const f = waitingFixture([allowed]);
+    let sent = 0;
+    f.api.submitRun = async () => {
+      sent++;
+      return { id: "", status: "rejected", code: "too_short", reason: "run is 7 ticks, under the 10-tick minimum" };
+    };
+    await finishWithBeat(f.service);
+    expect(sent).toBe(1);
+    expect(f.statuses.at(-1)?.status).toBe("rejected");
+    expect(f.pendingWakes()).toBe(0);
+  });
   test("an older build the server still lists uploads after the website's verifier moves on", async () => {
     expect(nativeBuildAllowed(retained, identity, Date.now())).toBe(true);
     const f = waitingFixture([retained]);

@@ -17,6 +17,7 @@ function fixture(where: "room" | "solo" = "room") {
     game: {
       key: () => null,
       practice: (cmd) => actions.push(cmd),
+      noSlide: () => actions.push("noslide"),
       style: () => "autohop",
       setStyle: (id) => {
         actions.push(id);
@@ -66,10 +67,10 @@ test("all built-in commands and aliases resolve without accidental ordinary chat
       f.line(`!${name}`);
       // Server-only entries broadcast; help is explicitly a local server log.
       if (command.server && !command.run) expect(f.sent).toEqual([{ t: "chat", text: `!${name}` }]);
-      // !keepreplay and !submitseg answer on this screen only, as on the website.
+      // !keepreplay, !submitseg and !noslide answer on this screen only, as on the website.
       else if (
         command.name === "help" ||
-        (command.group === "practice" && command.name !== "keepreplay" && command.name !== "submitseg")
+        (command.group === "practice" && !["keepreplay", "submitseg", "noslide"].includes(command.name))
       )
         expect(f.sent).toEqual([{ t: "chat", text: `!${name}`, local: true }]);
       else expect(f.sent).toEqual([]);

@@ -5,6 +5,7 @@
 #include "hud_editor_layout.hpp"
 #include "hud_layout.hpp"
 #include "hud_result.hpp"
+#include "run_length.hpp"
 #include "toasts.hpp"
 #include "room_modes.hpp"
 #include "room_state.hpp"
@@ -660,6 +661,20 @@ void test_room_wire_styles() {
     room.event(
             {{"generation", 1},
              {"id", "easy"},
+             {"event", {{"t", "player"}, {"slot", 2}, {"patch", {{"slow", 0.25}}}}}}
+    );
+    room.tag_detail(2, 10, detail);
+    assert(detail.view() == "INF · practice · 0.25x");
+    room.event(
+            {{"generation", 1},
+             {"id", "easy"},
+             {"event", {{"t", "player"}, {"slot", 2}, {"patch", {{"slow", 0.5}}}}}}
+    );
+    room.tag_detail(2, 10, detail);
+    assert(detail.view() == "INF · practice · 0.5x");
+    room.event(
+            {{"generation", 1},
+             {"id", "easy"},
              {"event", {{"t", "player"}, {"slot", 2}, {"patch", {{"practice", false}}}}}}
     );
     room.tag_detail(2, 10, detail);
@@ -882,6 +897,15 @@ void test_results_toasts_and_room_widgets() {
     assert(result.rewards[0].title.view() == "+120 XP");
     result.service({{"generation", 4}, {"status", "rejected"}}, 4, 2);
     assert(result.status_bad && native::result_word(result).empty());
+    result.finish(6, 10, 3, 12.5, true);
+    result.service({{"generation", 6}, {"status", "verified"}, {"rank", 3u}, {"prevRank", 16u}}, 6, 3);
+    assert(result.status_line.view() == "Rank #16 → #3");
+    result.service({{"generation", 6}, {"status", "verified"}, {"rank", 3u}, {"prevRank", 3u}}, 6, 3);
+    assert(result.status_line.view() == "Rank #3");
+    result.finish(5, 0.05, 3, 12.5, true);
+    result.too_short(native::too_short_line);
+    assert(!result.delta && native::result_word(result).empty());
+    assert(result.status_bad && result.status_line.view() == "Under 0.1 s, too short to count");
     native::Toasts toasts;
     for (unsigned i = 0; i < 8; ++i)
         toasts.push(std::to_string(i), 1);

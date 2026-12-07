@@ -21,6 +21,8 @@ struct TrainerAppearance {
     float zone = 10;
     float height = 1;
     float dim_below = 0;
+    /** Hidden while horizontal speed is over this (u/s); 0 never hides. */
+    float hide_above = 0;
 };
 
 // The Bar's cues and jump sound ignore the zone setting, which it hides.
@@ -63,6 +65,7 @@ inline JhudPrefs read_jhud_prefs(const Json &settings) {
     prefs.analyzer = settings.at("hudJhudAnalyzer");
     prefs.speed_colors = settings.at("hudJhudSpeedColors");
     prefs.cutoff = settings.at("hudJhudCutoff");
+    prefs.hide_above = settings.at("hudJhudHideAbove");
     for (size_t band = 0; band < color_keys.size(); ++band)
         prefs.colors[band] = name_color(settings.at(color_keys[band]).get<std::string>());
     return prefs;
@@ -155,6 +158,7 @@ struct HudPreferences {
         result.trainer.zone = settings.at("hudStrafeTrainerZone");
         result.trainer.height = settings.at("hudStrafeTrainerHeight");
         result.trainer.dim_below = settings.at("hudStrafeTrainerDimBelow");
+        result.trainer.hide_above = settings.at("hudStrafeTrainerHideAbove");
         auto &fields = result.ssj_fields;
         fields.speed = settings.at("hudSsjFieldsSpeed");
         fields.diff = settings.at("hudSsjFieldsDiff");

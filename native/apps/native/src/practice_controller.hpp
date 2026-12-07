@@ -2,6 +2,7 @@
 #include "practice.hpp"
 #include "input_binds.hpp"
 #include "run_session.hpp"
+#include <array>
 #include <optional>
 
 namespace native {
@@ -30,6 +31,15 @@ struct PracticeController : Practice {
     bool teleport_kept(
             BhContext *core, const std::string &run_style, bool keep_velocity, BhState &current, BhState &previous
     );
+    // !s <n> (web stages.ts): the noclip exit at a stage's start, standing still, the view kept. False when stuck.
+    bool teleport_to(
+            BhContext *core,
+            const std::array<float, 3> &position,
+            float yaw,
+            float pitch,
+            BhState &current,
+            BhState &previous
+    );
 
     struct Restored {
         BhCmd view;
@@ -41,6 +51,11 @@ struct PracticeController : Practice {
     Restored restore(BhContext *core, bool follow = false) const;
     BhState restore_velocity(BhContext *core, bool keep_velocity);
     nlohmann::json state(const std::string &unavailable, bool third_person, bool keep_velocity) const;
+
+private:
+    bool exit_at(
+            BhContext *core, const BhNoclipState &place, float yaw, float pitch, BhState &current, BhState &previous
+    );
 };
 
 }  // namespace native

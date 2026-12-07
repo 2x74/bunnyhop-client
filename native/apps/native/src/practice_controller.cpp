@@ -115,8 +115,28 @@ bool PracticeController::teleport_kept(
         place.position[k] = cp.position[k];
         place.velocity[k] = keep_velocity ? cp.velocity[k] : 0;
     }
+    return exit_at(core, place, float(cp.yaw), float(cp.pitch), current_state, previous);
+}
+
+bool PracticeController::teleport_to(
+        BhContext *core,
+        const std::array<float, 3> &position,
+        float yaw,
+        float pitch,
+        BhState &current_state,
+        BhState &previous
+) {
+    BhNoclipState place{};
+    for (size_t k = 0; k < 3; k++)
+        place.position[k] = position[k];
+    return exit_at(core, place, yaw, pitch, current_state, previous);
+}
+
+bool PracticeController::exit_at(
+        BhContext *core, const BhNoclipState &place, float yaw, float pitch, BhState &current_state, BhState &previous
+) {
     BhSnapshot snapshot{};
-    const auto result = bh_practice_noclip_exit(core, &place, float(cp.yaw), float(cp.pitch), &snapshot);
+    const auto result = bh_practice_noclip_exit(core, &place, yaw, pitch, &snapshot);
     noclip = false;
     current_state = previous = snapshot.player;
     return result != 0;

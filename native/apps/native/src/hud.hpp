@@ -1616,7 +1616,9 @@ else{color=vec4(ink.rgb,ink.a*(uv.x<-1.?1.:texture(font,uv).a));}})"
             draw_jump_stats(jump_stats, jump_stats_gain);
             draw_jhud();
             draw_ghost_speed();
-            if (strafe) draw_strafe_trainer(*strafe, strafe_hints);
+            // Hide above: over the player's limit the trainer is gone until they slow down (not while editing).
+            if (strafe && (editing_ || !native::above_speed(speed, prefs_.trainer.hide_above)))
+                draw_strafe_trainer(*strafe, strafe_hints);
             if (prefs_.keys_overlay || editing_) draw_keys();
             draw_health(s.health, weapon);
             if (!notice.empty()) {

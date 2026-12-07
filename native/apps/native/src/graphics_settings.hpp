@@ -109,9 +109,13 @@ inline void graphics_number(const nlohmann::json &value, double low, double high
     }
 }
 
+// The menu FPS cap: 0 (the same as playing) or any whole number in the website's fps_max_menu range.
+inline constexpr double menu_fps_lowest = 10, menu_fps_highest = 1000;
+
 // The numeric settings that take one of a few values: the menu FPS cap, the HDR target's MSAA samples, anisotropy.
 inline bool graphics_number_choice(const std::string &key, double number) {
-    if (key == "graphicsMenuFps") return number == 0 || number == 30 || number == 60 || number == 120;
+    if (key == "graphicsMenuFps")
+        return number == 0 || (number == std::floor(number) && number >= menu_fps_lowest && number <= menu_fps_highest);
     if (key == "graphicsHdrMsaa") return number == 0 || number == 2 || number == 4;
     return number == 1 || number == 2 || number == 4 || number == 8 || number == 16;
 }

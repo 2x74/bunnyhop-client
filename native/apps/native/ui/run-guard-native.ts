@@ -1,16 +1,30 @@
-// Long run guard in the native menu (the website's run-guard.ts, 0.0.46). Past "Protect runs longer than" (Settings →
-// Keys, cl_holdrestart_after, 5 minutes by default, 0 = off):
+// Long run guard in the native menu: the website's rule (run-guard.ts) with the native client's wiring. Past "Protect
+// runs longer than" (Settings → Keys, cl_holdrestart_after, 5 minutes by default, 0 = off):
 //  - a typed command that ends or taints the run wants typing again ("Your run is 32:10.000 in. Type !noclip again
-//    to noclip"), as stages' !s did;
+//    to noclip");
 //  - a pause-menu row that ends or taints it asks once with a yes / no dialog.
 // The host guards its own keys with the hold and the spectate menu with a second pick (src/run_guard.hpp).
-// This copies the website's rule, GUARD_TABLE wording and dialog text. When the vendored web has run-guard.ts, import
-// guardNeeded, AskAgain, againLine and endRunDialog from it and keep only the native wiring here.
 
-import { holdNeeded } from "../../web/src/restart-hold";
+import {
+  AskAgain,
+  againLine,
+  endRunDialog,
+  guardNeeded as websiteGuardNeeded,
+  guardRow,
+  type GuardAction,
+  type GuardPrefs,
+} from "../../web/src/run-guard";
+import { practiceTaints } from "../../web/src/practice-mode/rules";
 import { formatTime } from "../../web/src/timer";
 
-export type GuardEffect = "ends" | "taints";
+export {
+  AGAIN_MS,
+  AskAgain,
+  againLine,
+  endRunDialog,
+  type GuardAction,
+  type GuardPrefs,
+} from "../../web/src/run-guard";
 
 /** The run as the host last reported it. `run` is the timer's start tick: a new attempt disarms "type it again". */
 export interface RunClock {
@@ -27,80 +41,44 @@ export interface RunClock {
   checkpoints: number;
 }
 
-export interface GuardPrefs {
-  /** Hold to restart (cl_holdrestart): every guarded action asks on any running clock. */
-  always: boolean;
-  /** Protect runs longer than, in minutes (cl_holdrestart_after); 0 = off. */
-  afterMin: number;
-}
-
-/** Web guardNeeded for every action but the restart keys: only on a running clock, a taint never on practice. */
+/** The website's guardNeeded on the host's clock. */
 export function guardNeeded(
-  effect: GuardEffect,
+  action: GuardAction,
   run: { seconds: number; practicing: boolean },
   p: GuardPrefs,
 ): boolean {
-  if (run.seconds <= 0) return false;
-  if (effect === "taints" && run.practicing) return false;
-  return holdNeeded(p.always, p.afterMin, run.seconds);
-}
-
-/** How long a typed "again" stays armed (web AGAIN_MS). */
-export const AGAIN_MS = 10_000;
-
-/** Web AskAgain: the first ask arms `key` for this run; the same key again on the same run within the window goes. */
-export class AskAgain {
-  private armed: { key: string; run: number; at: number } | null = null;
-
-  constructor(readonly windowMs = AGAIN_MS) {}
-
-  confirm(key: string, run: number, now: number): boolean {
-    const armed = this.armed;
-    this.armed = null;
-    if (armed && armed.key === key && armed.run === run && now - armed.at < this.windowMs) return true;
-    this.armed = { key, run, at: now };
-    return false;
-  }
-}
-
-export function againLine(runSeconds: number, command: string | null, verb: string): string {
-  return `Your run is ${formatTime(runSeconds)} in. Type ${command ?? "it"} again to ${verb}`;
-}
-
-export function endRunDialog(
-  runSeconds: number,
-  effect: GuardEffect,
-): { title: string; body: string; confirm: string } {
-  return effect === "ends"
-    ? { title: `End your ${formatTime(runSeconds)} run?`, body: "This run is lost.", confirm: "End run" }
-    : {
-        title: `Make your ${formatTime(runSeconds)} run practice?`,
-        body: "It won't be submitted.",
-        confirm: "Practice",
-      };
+  return websiteGuardNeeded(action, { runSeconds: run.seconds, practicing: run.practicing }, p);
 }
 
 export const spectateAgainLine = (runSeconds: number): string =>
   `Your run is ${formatTime(runSeconds)} in. Do that again to spectate`;
 
-/** A typed practice command the guard asks about (web chat-game.ts TYPED_GUARD). */
+type TypedTool = "practice" | "noclip" | "cpTeleport" | "cpPrev" | "cpNext";
+
+/** A typed practice command the guard asks about (the website's chat-game.ts TYPED_GUARD). */
 export const TYPED_PRACTICE: Partial<
-  Record<string, { tool: "practice" | "noclip" | "teleport"; command: string; verb: string }>
+  Record<string, { action: GuardAction; tool: TypedTool; command: string; verb: string }>
 > = {
-  toggle: { tool: "practice", command: "!practice", verb: "turn on practice" },
-  on: { tool: "practice", command: "!practice on", verb: "turn on practice" },
-  noclip: { tool: "noclip", command: "!noclip", verb: "noclip" },
-  tele: { tool: "teleport", command: "!tele", verb: "teleport" },
-  prev: { tool: "teleport", command: "!prevcp", verb: "teleport" },
-  next: { tool: "teleport", command: "!nextcp", verb: "teleport" },
+  toggle: { action: "typedPractice", tool: "practice", command: "!practice", verb: "turn on practice" },
+  on: { action: "typedPractice", tool: "practice", command: "!practice on", verb: "turn on practice" },
+  noclip: { action: "typedNoclip", tool: "noclip", command: "!noclip", verb: "noclip" },
+  tele: { action: "typedTeleport", tool: "cpTeleport", command: "!tele", verb: "teleport" },
+  prev: { action: "typedTeleport", tool: "cpPrev", command: "!prevcp", verb: "teleport" },
+  next: { action: "typedTeleport", tool: "cpNext", command: "!nextcp", verb: "teleport" },
 };
 
-/** Web practiceTaints for a typed command: whether it would turn this real timed run into practice. */
-export function typedPracticeTaints(tool: "practice" | "noclip" | "teleport", clock: RunClock): boolean {
-  if (clock.seconds <= 0 || clock.practicing) return false;
-  if (tool === "practice") return !clock.practiceOn;
-  if (tool === "noclip") return !clock.flying;
-  return !clock.segmenting && clock.checkpoints > 0;
+/** The website's practiceTaints for a typed command: whether it would turn this real timed run into practice. */
+export function typedPracticeTaints(tool: TypedTool, clock: RunClock): boolean {
+  return practiceTaints({
+    action: tool,
+    timedRun: clock.seconds > 0 && !clock.practicing,
+    typed: true,
+    practiceOn: clock.practiceOn,
+    menuOpen: false,
+    segmenting: clock.segmenting,
+    flying: clock.flying,
+    hasCheckpoint: clock.checkpoints > 0,
+  });
 }
 
 const NO_RUN: RunClock = {
@@ -156,19 +134,25 @@ export class NativeRunGuard {
     return this.clock.seconds;
   }
 
-  needed(effect: GuardEffect): boolean {
-    return guardNeeded(effect, this.clock, this.deps.prefs());
+  /** A real timed run is going (the clock runs and the attempt isn't practice), and which attempt it is. */
+  get timedRun(): { seconds: number; run: number } | null {
+    if (this.clock.seconds <= 0 || this.clock.practicing) return null;
+    return { seconds: this.clock.seconds, run: this.clock.run };
+  }
+
+  needed(action: GuardAction): boolean {
+    return guardNeeded(action, this.clock, this.deps.prefs());
   }
 
   /** True: go now. False: the first ask on a long run; `reply` has said to type it again. */
   typed(
     key: string,
-    effect: GuardEffect,
+    action: GuardAction,
     command: string | null,
     verb: string,
     reply: (text: string) => void,
   ): boolean {
-    if (!this.needed(effect)) return true;
+    if (!this.needed(action)) return true;
     if (this.again.confirm(key, this.clock.run, this.now())) return true;
     reply(againLine(this.clock.seconds, command, verb));
     return false;
@@ -178,24 +162,25 @@ export class NativeRunGuard {
   typedPractice(action: string, reply: (text: string) => void): boolean {
     const guarded = TYPED_PRACTICE[action];
     if (!guarded || !typedPracticeTaints(guarded.tool, this.clock)) return true;
-    return this.typed(action, "taints", guarded.command, guarded.verb, reply);
+    return this.typed(action, guarded.action, guarded.command, guarded.verb, reply);
   }
 
   /** !spec <name>: spectating ends the run, so a long one asks for the same pick again (web net/mp.ts). */
   spectate(reply: (text: string) => void): boolean {
-    if (!this.needed("ends")) return true;
+    if (!this.needed("spectate")) return true;
     if (this.again.confirm("spec", this.clock.run, this.now())) return true;
     reply(spectateAgainLine(this.clock.seconds));
     return false;
   }
 
   /** A pause-menu row: runs `go` now, or after a yes in the dialog. */
-  async menu(effect: GuardEffect, go: () => void): Promise<void> {
-    if (!this.needed(effect)) {
+  async menu(action: GuardAction, go: () => void): Promise<void> {
+    if (!this.needed(action)) {
       go();
       return;
     }
-    if (await this.deps.confirm({ ...endRunDialog(this.clock.seconds, effect), danger: true })) go();
+    const dialog = endRunDialog(this.clock.seconds, guardRow(action).effect);
+    if (await this.deps.confirm({ ...dialog, danger: true })) go();
   }
 
   private now(): number {
