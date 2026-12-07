@@ -19,6 +19,8 @@ export const MAP_MAX_VELOCITY: Readonly<Record<string, number>> = {
   bhop_quack: 10000,
   bhop_rainbowroad_fix: 10000,
   kz_bhop_global: 20000,
+  bhop_grid_tf2: 10000,
+  bhop_oldhoppers2: 10000,
 };
 
 /** First physics version using each per-map limit. */
@@ -33,6 +35,8 @@ export const MAP_MAX_VELOCITY_MIN_PHYSICS: Readonly<Record<string, number>> = {
   bhop_quack: 19,
   bhop_rainbowroad_fix: 19,
   kz_bhop_global: 19,
+  bhop_grid_tf2: 31,
+  bhop_oldhoppers2: 31,
 };
 
 /** The per-axis velocity limit on `map` under the supplied physics version. */

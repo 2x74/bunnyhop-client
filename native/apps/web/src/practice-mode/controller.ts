@@ -268,9 +268,11 @@ export class Practice {
    * noSlideLanding). True when it did; `state`'s horizontal speed is zeroed to match the core.
    */
   afterTick(prev: { grounded: boolean }, state: { grounded: boolean; velocity: number[] }, events: number): boolean {
+    // Every tick for every player: nothing read or built unless practice mode and No slide are both on.
+    if (!this.on || !prefs.get().practice.noSlide) return false;
     const v = state.velocity;
     const go = noSlideLanding({
-      enabled: prefs.get().practice.noSlide,
+      enabled: true,
       practiceMode: this.on && this.h.session.practicing,
       wasGrounded: prev.grounded,
       grounded: state.grounded,

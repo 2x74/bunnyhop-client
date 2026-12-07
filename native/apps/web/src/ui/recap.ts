@@ -109,7 +109,12 @@ function shareBlock(v: RecapView): HTMLElement {
     picture.removeAttribute("aria-busy");
     if (!blob || !picture.isConnected) return void picture.classList.add("none");
     const src = URL.createObjectURL(blob);
-    picture.append(h("img", { src, alt: `${v.player.name}'s ${v.year} recap card`, width: 1200, height: 630, decoding: "async" }));
+    const img = h("img", { src, alt: `${v.player.name}'s ${v.year} recap card`, width: 1200, height: 630, decoding: "async" });
+    // The picture keeps its pixels once decoded: the blob URL is let go then (each open made a ~100 kB one).
+    const free = () => URL.revokeObjectURL(src);
+    img.addEventListener("load", free, { once: true });
+    img.addEventListener("error", free, { once: true });
+    picture.append(img);
   });
   const download = h("button.btn", { type: "button" }, "Download image");
   download.addEventListener("click", () => {

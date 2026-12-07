@@ -29,8 +29,18 @@ const req = <T>(r: IDBRequest<T>): Promise<T> =>
     r.onerror = () => reject(r.error);
   });
 
+/**
+ * The connection, or null (this page draws every thumbnail, as before the store). An upgrade blocked by an older tab
+ * answers null at once, so the Loadout never waits on it; the open still pending then may finish later (the old tab
+ * closed) and is closed unused, so it can't block a later upgrade. A kept connection closes when another tab upgrades.
+ */
 function db(): Promise<IDBDatabase | null> {
   open ??= new Promise<IDBDatabase | null>((resolve) => {
+    let settled = false;
+    const done = (d: IDBDatabase | null) => {
+      settled = true;
+      resolve(d);
+    };
     try {
       const r = indexedDB.open(DB, DB_VERSION);
       r.onupgradeneeded = () => {
@@ -38,11 +48,19 @@ function db(): Promise<IDBDatabase | null> {
         if (d.objectStoreNames.contains(STORE)) d.deleteObjectStore(STORE);
         d.createObjectStore(STORE);
       };
-      r.onerror = () => resolve(null);
-      r.onblocked = () => resolve(null);
-      r.onsuccess = () => resolve(r.result);
+      r.onerror = () => done(null);
+      r.onblocked = () => done(null);
+      r.onsuccess = () => {
+        const d = r.result;
+        if (settled) return d.close();
+        d.onversionchange = () => {
+          d.close();
+          open = Promise.resolve(null);
+        };
+        done(d);
+      };
     } catch {
-      resolve(null);
+      done(null);
     }
   });
   return open;

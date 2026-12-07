@@ -8,7 +8,7 @@
 
 namespace native {
 inline constexpr int release_physics = 31, release_rules = 6;
-inline constexpr std::string_view release_wasm_sha256 = "9c0d45328663ce6e3386cca75c90a3c9ab29026981726c70cdd77b5bb6c7db39";
+inline constexpr std::string_view release_wasm_sha256 = "a9dea2a3435fc3ae75776b4f59172b625619e40036deca7a7d0613fc20414778";
 
 inline std::string release_platform() {
 #if defined(__APPLE__)

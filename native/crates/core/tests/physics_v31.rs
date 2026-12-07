@@ -3,8 +3,17 @@
 //! Teleport targets: a trigger_teleport resolves its target to a point destination (info_teleport_destination,
 //! info_target, info_landmark) before any other entity with the name. A scan of the 1,123 live entity lumps finds 8
 //! targets on 5 maps where that differs from the first entity in lump order; every other teleport resolves as on v30.
+//!
+//! sv_maxvelocity: bhop_grid_tf2 and bhop_oldhoppers2 (new in v0.0.46) run at 10000 per axis from v31
+//! (`game/map_fixes.rs` `MAX_VELOCITY`, min_physics 31).
+//!
+//! Player I/O: bhop_enlightened (new in v0.0.46) runs its player outputs and TestActivator chains from v31
+//! (`map_fixes::PLAYER_IO`, min_physics 31), and its outputs on EventQueueFix's clock (`EVENT_CLOCK_V30`; the map has no
+//! run older than v31).
 
-use bunnyhop_core::game::{EVENT_TELEPORTED, PHYSICS_LATEST, PHYSICS_V30, PHYSICS_V31};
+use bunnyhop_core::game::{
+    EVENT_TELEPORTED, PHYSICS_LATEST, PHYSICS_V30, PHYSICS_V31, map_event_clock_v30_for, map_max_velocity_for, map_player_io_for,
+};
 use bunnyhop_core::{Cmd, Game, Settings};
 
 fn load(name: &str, version: u32) -> Option<Game> {
@@ -163,4 +172,139 @@ fn eosin_proximity_trigger_breaks_the_door_from_v31() {
             assert!((59..=63).contains(&t), "v31: broke at tick {t}");
         }
     }
+}
+
+/// One airborne tick at `speed` u/s from just above the spawn along each horizontal axis (as physics_v14.rs): a speed
+/// survives the tick only under the sv_maxvelocity in effect.
+fn speed_after_tick(game: &mut Game, speed: f32) -> f32 {
+    let mut best: f32 = 0.0;
+    for (axis, sign) in [(0, 1.0), (0, -1.0), (1, 1.0), (1, -1.0)] {
+        game.reset();
+        for _ in 0..5 {
+            game.step(Cmd::default()).unwrap();
+        }
+        let p = game.state.position;
+        game.place_player([p[0], p[1], p[2] + 32.0]);
+        let mut v = [0.0; 3];
+        v[axis] = sign * speed;
+        game.state.velocity = v;
+        game.step(Cmd::default()).unwrap();
+        best = best.max(game.state.velocity[axis].abs());
+    }
+    best
+}
+
+/// bhop_grid_tf2 and bhop_oldhoppers2: 10000 per axis from v31 only; every earlier version keeps 3500, including when
+/// the settings are switched back on the same loaded map (replay playback).
+#[cfg_attr(ci, ignore = "map library")]
+#[test]
+fn new_maps_run_at_ten_thousand_from_v31() {
+    let mut tested = 0;
+    for map in ["bhop_grid_tf2", "bhop_oldhoppers2"] {
+        let Some(mut game) = load(map, PHYSICS_V31) else { continue };
+        assert_eq!(map_max_velocity_for(&game.entities), Some((map, 10000.0)), "{map}: table entry");
+        for version in (1..=PHYSICS_LATEST).rev() {
+            game.set_settings(Settings { physics_version: version, ..Settings::css_bhop() });
+            let want = if version >= PHYSICS_V31 { 10000.0 } else { 3500.0 };
+            assert_eq!(game.max_velocity(), want, "{map} v{version}");
+        }
+        for (version, keeps_6000) in [(PHYSICS_V30, false), (PHYSICS_V31, true)] {
+            game.set_settings(Settings { physics_version: version, ..Settings::css_bhop() });
+            assert_eq!(speed_after_tick(&mut game, 3400.0), 3400.0, "{map} v{version}: 3400");
+            assert_eq!(speed_after_tick(&mut game, 6000.0), if keeps_6000 { 6000.0 } else { 0.0 }, "{map} v{version}: 6000");
+        }
+        assert_eq!(speed_after_tick(&mut game, 9900.0), 9900.0, "{map} v31: 9900");
+        tested += 1;
+    }
+    eprintln!("{tested} maps tested");
+}
+
+/// The first entity whose keyvalue `key` is `value`, as its index (entities and ents share indices).
+fn entity_with(game: &Game, key: &str, value: &str) -> usize {
+    game.entities.iter().position(|e| e.get(key) == Some(value)).unwrap_or_else(|| panic!("no entity with {key} {value}"))
+}
+
+/// Stand in the middle of entity `i`'s brush for `ticks` commands.
+fn visit(game: &mut Game, i: usize, ticks: u32) {
+    let (lo, hi) = game.entity_bounds(i).expect("brush bounds");
+    let c = [(lo[0] + hi[0]) * 0.5, (lo[1] + hi[1]) * 0.5, lo[2] + 2.0];
+    game.practice_noclip_exit(c, [0.0; 3], 0.0, 0.0);
+    for _ in 0..ticks {
+        game.step(Cmd::default()).unwrap();
+    }
+}
+
+/// bhop_enlightened's anti-glitch gate: each of the 11 checkpoint triggers (filter anti_glitch_filter_d_N) renames the
+/// player ngN and stores an OnUser1 `anti_glitch_filter_d_N:testactivator` output on them. checking_trigger (*3, in front
+/// of the gate) renames them ng0, zeroes `counter` and fires OnUser1: every stored test passes d_N (name isn't ngN) and
+/// anti_glitch_filter_N (ng*), whose TestActivator on anti_glitch_filter_0 (negated ng0*) fails and adds 1. With all 11
+/// the counter hits its max and renames the player ng0_pass, the only name the gate trigger_teleport *197 sends on to
+/// s7. Before v31 the core drops the player's outputs and TestActivator there (as on every map outside PLAYER_IO): the
+/// counter never moves and the gate stays shut.
+#[cfg_attr(ci, ignore = "map library")]
+#[test]
+fn enlightened_anti_glitch_gate_opens_after_the_checkpoints_from_v31() {
+    for (version, opens) in [(PHYSICS_V30, false), (PHYSICS_V31, true)] {
+        let Some(mut game) = load("bhop_enlightened", version) else { return };
+        assert_eq!(map_player_io_for(&game.entities), Some("bhop_enlightened"));
+        let checking = entity_with(&game, "targetname", "checking_trigger");
+        let gate = entity_with(&game, "filtername", "anti_glitch_filter_0_passed");
+        let s7 = entity_with(&game, "targetname", "s7");
+        let s7_at = game.entities[s7].origin();
+        for n in 1..=11 {
+            let t = entity_with(&game, "filtername", &format!("anti_glitch_filter_d_{n}"));
+            visit(&mut game, t, 20);
+            assert_eq!(game.player_name, format!("ng{n}"), "v{version}: checkpoint {n} names the player");
+        }
+        visit(&mut game, checking, 20);
+        eprintln!("v{version}: name after the checkpoints and checking_trigger {:?}", game.player_name);
+        assert_eq!(game.player_name == "ng0_pass", opens, "v{version}: name {:?}", game.player_name);
+        game.events = 0;
+        visit(&mut game, gate, 3);
+        let p = game.state.position;
+        let at_s7 = (p[0] - s7_at[0]).abs() < 32.0 && (p[1] - s7_at[1]).abs() < 32.0;
+        assert_eq!(at_s7, opens, "v{version}: after the gate at {p:?}, s7 at {s7_at:?}");
+    }
+}
+
+/// The point of the prefab: on v31 a player who skipped a checkpoint isn't renamed ng0_pass at checking_trigger.
+#[cfg_attr(ci, ignore = "map library")]
+#[test]
+fn enlightened_skipped_checkpoint_keeps_the_gate_shut_on_v31() {
+    let Some(mut game) = load("bhop_enlightened", PHYSICS_V31) else { return };
+    for n in (1..=11).filter(|&n| n != 6) {
+        let t = entity_with(&game, "filtername", &format!("anti_glitch_filter_d_{n}"));
+        visit(&mut game, t, 20);
+    }
+    let checking = entity_with(&game, "targetname", "checking_trigger");
+    visit(&mut game, checking, 20);
+    assert_eq!(game.player_name, "ng0");
+}
+
+/// The gate at speed, as the offstyles.net recordings take it: after the 11 checkpoints, the state 5 commands before the gate
+/// (recording 1, frame 40470: 1250 u/s through the 48 u deep checking_trigger) reaches s7 on v31. The name chain only lands in
+/// time on EventQueueFix's clock (`EVENT_CLOCK_V30`): with the player clock lead `ng0` came 6 commands after the touch, when
+/// the player was already stopped at the wall behind the gate.
+#[cfg_attr(ci, ignore = "map library")]
+#[test]
+fn enlightened_gate_at_speed_reaches_s7_on_v31() {
+    let Some(mut game) = load("bhop_enlightened", PHYSICS_V31) else { return };
+    assert_eq!(map_event_clock_v30_for(&game.entities), Some("bhop_enlightened"));
+    let s7 = entity_with(&game, "targetname", "s7");
+    let s7_at = game.entities[s7].origin();
+    for n in 1..=11 {
+        let t = entity_with(&game, "filtername", &format!("anti_glitch_filter_d_{n}"));
+        visit(&mut game, t, 20);
+    }
+    game.practice_noclip_exit([10_811.58, -8_985.83, -8_147.01], [1_137.94, 612.96, 226.89], 0.0, 0.0);
+    let mut reached = None;
+    for tick in 0..8 {
+        game.step(Cmd::default()).unwrap();
+        let p = game.state.position;
+        if (p[0] - s7_at[0]).abs() < 64.0 && (p[1] - s7_at[1]).abs() < 64.0 {
+            reached = Some(tick);
+            break;
+        }
+    }
+    assert!(reached.is_some_and(|t| t <= 6), "reached s7 at {reached:?}; now {:?} named {:?}", game.state.position, game.player_name);
 }

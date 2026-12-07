@@ -848,6 +848,15 @@ export class RunSession {
   /** Counts resets: auto restart acts once per attempt. */
   private attempt = 0;
 
+  /**
+   * Which run this is, for a "do it again" confirmation (run-guard.ts AskAgain, !s, spectating): the attempt (a core
+   * reset makes a new one) and the timer's start tick (a start zone starts a new run without one). A start tick alone
+   * repeats after a restart, so a confirmation could carry over to the next run.
+   */
+  get runKey(): string {
+    return `${this.attempt}:${this.timer.startTick}`;
+  }
+
   /** This attempt as auto restart sees it. `blocked`: main.ts's own reasons (the tutorial owns the restart keys). */
   autoRestartRun(when: AutoRestartWhen, blocked: boolean): AutoRestartRun {
     const t = this.timer;

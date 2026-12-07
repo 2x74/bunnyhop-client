@@ -223,7 +223,7 @@ export interface AudioPrefs {
   keySounds: KeySoundPrefs;
   /**
    * World record music (audio/wr-music.ts, snd_wrmusic): a short tune in place of the world record sting on your own
-   * verified world record, at the sting's level. On by default; with music off or silent the sting plays as before.
+   * verified world record, at the sting's level. On by default; with music or Effects off or silent the sting plays as before.
    */
   wrMusic: boolean;
 }

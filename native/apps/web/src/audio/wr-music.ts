@@ -25,11 +25,14 @@ export const WR_ROTATION_KEY = "bunnyhop:wr-music";
 /**
  * The setting is on and the music can be heard. A player who turned the music off, muted it or set it to zero didn't
  * ask for music, so they keep the sting as it always was (the owner's call, 2026-12-06). The tune itself plays at the
- * sting's level, not the Music level.
+ * sting's level (the Effects level), so Effects must be audible too: a world record always makes its sound, and with
+ * Effects muted or at zero the tune would be silent while counting as played.
  */
 export function wrMusicOn(p: Prefs): boolean {
   const a = p.audio;
-  return a.wrMusic && a.musicMode !== "off" && !a.muted && !a.mute.music && p.volume > 0 && a.music > 0;
+  const music = a.musicMode !== "off" && !a.mute.music && a.music > 0;
+  const effects = !a.mute.sfx && a.sfx > 0;
+  return a.wrMusic && music && effects && !a.muted && p.volume > 0;
 }
 
 /** How far the game music goes down under a world record song (gain; the finish_wr sting uses 0.25 for 3 s). */

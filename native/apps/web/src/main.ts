@@ -80,7 +80,7 @@ import { GunPresenter } from "./viewmodel/guns/presenter";
 import { EyeFeel } from "./viewmodel/eye-feel";
 import { HitEffects } from "./effects";
 import { scheduleImpactSurfaces } from "./audio/impacts";
-import { isWeaponAction } from "./binds";
+import { isWeaponAction, type BindAction } from "./binds";
 import "./viewmodel/settings"; // Settings -> Viewmodel
 import "./ui/account-settings"; // Settings -> Account (name, sign-in, replay the intro)
 import { initCustomCss } from "./custom-css";
@@ -1243,8 +1243,6 @@ const guardAsks = (a: GuardAction): boolean => {
 };
 // The pause menu's run-ending rows ask in a dialog past the same threshold (menu.ts askEndRun).
 setRunGuard((a) => (guardAsks(a) ? guardRun().runSeconds : null));
-/** Set while a completed hold re-runs its action through input.onAction (it must not ask again). */
-let guardFiring = false;
 /**
  * R / M / B, and past "Protect runs longer than" the style, practice, noclip and checkpoint teleport keys: they fire
  * after a short hold (restart-guard.ts). The practice keys only ask when they would actually make the run practice.
@@ -1252,13 +1250,11 @@ let guardFiring = false;
 const restartGuard = new RestartGuard({
   input,
   needs: (a) => guardAsks(a) && (a === "practice" || isPracticeTool(a) ? practiceMode.wouldTaint(a, false) : true),
+  // A completed hold runs the action itself (runAction), not input.onAction from the top: the branches before the
+  // guard (tutorial, room, freecam ...) already saw this press. Freecam is the one that can change during the hold.
   fire: (a, code) => {
-    guardFiring = true;
-    try {
-      input.onAction?.(a, code);
-    } finally {
-      guardFiring = false;
-    }
+    if (freecam.active && FREECAM_BLOCKED.has(a)) return;
+    runAction(a, code);
   },
 });
 /** Settings -> Keys -> Auto restart: checked once per frame, after the ticks. */
@@ -1331,7 +1327,11 @@ input.onAction = (a, code) => {
   if (a === "mute" || a === "nextTrack") return; // audio/index.ts handles these everywhere (menus, viewer too)
   if (mp?.onAction(a)) return;
   // Long run guard (run-guard.ts): a key that would end or taint a long timed run is held first.
-  if (!guardFiring && restartGuard.press(a, code)) return;
+  if (restartGuard.press(a, code)) return;
+  runAction(a, code);
+};
+/** A bound action past the long run guard: run now, or when its hold completes (restartGuard fire). */
+function runAction(a: BindAction, code: string): void {
   if (practiceMode.onAction(a, code)) return;
   if (a === "turnLeft" || a === "turnRight" || a === "turnFast") {
     if (!session.practicing && !turnBindsAllowed(session.runStyle)) session.hud.toast("Turn binds are disabled in Legit Scroll. They're available in practice and other styles.", 3500);
@@ -1389,7 +1389,7 @@ input.onAction = (a, code) => {
   if (a === "clearStart") return session.clearStartPoint();
   if (a === "restart" || a === "restartMain" || a === "restartBonus") restartAction(a);
   else if (a === "cycleStyle") session.cycleStyle();
-};
+}
 input.onKey = (code) => {
   if (tutorial?.onKey(code)) return;
   // V: the run you just finished in the replay viewer.

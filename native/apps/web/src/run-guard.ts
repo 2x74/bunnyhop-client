@@ -40,6 +40,7 @@ export type GuardAction =
   | "typedTeleport"
   | "typedStyle"
   | "typedStage"
+  | "typedZones"
   // pause menu (menu.ts)
   | "menuRestart"
   | "menuTrack"
@@ -82,6 +83,7 @@ export const GUARD_TABLE: readonly GuardRow[] = [
   { action: "typedTeleport", what: "!tele, !prevcp, !nextcp", effect: "taints", ask: "again", where: "chat / console", before: "none" },
   { action: "typedStyle", what: "Style commands (!n, !sw, !style ...)", effect: "ends", ask: "again", where: "chat / console", before: "none" },
   { action: "typedStage", what: "!s <n>", effect: "taints", ask: "again", where: "chat (stages.ts stagePlan)", before: "again (stages lane, 0.0.46)" },
+  { action: "typedZones", what: "!zones (turns on practice mode)", effect: "taints", ask: "again", where: "chat / console !zones (Contributors)", before: "none: practice mode on at once" },
   { action: "menuRestart", what: "Pause menu: Restart", effect: "ends", ask: "dialog", where: "pause rail", before: "none" },
   { action: "menuTrack", what: "Pause menu: Main track, a bonus", effect: "ends", ask: "dialog", where: "pause rail, Style & bonus tab", before: "none" },
   { action: "menuStyle", what: "Pause menu: a style", effect: "ends", ask: "dialog", where: "Style tab", before: "none" },
@@ -131,12 +133,12 @@ export const AGAIN_MS = 10_000;
  * goes. Anything else disarms it.
  */
 export class AskAgain {
-  private armed: { key: string; run: number; at: number } | null = null;
+  private armed: { key: string; run: string | number; at: number } | null = null;
 
   constructor(readonly windowMs = AGAIN_MS) {}
 
-  /** True: go now. False: armed, the caller says to do it again. */
-  confirm(key: string, run: number, now: number): boolean {
+  /** True: go now. False: armed, the caller says to do it again. `run`: which run (RunSession.runKey). */
+  confirm(key: string, run: string | number, now: number): boolean {
     const a = this.armed;
     this.armed = null;
     if (a && a.key === key && a.run === run && now - a.at < this.windowMs) return true;

@@ -44,8 +44,10 @@ export class NetClock {
     const s = scale >= 1 || !Number.isFinite(scale) ? 1 : Math.max(TIMESCALE_MIN, scale);
     const prev = this.t;
     if (s === 1) {
-      // Today's clock: whole ticks (a slowed stretch's fraction is dropped on the way back).
-      this.t = Math.floor(this.f) + 1;
+      // Today's clock: whole ticks (a slowed stretch's fraction is dropped on the way back). The slowed branch can
+      // already have rounded `t` up from just under a whole tick (the 1e-9), so never repeat it: at 1x f === t and
+      // this is t + 1, the clock before 0.0.46 exactly.
+      this.t = Math.max(this.t + 1, Math.floor(this.f + 1e-9) + 1);
       this.f = this.t;
     } else {
       this.f += 1 / s;

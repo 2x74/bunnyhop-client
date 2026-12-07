@@ -78,6 +78,6 @@ repository; pass your own copies:
 bun apps/native/tools/v31-probes.ts --edge-re bhop_edge_re.bsp --floccidrift bhop_floccidrift.bsp --eosin bhop_eosin.bsp
 ```
 
-`--cluster-fix bhop_cluster_fix.bsp --doms bhop_doms.bsp` adds the two maps the server refuses below physics 31: each
-is played from its spawn at physics 31 (running and jumping in a slow circle) and native must match the verifier tick
-for tick.
+`--cluster-fix`, `--doms`, `--grid-tf2`, `--oldhoppers2` and `--enlightened` (each a BSP path) add the maps the server
+refuses below physics 31: each is played from its spawn at physics 31 (running and jumping in a slow circle) and
+native must match the verifier tick for tick.

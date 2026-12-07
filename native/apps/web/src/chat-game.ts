@@ -41,12 +41,12 @@ export function chatGame(o: {
   /** True: go ahead. False: the first ask on a long run, answered with "type it again". */
   const typedOk = (a: GuardAction, key: string, command: string | null, verb: string, reply: (t: string) => void): boolean => {
     if (!o.guardAsks?.(a)) return true;
-    if (again.confirm(key, session.timer.startTick, Date.now())) return true;
+    if (again.confirm(key, session.runKey, Date.now())) return true;
     reply(againLine(runSeconds(), command, verb));
     return false;
   };
   /** The stage a long run's "type it again" is armed for (stages.ts stagePlan "confirm"). */
-  let armed: { n: number; at: number; run: number } | null = null;
+  let armed: { n: number; at: number; run: string } | null = null;
   const restartKey = () => {
     const c = prefs.get().binds.restart?.[0];
     return c ? keyLabel(c) : null;
@@ -64,13 +64,13 @@ export function chatGame(o: {
       const p = prefs.get();
       const want = Number(arg.trim());
       const now = Date.now();
-      const confirmed = !!armed && armed.n === want && armed.run === t.startTick && now - armed.at < STAGE_CONFIRM_MS;
+      const confirmed = !!armed && armed.n === want && armed.run === session.runKey && now - armed.at < STAGE_CONFIRM_MS;
       armed = null;
       const plan = stagePlan({ arg, stages, unavailable: practice.unavailable, timedRun, runSeconds: timedRun ? t.time() : 0, holdAlways: p.holdRestart, holdAfterMin: p.holdRestartAfter, confirmed });
       if (plan.do === "restart") return "restart";
       if (plan.do === "say") return reply(plan.text);
       if (plan.do === "confirm") {
-        armed = { n: plan.n, at: now, run: t.startTick };
+        armed = { n: plan.n, at: now, run: session.runKey };
         return reply(plan.text);
       }
       const why = practice.stage(stagePoint(plan.stage.zone), stageLine(plan.stage.n, stages.length + 1, restartKey()));
@@ -84,8 +84,13 @@ export function chatGame(o: {
         .then((a) => {
           if (!a.allowed) return reply(a.reason ?? "The zone editor is for Contributors");
           if (a.sha256 !== session.mapSha256) return reply("This map was updated. Reload it to zone the new build");
-          // Practice mode while zoning: flying around to place boxes never counts as a run.
-          if (!practice.on) practice.command("on", reply);
+          // Practice mode while zoning: flying around to place boxes never counts as a run. A long timed run asks first,
+          // like !practice (run-guard.ts typedZones), and the editor opens only once practice mode is really on.
+          if (!practice.on) {
+            if (practice.wouldTaint("practice", true) && !typedOk("typedZones", "zones", "!zones", "turn on practice and zone", reply)) return;
+            practice.command("on", reply);
+            if (!practice.on) return;
+          }
           session.stageEditor(async (set) => {
             const stages = set.zones.filter((z) => z.kind === "stage");
             try {

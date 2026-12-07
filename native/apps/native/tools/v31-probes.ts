@@ -14,9 +14,12 @@ const { values } = parseArgs({
     "edge-re": { type: "string" },
     floccidrift: { type: "string" },
     eosin: { type: "string" },
-    // Optional: the two maps the server refuses below physics 31 (apps/api runs.ts MAP_MIN_PHYSICS).
+    // Optional: the maps the server refuses below physics 31 (apps/api runs.ts MAP_MIN_PHYSICS).
     "cluster-fix": { type: "string" },
     doms: { type: "string" },
+    "grid-tf2": { type: "string" },
+    oldhoppers2: { type: "string" },
+    enlightened: { type: "string" },
     output: { type: "string", default: "target/v31-probes" },
   },
 });
@@ -127,8 +130,8 @@ async function eosin(map: string, physics: number) {
   return { probe, westmost: west };
 }
 
-// bhop_cluster_fix and bhop_doms need physics 31 to submit: play each from its spawn, running and jumping in a slow
-// circle so it crosses the map's triggers, and require native and the verifier to agree tick for tick at physics 31.
+// Maps that need physics 31 to submit: play each from its spawn, running and jumping in a slow circle so it crosses
+// the map's triggers, and require native and the verifier to agree tick for tick at physics 31.
 const wander_ticks = 1500;
 const wander_turn_degrees_per_tick = 0.6;
 async function wander(map: string, physics: number) {
@@ -168,6 +171,9 @@ const results: unknown[] = [];
 const minimumPhysicsMaps = [
   ["bhop_cluster_fix", values["cluster-fix"], wander],
   ["bhop_doms", values.doms, wander],
+  ["bhop_grid_tf2", values["grid-tf2"], wander],
+  ["bhop_oldhoppers2", values.oldhoppers2, wander],
+  ["bhop_enlightened", values.enlightened, wander],
 ] as const;
 for (const [map, path, probe] of [...probes, ...minimumPhysicsMaps]) {
   if (!path) continue;

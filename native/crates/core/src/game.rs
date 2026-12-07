@@ -272,6 +272,11 @@ pub const PHYSICS_V30: u32 = 30;
 ///   CS:S, instead of 1.
 /// - trigger_proximity (`TriggerKind::Proximity`): bhop_eosin's `*335` breaks the door after the purple stage. The two
 ///   other live ones (bhop_dtt_trainning2, bhop_exceptional) have no measure target, so CS:S disables them, as v31 does.
+/// - sv_maxvelocity 10000 (`map_fixes::MAX_VELOCITY`, min_physics 31) on two new maps whose public recordings run above
+///   3500 on one axis for seconds: bhop_grid_tf2 and bhop_oldhoppers2.
+/// - The player's own outputs and TestActivator chains (`map_fixes::PLAYER_IO`, min_physics 31) on bhop_enlightened,
+///   whose anti-glitch gate needs them, with its outputs on EventQueueFix's clock (`map_fixes::EVENT_CLOCK_V30`; the map
+///   has no run older than v31).
 pub const PHYSICS_V31: u32 = 31;
 /// v31: the point entity classes a trigger_teleport target resolves to before any other entity with the name
 /// (`Game::teleport_destination`).

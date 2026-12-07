@@ -1026,6 +1026,11 @@ impl Game {
             if e.removed || !tr.enabled || tr.spawnflags & 8 == 0 || tr.filter.is_some() {
                 continue;
             }
+            // v31: trigger_proximity (`TriggerKind::Proximity`). Before v31 it was `Data::Other`, so no physics object
+            // touched it; skipped below 31 as in the player touch loop.
+            if matches!(tr.kind, TriggerKind::Proximity { .. }) && !self.proximity_on() {
+                continue;
+            }
             let Some((tlo, thi)) = self.tight_bounds(t) else { continue };
             if (0..3).all(|k| lo[k] < thi[k] && hi[k] > tlo[k]) {
                 now.push(t);
@@ -2798,6 +2803,48 @@ impl Game {
             }
             self.ents[i].local_origin = t.end;
             self.relink(i);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::game::{PHYSICS_V30, PHYSICS_V31};
+    use crate::Settings;
+
+    /// A falling physbox overlapping a trigger_proximity with SF_TRIGGER_ALLOW_PHYSICS touches it from v31 only. No live
+    /// map has that pair (eosin's proximity trigger has spawnflags 1025, no physbox), so kz_bhop_yonkoma's falling
+    /// physbox meets one of its triggers rebuilt as a proximity trigger with spawnflags 8.
+    #[test]
+    fn falling_physbox_touches_a_proximity_trigger_from_v31_only() {
+        let Some(path) = crate::test_maps::map("kz_bhop_yonkoma") else { return };
+        for (version, touches) in [(PHYSICS_V30, false), (PHYSICS_V31, true)] {
+            let mut g = crate::content::load_game(&path).unwrap();
+            g.set_settings(Settings { physics_version: version, ..Settings::css_bhop() });
+            g.reset();
+            let i = (0..g.ents.len())
+                .find(|&i| matches!(&g.ents[i].data, Data::Kin(k) if matches!(k.kind, KinKind::Fall(_))) && g.tight_bounds(i).is_some())
+                .expect("a falling physbox");
+            let t = g.triggers.iter().copied().find(|&t| g.tight_bounds(t).is_some()).expect("a trigger with a brush");
+            g.ents[t].removed = false;
+            g.ents[t].data = Data::Trigger(Trigger {
+                kind: TriggerKind::Proximity { radius: 32.0, measure_name: String::new(), measure: None },
+                enabled: true,
+                spawnflags: 8,
+                filter: None,
+                linked: false,
+                touching: false,
+                touch_tick: u32::MAX,
+            });
+            // Move the physbox's centre onto the trigger's.
+            let ((blo, bhi), (tlo, thi)) = (g.tight_bounds(i).unwrap(), g.tight_bounds(t).unwrap());
+            let shift: [f32; 3] = std::array::from_fn(|k| (tlo[k] + thi[k]) * 0.5 - (blo[k] + bhi[k]) * 0.5);
+            g.ents[i].local_origin = std::array::from_fn(|k| g.ents[i].local_origin[k] + shift[k]);
+            g.relink(i);
+            g.fall_touch_triggers(i);
+            let KinKind::Fall(f) = &g.kin(i).kind else { unreachable!() };
+            assert_eq!(f.touching.contains(&t), touches, "v{version}");
         }
     }
 }

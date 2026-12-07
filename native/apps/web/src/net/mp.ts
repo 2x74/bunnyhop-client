@@ -1249,7 +1249,7 @@ export class Multiplayer {
     if (slot === this.you || !this.players.players.has(slot)) return;
     // Long run guard (run-guard.ts): spectating ends your run, so a long one needs the same pick again.
     const guardSecs = this.spectating === null && !asked ? (this.o.spectateGuard?.() ?? null) : null;
-    if (guardSecs !== null && !this.specAgain.confirm("spec", this.o.session.timer.startTick, Date.now())) {
+    if (guardSecs !== null && !this.specAgain.confirm("spec", this.o.session.runKey, Date.now())) {
       this.chat.add({ kind: "local", text: `Your run is ${formatTime(guardSecs)} in. Do that again to spectate` });
       return;
     }

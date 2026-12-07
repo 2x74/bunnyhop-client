@@ -36,7 +36,8 @@ fn load_with(name: &str, settings: Settings) -> Option<Game> {
 #[test]
 fn v30_clock_lists_only_4triedsame() {
     assert!(PHYSICS_LATEST >= PHYSICS_V30);
-    assert_eq!(map_event_clock_v30_table(), vec![("bhop_4triedsame", 0x0c832785)]);
+    // bhop_enlightened joined in v0.0.46 (MAP_MIN_PHYSICS 31: no run of it is older than v31).
+    assert_eq!(map_event_clock_v30_table(), vec![("bhop_4triedsame", 0x0c832785), ("bhop_enlightened", 0xfc70ef41)]);
     // The older lists are unchanged.
     assert_eq!(map_event_clock_v29_table(), vec![("bhop_bistro_6", 0xfccd7e4e), ("bhop_bistro_7", 0x863ea0a0)]);
     assert_eq!(map_event_clock_v23_table().len(), 23);
