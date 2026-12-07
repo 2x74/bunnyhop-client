@@ -23,7 +23,9 @@ inline constexpr unsigned run_length_notice_ms = 8000;
 inline constexpr uint32_t min_run_ticks = 10;
 inline constexpr const char *too_short_line = "Under 0.1 s, too short to count";
 
-inline bool too_short(const BhRunState &run) { return run.end_tick - run.start_tick < min_run_ticks; }
+inline bool too_short(const BhRunState &run) {
+    return run.end_tick - run.start_tick < min_run_ticks;
+}
 
 class RunLength {
 public:

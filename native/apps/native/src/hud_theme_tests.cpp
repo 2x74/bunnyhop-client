@@ -659,16 +659,12 @@ void test_room_wire_styles() {
     room.tag_detail(2, 10, detail);
     assert(detail.view() == "INF · practice");
     room.event(
-            {{"generation", 1},
-             {"id", "easy"},
-             {"event", {{"t", "player"}, {"slot", 2}, {"patch", {{"slow", 0.25}}}}}}
+            {{"generation", 1}, {"id", "easy"}, {"event", {{"t", "player"}, {"slot", 2}, {"patch", {{"slow", 0.25}}}}}}
     );
     room.tag_detail(2, 10, detail);
     assert(detail.view() == "INF · practice · 0.25x");
     room.event(
-            {{"generation", 1},
-             {"id", "easy"},
-             {"event", {{"t", "player"}, {"slot", 2}, {"patch", {{"slow", 0.5}}}}}}
+            {{"generation", 1}, {"id", "easy"}, {"event", {{"t", "player"}, {"slot", 2}, {"patch", {{"slow", 0.5}}}}}}
     );
     room.tag_detail(2, 10, detail);
     assert(detail.view() == "INF · practice · 0.5x");

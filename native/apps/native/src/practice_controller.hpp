@@ -53,9 +53,8 @@ struct PracticeController : Practice {
     nlohmann::json state(const std::string &unavailable, bool third_person, bool keep_velocity) const;
 
 private:
-    bool exit_at(
-            BhContext *core, const BhNoclipState &place, float yaw, float pitch, BhState &current, BhState &previous
-    );
+    bool
+    exit_at(BhContext *core, const BhNoclipState &place, float yaw, float pitch, BhState &current, BhState &previous);
 };
 
 }  // namespace native

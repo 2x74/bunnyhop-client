@@ -731,8 +731,8 @@ inline Json patch_settings(const Json &current, const Json &patch, bool switch_l
                 throw std::runtime_error("JHUD speed colours must be a whole number 1–16");
             if (key == "hudJhudCutoff" && (n != std::floor(n) || n < 0 || n > 30))
                 throw std::runtime_error("JHUD cutoff must be a whole number 0–30");
-            if ((key == "hudJhudHideAbove" || key == "hudStrafeTrainerHideAbove") &&
-                (n != std::floor(n) || n < 0 || n > hide_above_max_units_per_second))
+            if ((key == "hudJhudHideAbove" || key == "hudStrafeTrainerHideAbove")
+                && (n != std::floor(n) || n < 0 || n > hide_above_max_units_per_second))
                 throw std::runtime_error("Hide above must be a whole number 0–10000");
             if (key == "holdRestartAfter" && (n != std::floor(n) || n < 0 || n > 60))
                 throw std::runtime_error("Hold after must be a whole number of minutes 0–60");
