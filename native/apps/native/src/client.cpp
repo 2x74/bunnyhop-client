@@ -555,6 +555,7 @@ int run(const native::Options &opt) {
     auto &last_requested_map = map_download.requested;
     auto &load_progress = map_download.progress;
     std::string error;
+    native::PracticeSegmented::remove_unsent(cache / "replays");
     native::ReplayLibrary replay_library(cache, identity);
     native::RunVault run_vault(cache / "run-vault");
     native::updates::Host updater(cache, default_root, identity, native::executable_path());

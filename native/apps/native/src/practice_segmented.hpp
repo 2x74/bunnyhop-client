@@ -93,7 +93,8 @@ public:
         if (segmented_problem(reasons) || details.path.empty()) return std::nullopt;
         const uint8_t *bytes = nullptr;
         size_t byte_count = 0;
-        if (!bh_record_write_segmented_bhr_bytes(core, details.path.c_str(), &bytes, &byte_count)) {
+        const auto pending = pending_path(details.path);
+        if (!bh_record_write_segmented_bhr_bytes(core, data_location::utf8(pending).c_str(), &bytes, &byte_count)) {
             std::cerr << "Segmented replay: " << bh_last_error(core) << '\n';
             return std::nullopt;
         }
@@ -105,8 +106,33 @@ public:
     // A finish that isn't practice: the last practice finish no longer is the one on the card.
     void replaced() { drop(); }
 
-    // !submitseg: the offer, once. Its replay file stays (the caller archives it).
-    std::optional<SegmentedOffer> take() { return std::exchange(offer_, std::nullopt); }
+    // !submitseg: the offer, once. Its replay file takes its place in the replays folder (the caller archives it).
+    std::optional<SegmentedOffer> take() {
+        if (offer_) {
+            std::error_code error;
+            std::filesystem::rename(pending_path(offer_->path), data_location::from_utf8(offer_->path), error);
+            if (error) std::cerr << "Segmented replay: " << error.message() << '\n';
+        }
+        return std::exchange(offer_, std::nullopt);
+    }
+
+    // At start: offers a closed client never sent. The replays folder lists every .bhr, so an offer waits under
+    // another name until it's sent.
+    static void remove_unsent(const std::filesystem::path &replays) {
+        std::error_code error;
+        for (const auto &entry : std::filesystem::directory_iterator(replays, error)) {
+            if (entry.path().extension() == pending_extension && !entry.is_symlink()) {
+                std::error_code ignored;
+                std::filesystem::remove(entry.path(), ignored);
+            }
+        }
+    }
+
+    static std::filesystem::path pending_path(const std::string &path) {
+        auto pending = data_location::from_utf8(path);
+        pending += pending_extension;
+        return pending;
+    }
 
     bool offered() const { return offer_.has_value(); }
 
@@ -129,11 +155,13 @@ public:
     }
 
 private:
+    static constexpr std::string_view pending_extension = ".unsent";
+
     // An offer never sent leaves no replay behind.
     void drop() {
         if (!offer_) return;
         std::error_code ignored;
-        std::filesystem::remove(data_location::from_utf8(offer_->path), ignored);
+        std::filesystem::remove(pending_path(offer_->path), ignored);
         offer_.reset();
     }
 

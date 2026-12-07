@@ -264,6 +264,11 @@ void practice_to_segmented(const std::filesystem::path &root, bool keep_speed, b
         return;
     }
     assert(line == native::PracticeSegmented::offer_line);
+    // Until it's sent, the offer isn't in the replays folder's list.
+    const auto replay = native::data_location::from_utf8(recorder.path);
+    assert(!std::filesystem::exists(replay));
+    auto offer = offers.take();
+    assert(offer && offer->bytes == read(replay) && !offers.offered());
     size_t size = 0;
     const char *header = bh_replay_header(core.get(), recorder.path.c_str(), &size);
     assert(header);
@@ -271,14 +276,17 @@ void practice_to_segmented(const std::filesystem::path &root, bool keep_speed, b
     assert(info.at("style") == "segmented" && info.at("segmentLoads") == 1);
     assert(info.at("segmentTicks") == nlohmann::json::array({save_tick}));
     assert(info.at("totalTicks") == run.total_commands);
-    auto offer = offers.take();
-    assert(offer && offer->bytes == read(native::data_location::from_utf8(recorder.path)) && !offers.offered());
     // An offer a later finish replaces before it's sent takes its replay with it.
     details.path = recorder.next_path();
     assert(offers.finish(core.get(), reasons, details) && offers.offered());
-    assert(std::filesystem::exists(native::data_location::from_utf8(details.path)));
+    const auto unsent = native::PracticeSegmented::pending_path(details.path);
+    assert(std::filesystem::exists(unsent));
     offers.replaced();
-    assert(!offers.offered() && !std::filesystem::exists(native::data_location::from_utf8(details.path)));
+    assert(!offers.offered() && !std::filesystem::exists(unsent));
+    // One a closed client never sent goes at the next start; the replays stay.
+    std::ofstream(unsent, std::ios::binary) << "unsent";
+    native::PracticeSegmented::remove_unsent(root / "replays");
+    assert(!std::filesystem::exists(unsent) && std::filesystem::exists(replay));
 }
 
 // Segmented selected and a bonus played as Normal (client.cpp restart: a bonus track runs autohop): a checkpoint
