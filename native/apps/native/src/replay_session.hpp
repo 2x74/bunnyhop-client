@@ -24,13 +24,12 @@ struct ReplaySession {
     enum class Seek { now, later };
 
     // `watch`: the viewer's load, which also plays a replay from another build of this map (bh_replay_load_watch).
-    static ReplaySession open(
-            BhContext *core,
-            const std::filesystem::path &path,
-            bool full_recording = false,
-            Seek seek = Seek::now,
-            bool watch = false
-    ) {
+    static ReplaySession
+    open(BhContext *core,
+         const std::filesystem::path &path,
+         bool full_recording = false,
+         Seek seek = Seek::now,
+         bool watch = false) {
         const auto file = native::data_location::utf8(path);
         if (!(watch ? bh_replay_load_watch(core, file.c_str()) : bh_replay_load(core, file.c_str()))) {
             throw std::runtime_error(bh_last_error(core));

@@ -180,6 +180,7 @@ private:
         int64_t run;
         double at;
     };
+
     std::optional<Armed> armed_;
 };
 

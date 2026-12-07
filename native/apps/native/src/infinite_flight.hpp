@@ -19,7 +19,8 @@ public:
     static constexpr std::string_view hud_line = "Noclip";
     static constexpr std::string_view stuck_notice = "You're inside a wall. Fly out of it to land.";
 
-    // Whether the core can fly this attempt (Infinite on physics v24+): then the noclip key is the style's, not practice.
+    // Whether the core can fly this attempt (Infinite on physics v24+): then the noclip key is the style's, not
+    // practice.
     static bool allowed(BhContext *core) {
         BhFlightState state{};
         return core && bh_flight_state(core, &state) && state.allowed;
