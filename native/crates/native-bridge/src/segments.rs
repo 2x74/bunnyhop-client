@@ -107,7 +107,7 @@ impl History {
         self.ranges.clear();
     }
     /// Recorded ticks on the current path.
-    fn path_ticks(&self) -> usize {
+    pub(crate) fn path_ticks(&self) -> usize {
         self.ranges.iter().map(|range| range.len()).sum()
     }
     /// A load: the current path becomes `mark`'s.
@@ -289,18 +289,16 @@ impl Map {
     /// A practice teleport in Normal to `handle`, which follows its path (web session.ts practiceRestored): the
     /// recording becomes the stitched commands up to the save, as a Segmented load makes it. None when the checkpoint
     /// has no path, it's another style's, or the log no longer holds it: the teleport is then practice as ever.
-    pub fn practice_path_recording(&mut self, handle: u32) -> Option<(Recorder, bool)> {
+    pub fn practice_path_recording(&self, handle: u32) -> Option<(Recorder, bool)> {
         let checkpoint = self.checkpoints.get(handle.wrapping_sub(1) as usize)?.as_ref()?;
         let mark = checkpoint.segment.as_ref()?;
         if checkpoint.filter_id() != "autohop" || mark.data.header["style"] != "autohop" {
             return None;
         }
         let recorder = self.segments.rebuild(mark).ok()?;
-        let tainted = mark.tainted;
-        self.segments.follow(mark);
-        Some((recorder, tainted))
+        Some((recorder, mark.tainted))
     }
-    pub fn segment_recording(&mut self, handle: u32) -> Result<Recorder, String> {
+    pub fn segment_recording(&self, handle: u32) -> Result<Recorder, String> {
         if !self.segmenting() {
             return Err("Not a clean Segmented attempt".into());
         }
@@ -318,9 +316,14 @@ impl Map {
                 checkpoint.filter_id() == "segmented" && mark.data.header["style"] == "segmented" && !mark.tainted
             })
             .ok_or("That checkpoint was saved in practice. Save a new one, or use practice.")?;
-        let recorder = self.segments.rebuild(mark)?;
-        self.segments.follow(mark);
-        Ok(recorder)
+        self.segments.rebuild(mark)
+    }
+    /// The log's current path becomes the checkpoint's, once its recording is the one the run goes on with.
+    pub fn follow_checkpoint(&mut self, handle: u32) {
+        let checkpoint = self.checkpoints.get(handle.wrapping_sub(1) as usize).and_then(Option::as_ref);
+        if let Some(mark) = checkpoint.and_then(|checkpoint| checkpoint.segment.as_ref()) {
+            self.segments.follow(mark);
+        }
     }
 }
 #[unsafe(no_mangle)]

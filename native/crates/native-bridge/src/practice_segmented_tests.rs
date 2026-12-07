@@ -389,3 +389,28 @@ fn events_before_the_first_tick_follow_the_websites_log() {
         bh_destroy(ctx);
     }
 }
+
+#[test]
+fn a_teleport_that_fails_to_follow_changes_neither_the_path_nor_followed() {
+    let fixture = Fixture::new();
+    unsafe {
+        let ctx = begin(&fixture, c"autohop");
+        step(ctx, 0, 20);
+        let first = bh_practice_save_v2(ctx, 0.0, 0.0, 0);
+        step(ctx, 1000, 5);
+        assert_ne!(bh_practice_save_v2(ctx, 0.0, 0.0, 0), 0);
+        assert_eq!(history(ctx).path_ticks(), 25);
+        // Ending the recording now fails (its file can't be written).
+        let file = fixture.0.join("read-only.json");
+        std::fs::write(&file, b"").unwrap();
+        let read_only = std::fs::File::open(&file).unwrap();
+        (*ctx).map.as_mut().unwrap().recorder.as_mut().unwrap().writer = Some(std::io::BufWriter::new(read_only));
+        let mut followed = 7;
+        let restored =
+            bh_practice_restore_v2(ctx, first, 1, &mut BhCmd::default(), &mut BhSnapshot::default(), &mut followed);
+        assert_eq!(restored, 0);
+        assert_eq!(followed, 0);
+        assert_eq!(history(ctx).path_ticks(), 25);
+        bh_destroy(ctx);
+    }
+}

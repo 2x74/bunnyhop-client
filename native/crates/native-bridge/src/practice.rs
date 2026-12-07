@@ -400,10 +400,12 @@ unsafe fn restore(
             {
                 return Err("invalid practice checkpoint".into());
             }
-            let path = if follow { m.practice_path_recording(handle) } else { None };
+            // All or nothing: the log follows the checkpoint and `followed` is set only once nothing can fail.
             if !followed.is_null() {
-                output(followed, u32::from(path.is_some()))?;
+                output(followed, 0)?;
             }
+            let path = if follow { m.practice_path_recording(handle) } else { None };
+            let follows = path.is_some();
             let recording = if segmented {
                 Some(m.segment_recording(handle)?)
             } else if let Some((recorder, tainted)) = path {
@@ -415,6 +417,9 @@ unsafe fn restore(
                 invalidate_recording(m, "practice_restore")?;
                 None
             };
+            if recording.is_some() {
+                m.follow_checkpoint(handle);
+            }
             m.playback = None;
             m.end_flight();
             let s = m.checkpoints[handle as usize - 1].as_ref().unwrap();
@@ -449,6 +454,9 @@ unsafe fn restore(
             }
             c.settings = settings;
             c.style_id = style;
+            if !followed.is_null() {
+                output(followed, u32::from(follows))?;
+            }
             Ok(())
         })
     }
