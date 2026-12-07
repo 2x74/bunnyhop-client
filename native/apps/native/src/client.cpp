@@ -1032,9 +1032,12 @@ int run(const native::Options &opt) {
                                   + std::to_string(practice.checkpoints.size()));
                     } else {
                         // In Normal, a teleport that keeps the checkpoint's speed takes this attempt's recording
-                        // back along the checkpoint's path (practice_segmented.hpp), when this map's recording began.
-                        const bool may_follow = !practice.segmented && recorder.replay_map == map_id
-                                                && native::teleport_follows(cp, prefs.practice_keep_velocity);
+                        // back along the checkpoint's path (practice_segmented.hpp).
+                        const native::TeleportFollow place{
+                                practice.segmented, room.spectator_target.has_value(), recorder.replay_map, map_id
+                        };
+                        const bool may_follow =
+                                native::teleport_may_follow(place, cp, prefs.practice_keep_velocity);
                         const auto restored = practice.restore(core.get(), may_follow);
                         if (restored.followed) {
                             if (const auto notice = practice.activate(core.get(), "teleport")) toast(*notice, 5000);

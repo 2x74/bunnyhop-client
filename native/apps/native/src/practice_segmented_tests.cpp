@@ -80,6 +80,23 @@ void teleports_follow_only_with_the_checkpoints_speed() {
     assert(!native::teleport_follows(moving, false));
 }
 
+void a_teleport_follows_only_on_this_maps_own_recording() {
+    native::Practice::Checkpoint still{1, "autohop", "autohop", 0};
+    const native::TeleportFollow playing{false, false, "bhop_eazy", "bhop_eazy"};
+    assert(native::teleport_may_follow(playing, still, false));
+    auto place = playing;
+    place.spectating = true;
+    assert(!native::teleport_may_follow(place, still, true));
+    place = playing;
+    place.segmented = true;
+    assert(!native::teleport_may_follow(place, still, true));
+    place = playing;
+    place.recording_map = "bhop_other";
+    assert(!native::teleport_may_follow(place, still, true));
+    place.recording_map = place.map = "";
+    assert(!native::teleport_may_follow(place, still, true));
+}
+
 void practice_mode_alone_records_in_normal() {
     native::Practice practice;
     practice.mode = true;
@@ -138,6 +155,7 @@ void the_run_service_event() {
 int main() {
     reasons_in_the_websites_order();
     teleports_follow_only_with_the_checkpoints_speed();
+    a_teleport_follows_only_on_this_maps_own_recording();
     practice_mode_alone_records_in_normal();
     the_attempts_reasons_start_over_on_restart();
     a_finish_that_cant_count_is_not_offered();

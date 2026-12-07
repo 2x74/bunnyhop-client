@@ -58,6 +58,22 @@ inline bool teleport_follows(const Practice::Checkpoint &checkpoint, bool keep_v
     return keep_velocity || (v[0] == 0 && v[1] == 0 && v[2] == 0);
 }
 
+// Where a practice teleport may take the recording along the checkpoint's path: not in a Segmented attempt (its loads
+// are Segmented loads), not while spectating (the body on this map isn't the one being played), and only once a
+// recording of this map has begun, so the rebuilt replay is filed under it.
+struct TeleportFollow {
+    bool segmented = false;
+    bool spectating = false;
+    std::string_view recording_map, map;
+};
+
+inline bool
+teleport_may_follow(const TeleportFollow &place, const Practice::Checkpoint &checkpoint, bool keep_velocity) {
+    if (place.segmented || place.spectating) return false;
+    if (place.recording_map.empty() || place.recording_map != place.map) return false;
+    return teleport_follows(checkpoint, keep_velocity);
+}
+
 // A finished practice attempt that can go to the Segmented board.
 struct SegmentedOffer {
     uint64_t generation = 0;
