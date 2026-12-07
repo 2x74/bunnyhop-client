@@ -892,210 +892,202 @@ int run(const native::Options &opt) {
         if (const auto notice = practice.activate(core.get(), tool)) toast(*notice, 5000);
         run_event(practice.enter(core.get(), tool, recorder, heartbeat, score_notice));
     };
-    auto practice_action =
-            [&](const std::string &action,
-                bool bound = false,
-                std::optional<bool> value = std::nullopt,
-                const std::optional<native::StageTarget> &stage = std::nullopt) {
-                const auto unavailable = practice_reason();
-                if (!unavailable.empty()) {
-                    toast(unavailable);
-                    return;
+    auto practice_action = [&](const std::string &action,
+                               bool bound = false,
+                               std::optional<bool> value = std::nullopt,
+                               const std::optional<native::StageTarget> &stage = std::nullopt) {
+        const auto unavailable = practice_reason();
+        if (!unavailable.empty()) {
+            toast(unavailable);
+            return;
+        }
+        if (free_cameras.freecam.active() && native::freecam_blocks_practice(action)) {
+            const auto &codes = input_timeline.binds().codes("freecam");
+            toast(native::Freecam::practice_refusal(codes.empty() ? std::string_view() : codes.front()));
+            return;
+        }
+        BhRunState timing{};
+        bh_run_state(core.get(), &timing);
+        practice.segment_status(bh_segment_loads(core.get()));
+        const bool flight_allowed = native::InfiniteFlight::allowed(core.get());
+        if (bound && action != "toggle" && !practice.key_allowed(action, timing.status == 1, flight_allowed)) {
+            if (practice.hinted_run != timing.start_tick) {
+                practice.hinted_run = timing.start_tick;
+                toast("Type !cp to use checkpoints and noclip during a run.", 3500);
+            }
+            return;
+        }
+        const bool checkpoint_tool =
+                action != "toggle" && action != "on" && action != "off" && action != "keepVelocity";
+        if (checkpoint_tool)
+            if (const auto line = kept_checkpoints.take_line()) toast(std::string(*line), 5000);
+        if (action == "menu") {
+            practice.menu_open = !practice.menu_open;
+            numbered_menus.opened(native::NumberedMenus::Menu::checkpoints);
+            return;
+        }
+        if (action == "keepVelocity") {
+            if (practice.segmented) return;
+            preferences["practiceKeepVelocity"] = value.value_or(!prefs.practice_keep_velocity);
+            prefs = native::Preferences::from_settings(preferences);
+            menu_state.settings_changed();
+            json_writer.write(cache / "settings.json", preferences);
+            return;
+        }
+        if (action == "toggle" || action == "on" || action == "off") {
+            const auto requested = action == "toggle" ? std::optional<bool>{} : action == "on";
+            const auto change =
+                    native::PracticeMode::apply(practice, start_points, map_id, requested, practice_use, reset);
+            using Change = native::PracticeMode::Change;
+            if (change == Change::on) toast(native::PracticeController::help(input_timeline.binds()), 6000);
+            if (change == Change::cleared_spawns) {
+                json_writer.write(cache / "start-points.json", start_points.points);
+                toast("Practice mode off. Practice spawns cleared. You're back at the start.");
+            } else if (change == Change::off) {
+                toast("Practice mode off. You're back at the start.");
+            }
+            return;
+        }
+        // Delete / Clear all (web 0.0.44, !delcp / !clearcps): only the checkpoints go, never the run.
+        if (action == "delete" || action == "clear") {
+            const auto number = practice.number();
+            // Clear all deletes the kept copies too, even with none left in the list.
+            if (action == "clear") kept_checkpoints.clear(map_id, selected_style, active_track);
+            const auto deleted =
+                    action == "delete" ? size_t(practice.remove(core.get())) : practice.clear_checkpoints(core.get());
+            if (action == "delete" && deleted && prefs.practice_keep_checkpoints)
+                kept_checkpoints.persist(practice, map_id);
+            kept_checkpoints.flush(json_writer);
+            if (!deleted)
+                toast("No checkpoint yet. Press C to save one.");
+            else if (action == "clear")
+                toast(deleted == 1 ? "Checkpoint deleted" : "All " + std::to_string(deleted) + " checkpoints deleted");
+            else
+                toast("Checkpoint " + std::to_string(number) + " deleted"
+                      + (practice.checkpoints.empty() ? std::string()
+                                                      : ", " + std::to_string(practice.checkpoints.size()) + " left"));
+            return;
+        }
+        if (action == "save") {
+            // This style + track's kept list first, so the new one goes after it and nothing kept is lost.
+            kept_checkpoints.come_back(
+                    practice,
+                    core.get(),
+                    map_id,
+                    selected_style,
+                    active_track,
+                    prefs.practice_keep_checkpoints,
+                    json_writer
+            );
+            // A checkpoint saved where no run may submit taints a recording that later follows its path.
+            const bool tainted = practice.spawn_used || practice.camera_used || practice.gun_used || practice.slowed
+                                 || turn_admission.local_only;
+            practice.save(core.get(), input, selected_style, active_style, active_track, tainted);
+            if (prefs.practice_keep_checkpoints) kept_checkpoints.persist(practice, map_id);
+            kept_checkpoints.flush(json_writer);
+            toast("Checkpoint " + std::to_string(practice.number()) + " saved");
+            return;
+        }
+        if (action == "stage") {
+            if (!stage) return;
+            // !s <n> (web stages.ts): practice from a stage's start, standing still, the view kept.
+            practice_use("teleport");
+            const bool placed = practice.teleport_to(
+                    core.get(), stage->position, float(input.yaw()), float(input.pitch), curr, prev
+            );
+            stair_camera.reset();
+            if (placed)
+                toast(stage->line, 3500);
+            else
+                toast("You're stuck in a wall. Noclip out, or try another stage.", 4000);
+            return;
+        }
+        if (action == "noclip") {
+            // Infinite flies in the core: the recording carries on and the attempt stays a real one.
+            if (!practice.noclip && practice.infinite_flight.toggle(core.get())) return;
+            if (!practice.noclip) {
+                BhRunState before{};
+                bh_run_state(core.get(), &before);
+                practice_use("noclip");
+                if (before.status == 1) toast("Noclip: timer stopped. Press R for a real run.", 3500);
+                practice.noclip = true;
+                practice.begin_flight(curr);
+            } else {
+                const auto result = practice.exit_flight(core.get(), input, curr, prev);
+                if (!result) toast("You're stuck in a wall. Noclip again, or teleport to a checkpoint.", 4000);
+            }
+        } else if (action == "tele" || action == "prev" || action == "next") {
+            if (practice.checkpoints.empty()) {
+                toast("No checkpoint yet. Press C to save one.");
+                return;
+            }
+            if (action != "tele") {
+                practice.step(action == "prev" ? -1 : 1);
+                if (prefs.practice_keep_checkpoints) kept_checkpoints.persist(practice, map_id);
+                kept_checkpoints.flush(json_writer);
+            }
+            const auto &cp = practice.checkpoints[practice.current];
+            if (cp.selected != selected_style) {
+                toast("That checkpoint was saved in another style.");
+                return;
+            }
+            if (cp.kept()) {
+                if (const auto notice = practice.activate(core.get(), "teleport")) toast(*notice, 5000);
+                run_event(practice.enter(core.get(), "kept", recorder, heartbeat, score_notice));
+                const bool placed =
+                        practice.teleport_kept(core.get(), active_style, prefs.practice_keep_velocity, curr, prev);
+                active_style = cp.style;
+                active_track = cp.track;
+                stair_camera.reset();
+                input.set_angles(float(cp.pitch), float(cp.yaw), native::yaw_set_spawn);
+                if (!placed)
+                    toast("You're stuck in a wall. Noclip, or teleport to another checkpoint.", 4000);
+                else
+                    toast("Checkpoint " + std::to_string(practice.number()) + " of "
+                          + std::to_string(practice.checkpoints.size()));
+            } else {
+                // A Normal teleport keeping the checkpoint's speed follows its path (practice_segmented.hpp).
+                const bool may_follow = native::teleport_may_follow(
+                        {practice.segmented, room.spectator_target.has_value(), recorder.replay_map, map_id},
+                        cp,
+                        prefs.practice_keep_velocity
+                );
+                const auto restored = practice.restore(core.get(), may_follow);
+                if (restored.followed) {
+                    if (const auto notice = practice.activate(core.get(), "teleport")) toast(*notice, 5000);
                 }
-                if (free_cameras.freecam.active() && native::freecam_blocks_practice(action)) {
-                    const auto &codes = input_timeline.binds().codes("freecam");
-                    toast(native::Freecam::practice_refusal(codes.empty() ? std::string_view() : codes.front()));
-                    return;
-                }
-                BhRunState timing{};
-                bh_run_state(core.get(), &timing);
-                practice.segment_status(bh_segment_loads(core.get()));
-                const bool flight_allowed = native::InfiniteFlight::allowed(core.get());
-                if (bound && action != "toggle" && !practice.key_allowed(action, timing.status == 1, flight_allowed)) {
-                    if (practice.hinted_run != timing.start_tick) {
-                        practice.hinted_run = timing.start_tick;
-                        toast("Type !cp to use checkpoints and noclip during a run.", 3500);
-                    }
-                    return;
-                }
-                const bool checkpoint_tool =
-                        action != "toggle" && action != "on" && action != "off" && action != "keepVelocity";
-                if (checkpoint_tool)
-                    if (const auto line = kept_checkpoints.take_line()) toast(std::string(*line), 5000);
-                if (action == "menu") {
-                    practice.menu_open = !practice.menu_open;
-                    numbered_menus.opened(native::NumberedMenus::Menu::checkpoints);
-                    return;
-                }
-                if (action == "keepVelocity") {
-                    if (practice.segmented) return;
-                    preferences["practiceKeepVelocity"] = value.value_or(!prefs.practice_keep_velocity);
-                    prefs = native::Preferences::from_settings(preferences);
-                    menu_state.settings_changed();
-                    json_writer.write(cache / "settings.json", preferences);
-                    return;
-                }
-                if (action == "toggle" || action == "on" || action == "off") {
-                    const auto requested = action == "toggle" ? std::optional<bool>{} : action == "on";
-                    const auto change =
-                            native::PracticeMode::apply(practice, start_points, map_id, requested, practice_use, reset);
-                    using Change = native::PracticeMode::Change;
-                    if (change == Change::on) toast(native::PracticeController::help(input_timeline.binds()), 6000);
-                    if (change == Change::cleared_spawns) {
-                        json_writer.write(cache / "start-points.json", start_points.points);
-                        toast("Practice mode off. Practice spawns cleared. You're back at the start.");
-                    } else if (change == Change::off) {
-                        toast("Practice mode off. You're back at the start.");
-                    }
-                    return;
-                }
-                // Delete / Clear all (web 0.0.44, !delcp / !clearcps): only the checkpoints go, never the run.
-                if (action == "delete" || action == "clear") {
-                    const auto number = practice.number();
-                    // Clear all deletes the kept copies too, even with none left in the list.
-                    if (action == "clear") kept_checkpoints.clear(map_id, selected_style, active_track);
-                    const auto deleted = action == "delete" ? size_t(practice.remove(core.get()))
-                                                            : practice.clear_checkpoints(core.get());
-                    if (action == "delete" && deleted && prefs.practice_keep_checkpoints)
-                        kept_checkpoints.persist(practice, map_id);
-                    kept_checkpoints.flush(json_writer);
-                    if (!deleted)
-                        toast("No checkpoint yet. Press C to save one.");
-                    else if (action == "clear")
-                        toast(deleted == 1 ? "Checkpoint deleted"
-                                           : "All " + std::to_string(deleted) + " checkpoints deleted");
-                    else
-                        toast("Checkpoint " + std::to_string(number) + " deleted"
-                              + (practice.checkpoints.empty()
-                                         ? std::string()
-                                         : ", " + std::to_string(practice.checkpoints.size()) + " left"));
-                    return;
-                }
-                if (action == "save") {
-                    // This style + track's kept list first, so the new one goes after it and nothing kept is lost.
-                    kept_checkpoints.come_back(
-                            practice,
-                            core.get(),
-                            map_id,
-                            selected_style,
-                            active_track,
-                            prefs.practice_keep_checkpoints,
-                            json_writer
-                    );
-                    // A checkpoint saved where no run may submit taints a recording that later follows its path.
-                    const bool tainted = practice.spawn_used || practice.camera_used || practice.gun_used
-                                         || practice.slowed || turn_admission.local_only;
-                    practice.save(core.get(), input, selected_style, active_style, active_track, tainted);
-                    if (prefs.practice_keep_checkpoints) kept_checkpoints.persist(practice, map_id);
-                    kept_checkpoints.flush(json_writer);
-                    toast("Checkpoint " + std::to_string(practice.number()) + " saved");
-                    return;
-                }
-                if (action == "stage") {
-                    if (!stage) return;
-                    // !s <n> (web stages.ts): practice from a stage's start, standing still, the view kept.
+                if (practice.segmented || restored.followed) {
+                    recorder.resume_segment(core.get());
+                    // A Segmented run is measured from its last load: its finish still reports an FPS.
+                    recorder.diagnostics.start(SDL_GetTicksNS(), input_timeline.queue(), input_timeline.timed());
+                    run_event(heartbeat.invalidate());
+                    if (practice.segmented) practice.segment_status(bh_segment_loads(core.get()));
+                } else {
                     practice_use("teleport");
-                    const bool placed = practice.teleport_to(
-                            core.get(), stage->position, float(input.yaw()), float(input.pitch), curr, prev
-                    );
-                    stair_camera.reset();
-                    if (placed)
-                        toast(stage->line, 3500);
-                    else
-                        toast("You're stuck in a wall. Noclip out, or try another stage.", 4000);
-                    return;
                 }
-                if (action == "noclip") {
-                    // Infinite flies in the core: the recording carries on and the attempt stays a real one.
-                    if (!practice.noclip && practice.infinite_flight.toggle(core.get())) return;
-                    if (!practice.noclip) {
-                        BhRunState before{};
-                        bh_run_state(core.get(), &before);
-                        practice_use("noclip");
-                        if (before.status == 1) toast("Noclip: timer stopped. Press R for a real run.", 3500);
-                        practice.noclip = true;
-                        practice.begin_flight(curr);
-                    } else {
-                        const auto result = practice.exit_flight(core.get(), input, curr, prev);
-                        if (!result) toast("You're stuck in a wall. Noclip again, or teleport to a checkpoint.", 4000);
-                    }
-                } else if (action == "tele" || action == "prev" || action == "next") {
-                    if (practice.checkpoints.empty()) {
-                        toast("No checkpoint yet. Press C to save one.");
-                        return;
-                    }
-                    if (action != "tele") {
-                        practice.step(action == "prev" ? -1 : 1);
-                        if (prefs.practice_keep_checkpoints) kept_checkpoints.persist(practice, map_id);
-                        kept_checkpoints.flush(json_writer);
-                    }
-                    const auto &cp = practice.checkpoints[practice.current];
-                    if (cp.selected != selected_style) {
-                        toast("That checkpoint was saved in another style.");
-                        return;
-                    }
-                    if (cp.kept()) {
-                        if (const auto notice = practice.activate(core.get(), "teleport")) toast(*notice, 5000);
-                        run_event(practice.enter(core.get(), "kept", recorder, heartbeat, score_notice));
-                        const bool placed = practice.teleport_kept(
-                                core.get(), active_style, prefs.practice_keep_velocity, curr, prev
-                        );
-                        active_style = cp.style;
-                        active_track = cp.track;
-                        stair_camera.reset();
-                        input.set_angles(float(cp.pitch), float(cp.yaw), native::yaw_set_spawn);
-                        if (!placed)
-                            toast("You're stuck in a wall. Noclip, or teleport to another checkpoint.", 4000);
-                        else
-                            toast("Checkpoint " + std::to_string(practice.number()) + " of "
-                                  + std::to_string(practice.checkpoints.size()));
-                    } else {
-                        // A Normal teleport keeping the checkpoint's speed follows its path (practice_segmented.hpp).
-                        const bool may_follow = native::teleport_may_follow(
-                                {practice.segmented, room.spectator_target.has_value(), recorder.replay_map, map_id},
-                                cp,
-                                prefs.practice_keep_velocity
-                        );
-                        const auto restored = practice.restore(core.get(), may_follow);
-                        if (restored.followed) {
-                            if (const auto notice = practice.activate(core.get(), "teleport")) toast(*notice, 5000);
-                        }
-                        if (practice.segmented || restored.followed) {
-                            recorder.resume_segment(core.get());
-                            // A Segmented run is measured from its last load: its finish still reports an FPS.
-                            recorder.diagnostics.start(
-                                    SDL_GetTicksNS(), input_timeline.queue(), input_timeline.timed()
-                            );
-                            run_event(heartbeat.invalidate());
-                            if (practice.segmented) practice.segment_status(bh_segment_loads(core.get()));
-                        } else {
-                            practice_use("teleport");
-                        }
-                        const bool load = practice.segmented || restored.followed;
-                        practice.noclip = false;
-                        active_style = cp.style;
-                        active_track = cp.track;
-                        curr = practice.restore_velocity(core.get(), prefs.practice_keep_velocity || load);
-                        prev = curr;
-                        stair_camera.reset();
-                        // The replay explains a load by its loads trailer; a practice teleport is a spawn set.
-                        input.set_angles(
-                                restored.view.pitch,
-                                restored.view.yaw,
-                                load ? native::yaw_set_teleport : native::yaw_set_spawn
-                        );
-                        toast("Checkpoint " + std::to_string(practice.number()) + " of "
-                              + std::to_string(practice.checkpoints.size()));
-                    }
-                } else
-                    throw std::runtime_error("Unknown practice action");
-                if (renderer) renderer->reset_presentation();
-                scope.reset();
-                audio.reset();
-                reset_feedback(false, false, true);
-                reset_input_timing();
-                room_events |= 8;
-            };
+                const bool load = practice.segmented || restored.followed;
+                practice.noclip = false;
+                active_style = cp.style;
+                active_track = cp.track;
+                curr = practice.restore_velocity(core.get(), prefs.practice_keep_velocity || load);
+                prev = curr;
+                stair_camera.reset();
+                // The replay explains a load by its loads trailer; a practice teleport is a spawn set.
+                input.set_angles(
+                        restored.view.pitch, restored.view.yaw, load ? native::yaw_set_teleport : native::yaw_set_spawn
+                );
+                toast("Checkpoint " + std::to_string(practice.number()) + " of "
+                      + std::to_string(practice.checkpoints.size()));
+            }
+        } else
+            throw std::runtime_error("Unknown practice action");
+        if (renderer) renderer->reset_presentation();
+        scope.reset();
+        audio.reset();
+        reset_feedback(false, false, true);
+        reset_input_timing();
+        room_events |= 8;
+    };
     auto leave_map = [&]() {
         stop_camera_preparation();
         viewer.controls = {};
@@ -1981,7 +1973,9 @@ int run(const native::Options &opt) {
                             || (pick == 4 && practice.number() >= practice.checkpoints.size())
                             || (pick >= 7 && practice.checkpoints.empty()))
                             return;
-                        const char *actions[] = {"save", "tele", "prev", "next", "noclip", "keepVelocity", "delete", "clear"};
+                        const char *actions[] = {
+                                "save", "tele", "prev", "next", "noclip", "keepVelocity", "delete", "clear"
+                        };
                         practice_action(actions[pick - 1]);
                         return;
                     }
@@ -3098,7 +3092,8 @@ int run(const native::Options &opt) {
                         const auto id = message.at("id").get<std::string>();
                         if (!native::styles.contains(id)) throw std::runtime_error("Unknown style");
                         selected_style = id;
-                        // A Daily room plays the day's style without making it the saved one (ui/main.ts playDailyRoom).
+                        // A Daily room plays the day's style without making it the saved one (ui/main.ts
+                        // playDailyRoom).
                         if (message.value("remember", true)) remember_style();
                         active_track = 0;
                         reset();

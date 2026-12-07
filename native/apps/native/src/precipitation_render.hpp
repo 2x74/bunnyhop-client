@@ -1,4 +1,5 @@
 #pragma once
+
 // Draws func_precipitation snow and rain (precipitation.hpp; website map-effects/precipitation.ts): one instanced draw
 // per kind whose volumes are near the camera, every particle evaluated in the vertex shader from the time, so the CPU
 // does no per-particle work and a frame allocates nothing. Included after the GL declarations (renderer.hpp).
@@ -42,8 +43,10 @@ private:
 
 public:
     explicit NativePrecipitation(Gl &g) : gl(g) {}
+
     NativePrecipitation(const NativePrecipitation &) = delete;
     NativePrecipitation &operator=(const NativePrecipitation &) = delete;
+
     ~NativePrecipitation() { release(); }
 
     /** The map's volumes (cheap: nothing is traced or uploaded until the effect is on). */
@@ -66,8 +69,13 @@ public:
      * The main view: `height` is the target's height in pixels, `time` the world's visual time (seconds; a replay's
      * or the game's). Returns the draw calls made.
      */
-    int draw(const native::Matrix &vp, const float eye[3], const native_render::Vec3 &right,
-             const native_render::Vec3 &up, int height, double time) {
+    int
+    draw(const native::Matrix &vp,
+         const float eye[3],
+         const native_render::Vec3 &right,
+         const native_render::Vec3 &up,
+         int height,
+         double time) {
         if (!built || density <= 0) return 0;
         const double wrapped = native_precip::wrap(time, native_precip::period);
         // Clip y per unit of the camera's up axis: the projection's focal scale, for the shaders' pixel sizes.
@@ -90,11 +98,12 @@ public:
 private:
     static native_precip::Columns trace_columns(const std::vector<native_precip::Volume> &volumes, BhContext *core) {
         return native_precip::build_columns(
-                volumes,
-                [core](double sx, double sy, double sz, double ex, double ey, double ez) {
-                    const float start[3] = {float(sx), float(sy), float(sz)}, end[3] = {float(ex), float(ey), float(ez)};
+                volumes, [core](double sx, double sy, double sz, double ex, double ey, double ez) {
+                    const float start[3] = {float(sx), float(sy), float(sz)},
+                                end[3] = {float(ex), float(ey), float(ez)};
                     float fraction = 1;
-                    // Radius 0: a line through world, props and solid brush entities, as the website's traceRay(..., 0).
+                    // Radius 0: a line through world, props and solid brush entities, as the website's traceRay(...,
+                    // 0).
                     if (!bh_trace_camera(core, start, end, 0, &fraction)) return 1.f;
                     return fraction;
                 }
@@ -187,11 +196,11 @@ private:
         Program p;
         const std::string defines = std::string("#version 330 core\n") + (streak ? "#define STREAK 1\n" : "");
         p.id = link_program(
-                gl,
-                (defines + native_precip::vertex_source).c_str(),
-                (defines + native_precip::fragment_source).c_str()
+                gl, (defines + native_precip::vertex_source).c_str(), (defines + native_precip::fragment_source).c_str()
         );
-        const auto at = [&](const char *name) { return gl.GetUniformLocation(p.id, name); };
+        const auto at = [&](const char *name) {
+            return gl.GetUniformLocation(p.id, name);
+        };
         p.time = at("uTime");
         p.cam = at("uCam");
         p.cam_mod = at("uCamMod");
@@ -224,8 +233,11 @@ private:
             const auto &v = volumes_[d.volumes[k]];
             double gap = 0;
             for (int a = 0; a < axes; ++a)
-                gap = std::max({gap, v.min[size_t(a)] - (eye[a] + f.half[size_t(a)]),
-                                eye[a] - f.half[size_t(a)] - v.max[size_t(a)]});
+                gap = std::max(
+                        {gap,
+                         v.min[size_t(a)] - (eye[a] + f.half[size_t(a)]),
+                         eye[a] - f.half[size_t(a)] - v.max[size_t(a)]}
+                );
             d.gap[k] = gap;
             if (gap <= 0) ++overlapping;
         }
@@ -261,18 +273,27 @@ private:
 
     int active_slots = 0;
 
-    void uniforms(const Program &p, const KindDraw &d, const native::Matrix &vp, const float eye[3],
-                  const native_render::Vec3 &right, const native_render::Vec3 &up, float pixels_per_unit,
-                  double wrapped) {
+    void uniforms(
+            const Program &p,
+            const KindDraw &d,
+            const native::Matrix &vp,
+            const float eye[3],
+            const native_render::Vec3 &right,
+            const native_render::Vec3 &up,
+            float pixels_per_unit,
+            double wrapped
+    ) {
         const auto &f = native_precip::field(d.kind);
         gl.UseProgram(p.id);
         gl.UniformMatrix4fv(p.view_projection, 1, GL_FALSE, vp.data());
         gl.Uniform1f(p.time, float(wrapped));
         gl.Uniform3fv(p.cam, 1, eye);
-        gl.Uniform3f(p.cam_mod,
-                     float(native_precip::wrap(eye[0], f.half[0] * 2)),
-                     float(native_precip::wrap(eye[1], f.half[1] * 2)),
-                     float(native_precip::wrap(eye[2], f.half[2] * 2)));
+        gl.Uniform3f(
+                p.cam_mod,
+                float(native_precip::wrap(eye[0], f.half[0] * 2)),
+                float(native_precip::wrap(eye[1], f.half[1] * 2)),
+                float(native_precip::wrap(eye[2], f.half[2] * 2))
+        );
         gl.Uniform3f(p.half, float(f.half[0]), float(f.half[1]), float(f.half[2]));
         gl.Uniform1f(p.proj, pixels_per_unit);
         gl.Uniform1f(p.min_px, float(f.min_pixels));

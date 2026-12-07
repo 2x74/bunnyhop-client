@@ -28,7 +28,9 @@ uint32_t fnv(const std::vector<float> &data) {
 // The oracle's world: ground at z <= 0, a roof slab 200..216 over x, y in [100, 300], solid sky from z 1000 up.
 constexpr double ground_top = 0, roof_bottom = 200, roof_top = 216, sky_bottom = 1000;
 
-bool in_roof(double x, double y) { return x >= 100 && x <= 300 && y >= 100 && y <= 300; }
+bool in_roof(double x, double y) {
+    return x >= 100 && x <= 300 && y >= 100 && y <= 300;
+}
 
 bool solid(double x, double y, double z) {
     return z <= ground_top || z >= sky_bottom || (in_roof(x, y) && z >= roof_bottom && z <= roof_top);
@@ -102,26 +104,56 @@ void test_fields() {
     assert(field_count(Kind::snowfall) == 5285 && field_count(Kind::snowfall, 100) == 5285);
     assert(field_count(Kind::rain) == 4027 && field_count(Kind::rain, 100) == 1579);
     assert(field_count(Kind::rain, 5000) == 8192 && field_count(Kind::snow) == 4027);
+
     struct Expected {
         Kind kind;
         uint32_t hash;
         std::array<float, 12> eighth;
     };
+
     const Expected expected[] = {
             {Kind::snowfall,
              884623630u,
-             {398.4371643066406f, 286.3125f, 673.658203125f, 5.24160099029541f, 2.133333444595337f,
-              2.133333444595337f, -42.2400016784668f, 1.329940915107727f, 1.0117168426513672f, 4.440579414367676f,
-              .24433180689811707f, .8246381282806396f}},
+             {398.4371643066406f,
+              286.3125f,
+              673.658203125f,
+              5.24160099029541f,
+              2.133333444595337f,
+              2.133333444595337f,
+              -42.2400016784668f,
+              1.329940915107727f,
+              1.0117168426513672f,
+              4.440579414367676f,
+              .24433180689811707f,
+              .8246381282806396f}},
             {Kind::rain,
              217311878u,
-             {1156.3756103515625f, 1224.6529541015625f, 559.3612670898438f, 1.6144884824752808f,
-              -10.239999771118164f, -7.679999828338623f, -600.7466430664062f, 0, .5f, 0, .6793618202209473f,
+             {1156.3756103515625f,
+              1224.6529541015625f,
+              559.3612670898438f,
+              1.6144884824752808f,
+              -10.239999771118164f,
+              -7.679999828338623f,
+              -600.7466430664062f,
+              0,
+              .5f,
+              0,
+              .6793618202209473f,
               .7697437405586243f}},
             {Kind::snow,
              3821841195u,
-             {492.7425231933594f, 734.1190795898438f, 825.7672119140625f, .12352307885885239f, 0, 0,
-              -600.7466430664062f, 3.549999713897705f, .5f, 28, .6244080662727356f, .8205255270004272f}},
+             {492.7425231933594f,
+              734.1190795898438f,
+              825.7672119140625f,
+              .12352307885885239f,
+              0,
+              0,
+              -600.7466430664062f,
+              3.549999713897705f,
+              .5f,
+              28,
+              .6244080662727356f,
+              .8205255270004272f}},
     };
     for (const auto &e : expected) {
         const auto data = native_precip::instances(e.kind, field_count(e.kind));
@@ -141,11 +173,13 @@ void test_columns_and_spans() {
         assert(l.x == x[i] && l.y == 0 && l.cell == 17 && l.cols == size[i] && l.rows == size[i]);
     }
     assert(fnv(columns.data) == 703304423u);
+
     struct Probe {
         Kind kind;
         double x, y, z, eye;
         std::optional<std::array<float, 2>> span;
     };
+
     const Probe probes[] = {
             {Kind::snowfall, 50, 50, 500, 100, std::array<float, 2>{50, 1000}},
             {Kind::snowfall, 200, 200, 150, 100, std::nullopt},

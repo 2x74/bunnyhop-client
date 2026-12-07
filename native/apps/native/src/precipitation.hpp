@@ -44,8 +44,10 @@ inline double js_round(double v) {
 /** JavaScript's Number(text): surrounding white space ignored, "" is 0, anything else unparsable is NaN. */
 inline double js_number(const std::string &text) {
     size_t a = 0, b = text.size();
-    while (a < b && std::isspace(static_cast<unsigned char>(text[a]))) ++a;
-    while (b > a && std::isspace(static_cast<unsigned char>(text[b - 1]))) --b;
+    while (a < b && std::isspace(static_cast<unsigned char>(text[a])))
+        ++a;
+    while (b > a && std::isspace(static_cast<unsigned char>(text[b - 1])))
+        --b;
     if (a == b) return 0;
     const std::string s = text.substr(a, b - a);
     if (s == "Infinity" || s == "+Infinity") return std::numeric_limits<double>::infinity();
@@ -224,8 +226,11 @@ inline int field_count(Kind kind, double amount = 255) {
 inline double periodic_speed(double speed, double repeat) {
     return js_round(speed * period / repeat) * repeat / period;
 }
+
 /** An angular speed made a whole number of turns per period. */
-inline double periodic_turn(double w) { return js_round(w * period / tau) * tau / period; }
+inline double periodic_turn(double w) {
+    return js_round(w * period / tau) * tau / period;
+}
 
 /** The website's smoke.ts particleRandom (a 32-bit integer hash), in [0, 1). */
 inline double particle_random(uint32_t id, uint32_t channel) {
@@ -244,7 +249,9 @@ inline std::vector<float> instances(Kind kind, int count) {
     const double p[3] = {f.half[0] * 2, f.half[1] * 2, f.half[2] * 2};
     std::vector<float> out(size_t(std::max(0, count)) * instance_floats);
     for (int i = 0; i < count; ++i) {
-        const auto r = [&](uint32_t c) { return particle_random(uint32_t(i) * 13 + seed, c); };
+        const auto r = [&](uint32_t c) {
+            return particle_random(uint32_t(i) * 13 + seed, c);
+        };
         float *o = out.data() + size_t(i) * instance_floats;
         o[0] = float(r(0) * p[0]);
         o[1] = float(r(1) * p[1]);
@@ -263,7 +270,9 @@ inline std::vector<float> instances(Kind kind, int count) {
     return out;
 }
 
-inline double wrap(double v, double repeat) { return v - std::floor(v / repeat) * repeat; }
+inline double wrap(double v, double repeat) {
+    return v - std::floor(v / repeat) * repeat;
+}
 
 struct Layout {
     int x = 0, y = 0, cols = 1, rows = 1;
@@ -286,7 +295,10 @@ struct Columns {
  */
 template <class Trace>
 Columns build_columns(
-        const std::vector<Volume> &vols, Trace &&trace, int max_cells = 131072, int max_traces = 400000,
+        const std::vector<Volume> &vols,
+        Trace &&trace,
+        int max_cells = 131072,
+        int max_traces = 400000,
         int atlas_width = 2048
 ) {
     double area = 0;
@@ -357,7 +369,8 @@ Columns build_columns(
                     continue;
                 }
                 // The top is inside a solid (sky, roof, the void): step down to the first air, then find that solid's
-                // underside. Snowfall looks only within the volume's height; a streak anywhere below, in at most 16 steps.
+                // underside. Snowfall looks only within the volume's height; a streak anywhere below, in at most 16
+                // steps.
                 const double lowest = v.kind == Kind::snowfall ? v.min[2] : bottom;
                 double above = start, step = 32, z = start - step;
                 int probes = 0;
@@ -383,9 +396,8 @@ struct Span {
 };
 
 /** Where a particle at (x, y, z) may be drawn, as the shaders test (website precipitationSpan). */
-inline std::optional<Span> span(
-        Kind kind, const std::vector<Volume> &vols, const Columns &columns, double x, double y, double z, double eye_z
-) {
+inline std::optional<Span>
+span(Kind kind, const std::vector<Volume> &vols, const Columns &columns, double x, double y, double z, double eye_z) {
     for (size_t i = 0; i < vols.size(); ++i) {
         const auto &v = vols[i];
         if (v.kind != kind || x < v.min[0] || y < v.min[1] || x >= v.max[0] || y >= v.max[1]) continue;
@@ -405,7 +417,9 @@ inline std::optional<Span> span(
 }
 
 /** Settings → Graphics → Snow and rain (graphicsPrecipitation): the share of the particles drawn. */
-inline double density_of(const std::string &level) { return level == "full" ? 1 : level == "light" ? .5 : 0; }
+inline double density_of(const std::string &level) {
+    return level == "full" ? 1 : level == "light" ? .5 : 0;
+}
 
 /**
  * The website's PRESET_PRECIPITATION for the Quality preset these settings match (graphicsPreset: Lowest / Low off,
@@ -418,19 +432,21 @@ inline std::string preset_level(const nlohmann::json &settings) {
     const bool potato = value("graphicsPotato", false).is_boolean() && value("graphicsPotato", false).get<bool>();
     const bool antialias =
             !value("graphicsAntialias", true).is_boolean() || value("graphicsAntialias", true).get<bool>();
-    const bool reflections =
-            !value("graphicsWaterReflections", true).is_boolean() || value("graphicsWaterReflections", true).get<bool>();
+    const bool reflections = !value("graphicsWaterReflections", true).is_boolean()
+                             || value("graphicsWaterReflections", true).get<bool>();
     const auto number = [&](const char *key, double fallback) {
         const auto v = value(key, fallback);
         return v.is_number() ? v.get<double>() : fallback;
     };
     const double anisotropy = number("graphicsAnisotropy", 8), scale = number("graphicsResolutionScale", 1);
+
     struct Preset {
         bool potato, antialias;
         double anisotropy, scale;
         bool reflections;
         const char *level;
     };
+
     constexpr Preset presets[] = {
             {true, false, 1, .5, false, "off"},
             {true, false, 1, 1, false, "off"},

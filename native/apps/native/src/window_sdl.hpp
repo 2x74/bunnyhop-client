@@ -19,7 +19,8 @@ inline bool window_can_show(SDL_Window *window) {
 // Always on top is optional: some video drivers have none (Wayland), and SDL fails the call there with
 // "That operation is not supported". Only a change is sent, and a refusal never fails the rest of a settings change.
 // Returns whether the window now has the wanted state.
-template <class Set> bool apply_always_on_top(bool current, bool wanted, Set &&set) {
+template <class Set>
+bool apply_always_on_top(bool current, bool wanted, Set &&set) {
     return current == wanted || set(wanted);
 }
 
@@ -262,12 +263,16 @@ public:
         if (changed) sync_window_frame(window_);
         if (ok && changed && requested == "fullscreen") exclusive_ = wantExclusive;
         if (ok && changed) ok = SDL_SyncWindow(window_);
-        if (ok && !apply_always_on_top(bool(SDL_GetWindowFlags(window_) & SDL_WINDOW_ALWAYS_ON_TOP),
-                                       settings.value("alwaysOnTop", false),
-                                       [&](bool on) { return SDL_SetWindowAlwaysOnTop(window_, on); })
+        if (ok
+            && !apply_always_on_top(
+                    bool(SDL_GetWindowFlags(window_) & SDL_WINDOW_ALWAYS_ON_TOP),
+                    settings.value("alwaysOnTop", false),
+                    [&](bool on) { return SDL_SetWindowAlwaysOnTop(window_, on); }
+            )
             && !always_on_top_refused_) {
             always_on_top_refused_ = true;
-            std::cerr << "Always on top unavailable (" << SDL_GetCurrentVideoDriver() << "): " << SDL_GetError() << '\n';
+            std::cerr << "Always on top unavailable (" << SDL_GetCurrentVideoDriver() << "): " << SDL_GetError()
+                      << '\n';
         }
         // Back to windowed: this session's last windowed bounds (saved ones only when
         // remembered). Leaving borderless otherwise keeps a display-sized window whose
