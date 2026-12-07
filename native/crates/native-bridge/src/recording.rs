@@ -528,10 +528,9 @@ impl Map {
         }
         self.path_logging = path_style && path_rules;
         self.path_tainted = false;
-        if self.path_logging {
-            let needed = self.checkpoints.iter().flatten().filter_map(|cp| cp.segment.as_ref());
-            self.segments.begin(needed);
-        }
+        // Every attempt starts a path, as on the web, so events before its first tick are kept alike.
+        let needed = self.checkpoints.iter().flatten().filter_map(|cp| cp.segment.as_ref());
+        self.segments.begin(needed);
         let mut recorder = Recorder {
             writer,
             checkpoint_interval,
@@ -689,7 +688,7 @@ unsafe fn record_event(ctx: *mut super::BhContext, kind: u32, inspect: bool) -> 
                 &mut recorder.data.cosmetic
             };
             if events.len() < 20_000 {
-                if m.path_logging && m.record_valid {
+                if m.record_valid {
                     m.segments.event(kind as u8, inspect, recorder.data.commands.len());
                 }
                 events.push(super::replay::CosmeticEvent {

@@ -353,3 +353,39 @@ fn a_normal_attempt_past_the_log_limit_never_fills_or_clears_it() {
         bh_destroy(ctx);
     }
 }
+
+fn cosmetic(ctx: *mut BhContext) -> Vec<(u32, u8)> {
+    let m = unsafe { (*ctx).map.as_ref().unwrap() };
+    let data = &m.recorder.as_ref().unwrap().data;
+    data.cosmetic.iter().map(|event| (event.tick, event.kind)).collect()
+}
+
+#[test]
+fn events_before_the_first_tick_follow_the_websites_log() {
+    let fixture = Fixture::new();
+    unsafe {
+        // An attempt nobody saved a checkpoint in: a restart forgets its events (web SegmentLog.clear).
+        let ctx = begin(&fixture, c"autohop");
+        assert_eq!(bh_record_cosmetic(ctx, 1), 1);
+        step(ctx, 0, 10);
+        restart(ctx, c"sideways");
+        assert_eq!(bh_record_cosmetic(ctx, 2), 1);
+        restart(ctx, c"autohop");
+        assert_eq!(bh_record_cosmetic(ctx, 3), 1);
+        step(ctx, 0, 20);
+        let held = bh_practice_save_v2(ctx, 0.0, 0.0, 0);
+        step(ctx, 1000, 5);
+        assert!(load(ctx, held, false));
+        assert_eq!(cosmetic(ctx), [(0, 3)]);
+        // While a checkpoint holds a path, every attempt's events before its first tick stay, in any style, and a
+        // load shows them at tick 0, as the website does.
+        restart(ctx, c"sideways");
+        assert_eq!(bh_record_cosmetic(ctx, 4), 1);
+        restart(ctx, c"autohop");
+        assert_eq!(bh_record_cosmetic(ctx, 5), 1);
+        step(ctx, 0, 3);
+        assert!(load(ctx, held, false));
+        assert_eq!(cosmetic(ctx), [(0, 3), (0, 4), (0, 5)]);
+        bh_destroy(ctx);
+    }
+}

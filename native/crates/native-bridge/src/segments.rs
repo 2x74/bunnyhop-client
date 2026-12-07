@@ -78,9 +78,12 @@ impl History {
     fn max_ticks(&self) -> usize {
         MAX_LOG_TICKS
     }
-    /// A new attempt's path. Only the ticks a live checkpoint's path still holds are kept (web segments.ts begin).
+    /// A new attempt's path. Only the ticks a live checkpoint's path still holds are kept (web segments.ts begin), and
+    /// with no checkpoint holding a path the log starts over, events before an attempt's first tick included (web
+    /// session.ts onReset: SegmentLog.clear).
     pub fn begin<'a>(&mut self, live: impl Iterator<Item = &'a Mark>) {
-        if self.full {
+        let mut live = live.peekable();
+        if self.full || live.peek().is_none() {
             self.ticks = Vec::new();
             self.cosmetic.clear();
             self.inspect.clear();
