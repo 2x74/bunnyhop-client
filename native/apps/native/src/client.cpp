@@ -877,7 +877,8 @@ int run(const native::Options &opt) {
                 BhRunState timing{};
                 bh_run_state(core.get(), &timing);
                 practice.segment_status(bh_segment_loads(core.get()));
-                if (bound && action != "toggle" && !practice.key_allowed(action, timing.status == 1)) {
+                const bool flight_allowed = native::InfiniteFlight::allowed(core.get());
+                if (bound && action != "toggle" && !practice.key_allowed(action, timing.status == 1, flight_allowed)) {
                     if (practice.hinted_run != timing.start_tick) {
                         practice.hinted_run = timing.start_tick;
                         toast("Type !cp to use checkpoints and noclip during a run.", 3500);

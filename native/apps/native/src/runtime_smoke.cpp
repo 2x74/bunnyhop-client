@@ -110,6 +110,7 @@ void RuntimeSmoke::check_practice() {
           "save changed recording");
     // Gate exactly like a live timed run, without altering canonical movement.
     check(!practice.key_allowed("tele", true) && practice.key_allowed("save", true), "timed key guard");
+    check(!practice.key_allowed("noclip", true), "timed noclip key guard");
     practice_action("menu");
     check(practice.menu_open && practice.key_allowed("noclip", true), "checkpoint menu guard");
     practice_action("tele");

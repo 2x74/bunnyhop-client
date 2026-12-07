@@ -38,10 +38,14 @@ struct Practice {
     // This attempt can be submitted: not practice, and every tick ran at 1x.
     bool counts() const { return !active && !slowed; }
 
-    bool key_allowed(const std::string &action, bool timed) const {
-        // Noclip works mid-run in any mode: it stops the timer (bh_practice_enter, or Infinite's first flight tick).
-        return action == "save" || (!segmented && action == "noclip") || !timed || active || menu_open
-               || (segmented && (action == "tele" || action == "prev" || action == "next"));
+    // Whether a bound practice key acts now (web practice-mode/rules.ts practiceKeyGate). During a real timed run a
+    // teleport or noclip would make it practice, so the key only acts with the !cp menu open, and otherwise hints how.
+    // Exceptions: saving never touches the run, Infinite's noclip is part of the style (`flight_allowed`: the core can
+    // fly), and a clean Segmented run's checkpoint loads keep it real. Typed commands don't come through here.
+    bool key_allowed(const std::string &action, bool timed, bool flight_allowed = false) const {
+        if (action == "save" || !timed || active || menu_open) return true;
+        if (action == "noclip") return flight_allowed;
+        return segmented && (action == "tele" || action == "prev" || action == "next");
     }
 
     void segment_status(int loads) {

@@ -176,6 +176,9 @@ int main() {
     assert(p.key_allowed("save", true));
     assert(!p.key_allowed("tele", true));
     assert(p.key_allowed("noclip", false));
+    // A stray noclip key no longer ends a timed run (it used to stop the timer); Infinite's flight key still acts.
+    assert(!p.key_allowed("noclip", true));
+    assert(p.key_allowed("noclip", true, true));
     p.segment_status(2);
     assert(p.segment_label.view() == "Segmented · 2 loads");
     assert(p.key_allowed("tele", true));
