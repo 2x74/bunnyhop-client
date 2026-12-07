@@ -1,5 +1,38 @@
 # Changelog
 
+## v0.9.10 — Native
+
+Matches website v0.0.46. Update from Settings → Updates: press Update, then Restart.
+
+- Physics 31, as on the website: teleports on bhop_edge_re, bhop_cluster_fix, bhop_peachrace, bhop_boxes_snowy and
+  bhop_doms go to their real destination, bhop_floccidrift's booster lifts you again and the door after the purple
+  stage on bhop_eosin opens. bhop_grid_tf2 and bhop_oldhoppers2 run with their 10000 u/s speed cap, and
+  bhop_enlightened's gate opens once you collect all 11 checkpoints. Thanks to PewPewPwnLazer, oath and Wheat for the
+  reports.
+- Stages: !stages lists a map's stages with your PB's time at each, and !s 3 (or !stage 3) takes you to one as
+  practice.
+- Long runs are protected: past Settings → Protect runs longer than (5 minutes by default) the style key, practice,
+  noclip and checkpoint teleports need the same hold as restart, typed commands want typing again and the pause menu
+  asks first. Thanks to PewPewPwnLazer and Экролин for the reports.
+- The noclip key no longer ends a timed run. During a run it works with the !cp menu open, as on the website. Thanks
+  to PewPewPwnLazer and Экролин for the reports.
+- Checkpoints are kept across maps, rooms, races and restarts, as on the website. Practice → Keep checkpoints or
+  `cl_cp_keep 0` turns it off.
+- Practice runs that load checkpoints can go to the Segmented board: finish one and type !submitseg.
+- The end card shows how far a PB moved you up the board: Rank #16 → #3. In a server, the line that announces your run
+  shows it too. Thanks to sdot for the suggestion.
+- A Hide above speed for the strafe trainer and the JHUD: they hide while you're faster and come back when you slow
+  down. !jhud speeds lists the speed each JHUD colour starts at. Thanks to Экролин for the suggestions.
+- The menu FPS limit takes any number from 10 to 1000.
+- Runs under 0.1 seconds no longer count. The end card says they're too short instead of sending them.
+- Players practising in slow motion in a server show it on their name: "practice · 0.5x". Thanks to hena for the
+  suggestion.
+- Ghosts and replays recorded before a map was updated play again. They're checked against the new version and only
+  hidden if they no longer match, as on the website.
+- The solo Tab board shows the map's tier instead of T?.
+- Your 2026 recap opens on the website from your profile.
+- Updates log each step with a time, so a stuck Restart to update can be traced. Thanks to ThrowTop for the report.
+
 ## v0.9.9 — Native
 
 Matches website v0.0.45. Update from Settings → Updates: press Update, then Restart.
