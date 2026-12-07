@@ -103,11 +103,11 @@ void the_attempts_reasons_start_over_on_restart() {
     assert(!practice.spawn_used && !practice.camera_used && !practice.gun_used && !practice.slowed);
 }
 
-void a_finish_that_cant_count_leaves_the_recording_alone() {
+void a_finish_that_cant_count_is_not_offered() {
     native::PracticeSegmented offers;
     auto reasons = counts();
     reasons.third_person = true;
-    // No core: a finish ruled out before the bridge is asked never touches it.
+    // (run_session_tests.cpp ends a real recording at such a finish.)
     assert(!offers.finish(nullptr, reasons, {}));
     assert(!offers.offered());
     assert(!offers.take());
@@ -140,7 +140,7 @@ int main() {
     teleports_follow_only_with_the_checkpoints_speed();
     practice_mode_alone_records_in_normal();
     the_attempts_reasons_start_over_on_restart();
-    a_finish_that_cant_count_leaves_the_recording_alone();
+    a_finish_that_cant_count_is_not_offered();
     the_run_service_event();
     std::cout << "practice segmented: ok\n";
     return 0;

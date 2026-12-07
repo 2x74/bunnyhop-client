@@ -82,17 +82,14 @@ public:
 
     ~PracticeSegmented() { drop(); }
 
-    // A practice finish: any finish replaces the offer. When the recording is actual segments and nothing else stands
-    // (`reasons`, with the bridge's answer filled in here), writes the Segmented replay to `details.path` and keeps
-    // the offer. Returns the end card's line then.
+    // A practice finish: any finish replaces the offer, and the recording ends here, as a run's does. When the
+    // recording is actual segments and nothing else stands (`reasons`, with the bridge's answer filled in here),
+    // writes the Segmented replay to `details.path` and keeps the offer. Returns the end card's line then.
     std::optional<std::string_view> finish(BhContext *core, SegmentedReasons reasons, SegmentedOffer details) {
         drop();
-        // Only the bridge can say whether the recording is actual segments; everything else is known first, so a
-        // practice finish that can't count leaves its recording as it was.
-        auto known = reasons;
-        known.recording = {1, 0, 1};
-        if (segmented_problem(known)) return std::nullopt;
-        if (!bh_record_end(core) || !bh_practice_segmented(core, &reasons.recording)) return std::nullopt;
+        // A Segmented attempt keeps its recording past a finish: a checkpoint saved there can still continue it.
+        if (reasons.style != "segmented" && core && !bh_record_end(core)) return std::nullopt;
+        if (!core || !bh_practice_segmented(core, &reasons.recording)) return std::nullopt;
         if (segmented_problem(reasons) || details.path.empty()) return std::nullopt;
         const uint8_t *bytes = nullptr;
         size_t byte_count = 0;

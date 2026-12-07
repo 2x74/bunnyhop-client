@@ -197,8 +197,9 @@ void segmented_load(const std::filesystem::path &root) {
 
 // A Normal practice attempt whose teleport keeps the checkpoint's speed (practice_segmented.hpp): the recording goes
 // back along the checkpoint's path as segmented_load's does, and the finish is offered for Segmented with the replay
-// written as one. A teleport that clears the speed ends the recording, and nothing is offered.
-void practice_to_segmented(const std::filesystem::path &root, bool keep_speed) {
+// written as one. A teleport that clears the speed ends the recording, and nothing is offered. With a gun the finish
+// isn't offered either, and its recording still ends at the finish.
+void practice_to_segmented(const std::filesystem::path &root, bool keep_speed, bool gun = false) {
     const auto map = root / "fixture.bsp";
     const std::unique_ptr<BhContext, decltype(&bh_destroy)> core(bh_create(), bh_destroy);
     assert(core
@@ -246,10 +247,17 @@ void practice_to_segmented(const std::filesystem::path &root, bool keep_speed) {
     native::PracticeSegmented offers;
     native::SegmentedReasons reasons;
     reasons.style = "autohop";
+    reasons.gun = gun;
     native::SegmentedOffer details;
     details.path = recorder.path;
     details.seconds = run.seconds;
     const auto line = offers.finish(core.get(), reasons, details);
+    // Nothing records past the finish.
+    assert(!bh_record_cosmetic(core.get(), 1));
+    if (gun) {
+        assert(!line && !offers.offered());
+        return;
+    }
     if (!keep_speed) {
         assert(!line && !offers.offered());
         assert(!std::filesystem::exists(native::data_location::from_utf8(recorder.path)));
@@ -385,6 +393,7 @@ int main() {
     segmented_load(root);
     practice_to_segmented(root, true);
     practice_to_segmented(root, false);
+    practice_to_segmented(root, true, true);
     normal_checkpoint_in_segmented(root);
     checkpoint_cap(root);
 }
