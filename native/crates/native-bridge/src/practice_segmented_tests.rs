@@ -251,3 +251,39 @@ fn a_restart_keeps_only_the_ticks_a_checkpoint_still_needs() {
         bh_destroy(ctx);
     }
 }
+
+#[test]
+fn a_normal_checkpoint_never_continues_a_segmented_attempt() {
+    let fixture = Fixture::new();
+    unsafe {
+        // Segmented selected, a bonus runs as Normal: a checkpoint saved there has a Normal path.
+        let ctx = begin(&fixture, c"autohop");
+        step(ctx, 0, 20);
+        let bonus = bh_practice_save_v2(ctx, 0.0, 0.0, 0);
+        assert_ne!(bonus, 0);
+        assert!((*ctx).map.as_ref().unwrap().checkpoints[bonus as usize - 1].as_ref().unwrap().segment.is_some());
+        // A clean Segmented attempt on the main track.
+        assert_eq!(bh_record_end(ctx), 1);
+        assert_eq!(bh_reset(ctx), 1);
+        let options = BhRunOptions {
+            rules: 2,
+            ..BhRunOptions::default()
+        };
+        assert_eq!(bh_run_configure(ctx, &options, timer_zones().as_ptr(), 2), 1);
+        assert_eq!(bh_style_set(ctx, c"segmented".as_ptr()), 1);
+        assert_eq!(bh_record_begin(ctx, ptr::null(), c"segmented".as_ptr(), c"test".as_ptr(), 10), 1);
+        step(ctx, 0, 5);
+        assert_eq!(bh_segment_loads(ctx), 0);
+        let before = (*ctx).map.as_ref().unwrap().game.snapshot_bytes();
+        let restored = bh_segment_restore(ctx, bonus, &mut BhCmd::default(), &mut BhSnapshot::default());
+        assert_eq!(restored, 0);
+        assert!(error(ctx).contains("saved in practice"), "{}", error(ctx));
+        // Nothing changed: still the same clean Segmented attempt, without a load.
+        let m = (*ctx).map.as_ref().unwrap();
+        assert_eq!(m.game.snapshot_bytes(), before);
+        assert_eq!(m.filter.id, "segmented");
+        assert_eq!(m.recorder.as_ref().unwrap().data.commands.len(), 5);
+        assert_eq!(bh_segment_loads(ctx), 0);
+        bh_destroy(ctx);
+    }
+}

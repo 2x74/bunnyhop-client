@@ -236,9 +236,14 @@ impl Map {
             .get(handle.wrapping_sub(1) as usize)
             .and_then(Option::as_ref)
             .ok_or("invalid practice checkpoint")?;
+        // Only a checkpoint saved in a clean Segmented attempt continues one (web controller.ts load: a segment mark
+        // of the run's style). A Normal checkpoint's path, from a bonus or a practice attempt, is never a Segmented load.
         let mark = checkpoint
             .segment
             .as_ref()
+            .filter(|mark| {
+                checkpoint.filter_id() == "segmented" && mark.data.header["style"] == "segmented" && !mark.tainted
+            })
             .ok_or("That checkpoint was saved in practice. Save a new one, or use practice.")?;
         let recorder = self.segments.rebuild(mark)?;
         self.segments.ranges = mark.ranges.clone();

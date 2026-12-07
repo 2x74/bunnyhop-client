@@ -273,6 +273,70 @@ void practice_to_segmented(const std::filesystem::path &root, bool keep_speed) {
     assert(!offers.offered() && !std::filesystem::exists(native::data_location::from_utf8(details.path)));
 }
 
+// Segmented selected and a bonus played as Normal (client.cpp restart: a bonus track runs autohop): a checkpoint
+// saved there has a Normal path. A teleport to it from a clean Segmented attempt on the main track is refused, as on the
+// website, so the attempt never becomes a Normal run carrying a load (uploaded, then archived as a counted finish).
+void normal_checkpoint_in_segmented(const std::filesystem::path &root) {
+    const auto map = root / "fixture.bsp";
+    const std::unique_ptr<BhContext, decltype(&bh_destroy)> core(bh_create(), bh_destroy);
+    assert(core
+           && bh_load_map(
+                   core.get(), native::data_location::utf8(map).c_str(), native::data_location::utf8(root).c_str()
+           ));
+    BhRunOptions options{};
+    bh_default_run_options(&options);
+    options.rules = 2;
+    const BhZone zones[] = {
+            {0, 0, 0, {-100, -100, -10000}, {100, 100, 1000}}, {1, 0, 0, {150, -100, -10000}, {1000, 100, 1000}}
+    };
+    const auto restart = [&](native::RunRecorder &recorder, const char *style) {
+        assert(bh_run_configure(core.get(), &options, zones, 2));
+        assert(bh_reset(core.get()));
+        assert(bh_set_position(core.get(), 10, 20, 65, 0));
+        recorder.begin(core.get(), root, "bonus-cp", "bunnyhop-native/test", style, "player", {}, "");
+    };
+    native::RunRecorder recorder;
+    native::PracticeController practice;
+    restart(recorder, "autohop");
+    practice.restart();
+    BhCmd forward{};
+    forward.forward = 450;
+    forward.buttons = native::forward;
+    BhState state{};
+    constexpr unsigned save_tick = 30;
+    for (unsigned tick = 0; tick < save_tick; ++tick)
+        assert(bh_step(core.get(), &forward, &state));
+    practice.save(core.get(), native::Input{}, "segmented", "autohop", 1);
+    recorder.clear(false);
+    restart(recorder, "segmented");
+    practice.restart();
+    practice.segment_status(bh_segment_loads(core.get()));
+    assert(practice.segmented && practice.counts());
+    bool refused = false;
+    try {
+        practice.restore(core.get());
+    } catch (const std::runtime_error &error) {
+        refused = std::string(error.what()).find("saved in practice") != std::string::npos;
+    }
+    assert(refused);
+    practice.segment_status(bh_segment_loads(core.get()));
+    assert(practice.segmented && practice.segment_loads == 0);
+    BhRunState run{};
+    for (unsigned tick = 0; tick < 1000 && run.status != 2; ++tick) {
+        assert(bh_step(core.get(), &forward, &state));
+        assert(bh_run_state(core.get(), &run));
+    }
+    assert(run.status == 2);
+    recorder.write(core.get());
+    size_t size = 0;
+    const char *header = bh_replay_header(core.get(), recorder.path.c_str(), &size);
+    assert(header);
+    // The finish is the Segmented attempt's own, without a load: no Normal replay with a load in it to upload or keep.
+    const auto info = nlohmann::json::parse(header, header + size);
+    assert(info.at("style") == "segmented" && info.at("segmentLoads") == 0);
+    assert(info.at("totalTicks") == run.total_commands);
+}
+
 // Saving past the cap drops the oldest, as on the web: the rest keep their places and the new one is current.
 void checkpoint_cap(const std::filesystem::path &root) {
     const auto map = root / "checkpoints.bsp";
@@ -321,5 +385,6 @@ int main() {
     segmented_load(root);
     practice_to_segmented(root, true);
     practice_to_segmented(root, false);
+    normal_checkpoint_in_segmented(root);
     checkpoint_cap(root);
 }
