@@ -125,7 +125,8 @@ inline ReplayTimelineData build_replay_timeline(
                 replay_cancelled,
                 const_cast<std::atomic_bool *>(&cancel)
         )
-        || cancel.load(std::memory_order_relaxed) || !bh_replay_load(core.get(), data_location::utf8(replay).c_str())) {
+        || cancel.load(std::memory_order_relaxed)
+        || !bh_replay_load_watch(core.get(), data_location::utf8(replay).c_str())) {
         throw std::runtime_error(core ? bh_last_error(core.get()) : "No timeline context");
     }
     size_t bytes = 0;

@@ -145,6 +145,9 @@ public:
                 chat.push("Ghost: " + ready->error, "", "error", seconds);
                 continue;
             }
+            // Re-simulated on this build of the map and still matching (bh_ghost_load): say so once, as the website.
+            if (ready->slot.info.value("differentBuild", false))
+                chat.push("Ghost replay was recorded on a different build of this map", "", "local", seconds);
             const auto &previous = ghosts.slots[slot];
             if (previous.handle) bh_ghost_free(live, previous.handle);
             ghosts.sources[slot] = ready->path.source;

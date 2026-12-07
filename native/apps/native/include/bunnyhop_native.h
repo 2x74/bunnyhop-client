@@ -530,6 +530,11 @@ const float *bh_studio_animation(BhContext *ctx, uint32_t handle, uint32_t anima
  */
 const char *bh_replay_header(BhContext *ctx, const char *path, size_t *byte_count);
 int bh_replay_load(BhContext *ctx, const char *path);
+/* The replay viewer's load: a replay from another build of the loaded map plays too, re-simulated on this build,
+ * with "differentBuild":true in bh_replay_info, and stops at the first checkpoint this build doesn't reproduce.
+ * Never continues as practice. Everything else (scores, copy start, exports) uses bh_replay_load. Ghosts
+ * (bh_ghost_load, bh_ghost_stream) also play another build's replay and are refused if it desyncs. */
+int bh_replay_load_watch(BhContext *ctx, const char *path);
 const char *bh_replay_info(BhContext *ctx, size_t *byte_count);
 int bh_replay_step(BhContext *ctx, BhSnapshot *out);
 int bh_replay_seek(BhContext *ctx, uint32_t tick, BhSnapshot *out);

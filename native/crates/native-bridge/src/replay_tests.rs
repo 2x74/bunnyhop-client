@@ -608,3 +608,99 @@ fn streamed_ghost_goes_past_the_loaded_ghost_limit() {
         bh_destroy(c);
     }
 }
+
+fn last_error(c: *mut BhContext) -> String {
+    unsafe { std::ffi::CStr::from_ptr(bh_last_error(c)).to_string_lossy().into_owned() }
+}
+
+unsafe fn replay_info(c: *mut BhContext) -> serde_json::Value {
+    let mut bytes = 0;
+    unsafe {
+        let raw = bh_replay_info(c, &mut bytes);
+        serde_json::from_slice(std::slice::from_raw_parts(raw.cast::<u8>(), bytes)).unwrap()
+    }
+}
+
+/// Every edit of a map changed its digest and refused all older ghosts and replays on native. The viewer and ghosts
+/// now re-simulate them on the current build, as the website does: an edit that leaves the world alone (here a file
+/// added to the pak) plays exactly as before.
+#[test]
+fn ghosts_and_the_viewer_play_a_replay_from_another_build_of_the_map() {
+    const TICKS: u64 = 600;
+    let fixture = Fixture::new();
+    let recorded_on = fixture.file("ground.bsp", &ground_bsp(&[]));
+    let edited = fixture.file("edited.bsp", &ground_bsp(&zip_files(&[("readme.txt", b"edited")])));
+    unsafe {
+        let replay = moving_replay(&fixture, &recorded_on, TICKS);
+        let same = bh_create();
+        let other = bh_create();
+        assert_eq!(bh_load_map(same, recorded_on.as_ptr(), ptr::null()), 1);
+        assert_eq!(bh_load_map(other, edited.as_ptr(), ptr::null()), 1);
+        assert_ne!(
+            (*same).map.as_ref().unwrap().map_sha256,
+            (*other).map.as_ref().unwrap().map_sha256
+        );
+        assert_eq!(bh_replay_load(same, replay.as_ptr()), 1);
+        assert_eq!(bh_replay_load_watch(other, replay.as_ptr()), 1);
+        assert_eq!(replay_info(same).get("differentBuild"), None);
+        assert_eq!(replay_info(other)["differentBuild"], true);
+        let mut snapshot = BhSnapshot::default();
+        assert_eq!(bh_replay_seek(same, 0, &mut snapshot), 1);
+        assert_eq!(bh_replay_seek(other, 0, &mut snapshot), 1);
+        for tick in 0..TICKS {
+            assert_eq!(bh_replay_step(same, &mut snapshot), 1);
+            assert_eq!(bh_replay_step(other, &mut snapshot), 1, "tick {tick}: {}", last_error(other));
+            assert!(snapshot_bytes(same) == snapshot_bytes(other), "tick {tick}");
+        }
+        // The same replay as a ghost and a comparison stream: same frames, and its info says it's another build.
+        let own = bh_ghost_load(same, replay.as_ptr());
+        let foreign = bh_ghost_load(other, replay.as_ptr());
+        assert!(own != 0 && foreign != 0, "{}", last_error(other));
+        for tick in [0, 1, 299, 300, 600] {
+            let (mut a, mut b) = (BhGhostFrame::default(), BhGhostFrame::default());
+            assert_eq!(bh_ghost_frame(same, own, tick, &mut a), 1);
+            assert_eq!(bh_ghost_frame(other, foreign, tick, &mut b), 1);
+            assert_eq!(format!("{a:?}"), format!("{b:?}"), "ghost frame {tick}");
+        }
+        let (streamed, info) = stream_ghost(other, &replay);
+        assert_eq!(streamed.frames.len(), TICKS as usize + 1);
+        assert_eq!(info["differentBuild"], true);
+        bh_destroy(same);
+        bh_destroy(other);
+    }
+}
+
+/// The other side of the line: when the edit moved the world, the viewer stops with a plain line at the first
+/// checkpoint that differs and the ghost is dropped. And only the viewer and ghosts relax the check: the plain load
+/// (scores, copy start, exports) still refuses another build, and a watched one never continues as practice.
+#[test]
+fn a_replay_from_another_build_stops_where_it_desyncs_and_stays_watch_only() {
+    let fixture = Fixture::new();
+    let recorded_on = fixture.file("ground.bsp", &ground_bsp(&[]));
+    let edited = fixture.file("edited.bsp", &ground_bsp(&zip_files(&[("readme.txt", b"edited")])));
+    let no_floor = fixture.file("no-floor.bsp", &bsp(&[]));
+    unsafe {
+        let replay = moving_replay(&fixture, &recorded_on, 600);
+        let c = bh_create();
+        assert_eq!(bh_load_map(c, edited.as_ptr(), ptr::null()), 1);
+        assert_eq!(bh_replay_load(c, replay.as_ptr()), 0);
+        assert_eq!(last_error(c), "replay BSP digest mismatch");
+        assert_eq!(bh_replay_load_watch(c, replay.as_ptr()), 1);
+        let mut snapshot = BhSnapshot::default();
+        assert_eq!(bh_replay_seek(c, 250, &mut snapshot), 1);
+        assert_eq!(bh_practice_from_replay(c, c"autohop".as_ptr()), 0);
+        assert_eq!(last_error(c), "a replay from another build of this map is watch-only");
+        bh_destroy(c);
+
+        let c = bh_create();
+        assert_eq!(bh_load_map(c, no_floor.as_ptr(), ptr::null()), 1);
+        assert_eq!(bh_replay_load_watch(c, replay.as_ptr()), 1);
+        assert_eq!(bh_replay_seek(c, 600, &mut snapshot), 0);
+        let error = last_error(c);
+        let line = ": this build of the map doesn't reproduce the recording exactly.";
+        assert!(error.starts_with("Desync at tick ") && error.ends_with(line), "{error}");
+        assert_eq!(bh_ghost_load(c, replay.as_ptr()), 0);
+        assert_eq!(last_error(c), replay::GHOST_DESYNC);
+        bh_destroy(c);
+    }
+}

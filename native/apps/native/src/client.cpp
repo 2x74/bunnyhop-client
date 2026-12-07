@@ -1290,9 +1290,11 @@ int run(const native::Options &opt) {
         } else {
             try {
                 viewer.session = native::ReplaySession::open(
-                        core.get(), path, full_recording, native::ReplaySession::Seek::later
+                        core.get(), path, full_recording, native::ReplaySession::Seek::later, true
                 );
                 bh_replay_keyframes(core.get(), 1);
+                if (viewer.session.info.value("differentBuild", false))
+                    toast("Recorded on a different build of this map, so playback may desync.", 5000);
             } catch (const std::exception &error) {
                 reset();
                 throw std::runtime_error(std::string("Loading native replay: ") + error.what());

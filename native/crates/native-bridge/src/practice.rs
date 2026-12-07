@@ -26,6 +26,9 @@ pub unsafe extern "C" fn bh_practice_from_replay(
             if playback.error.is_some() {
                 return Err("desynced replay is watch-only".into());
             }
+            if playback.other_build {
+                return Err("a replay from another build of this map is watch-only".into());
+            }
             let info: serde_json::Value = serde_json::from_slice(playback.data.info.as_bytes())
                 .map_err(|e| e.to_string())?;
             let expected_style = if info["track"].as_u64().unwrap_or(0) > 0 {
