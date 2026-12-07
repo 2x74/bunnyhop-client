@@ -24,6 +24,7 @@ void fail(const std::string &where, const std::string &what) {
 class CappedStore : public native::MemoryKeyValueStore {
 public:
     std::optional<size_t> cap;
+
     bool set_item(const std::string &key, const std::string &value) override {
         const bool index = key == "bh.cps.v1.index";
         if (cap && !index && !get_item(key) && items() >= *cap) return false;
@@ -106,11 +107,13 @@ void replay_case(const Json &item) {
         const auto result = run_step(steps[i], store, storage);
         ++compared;
         if (result != results[i].at("result"))
-            fail(where, "answered " + result.dump().substr(0, 300) + ", expected "
-                                + results[i].at("result").dump().substr(0, 300));
+            fail(where,
+                 "answered " + result.dump().substr(0, 300) + ", expected "
+                         + results[i].at("result").dump().substr(0, 300));
         if (storage.to_json() != results[i].at("stored"))
-            fail(where, "stored " + storage.to_json().dump().substr(0, 400) + ", expected "
-                                + results[i].at("stored").dump().substr(0, 400));
+            fail(where,
+                 "stored " + storage.to_json().dump().substr(0, 400) + ", expected "
+                         + results[i].at("stored").dump().substr(0, 400));
     }
 }
 

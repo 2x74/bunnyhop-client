@@ -121,9 +121,20 @@ struct IndexEntry {
 }  // namespace cp_store_detail
 
 inline const std::vector<std::string> &stored_style_ids() {
-    static const std::vector<std::string> ids = {"autohop", "legit",     "scroll",   "wonly",
-                                                 "sideways", "hsw",      "backwards", "adonly",
-                                                 "lowgrav", "segmented", "infinite",  "autostrafe"};
+    static const std::vector<std::string> ids = {
+            "autohop",
+            "legit",
+            "scroll",
+            "wonly",
+            "sideways",
+            "hsw",
+            "backwards",
+            "adonly",
+            "lowgrav",
+            "segmented",
+            "infinite",
+            "autostrafe"
+    };
     return ids;
 }
 
@@ -157,7 +168,9 @@ inline std::optional<StoredCheckpoints> parse_stored(const std::optional<std::st
     out.at = size_t(*at);
     for (const auto &item : *list) {
         if (!item.is_object()) return std::nullopt;
-        const auto field = [&item](const char *name) { return item.contains(name) ? item[name] : nlohmann::json(); };
+        const auto field = [&item](const char *name) {
+            return item.contains(name) ? item[name] : nlohmann::json();
+        };
         const auto position = field("p"), velocity = field("v"), angles = field("a"), style = field("s");
         if (!vector_within(position, world_limit) || !vector_within(velocity, speed_limit)) return std::nullopt;
         if (!angles.is_array() || angles.size() != 2 || !number_within(angles[0], max_yaw_degrees)
@@ -185,8 +198,8 @@ inline std::optional<std::string> encode_stored(const StoredCheckpoints &stored)
     if (!count) return std::nullopt;
     const double at = std::clamp(double(stored.at) - double(drop), 0.0, double(count - 1));
     const auto vector_text = [](const std::array<double, 3> &v) {
-        return "[" + number_text(round_to(v[0])) + "," + number_text(round_to(v[1])) + ","
-               + number_text(round_to(v[2])) + "]";
+        return "[" + number_text(round_to(v[0])) + "," + number_text(round_to(v[1])) + "," + number_text(round_to(v[2]))
+               + "]";
     };
     std::string text = "{\"at\":" + number_text(at) + ",\"list\":[";
     for (size_t i = drop; i < stored.list.size(); ++i) {
@@ -202,8 +215,9 @@ inline std::optional<std::string> encode_stored(const StoredCheckpoints &stored)
 
 class CheckpointStore {
 public:
-    explicit CheckpointStore(KeyValueStore *storage, std::function<double()> now) :
-        storage_(storage), now_(std::move(now)) {}
+    explicit CheckpointStore(KeyValueStore *storage, std::function<double()> now)
+        : storage_(storage)
+        , now_(std::move(now)) {}
 
     // The kept list of a map + style + track, or nothing (none, not kept for that style, unreadable). Marks it used.
     std::optional<StoredCheckpoints> load(const std::string &map, const std::string &style, uint32_t track) {
@@ -316,7 +330,9 @@ private:
 
     void remove(std::vector<IndexEntry> &index, const IndexEntry &entry) {
         storage_->remove_item(entry.key);
-        const auto same_key = [&entry](const IndexEntry &e) { return e.key == entry.key; };
+        const auto same_key = [&entry](const IndexEntry &e) {
+            return e.key == entry.key;
+        };
         const auto at = std::find_if(index.begin(), index.end(), same_key);
         if (at != index.end()) index.erase(at);
     }
@@ -348,14 +364,15 @@ public:
         if (found == items_.end()) return std::nullopt;
         return found->second;
     }
+
     bool set_item(const std::string &key, const std::string &value) override {
         items_[key] = value;
         changed_ = true;
         return true;
     }
-    void remove_item(const std::string &key) override {
-        changed_ |= items_.erase(key) != 0;
-    }
+
+    void remove_item(const std::string &key) override { changed_ |= items_.erase(key) != 0; }
+
     std::vector<std::string> keys() const override {
         std::vector<std::string> out;
         for (const auto &item : items_)
@@ -369,13 +386,11 @@ public:
         for (const auto &[key, value] : saved.items())
             if (value.is_string()) items_[key] = value.get<std::string>();
     }
-    nlohmann::json to_json() const {
-        return nlohmann::json(items_);
-    }
+
+    nlohmann::json to_json() const { return nlohmann::json(items_); }
+
     // Whether anything changed since the last call.
-    bool take_changed() {
-        return std::exchange(changed_, false);
-    }
+    bool take_changed() { return std::exchange(changed_, false); }
 
 private:
     std::map<std::string, std::string> items_;

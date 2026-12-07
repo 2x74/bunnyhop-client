@@ -23,6 +23,7 @@ public:
     static constexpr std::uintmax_t max_file_bytes = 2 * 1024 * 1024;
 
     explicit KeptCheckpoints(std::function<double()> now = epoch_ms) : store_(&storage_, std::move(now)) {}
+
     // The store points at storage_.
     KeptCheckpoints(const KeptCheckpoints &) = delete;
     KeptCheckpoints &operator=(const KeptCheckpoints &) = delete;
@@ -54,8 +55,8 @@ public:
 
     // Brings back the kept list of a selected style + track once per visit, after the checkpoints there are. Returns
     // how many came back.
-    size_t restore(Practice &practice, BhContext *core, const std::string &map, const std::string &style,
-                   uint32_t track) {
+    size_t
+    restore(Practice &practice, BhContext *core, const std::string &map, const std::string &style, uint32_t track) {
         if (!keeps_checkpoints(style) || map.empty()) return 0;
         const auto key = list_key(style, track);
         if (find_list(key)) return 0;
@@ -71,8 +72,15 @@ public:
     }
 
     // A visit's restore (see restore) where practice works and Keep checkpoints is on, and the file written after.
-    void come_back(Practice &practice, BhContext *core, const std::string &map, const std::string &style,
-                   uint32_t track, bool allowed, JsonFileWriter &writer) {
+    void come_back(
+            Practice &practice,
+            BhContext *core,
+            const std::string &map,
+            const std::string &style,
+            uint32_t track,
+            bool allowed,
+            JsonFileWriter &writer
+    ) {
         if (allowed) restore(practice, core, map, style, track);
         flush(writer);
     }
@@ -91,7 +99,9 @@ public:
         for (const auto &group : groups)
             if (!find_list(group.key)) visit_lists_.push_back({group.key, group.style, group.track});
         for (const auto &list : visit_lists_) {
-            const auto same_list = [&list](const Group &g) { return g.key == list.key; };
+            const auto same_list = [&list](const Group &g) {
+                return g.key == list.key;
+            };
             const auto group = std::find_if(groups.begin(), groups.end(), same_list);
             if (group == groups.end()) {
                 store_.save(map, list.style, list.track, {});
@@ -119,10 +129,12 @@ public:
 
 private:
     enum class Line { none, owed, said };
+
     struct VisitList {
         std::string key, style;
         uint32_t track;
     };
+
     struct Group {
         std::string key, style;
         uint32_t track;
