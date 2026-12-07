@@ -3,6 +3,8 @@
 #include "settings.hpp"
 #include <array>
 #include <optional>
+#include <string>
+#include <utility>
 #include <vector>
 
 namespace native {
@@ -202,9 +204,17 @@ inline bool restart_hold_needed(bool hold_restart, int hold_after_minutes, doubl
 
 // Hold-to-restart ignores autorepeat, cancels on release/focus transitions and
 // fires only once. Wheel bindings cannot be held and act immediately, as on web.
+// Since 0.9.10 it also holds the long run guard's keys (run_guard.hpp): style, practice, noclip, teleports.
 struct RestartGuard {
     double started = -1;
     std::string action;
+    // The key let go before the hold completed: the caller says which key to hold (web restart-guard.ts "tap").
+    std::string tapped;
+
+    std::optional<std::string> take_tap() {
+        if (tapped.empty()) return std::nullopt;
+        return std::exchange(tapped, std::string());
+    }
 
     void cancel() {
         started = -1;
@@ -236,7 +246,10 @@ struct RestartGuard {
             cancel();
             return result;
         }
-        if (!held) cancel();
+        if (!held) {
+            tapped = action;
+            cancel();
+        }
         return {};
     }
 };

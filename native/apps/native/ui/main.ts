@@ -88,6 +88,7 @@ import { NativeGainLogs } from "./gain-logs-native";
 import { gainLogs } from "../../web/src/ssj";
 
 import { pauseScreen } from "./pause-menu";
+import { NativeRunGuard } from "./run-guard-native";
 import { setGameInfo } from "../../web/src/feedback/state";
 import { latestMouseDiagnostics } from "./mouse-diagnostics";
 import { installMenuBackdrop, requestBackdrop, syncBackdrop } from "./menu-backdrop";
@@ -193,6 +194,14 @@ let finishSummary: FinishSummary | null = null;
 let timerStatus = 0;
 let runServiceStatus: string | null = null;
 const RUN_TIMER_RUNNING = 1;
+/** Long run guard (run-guard-native.ts): typed commands and the pause menu's rows that end or taint a long run ask. */
+const runGuard = new NativeRunGuard({
+  prefs: () => {
+    const p = prefs.get();
+    return { always: p.holdRestart, afterMin: p.holdRestartAfter };
+  },
+  confirm: (dialog) => confirmDialog(dialog),
+});
 const app = document.getElementById("menu")!;
 const status = document.getElementById("native-status")!;
 const flash = document.getElementById("native-notice")!;
@@ -254,8 +263,15 @@ const nativeDaily = new NativeDaily({ line: (line) => send({ type: "daily", line
 /** The player's own style while the Daily plays in the day's: the next map goes back to it (web: the page's style). */
 let styleBeforeDaily: StyleId | null = null;
 function playDaily(day: string, map: string, style?: string, endsAt?: number): void {
+  if (state.map && map !== state.map) {
+    void runGuard.menu("ends", () => playDailyNow(day, map, style, endsAt));
+    return;
+  }
+  playDailyNow(day, map, style, endsAt);
+}
+function playDailyNow(day: string, map: string, style?: string, endsAt?: number): void {
   styleBeforeDaily ??= state.style;
-  selectMapIn(map, nativeDaily.play(day, map, style, endsAt) as StyleId, false);
+  selectMapIn(map, nativeDaily.play(day, map, style, endsAt) as StyleId, false, false);
 }
 /**
  * A Daily room plays the day's style, as the Daily entry does, without making it the saved style (web: the room's
@@ -273,12 +289,17 @@ function playDailyRoom(daily: RoomDaily): void {
   state.style = style;
   send({ type: "style", id: style, remember: false });
 }
-function selectMap(id: string): void {
+/** `ask`: another map ends the run, so a long one asks first; the console's typed `map` goes at once. */
+function selectMap(id: string, ask = true): void {
   const style = styleBeforeDaily ?? state.style;
   styleBeforeDaily = null;
-  selectMapIn(id, style);
+  selectMapIn(id, style, true, ask);
 }
-function selectMapIn(id: string, style: StyleId, remember = true): void {
+function selectMapIn(id: string, style: StyleId, remember = true, ask = true): void {
+  if (ask && state.map && id !== state.map) {
+    void runGuard.menu("ends", () => selectMapIn(id, style, remember, false));
+    return;
+  }
   pickMap(id, {
     map: () => state.map,
     leaving: [
@@ -453,8 +474,12 @@ function render(): void {
             on: state.practice.mode,
             count: state.practice.count,
             toggle: () => {
-              send({ type: "practice", action: "toggle" });
-              send({ type: "resume" });
+              const toggle = () => {
+                send({ type: "practice", action: "toggle" });
+                send({ type: "resume" });
+              };
+              if (state.practice.mode) toggle();
+              else void runGuard.menu("taints", toggle);
             },
             checkpoints: () => {
               send({ type: "practice", action: "menu" });
@@ -469,15 +494,18 @@ function render(): void {
       room: !!roomService.view.id,
       restartKey: state.settings.binds.restart?.[0],
       resume: () => send({ type: "resume" }),
-      restart: () => send({ type: "restart" }),
-      leave: leaveMap,
+      restart: () => void runGuard.menu("ends", () => send({ type: "restart" })),
+      leave: () => void runGuard.menu("ends", leaveMap),
       quit: () => exitFromMenu(true),
       practice,
       binds: state.settings.binds,
       // (No in-place track switch on the host: the map is selected again on its main track.)
       mainTrack:
         state.track && !gauntlet.id
-          ? () => send({ type: "selectMap", id: state.map!, style: state.style, track: 0 })
+          ? () =>
+              void runGuard.menu("ends", () =>
+                send({ type: "selectMap", id: state.map!, style: state.style, track: 0 }),
+              )
           : null,
       replayTab: {
         watchPB: () => void watchRequest({ target: { pb: true } }).catch((error) => notice((error as Error).message)),
@@ -516,8 +544,12 @@ function render(): void {
           notice(gauntlet.modeLock);
           return;
         }
-        setSelectedStyle(id);
-        render();
+        const pick = () => {
+          setSelectedStyle(id);
+          render();
+        };
+        if (id === state.style) pick();
+        else void runGuard.menu("ends", pick);
       },
       web: openWeb,
     });
@@ -811,6 +843,11 @@ function receive(value: unknown): void {
     const timer = (value as { timer: unknown }).timer;
     const next = readFinish(timer);
     timerStatus = Number((timer as { status?: unknown } | null)?.status) || 0;
+    const seconds = Number((timer as { seconds?: unknown } | null)?.seconds) || 0;
+    // (This report's practice, when it has one: state may not have taken it yet.)
+    const practice = (value as { practice?: { active?: unknown } }).practice;
+    const practicing = practice ? practice.active === true : state.practice.active;
+    runGuard.timer(seconds, timerStatus === RUN_TIMER_RUNNING, practicing);
     finishChanged = JSON.stringify(next) !== JSON.stringify(finishSummary);
     finishSummary = next;
   }
@@ -896,10 +933,14 @@ const roomService = new NativeRoomService({
 onHeldLoadout(() => roomService.heldKnifeChanged());
 // !logs, cl_logs and Settings change the bar the room is asked for.
 prefs.watch(() => roomService.syncLogs());
-const chatService = new NativeChatService(roomService, () => {
-  send({ type: "chatAction", action: "openRoom" } as unknown as Parameters<typeof send>[0]);
-  show("room");
-});
+const chatService = new NativeChatService(
+  roomService,
+  () => {
+    send({ type: "chatAction", action: "openRoom" } as unknown as Parameters<typeof send>[0]);
+    show("room");
+  },
+  runGuard,
+);
 /** Exit game (exit-game.ts): the main menu and the console never ask; the pause menu asks during a timed run. */
 function exitFromMenu(ask: boolean): void {
   void exitGame(
@@ -947,7 +988,7 @@ installNativeConsole({
   map: (name) => {
     const id = name.trim().toLowerCase();
     if (!/^[\w.-]{1,64}$/.test(id)) return `"${name}" isn't a map name.`;
-    selectMap(id);
+    selectMap(id, false);
     return null;
   },
   maps: async () => (await fetchMapIndex()).map((entry) => entry.name),
@@ -1004,6 +1045,7 @@ const teardownMap = leaveMapTeardown({
 });
 function leaveMap(): void {
   if (!state.map) return;
+  runGuard.clear();
   teardownMap();
   send({ type: "leaveMap" });
 }
@@ -1143,6 +1185,7 @@ window.bunnyhopNativeMenu = {
   onRoomCommand: (value) => {
     roomService.command(value);
   },
+  onRunClock: (value) => runGuard.update(value),
   onRoomPractice: (value) => roomService.practice(value === true),
   onVoiceUp: (value) => void roomService.voice.up(value),
   // A friend pressed Join on your Discord activity. The host has already checked the secret.
@@ -1156,8 +1199,10 @@ window.bunnyhopNativeMenu = {
   onPracticeFromReplayResult: (value) => practiceFromReplay.receive(value),
   joinRoom: (id) => {
     if (typeof id !== "string" || !/^(?:[a-z0-9][a-z0-9-]{0,31}|p-[a-z2-7]{10})$/.test(id)) return;
-    void roomService.join(id).catch(() => notice("Couldn't join that room."));
-    show("room");
+    void runGuard.menu("ends", () => {
+      void roomService.join(id).catch(() => notice("Couldn't join that room."));
+      show("room");
+    });
   },
   onChatLink: (raw: string) => {
     const url = safeNativeChatUrl(raw);
@@ -1253,8 +1298,10 @@ window.addEventListener("bunnyhop:navigate", (event) => {
   }
   const room = url.searchParams.get("server") ?? url.searchParams.get("lobby");
   if (room) {
-    show("room");
-    void roomService.join(room).catch((error) => notice(error.message));
+    void runGuard.menu("ends", () => {
+      show("room");
+      void roomService.join(room).catch((error) => notice(error.message));
+    });
     return;
   }
   // A gauntlet attempt (ui/gauntlets.ts Start / Resume: /?map=<map>&gauntlet=<id>): played here, not in the browser.

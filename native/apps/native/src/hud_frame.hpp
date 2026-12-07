@@ -19,6 +19,7 @@ class RoomState;
 class RoomModes;
 class RacePicker;
 struct LeaveHold;
+struct RestartGuard;
 
 struct HudFrame {
     BhContext *core;
@@ -37,6 +38,8 @@ struct HudFrame {
     const NativeTriggerMenu &trigger_menu;
     const RacePicker &race_picker;
     const LeaveHold &leave_hold;
+    // Its hold draws the same ring as leaving: restart and the long run guard's keys.
+    const RestartGuard &restart_guard;
     const BhState &curr;
     float view_pitch;
     float view_yaw;

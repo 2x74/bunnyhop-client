@@ -30,6 +30,8 @@ import { parseTimescale } from "../../web/src/practice-mode/timescale";
 import { registerStrafeTrainerCommand } from "./chat-features";
 import { registerMapLookCommands } from "./map-looks";
 import type { NativeRoomService } from "./room-service";
+import type { NativeRunGuard } from "./run-guard-native";
+import { styleLabel, type StyleId } from "../../web/src/styles";
 
 // Kept explicit so the host can validate actions without accepting arbitrary
 // console commands or JS. The native host remains authoritative for all rules.
@@ -117,6 +119,8 @@ export class NativeChatService {
   constructor(
     private room: NativeRoomService,
     private openRoom: () => void,
+    /** Long run guard for typed commands (run-guard-native.ts); none: they act at once. */
+    private guard: NativeRunGuard | null = null,
   ) {
     this.copyStart = new NativeCopyStart({
       context: () => ({ map: state.map, style: state.style, track: state.track, loading: !!state.loading }),
@@ -268,6 +272,13 @@ export class NativeChatService {
         return !state.gauntlet.id && !state.loading;
       },
     );
+    // A style switch ends the run: a long one wants the command typed again (web chat-game.ts setStyle).
+    const setStyle = (id: StyleId): boolean => {
+      if (this.guard && !this.guard.typed(`style:${id}`, "ends", null, `switch to ${styleLabel(id)}`, reply))
+        return false;
+      styleSwitch.set(id);
+      return true;
+    };
     const player = (query: string) => {
       const q = query.trim().toLowerCase();
       return (
@@ -302,8 +313,11 @@ export class NativeChatService {
           void this.copyStart.command(arg, answer);
         },
         style: () => styleSwitch.style(),
-        setStyle: (id) => styleSwitch.set(id),
-        practice: (action) => send({ type: "practice", action }),
+        setStyle,
+        practice: (action, answer) => {
+          if (this.guard && !this.guard.typedPractice(action, answer)) return;
+          send({ type: "practice", action });
+        },
         // The website's !freecam / !fc / !freelook: the host flies the camera (freecam.hpp), or free look while watching.
         freecam: () => send({ type: "chatAction", action: "freecam" }),
         record: (kind, answer) => {
@@ -334,8 +348,10 @@ export class NativeChatService {
                 return;
               }
               const p = player(query);
-              if (p && p.slot !== this.room.view.you) this.room.command({ t: "spec", target: p.slot });
-              else reply(`No player "${query}".`);
+              if (!p || p.slot === this.room.view.you) return reply(`No player "${query}".`);
+              const watching = this.room.view.players.find((q) => q.slot === this.room.view.you)?.spec != null;
+              if (!watching && this.guard && !this.guard.spectate(reply)) return;
+              this.room.command({ t: "spec", target: p.slot });
             },
             hidePlayers: (toggle) => {
               this.hidden = toggle ? !this.hidden : false;

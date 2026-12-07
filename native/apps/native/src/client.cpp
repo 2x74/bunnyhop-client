@@ -80,6 +80,7 @@
 #include "room_state.hpp"
 #include "room_bridge.hpp"
 #include "spectate_hud.hpp"
+#include "run_guard.hpp"
 #include "voice_load.hpp"
 #include "room_modes.hpp"
 #include "tutorial_runner.hpp"
@@ -442,6 +443,7 @@ int run(const native::Options &opt) {
     native::InputBackend input_backend(video_driver ? video_driver : "");
     native::Chat chat;
     native::RestartGuard restart_guard;
+    native::AskAgain spectate_again;
     native::WatchedHud watched_hud;
     native::AutoRestart auto_restart;
     native::RacePicker race_picker;
@@ -1664,13 +1666,19 @@ int run(const native::Options &opt) {
                     }
                     return;
                 }
-                if (!instant && (action == "restart" || action == "restartMain" || action == "restartBonus")) {
+                // Long run guard (run_guard.hpp): R / B / M as before, plus style, practice, noclip and teleports.
+                if (const auto *guarded = instant ? nullptr : native::guarded_key(action)) {
                     BhRunState timing{};
                     if (core) bh_run_state(core.get(), &timing);
-                    const double run_seconds = timing.status == 1 ? timing.seconds : 0;
-                    const bool hold = native::restart_hold_needed(
-                            prefs.hold_restart, prefs.hold_restart_after_minutes, run_seconds
-                    );
+                    if (core) practice.segment_status(bh_segment_loads(core.get()));
+                    native::KeyGuardContext context;
+                    context.run = {timing.status == 1 ? timing.seconds : 0, practice.active};
+                    context.prefs = {prefs.hold_restart, prefs.hold_restart_after_minutes};
+                    context.acts = action == "cycleStyle" ? gauntlet_id.empty() : practice_reason().empty();
+                    context.practice = &practice;
+                    context.timed = timing.status == 1;
+                    context.flight_allowed = native::InfiniteFlight::allowed(core.get());
+                    const bool hold = native::key_hold_needed(*guarded, context);
                     if (!restart_guard.press(action, epoch_ms(), hold, timing.status == 1, wheel)) return;
                 }
                 if (action == "practice" || action == "noclip" || action == "cpSave" || action == "cpTeleport"
@@ -1799,6 +1807,18 @@ int run(const native::Options &opt) {
                     ))
                     return;
                 if (const auto pick = free_cameras.picker.key(code, down, repeat); pick.handled) {
+                    if (pick.watch && !room.spectator_target) {
+                        // Long run guard (run_guard.hpp): watching someone ends your run, so a long one picks twice.
+                        BhRunState timing{};
+                        if (core) bh_run_state(core.get(), &timing);
+                        const native::GuardRun run{timing.status == 1 ? timing.seconds : 0, practice.active};
+                        const native::GuardPrefs guard_prefs{prefs.hold_restart, prefs.hold_restart_after_minutes};
+                        if (native::guard_needed(native::GuardEffect::ends, false, run, guard_prefs)
+                            && !spectate_again.confirm("spec", timing.start_tick, epoch_ms())) {
+                            chat.push(native::spectate_again_line(run.run_seconds), "", "local", epoch_ms() / 1000.);
+                            return;
+                        }
+                    }
                     if ((pick.watch || pick.stop) && menu && menu_ready)
                         menu->evaluate_js(native::spectate_script(pick.watch));
                     return;
@@ -2161,11 +2181,19 @@ int run(const native::Options &opt) {
                                         if (!race_picker.count) toast("No other players to race.");
                                         if (menu_cursor.hold(numbered_menus.chat_menu_open(), captured && focused))
                                             native::show_menu_cursor(window.get(), true);
-                                    } else if (!text.empty() && menu && menu_ready)
+                                    } else if (!text.empty() && menu && menu_ready) {
+                                        // The run clock first: typed commands that end or taint a long run ask first.
+                                        BhRunState timing{};
+                                        if (core) bh_run_state(core.get(), &timing);
+                                        if (core) practice.segment_status(bh_segment_loads(core.get()));
                                         menu->evaluate_js(
-                                                "window.bunnyhopNativeMenu?.onChatSubmit?.("
+                                                native::run_clock_script(
+                                                        timing, practice, native::InfiniteFlight::allowed(core.get())
+                                                )
+                                                + "window.bunnyhopNativeMenu?.onChatSubmit?.("
                                                 + nlohmann::json(text).dump() + ")"
                                         );
+                                    }
                                 }
                             } else if (shortcut && event.key.scancode == SDL_SCANCODE_V) {
                                 char *text = SDL_GetClipboardText();
@@ -3569,6 +3597,9 @@ int run(const native::Options &opt) {
                     epoch_ms(), held_action(restart_guard.action), !captured || chat.active || viewer.active
             ))
             act(*ready, false, true);
+        if (const auto tapped = restart_guard.take_tap())
+            if (const auto *guarded = native::guarded_key(*tapped))
+                toast(native::hold_hint(*guarded, input_timeline.binds().codes(*tapped)), 2500);
         video.step(captured && !viewer.active);
         viewer.ui_shown = viewer.active && viewer.ui_open && menu && menu->visible();
         viewer.wrap_loop(curr.tick);
@@ -4530,6 +4561,7 @@ int run(const native::Options &opt) {
                     trigger_menu,
                     race_picker,
                     leave_hold,
+                    restart_guard,
                     curr,
                     float(camera_input.pitch),
                     float(camera_input.yaw()),
