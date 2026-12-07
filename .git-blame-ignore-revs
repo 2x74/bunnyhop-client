@@ -6,3 +6,6 @@
 
 # Prettier: mechanical native TypeScript reformat.
 06ad3aa35c86e3013ceeaf792e3374ff135bef79
+
+# clang-format: native client lambda and precipitation sources.
+98e62efa129feff6d0a91718c5de6800cf7f34fc
