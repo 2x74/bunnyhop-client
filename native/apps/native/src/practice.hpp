@@ -4,6 +4,7 @@
 #include "infinite_flight.hpp"
 #include "practice_timescale.hpp"
 #include <algorithm>
+#include <array>
 #include <string>
 #include <vector>
 
@@ -15,9 +16,14 @@ constexpr size_t max_checkpoints = 1000;
 // The bridge owns snapshots, replay paths and timer rules for practice and Segmented.
 struct Practice {
     struct Checkpoint {
+        // The bridge's snapshot; 0 for one kept from an earlier visit (kept_checkpoints.hpp), which has none.
         uint32_t handle;
         std::string selected, style;
         uint32_t track;
+        // Where the player was, the speed and the view: what a kept checkpoint keeps.
+        std::array<double, 3> position{}, velocity{};
+        double yaw = 0, pitch = 0;
+        bool kept() const { return handle == 0; }
     };
 
     bool mode = false, active = false, noclip = false, menu_open = false;
@@ -72,9 +78,7 @@ struct Practice {
     // Drops the checkpoints and practice state. The attempt itself goes on (a room join, a gauntlet, a replay), so
     // what it flew stays with it until it restarts, as the website's PracticeAttempt only resets with the attempt.
     void clear(BhContext *core) {
-        if (core)
-            for (const auto &cp : checkpoints)
-                bh_practice_free(core, cp.handle);
+        free_snapshots(core);
         const auto flight = infinite_flight;
         *this = Practice{};
         infinite_flight = flight;
@@ -93,16 +97,31 @@ struct Practice {
         current = checkpoints.empty() ? 0 : std::min(at, checkpoints.size() - 1);
     }
 
-    void retain(Checkpoint cp) {
+    // A new checkpoint goes last and becomes current. Past max_checkpoints the oldest go (kept ones count too).
+    void retain(Checkpoint cp, BhContext *core = nullptr) {
         checkpoints.push_back(std::move(cp));
+        drop_oldest_past_max(core);
         current = checkpoints.size() - 1;
+    }
+
+    // Checkpoints kept from an earlier visit go after the others (web Checkpoints.addKept); the kept list's current
+    // one becomes current. Returns how many came back.
+    size_t add_kept(std::vector<Checkpoint> kept, size_t kept_current, BhContext *core = nullptr) {
+        if (kept.empty()) return 0;
+        const auto first = checkpoints.size();
+        const auto added = kept.size();
+        for (auto &cp : kept)
+            checkpoints.push_back(std::move(cp));
+        const auto dropped = drop_oldest_past_max(core);
+        current = std::min(first - dropped + kept_current, checkpoints.size() - 1);
+        return added;
     }
 
     // Deletes the current checkpoint (web Checkpoints.remove, 0.0.44): the one after it becomes current, or the one
     // before when it was the last. False when there is none. Practice mode, noclip and the run carry on.
     bool remove(BhContext *core) {
         if (checkpoints.empty()) return false;
-        if (core) bh_practice_free(core, checkpoints[current].handle);
+        if (core && !checkpoints[current].kept()) bh_practice_free(core, checkpoints[current].handle);
         checkpoints.erase(checkpoints.begin() + std::ptrdiff_t(current));
         current = checkpoints.empty() ? 0 : std::min(current, checkpoints.size() - 1);
         return true;
@@ -111,9 +130,7 @@ struct Practice {
     // Deletes every checkpoint (web !clearcps). Returns how many there were; practice mode and the run carry on.
     size_t clear_checkpoints(BhContext *core) {
         const auto n = checkpoints.size();
-        if (core)
-            for (const auto &cp : checkpoints)
-                bh_practice_free(core, cp.handle);
+        free_snapshots(core);
         checkpoints.clear();
         current = 0;
         return n;
@@ -124,6 +141,23 @@ struct Practice {
     }
 
     size_t number() const { return checkpoints.empty() ? 0 : current + 1; }
+
+private:
+    void free_snapshots(BhContext *core) {
+        if (!core) return;
+        for (const auto &cp : checkpoints)
+            if (!cp.kept()) bh_practice_free(core, cp.handle);
+    }
+
+    size_t drop_oldest_past_max(BhContext *core) {
+        size_t dropped = 0;
+        while (checkpoints.size() > max_checkpoints) {
+            if (core && !checkpoints.front().kept()) bh_practice_free(core, checkpoints.front().handle);
+            checkpoints.erase(checkpoints.begin());
+            ++dropped;
+        }
+        return dropped;
+    }
 };
 
 // Rooms allow practice: the others see a practice tag, and a practice attempt is never submitted.

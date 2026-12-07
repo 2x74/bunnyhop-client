@@ -95,6 +95,7 @@ private:
     void start_timed_practice();
     void check_leave();
     void check_workers();
+    void check_kept_checkpoints();
     void write_result();
     void act(const std::string &action, bool wheel = false);
     void practice_action(const std::string &action);

@@ -14,7 +14,9 @@
 #include "client_util.hpp"
 #include "data_location.hpp"
 #include "replay_practice.hpp"
+#include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <fstream>
 #include <iostream>
 #include <stdexcept>
@@ -38,6 +40,8 @@ constexpr float overlay_scale_percent = 100;
 constexpr double fixture_fps = 60;
 constexpr float leave_progress_fraction = .5f;
 constexpr uint32_t seek_probe_ticks = 10;
+// A kept checkpoint's teleport leaves noclip where it was saved, or in free space just beside it.
+constexpr float kept_teleport_tolerance_units = 64;
 constexpr auto worker_shutdown_timeout = std::chrono::seconds(1);
 
 void check(bool ok, const char *why) {
@@ -66,6 +70,7 @@ int RuntimeSmoke::run() {
     check_replay();
     check_leave();
     check_workers();
+    check_kept_checkpoints();
     write_result();
     return 0;
 }
@@ -205,9 +210,12 @@ void RuntimeSmoke::check_gauntlet() {
 }
 
 void RuntimeSmoke::check_replay() {
+    // Watching a replay resets practice but keeps the checkpoints for when you play again (since 0.9.7).
+    const auto checkpoints = practice.checkpoints.size();
+    check(checkpoints > 0, "replay check needs a checkpoint");
     actions_.open_replay(data_location::from_utf8(opt.replay), "play", 0, true);
-    check(viewer.active && !practice.active && !practice.mode && practice.checkpoints.empty(),
-          "replay retained practice state");
+    check(viewer.active && !practice.active && !practice.mode && practice.checkpoints.size() == checkpoints,
+          "replay reset practice or lost the checkpoints");
     viewer.camera.set_mode("free");
     viewer.camera.initialized = true;
     viewer.camera.position = free_camera_position_units;
@@ -354,10 +362,36 @@ void RuntimeSmoke::check_workers() {
     check(gl.GetError() == GL_NO_ERROR, "OpenGL error");
 }
 
+// The checkpoints saved on the gauntlet's second map come back on the next visit to it, without snapshots. A
+// teleport to one is a practice teleport that stops the timer. Clear all forgets them for later visits too.
+void RuntimeSmoke::check_kept_checkpoints() {
+    actions_.load_map(opt.map, opt.content_root, "native-runtime-fixture-next", detail);
+    const auto &list = practice.checkpoints;
+    check(!list.empty() && std::all_of(list.begin(), list.end(), [](const auto &cp) { return cp.kept(); }),
+          "kept checkpoints did not come back on the next visit");
+    check(!practice.active && practice.number() > 0, "kept checkpoints tainted the attempt");
+    const auto &cp = list[practice.current];
+    practice_action("tele");
+    BhRunState timing{};
+    bh_run_state(core.get(), &timing);
+    check(practice.active && practice.tool == "teleport" && !practice.noclip && timing.status != 1,
+          "kept checkpoint teleport was not a practice teleport");
+    float distance_squared = 0;
+    for (size_t k = 0; k < 3; ++k)
+        distance_squared += float(std::pow(curr.position[k] - cp.position[k], 2));
+    check(distance_squared < kept_teleport_tolerance_units * kept_teleport_tolerance_units,
+          "kept checkpoint teleport went elsewhere");
+    practice_action("clear");
+    actions_.leave_map();
+    actions_.load_map(opt.map, opt.content_root, "native-runtime-fixture-next", detail);
+    check(practice.checkpoints.empty(), "Clear all left kept checkpoints");
+}
+
 void RuntimeSmoke::write_result() {
     const nlohmann::json result = {
             {"pass", true},
             {"practice", true},
+            {"keptCheckpoints", true},
             {"restart", true},
             {"newMap", true},
             {"replay", true},

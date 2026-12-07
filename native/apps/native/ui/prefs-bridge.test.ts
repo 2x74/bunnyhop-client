@@ -1,6 +1,8 @@
 import { afterEach, expect, test } from "bun:test";
 import { DEFAULT_PREFS, type Prefs } from "../../web/src/ui/settings";
 import { ConsoleRunner, uncommand } from "../../web/src/console/exec";
+import { findCvar, setCvar } from "../../web/src/console/cvars";
+import { WEB_ROWS } from "./settings-gates";
 import { state } from "./bridge";
 import {
   bindRepairPatch,
@@ -352,4 +354,21 @@ test("landfix defaults ON and crosses the requested-key bridge in both direction
   expect(patchBetween(nativeView({ ...p, landfix: false }, current), nativeView(p, current))).toEqual({
     landfix: true,
   });
+});
+
+test("Keep checkpoints (cl_cp_keep) defaults ON, crosses the bridge and shows its row once the host has the key", () => {
+  state.settingsKeys = [...Object.keys(state.settings), "practiceKeepCheckpoints"];
+  const entry = REQUESTED_KEYS.find((key) => key.key === "practiceKeepCheckpoints")!;
+  expect(entry.path).toBe("practice.keepCheckpoints");
+  expect(requestedDefault(entry)).toBe(true);
+  const current = host({ practiceKeepCheckpoints: true });
+  const p = clone(DEFAULT_PREFS);
+  setCvar(p, findCvar("cl_cp_keep")!, "0");
+  expect(p.practice.keepCheckpoints).toBe(false);
+  expect(patchBetween(nativeView(clone(DEFAULT_PREFS), current), nativeView(p, current))).toEqual({
+    practiceKeepCheckpoints: false,
+  });
+  pullHost(p, host({ practiceKeepCheckpoints: true }));
+  expect(p.practice.keepCheckpoints).toBe(true);
+  expect(WEB_ROWS["keys/Practice/Keep checkpoints"]).toEqual({ needs: ["practiceKeepCheckpoints"] });
 });

@@ -23,6 +23,12 @@ struct PracticeController : Practice {
          uint32_t track);
     void begin_flight(const BhState &state);
     bool exit_flight(BhContext *core, const Input &input, BhState &current, BhState &previous);
+    // A teleport to a checkpoint kept from an earlier visit (no snapshot): the noclip exit at its place, view and
+    // speed (Keep speed as usual), which finds free space nearby when a door that was open then is shut now. False
+    // when stuck in a wall.
+    bool teleport_kept(
+            BhContext *core, const std::string &run_style, bool keep_velocity, BhState &current, BhState &previous
+    );
     BhCmd restore(BhContext *core) const;
     BhState restore_velocity(BhContext *core, bool keep_velocity);
     nlohmann::json state(const std::string &unavailable, bool third_person, bool keep_velocity) const;

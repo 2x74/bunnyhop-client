@@ -44,7 +44,8 @@ nlohmann::json PracticeController::enter(
         RunHeartbeat &heartbeat,
         std::string &score_notice
 ) {
-    require(bh_practice_enter(core, used_tool == "noclip"), core, "Entering practice");
+    // Noclip and a kept checkpoint's teleport stop the timer: the run only starts again from a start zone.
+    require(bh_practice_enter(core, used_tool == "noclip" || used_tool == "kept"), core, "Entering practice");
     recorder.input.stop();
     recorder.clear(false);
     score_notice.clear();
@@ -67,12 +68,21 @@ void PracticeController::save(
     // The bridge keeps max_checkpoints within its byte budget. Past either, drop the oldest and retry, as the web
     // checkpoint store does: the new checkpoint always stays.
     while (!handle && !checkpoints.empty() && std::string(bh_last_error(core)).find("Segmented") == std::string::npos) {
-        bh_practice_free(core, checkpoints.front().handle);
+        if (!checkpoints.front().kept()) bh_practice_free(core, checkpoints.front().handle);
         checkpoints.erase(checkpoints.begin());
         handle = bh_practice_save(core, float(input.yaw()), float(input.pitch));
     }
     require(handle != 0, core, "Saving checkpoint");
-    retain({handle, selected_style, active_style, track});
+    BhState at{};
+    require(bh_state(core, &at), core, "Reading checkpoint");
+    Checkpoint saved{handle, selected_style, active_style, track};
+    for (int k = 0; k < 3; k++) {
+        saved.position[size_t(k)] = at.position[k];
+        saved.velocity[size_t(k)] = at.velocity[k];
+    }
+    saved.yaw = input.yaw();
+    saved.pitch = input.pitch;
+    retain(std::move(saved), core);
 }
 
 void PracticeController::begin_flight(const BhState &state) {
@@ -90,10 +100,29 @@ bool PracticeController::exit_flight(BhContext *core, const Input &input, BhStat
     return result;
 }
 
+bool PracticeController::teleport_kept(
+        BhContext *core, const std::string &run_style, bool keep_velocity, BhState &current_state, BhState &previous
+) {
+    const auto &cp = checkpoints[current];
+    // Another track's style: the core takes that style's settings, as a snapshot would carry them.
+    if (cp.style != run_style) require(bh_style_set(core, cp.style.c_str()), core, "Applying checkpoint style");
+    BhNoclipState place{};
+    for (size_t k = 0; k < 3; k++) {
+        place.position[k] = cp.position[k];
+        place.velocity[k] = keep_velocity ? cp.velocity[k] : 0;
+    }
+    BhSnapshot snapshot{};
+    const auto result = bh_practice_noclip_exit(core, &place, float(cp.yaw), float(cp.pitch), &snapshot);
+    noclip = false;
+    current_state = previous = snapshot.player;
+    return result != 0;
+}
+
 BhCmd PracticeController::restore(BhContext *core) const {
     BhSnapshot snapshot{};
     BhCmd view{};
     const auto handle = checkpoints[current].handle;
+    if (!handle) throw std::runtime_error("Restoring checkpoint: a kept checkpoint has no snapshot");
     const auto restored = segmented ? bh_segment_restore(core, handle, &view, &snapshot)
                                     : bh_practice_restore(core, handle, &view, &snapshot);
     require(restored, core, "Restoring checkpoint");

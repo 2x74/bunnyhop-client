@@ -188,6 +188,8 @@ inline Json default_settings() {
             {"muted", false},
             {"hudScale", 100.0},
             {"practiceKeepVelocity", true},
+            // Kept checkpoints (web practice.keepCheckpoints, cl_cp_keep): come back on the next visit to the map.
+            {"practiceKeepCheckpoints", true},
             {"hud", true},
             {"crosshair", true},
             {"viewmodel", true},
@@ -414,6 +416,7 @@ inline Json hud_capabilities() {
              "autoRestartWhen",
              "autoRestartAction",
              "holdRestartAfter",
+             "practiceKeepCheckpoints",
              "showHopFx",
              "firstPersonRobe",
              "audioKeySoundsEnabled",
