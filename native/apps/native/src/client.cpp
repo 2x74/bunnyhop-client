@@ -39,6 +39,7 @@
 #include "hud_demo.hpp"
 #include "capabilities.hpp"
 #include "practice_controller.hpp"
+#include "practice_segmented.hpp"
 #include "kept_checkpoints.hpp"
 #include "practice_mode.hpp"
 #include "knife_pool.hpp"
@@ -437,6 +438,7 @@ int run(const native::Options &opt) {
     native::FrameDiagnostics frame_diagnostics;
     native::TurnSettings configured_turns;
     native::RunRecorder recorder;
+    native::PracticeSegmented practice_segmented;
     native::RunLength run_length(bh_record_ranked_commands());
     auto &discord_settings = room_bridge.discord_settings;
     const char *video_driver = SDL_GetCurrentVideoDriver();
@@ -757,7 +759,9 @@ int run(const native::Options &opt) {
         const auto event = heartbeat.invalidate();
         heartbeat.restart();
         run_event(event);
-        if (practice.active || viewer.active || room.spectator_target || tutorial_practice() || zones.empty()
+        // Practice mode records too: its teleports can follow checkpoint paths to the Segmented board.
+        const bool practice_blocks = practice.active && !native::practice_records(practice, active_style);
+        if (practice_blocks || viewer.active || room.spectator_target || tutorial_practice() || zones.empty()
             || opt.frames || !opt.menu_smoke.empty())
             return;
         recorder.begin(
@@ -844,6 +848,7 @@ int run(const native::Options &opt) {
             practice.active = true;
             practice.tool = "spawn";
         }
+        practice.spawn_used = restart.practice;
         kept_weapons.restarted(practice.active || zones.empty(), settings.physics >= 10);
         begin_record();
         reset_feedback(false, true);
@@ -858,7 +863,8 @@ int run(const native::Options &opt) {
                 prefs.practice_keep_checkpoints
                         && native::practice_unavailable(
                                    true, false, map_id == native::TutorialRunner::map_id, !gauntlet_id.empty()
-                        ).empty(),
+                        )
+                                   .empty(),
                 json_writer
         );
         // (toast() is declared after reset; set its state directly.)
@@ -906,8 +912,8 @@ int run(const native::Options &opt) {
                     }
                     return;
                 }
-                const bool checkpoint_tool = action != "toggle" && action != "on" && action != "off"
-                                             && action != "keepVelocity";
+                const bool checkpoint_tool =
+                        action != "toggle" && action != "on" && action != "off" && action != "keepVelocity";
                 if (checkpoint_tool)
                     if (const auto line = kept_checkpoints.take_line()) toast(std::string(*line), 5000);
                 if (action == "menu") {
@@ -970,7 +976,10 @@ int run(const native::Options &opt) {
                             prefs.practice_keep_checkpoints,
                             json_writer
                     );
-                    practice.save(core.get(), input, selected_style, active_style, active_track);
+                    // A checkpoint saved where no run may submit taints a recording that later follows its path.
+                    const bool tainted = practice.spawn_used || practice.camera_used || practice.gun_used
+                                         || practice.slowed || turn_admission.local_only;
+                    practice.save(core.get(), input, selected_style, active_style, active_track, tainted);
                     if (prefs.practice_keep_checkpoints) kept_checkpoints.persist(practice, map_id);
                     kept_checkpoints.flush(json_writer);
                     toast("Checkpoint " + std::to_string(practice.number()) + " saved");
@@ -1021,30 +1030,37 @@ int run(const native::Options &opt) {
                             toast("Checkpoint " + std::to_string(practice.number()) + " of "
                                   + std::to_string(practice.checkpoints.size()));
                     } else {
-                        const auto view = practice.restore(core.get());
-                        if (practice.segmented) {
+                        // In Normal, a teleport that keeps the checkpoint's speed takes this attempt's recording
+                        // back along the checkpoint's path (practice_segmented.hpp), when this map's recording began.
+                        const bool may_follow = !practice.segmented && recorder.replay_map == map_id
+                                                && native::teleport_follows(cp, prefs.practice_keep_velocity);
+                        const auto restored = practice.restore(core.get(), may_follow);
+                        if (restored.followed) {
+                            if (const auto notice = practice.activate(core.get(), "teleport")) toast(*notice, 5000);
+                        }
+                        if (practice.segmented || restored.followed) {
                             recorder.resume_segment(core.get());
                             // A Segmented run is measured from its last load: its finish still reports an FPS.
                             recorder.diagnostics.start(
                                     SDL_GetTicksNS(), input_timeline.queue(), input_timeline.timed()
                             );
                             run_event(heartbeat.invalidate());
-                            practice.segment_status(bh_segment_loads(core.get()));
+                            if (practice.segmented) practice.segment_status(bh_segment_loads(core.get()));
                         } else {
                             practice_use("teleport");
                         }
+                        const bool load = practice.segmented || restored.followed;
                         practice.noclip = false;
                         active_style = cp.style;
                         active_track = cp.track;
-                        curr = practice.restore_velocity(core.get(), prefs.practice_keep_velocity);
+                        curr = practice.restore_velocity(core.get(), prefs.practice_keep_velocity || load);
                         prev = curr;
                         stair_camera.reset();
-                        // The replay explains a Segmented load by its loads trailer; a practice teleport is a
-                        // spawn set.
+                        // The replay explains a load by its loads trailer; a practice teleport is a spawn set.
                         input.set_angles(
-                                view.pitch,
-                                view.yaw,
-                                practice.segmented ? native::yaw_set_teleport : native::yaw_set_spawn
+                                restored.view.pitch,
+                                restored.view.yaw,
+                                load ? native::yaw_set_teleport : native::yaw_set_spawn
                         );
                         toast("Checkpoint " + std::to_string(practice.number()) + " of "
                               + std::to_string(practice.checkpoints.size()));
@@ -2954,6 +2970,24 @@ int run(const native::Options &opt) {
                             );
                             toast(failure.what());
                         }
+                    } else if (type == "submitSegmented") {
+                        // !submitseg: the last practice finish, when it was actual segments, as a Segmented run.
+                        if (auto offer = practice_segmented.take()) {
+                            const auto id = native::data_location::utf8(
+                                    native::data_location::from_utf8(offer->path).filename()
+                            );
+                            replay_library.archive(id, offer->summary, false);
+                            refresh_replays();
+                            const auto event = native::PracticeSegmented::event(
+                                    *offer,
+                                    identity.value("build", std::string("bunnyhop-native/local")),
+                                    identity.value("wasm", std::string())
+                            );
+                            menu->evaluate_js("window.bunnyhopNativeMenu?.onRunEvent?.(" + event.dump() + ")");
+                            toast(std::string(native::PracticeSegmented::sending_line));
+                        } else {
+                            toast(std::string(native::PracticeSegmented::nothing_line), 5000);
+                        }
                     } else if (type == "practice")
                         practice_action(
                                 message.at("action").get<std::string>(),
@@ -3760,6 +3794,7 @@ int run(const native::Options &opt) {
             const double counts_before = input.yaw_counts;
             input_scheduler.place_tick(tick_ns);
             if (!viewer.active && timescale != 1) practice.slowed = true;
+            if (!viewer.active && third_person) practice.camera_used = true;
             input_timeline.take_tick(input, sim_ns, input_scheduler.real_tick_ns(tick_ns), opt.frames != 0);
             const double mouse_counts = input.yaw_counts - counts_before;
             // A track-style switch restarts facing where this tick's mouse motion turned the view, and drops the
@@ -3830,6 +3865,10 @@ int run(const native::Options &opt) {
                         input.pulse = (input.pulse & ~native::weapon_command_mask) | (give << native::give_shift);
                     }
                 }
+                // Whatever asked for it (the gun menu, a kept weapon after a restart), a gun no ranked run may hold
+                // keeps this attempt off the Segmented board.
+                const uint32_t given = (input.pulse & native::give_mask) >> native::give_shift;
+                if (given && !native::ranked_command_weapon(given)) practice.gun_used = true;
                 if (native::apply_null_binds(
                             input, input_timeline, hud.preferences().null_binds, active_style, practice.active
                     )) {
@@ -4190,9 +4229,44 @@ int run(const native::Options &opt) {
             const bool practice_attempt = !practice.counts();
             if (practice_attempt && !viewer.active && run_state.status == 2 && !recorder.ended) {
                 recorder.ended = true;
+                const native::SegmentedReasons reasons{
+                        active_style,
+                        map_id == native::TutorialRunner::map_id,
+                        practice.camera_used,
+                        practice.gun_used,
+                        turn_admission.local_only,
+                        practice.spawn_used,
+                        practice.slowed,
+                        run_length.too_long(run_state)
+                };
+                native::SegmentedOffer details{
+                        heartbeat.generation,
+                        map_id,
+                        recorder.path,
+                        {},
+                        run_state.track,
+                        run_state.seconds,
+                        {{"map", map_id},
+                         {"style", "segmented"},
+                         {"track", run_state.track},
+                         {"time", run_state.seconds},
+                         {"timeMs", native::score_ms(run_state.seconds)},
+                         {"timingPolicy", native::timing_policy},
+                         {"jumps", run_state.jumps},
+                         {"strafes", run_state.strafes},
+                         {"sync", run_state.sync_percent},
+                         {"finishedAt", epoch_ms()},
+                         {"client", identity.value("build", std::string("local"))},
+                         {"eligible", true},
+                         {"rankedTooLong", false}},
+                        {{"sensitivity", prefs.sensitivity * prefs.m_yaw / native::kDegreesPerCount}}
+                };
+                if (const auto line = practice_segmented.finish(core.get(), reasons, std::move(details)))
+                    toast(std::string(*line), 8000);
             }
             if (!practice_attempt && !viewer.active && run_state.status == 2 && !recorder.ended) {
                 recorder.ended = true;
+                practice_segmented.replaced();
                 if (!recorder.path.empty()) {
                     try {
                         const auto replay_bytes = recorder.write(core.get());

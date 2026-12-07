@@ -145,13 +145,13 @@ test("!delcp and !clearcps (and their aliases) reach the host's checkpoint delet
   for (const text of ["!delcp", "!deletecp", "!removecp", "!clearcps", "!clearcp", "!clearcheckpoints"]) f.line(text);
   expect(f.actions).toEqual(["delete", "delete", "delete", "clear", "clear", "clear"]);
 });
-test("!submitseg says the desktop client can't send practice runs to Segmented yet", () => {
+test("!submitseg (and !submitsegmented) asks the game to send the last practice finish to Segmented", () => {
   const f = fixture("solo");
-  f.context.game!.submitSegmented = (reply) => reply("not yet");
+  f.context.game!.submitSegmented = () => f.actions.push("submitSegmented");
   f.line("!submitseg");
   f.line("!submitsegmented");
-  expect(f.replies).toEqual(["not yet", "not yet"]);
-  expect(f.actions).toEqual([]);
+  expect(f.actions).toEqual(["submitSegmented", "submitSegmented"]);
+  expect(f.sent).toEqual([]);
 });
 test("a Russian layout or a leading dot runs the command, and the room gets it in its usual form", () => {
   const f = fixture();

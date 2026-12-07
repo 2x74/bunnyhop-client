@@ -158,6 +158,8 @@ interface Session {
   accountBlocked: boolean;
   /** A run sent again after a restart: its statuses would only confuse the run on screen now. */
   quiet?: boolean;
+  /** A practice finish sent to Segmented (segmentedFinish): no room, race, gauntlet or daily of the attempt on screen. */
+  detached?: boolean;
 }
 interface Upload {
   /** Empty for a run restored from disk until its replay is read back from the archive. */
@@ -391,6 +393,7 @@ export class NativeRunService {
     const event = value as Record<string, unknown>;
     if (!Number.isSafeInteger(event.generation) || Number(event.generation) < 0) return;
     const generation = Number(event.generation);
+    if (event.type === "segmentedFinish") return this.segmentedFinish(event, generation);
     if (generation < this.latestGeneration) return;
     if (event.type === "reset") {
       this.latestGeneration = generation;
@@ -464,6 +467,38 @@ export class NativeRunService {
       } finally {
         this.completed.delete(session);
       }
+    }
+  }
+  /**
+   * !submitseg (practice_segmented.hpp): the last practice finish, when its recording was actual segments, uploaded as
+   * a Segmented run of its own. The attempt on screen keeps its session; Segmented runs carry no heartbeats.
+   */
+  private async segmentedFinish(event: Record<string, unknown>, generation: number): Promise<void> {
+    if (event.style !== "segmented" || !validIdentity(event)) return;
+    const session: Session = {
+      generation,
+      identity: { map: event.map, track: event.track, style: event.style, build: event.build, wasm: event.wasm },
+      sid: null,
+      tokens: [],
+      sent: 0,
+      gaps: 0,
+      lastTick: 0,
+      carryPause: false,
+      handshake: null,
+      finished: true,
+      account: undefined,
+      accountBlocked: false,
+      detached: true,
+    };
+    const busy = this.completed.size >= 4;
+    this.completed.add(session);
+    try {
+      if (busy) return this.kept(session, "Four completed runs are still awaiting the server.");
+      const replayId = validReplayId(event.replayId) ? event.replayId : null;
+      const details = { diagnostics: null, mouse: this.runMouse(event.mouse), replayId };
+      await this.finish(session, event.replayBase64, details);
+    } finally {
+      this.completed.delete(session);
     }
   }
   private async beat(
@@ -543,7 +578,7 @@ export class NativeRunService {
   }
   private async finish(session: Session, base64: unknown, details: Omit<Upload, "bytes">): Promise<void> {
     const event = session.identity!;
-    const context = this.dependencies.context?.(event, session.generation);
+    const context = session.detached ? {} : this.dependencies.context?.(event, session.generation);
     if (this.dependencies.account && (await this.ownsAccount(session)) === null) return;
     if (typeof base64 !== "string") {
       this.kept(session, "No replay bytes were supplied.");

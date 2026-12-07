@@ -748,6 +748,36 @@ test("a Segmented run finished again after a checkpoint load uploads both finish
   expect(f.uploads.map((upload) => upload.beats)).toEqual([[], []]);
 });
 
+// !submitseg (practice_segmented.hpp): a practice finish that was actual segments goes up as a Segmented run of its
+// own, whatever attempt is on screen by then.
+const segmentedFinish = (generation: number) => ({
+  ...finish(generation),
+  type: "segmentedFinish",
+  style: "segmented",
+  replayId: "bhop_test-1.bhr",
+});
+
+test("a practice finish sent to Segmented uploads on its own and leaves the current attempt's session alone", async () => {
+  const f = fixture();
+  await reset(f.service, 3);
+  await f.service.receive(segmentedFinish(2));
+  expect(f.uploads).toHaveLength(1);
+  expect(f.uploads[0].beats).toEqual([]);
+  expect(f.statuses.at(-1)).toMatchObject({ generation: 2, status: "verified" });
+  // The attempt on screen still finishes and uploads as itself.
+  await f.service.receive(finish(3));
+  expect(f.uploads).toHaveLength(2);
+});
+
+test("only a Segmented-style practice finish goes up that way", async () => {
+  const f = fixture();
+  await reset(f.service);
+  await f.service.receive({ ...segmentedFinish(1), style: "autohop" });
+  await f.service.receive({ ...segmentedFinish(1), map: "../escape" });
+  expect(f.uploads).toHaveLength(0);
+  expect(f.statuses.map((status) => status.status)).toEqual(["reset"]);
+});
+
 test("Segmented still requires an admitted native build", async () => {
   const f = fixture(async () => ({ wasm: identity.wasm, native: [] }));
   await reset(f.service);
@@ -805,6 +835,14 @@ describe("a build the server may not list", () => {
     await service.receive(beat(generation, 0));
     await service.receive(finish(generation));
   }
+
+  test("a practice finish sent to Segmented carries no room, race or gauntlet of the attempt on screen", async () => {
+    const f = waitingFixture([allowed]);
+    await f.service.receive(segmentedFinish(4));
+    expect(f.uploads).toHaveLength(1);
+    expect(f.uploads[0].options.room).toBeUndefined();
+    expect(f.uploads[0].options.gauntlet).toBeUndefined();
+  });
 
   test("an older build the server still lists uploads after the website's verifier moves on", async () => {
     expect(nativeBuildAllowed(retained, identity, Date.now())).toBe(true);

@@ -1,6 +1,10 @@
 // Offline native → website encoder/verifier proof, including abandoned checkpoint branches.
 //
 //   bun tools/segmented-proof.ts --wasm VERIFIER.wasm --website ../bunnyhop --commit SHA --maps DIR --output DIR
+//     [--practice]
+//
+// --practice plays the native side in Normal with practice saves and practice teleports that follow their paths, and
+// writes it as a Segmented run (!submitseg): it must be the same bytes as the website's Segmented replay and verify.
 //
 // --commit is the website commit the WASM was built from (default: the v0.0.30 release). Its unpatched source decodes
 // and verifies the replays; this checkout's vendored copy plays the website side of each session.
@@ -35,6 +39,7 @@ const { values } = parseArgs({
     website: { type: "string" },
     commit: { type: "string", default: "56bc58e0ee77da327961253835fbaf864cf95e49" },
     only: { type: "string" },
+    practice: { type: "boolean", default: false },
   },
 });
 if (!values.maps || !values.wasm || !values.output || !values.website) {
@@ -285,7 +290,8 @@ for (const { map, spawn } of cases.filter((c) => !values.only || c.map === value
   const specPath = join(output, fixture.map + ".json");
   const bhrPath = join(output, fixture.map + ".bhr");
   writeFileSync(specPath, JSON.stringify({ zones, spawn: fixture.spawn, actions, timerRules: TIMER_RULES }));
-  const driver = Bun.spawn([join(root, "target/debug/segmented-proof"), mapPath, specPath, bhrPath], {
+  const driverArgs = [mapPath, specPath, bhrPath, ...(values.practice ? ["practice"] : [])];
+  const driver = Bun.spawn([join(root, "target/debug/segmented-proof"), ...driverArgs], {
     cwd: root,
     stdout: "pipe",
     stderr: "inherit",
@@ -364,6 +370,7 @@ for (const { map, spawn } of cases.filter((c) => !values.only || c.map === value
     ticks: native.header.totalTicks,
     loads: result.segmentLoads,
     tracedActions: traces.length,
+    practice: values.practice,
     exactBytes: true,
     fullSnapshotRoundTrip: true,
     rejected,

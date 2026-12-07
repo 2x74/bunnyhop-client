@@ -10,6 +10,8 @@ mod v29;
 mod v30;
 #[path = "segments_tests.rs"]
 mod segmented;
+#[path = "practice_segmented_tests.rs"]
+mod practice_segmented;
 
 #[path = "map_audio_tests.rs"]
 mod map_audio;

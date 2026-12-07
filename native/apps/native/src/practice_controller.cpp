@@ -62,15 +62,19 @@ void PracticeController::save(
         const Input &input,
         const std::string &selected_style,
         const std::string &active_style,
-        uint32_t track
+        uint32_t track,
+        bool tainted
 ) {
-    auto handle = bh_practice_save(core, float(input.yaw()), float(input.pitch));
+    const auto save_checkpoint = [&] {
+        return bh_practice_save_v2(core, float(input.yaw()), float(input.pitch), tainted ? 1 : 0);
+    };
+    auto handle = save_checkpoint();
     // The bridge keeps max_checkpoints within its byte budget. Past either, drop the oldest and retry, as the web
     // checkpoint store does: the new checkpoint always stays.
     while (!handle && !checkpoints.empty() && std::string(bh_last_error(core)).find("Segmented") == std::string::npos) {
         if (!checkpoints.front().kept()) bh_practice_free(core, checkpoints.front().handle);
         checkpoints.erase(checkpoints.begin());
-        handle = bh_practice_save(core, float(input.yaw()), float(input.pitch));
+        handle = save_checkpoint();
     }
     require(handle != 0, core, "Saving checkpoint");
     BhState at{};
@@ -118,15 +122,16 @@ bool PracticeController::teleport_kept(
     return result != 0;
 }
 
-BhCmd PracticeController::restore(BhContext *core) const {
+PracticeController::Restored PracticeController::restore(BhContext *core, bool follow) const {
     BhSnapshot snapshot{};
     BhCmd view{};
+    uint32_t followed = 0;
     const auto handle = checkpoints[current].handle;
     if (!handle) throw std::runtime_error("Restoring checkpoint: a kept checkpoint has no snapshot");
     const auto restored = segmented ? bh_segment_restore(core, handle, &view, &snapshot)
-                                    : bh_practice_restore(core, handle, &view, &snapshot);
+                                    : bh_practice_restore_v2(core, handle, follow ? 1 : 0, &view, &snapshot, &followed);
     require(restored, core, "Restoring checkpoint");
-    return view;
+    return {view, followed != 0};
 }
 
 BhState PracticeController::restore_velocity(BhContext *core, bool keep_velocity) {

@@ -304,10 +304,8 @@ export class NativeChatService {
           return prefs.get().yawSpeed;
         },
         keepReplay: (reply) => reply("The desktop client doesn't keep practice replays yet."),
-        submitSegmented: (reply) =>
-          reply(
-            "The desktop client can't send practice runs to Segmented yet. Play the Segmented style to submit one.",
-          ),
+        // The host holds the last practice finish that counts for Segmented (practice_segmented.hpp) and answers.
+        submitSegmented: () => send({ type: "submitSegmented" }),
         key: (action) => state.settings.binds[action]?.[0] ?? null,
         copyStart: (arg, answer) => {
           void this.copyStart.command(arg, answer);

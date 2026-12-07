@@ -55,7 +55,10 @@ mod practice;
 mod flight;
 pub use flight::{BhFlightState, bh_flight_set, bh_flight_state};
 mod segments;
-pub use segments::{bh_segment_loads, bh_record_options_read_v29};
+pub use segments::{
+    BhPracticeSegmented, bh_practice_segmented, bh_record_options_read_v29, bh_record_write_segmented_bhr_bytes,
+    bh_segment_loads,
+};
 pub use practice::bh_segment_restore;
 mod replay_keyframes;
 mod surfaces;
@@ -81,7 +84,8 @@ pub use look::{BhLookSample, BhLookSampleV2};
 pub use practice::{
     bh_practice_from_replay,
     BhNoclipState, bh_noclip_move, bh_practice_enter, bh_practice_free, bh_practice_noclip_exit,
-    bh_practice_noclip_tick, bh_practice_restore, bh_practice_save, bh_trace_camera,
+    bh_practice_noclip_tick, bh_practice_restore, bh_practice_restore_v2, bh_practice_save, bh_practice_save_v2,
+    bh_trace_camera,
 };
 pub use run::{BhRunOptions, BhRunState, BhZone};
 
@@ -347,6 +351,12 @@ struct Map {
     ghosts: Vec<Option<replay::Ghost>>,
     checkpoints: Vec<Option<practice::Checkpoint>>,
     segments: segments::History,
+    /// This attempt logs its ticks into `segments`: Segmented, and Normal so a practice teleport can follow a
+    /// checkpoint's path (segments.rs Map::path_mark).
+    path_logging: bool,
+    /// A path this attempt's recording follows was saved in an attempt that can't count (third person, a practice
+    /// spawn, timescale, ...): never offered to Segmented.
+    path_tainted: bool,
     /// Infinite's noclip key is on (flight.rs).
     flight_on: bool,
     motion: map_motion::Motion,
@@ -739,6 +749,8 @@ impl Map {
             ghosts: Vec::new(),
             checkpoints: Vec::new(),
             segments: segments::History::default(),
+            path_logging: false,
+            path_tainted: false,
             flight_on: false,
             motion: map_motion::Motion::default(),
             prop_models: map_props::PropModels::default(),

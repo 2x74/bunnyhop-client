@@ -188,6 +188,8 @@ export type MenuMessage =
   | { type: "menuBackdrop"; map: string | null; replay?: { runId: string; replayBase64: string } }
   /** Practice tools (web practice-mode/controller.ts). Sent from the menu, so the timed-run key gate doesn't apply. */
   | { type: "practice"; action: PracticeAction; value?: boolean }
+  /** !submitseg: the host sends its last practice finish that counts for Segmented (practice_segmented.hpp). */
+  | { type: "submitSegmented" }
   /** Pause menu → Main menu: release the map, back to the home screen (state map:null). */
   | { type: "leaveMap" }
   /** A gauntlet attempt (gauntlet-native.ts): locks Normal/main track and practice; null id ends it. */

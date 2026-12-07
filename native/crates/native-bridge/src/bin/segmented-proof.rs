@@ -1,4 +1,6 @@
 //! Offline checkpoint/recording ABI driver. Never contacts the score service.
+//! With a fifth argument `practice`, the same session is played in Normal with practice saves and practice teleports
+//! that follow their paths, and the replay is written as the Segmented run it is (bh_record_write_segmented_bhr_bytes).
 use bunnyhop_native_bridge::*;
 use serde_json::{Value, json};
 use std::{
@@ -19,7 +21,11 @@ fn vector(value: &Value) -> [f32; 3] {
 }
 fn main() {
     let args: Vec<_> = std::env::args().collect();
-    assert_eq!(args.len(), 4, "segmented-proof MAP SPEC OUTPUT.bhr");
+    assert!(
+        args.len() == 4 || (args.len() == 5 && args[4] == "practice"),
+        "segmented-proof MAP SPEC OUTPUT.bhr [practice]"
+    );
+    let practice = args.len() == 5;
     let spec: Value = serde_json::from_slice(&std::fs::read(&args[2]).unwrap()).unwrap();
     unsafe {
         let ctx = bh_create();
@@ -64,7 +70,7 @@ fn main() {
             bh_record_begin(
                 ctx,
                 ptr::null(),
-                c"segmented".as_ptr(),
+                if practice { c"autohop" } else { c"segmented" }.as_ptr(),
                 c"segmented-proof".as_ptr(),
                 10,
             ),
@@ -73,17 +79,17 @@ fn main() {
         let mut traces = Vec::new();
         for action in spec["actions"].as_array().unwrap() {
             if let Some(index) = action["load"].as_u64() {
-                ok(
-                    ctx,
-                    bh_segment_restore(
-                        ctx,
-                        handles[index as usize],
-                        &mut BhCmd::default(),
-                        &mut BhSnapshot::default(),
-                    ),
-                );
+                let handle = handles[index as usize];
+                let (mut view, mut snapshot) = (BhCmd::default(), BhSnapshot::default());
+                if practice {
+                    let mut followed = 0;
+                    ok(ctx, bh_practice_restore_v2(ctx, handle, 1, &mut view, &mut snapshot, &mut followed));
+                    assert_eq!(followed, 1, "a practice teleport must follow the checkpoint's path");
+                } else {
+                    ok(ctx, bh_segment_restore(ctx, handle, &mut view, &mut snapshot));
+                }
             } else if action["save"] == true {
-                let handle = bh_practice_save(ctx, 0.0, 0.0);
+                let handle = bh_practice_save_v2(ctx, 0.0, 0.0, 0);
                 assert_ne!(handle, 0);
                 handles.push(handle);
             } else if let Some(c) = action["command"].as_array() {
@@ -131,7 +137,15 @@ fn main() {
         assert_eq!(run.status, 2, "fixture must finish");
         ok(ctx, bh_record_end(ctx));
         let output = CString::new(args[3].as_str()).unwrap();
-        ok(ctx, bh_record_write_bhr(ctx, output.as_ptr()));
+        if practice {
+            let mut state = BhPracticeSegmented::default();
+            ok(ctx, bh_practice_segmented(ctx, &mut state));
+            assert_eq!(state.ready, 1, "the practice attempt must be actual segments");
+            let (mut bytes, mut count) = (ptr::null(), 0);
+            ok(ctx, bh_record_write_segmented_bhr_bytes(ctx, output.as_ptr(), &mut bytes, &mut count));
+        } else {
+            ok(ctx, bh_record_write_bhr(ctx, output.as_ptr()));
+        }
         let mut size = 0;
         let before = bh_snapshot_bytes(ctx, &mut size);
         let before = std::slice::from_raw_parts(before, size).to_vec();

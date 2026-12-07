@@ -23,6 +23,7 @@ struct Practice {
         // Where the player was, the speed and the view: what a kept checkpoint keeps.
         std::array<double, 3> position{}, velocity{};
         double yaw = 0, pitch = 0;
+
         bool kept() const { return handle == 0; }
     };
 
@@ -40,6 +41,9 @@ struct Practice {
     // !timescale, and whether this attempt ran a tick at another scale (then it is practice: never submitted).
     PracticeTimescale timescale;
     bool slowed = false;
+    // What else this attempt did that no run may submit, Segmented included (web attempt.ts submitSegmentedProblem):
+    // a practice spawn, third person, a gun ranked runs can't hold. A checkpoint saved after one is tainted.
+    bool spawn_used = false, camera_used = false, gun_used = false;
 
     // This attempt can be submitted: not practice, and every tick ran at 1x.
     bool counts() const { return !active && !slowed; }
@@ -73,6 +77,7 @@ struct Practice {
         tool.clear();
         hinted_run = -1;
         slowed = false;
+        spawn_used = camera_used = gun_used = false;
     }
 
     // Drops the checkpoints and practice state. The attempt itself goes on (a room join, a gauntlet, a replay), so

@@ -20,7 +20,8 @@ struct PracticeController : Practice {
          const Input &input,
          const std::string &selected_style,
          const std::string &active_style,
-         uint32_t track);
+         uint32_t track,
+         bool tainted = false);
     void begin_flight(const BhState &state);
     bool exit_flight(BhContext *core, const Input &input, BhState &current, BhState &previous);
     // A teleport to a checkpoint kept from an earlier visit (no snapshot): the noclip exit at its place, view and
@@ -29,7 +30,15 @@ struct PracticeController : Practice {
     bool teleport_kept(
             BhContext *core, const std::string &run_style, bool keep_velocity, BhState &current, BhState &previous
     );
-    BhCmd restore(BhContext *core) const;
+
+    struct Restored {
+        BhCmd view;
+        // The recording went back to the checkpoint's path, as a Segmented load (bh_practice_restore_v2).
+        bool followed;
+    };
+
+    // `follow`: a Normal practice teleport may take the recording along the checkpoint's path.
+    Restored restore(BhContext *core, bool follow = false) const;
     BhState restore_velocity(BhContext *core, bool keep_velocity);
     nlohmann::json state(const std::string &unavailable, bool third_person, bool keep_velocity) const;
 };

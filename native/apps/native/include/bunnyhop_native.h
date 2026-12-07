@@ -653,6 +653,23 @@ int bh_segment_restore(BhContext *ctx, uint32_t handle, BhCmd *out_view, BhSnaps
 int bh_record_options_read_v29(BhContext *ctx, BhRecordOptionsV29 *options);
 int bh_practice_restore(BhContext *ctx, uint32_t handle, BhCmd *out_view, BhSnapshot *out);
 int bh_practice_free(BhContext *ctx, uint32_t handle);
+/* tainted!=0: the attempt can't count for a reason a load doesn't undo; a recording following this path is never
+ * Segmented. */
+uint32_t bh_practice_save_v2(BhContext *ctx, float yaw, float pitch, uint32_t tainted);
+/* follow!=0: a Normal checkpoint with a path takes the recording back to it (*followed=1), as a Segmented load. */
+int bh_practice_restore_v2(
+        BhContext *ctx, uint32_t handle, uint32_t follow, BhCmd *out_view, BhSnapshot *out, uint32_t *followed
+);
+
+/* A finished Normal practice attempt of actual segments (web submitSegmentedProblem, the recording's part). */
+typedef struct BhPracticeSegmented {
+    uint32_t loads, tainted, ready;
+} BhPracticeSegmented;
+
+int bh_practice_segmented(BhContext *ctx, BhPracticeSegmented *out);
+/* That attempt's replay with header style "segmented" (web asSegmented); fails unless bh_practice_segmented is ready.
+ */
+int bh_record_write_segmented_bhr_bytes(BhContext *ctx, const char *path, const uint8_t **bytes, size_t *byte_count);
 /* Camera collision: clear fraction [0,1] across current world/props/brushes, ignores player clips. */
 int bh_trace_camera(BhContext *ctx, const float start[3], const float end[3], float radius, float *out_fraction);
 

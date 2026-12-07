@@ -37,6 +37,7 @@ constexpr std::array<float, 3> free_camera_position_units{11, 22, 33};
 constexpr float free_camera_yaw_degrees = 42;
 constexpr float free_camera_pitch_degrees = 17;
 constexpr float overlay_scale_percent = 100;
+constexpr int practice_path_ticks = 10;
 constexpr double fixture_fps = 60;
 constexpr float leave_progress_fraction = .5f;
 constexpr uint32_t seek_probe_ticks = 10;
@@ -65,6 +66,7 @@ RuntimeSmoke::RuntimeSmoke(RuntimeSmokeState state, RuntimeSmokeActions actions)
 int RuntimeSmoke::run() {
     prepare();
     check_practice();
+    check_practice_path();
     draw_hud_fixture();
     check_gauntlet();
     check_replay();
@@ -142,6 +144,32 @@ void RuntimeSmoke::check_practice() {
     check(!practice.noclip && practice.active, "noclip exit cleared practice");
     practice_action("menu");
     if (!practice.menu_open) practice_action("menu");
+}
+
+// Practice mode records Normal, and a teleport that keeps the checkpoint's speed takes the recording back to it
+// (practice_segmented.hpp) instead of ending it.
+void RuntimeSmoke::check_practice_path() {
+    practice_action("toggle");
+    actions_.reset();
+    BhRunState run{};
+    bh_run_state(core.get(), &run);
+    check(practice.mode && practice.active && run.recording && run.recording_valid, "practice mode did not record");
+    const BhCmd still{};
+    for (int tick = 0; tick < practice_path_ticks; ++tick)
+        require(bh_step(core.get(), &still, &curr), core.get(), "Smoke practice path step");
+    practice_action("save");
+    bh_run_state(core.get(), &run);
+    const auto saved_commands = run.total_commands;
+    for (int tick = 0; tick < practice_path_ticks; ++tick)
+        require(bh_step(core.get(), &still, &curr), core.get(), "Smoke practice path step");
+    practice_action("tele");
+    bh_run_state(core.get(), &run);
+    check(run.recording && run.recording_valid && run.total_commands == saved_commands,
+          "practice teleport did not follow the checkpoint's path");
+    check(practice.active, "followed teleport was not practice");
+    practice_action("toggle");
+    actions_.reset();
+    check(!practice.mode && !practice.active, "leaving practice mode did not reset");
 }
 
 void RuntimeSmoke::draw_hud_fixture() {
@@ -392,6 +420,7 @@ void RuntimeSmoke::write_result() {
             {"pass", true},
             {"practice", true},
             {"keptCheckpoints", true},
+            {"practicePath", true},
             {"restart", true},
             {"newMap", true},
             {"replay", true},
