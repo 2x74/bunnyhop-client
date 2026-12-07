@@ -672,6 +672,7 @@ body:not(.in-game) #hud { display: none; }
 .ec-track { font-weight: 750; color: var(--amber); }
 .ec-time { position: relative; font-size: 3.4em; font-weight: 800; font-stretch: 90%; line-height: 1.04; letter-spacing: -0.01em; font-variant-numeric: tabular-nums; }
 .ec-time .t-lead { opacity: 0.4; }
+.ec-time.ec-short { font-size: 2.4em; }
 .ec-flash { position: absolute; inset: 0; color: #fff; text-shadow: 0 0 0.2em #fff, 0 0 0.55em rgba(255, 255, 255, 0.55); pointer-events: none; }
 #hud-endcard.slow .ec-time { color: rgba(255, 255, 255, 0.86); }
 #hud-endcard.wr-prov .ec-time, #hud-endcard.wr .ec-time { color: var(--wr); }
@@ -694,6 +695,7 @@ body:not(.in-game) #hud { display: none; }
 .endcard-sub:empty { display: none; }
 .endcard-sub.ok { color: #fff; } .endcard-sub.bad { color: var(--loss); } .endcard-sub.dim { color: rgba(255, 255, 255, 0.55); }
 #hud-endcard .ec-rank { display: inline-block; color: var(--gain); }
+.endcard-sub .ec-was { color: var(--cream-2); font-variant-numeric: tabular-nums; }
 .endcard-sub .ec-n { color: var(--amber); }
 .ec-gap { display: inline-block; width: 1em; }
 .endcard-progress { height: 2px; margin: 0.45em auto 0; width: 12em; background: rgba(255, 255, 255, 0.15); }

@@ -22,7 +22,7 @@ import { SpeedGraph } from "./hud/graph";
 import { JumpTracker } from "./hud/jumps";
 import { JHUD_DEMO, JhudView, SSJ_DEMO, SsjView } from "./ssj/view";
 import type { SsjReport } from "./ssj/stats";
-import { JHUD_HOLD, type JhudReport } from "./ssj/jhud";
+import { aboveSpeed, JHUD_HOLD, type JhudReport } from "./ssj/jhud";
 import { formatSpeedDiff } from "./closest-pos";
 import type { MovementReading } from "./movement-stats";
 import type { LjReport } from "./movement-stats/stats";
@@ -94,6 +94,8 @@ export interface RunResult {
   /** PB before this run (null = first finish). */
   previousPB: number | null;
   newPB: boolean;
+  /** Under the leaderboard's minimum length (run-limits.ts): the card says "Too short" instead of the time. */
+  tooShort?: boolean;
   jumps: number;
   strafes: number;
   sync: number;
@@ -143,6 +145,8 @@ export interface Spectated {
   practice?: boolean;
   /** They run Segmented (and aren't practising): the quiet Segmented line. */
   segmented?: boolean;
+  /** Their practice timescale while slowed (roster `slow`, 0.0.46): the line says "Practice · 0.5x". */
+  slow?: number | null;
 }
 
 /** Sample values shown while editing the layout, so every element has content to grab. */
@@ -309,7 +313,7 @@ export class Hud {
   private liveVersion = 0;
   private liveEls: HTMLElement[] = [];
   private static blank() {
-    return { speed: "", state: "", time: "", split: "?", place: "?", splitEmpty: null as boolean | null, stats: "?", pb: "", wr: "?", track: "?", stage: "?", sync: -1, ghost: null as boolean | null, perf: "?" };
+    return { speed: "", state: "", time: "", split: "?", place: "?", splitEmpty: null as boolean | null, stats: "?", pb: "", wr: "?", track: "?", stage: "?", sync: -1, ghost: null as boolean | null, perf: "?", trainerAbove: false };
   }
   private ghostIn = new Map<number, GhostInputs>();
   private ghostAt = -1;
@@ -847,7 +851,7 @@ export class Hud {
   setSpectated(v: Spectated | null): void {
     const was = this.spectated;
     this.spectated = v;
-    if (!was !== !v || (was && v && (!!was.practice !== !!v.practice || !!was.segmented !== !!v.segmented))) this.drawPractice();
+    if (!was !== !v || (was && v && (!!was.practice !== !!v.practice || !!was.segmented !== !!v.segmented || (was.slow ?? null) !== (v.slow ?? null)))) this.drawPractice();
   }
 
   // -------------------------------------------------------------------------------------------
@@ -895,6 +899,9 @@ export class Hud {
     this.graph.render();
     if (this.editing) this.trainerView.render({ cue: "good", pace: 100, side: 0, gain: 1 }, 100);
     else this.trainerView.render(this.trainer.reading, this.trainer.lastJump);
+    // Hide above (Settings → HUD → Strafe trainer): over the player's speed limit it's hidden until they slow down.
+    const above = !this.editing && aboveSpeed(f.speed, this.p.hud.strafeTrainer.hideAbove);
+    if (above !== s.trainerAbove) this.trainerView.el.classList.toggle("st-above", (s.trainerAbove = above));
     const sync = Math.round(this.editing ? 87 : this.jumps.sync);
     if (sync !== s.sync) {
       s.sync = sync;
@@ -1169,7 +1176,7 @@ export class Hud {
     // A practice finish keeps the timer's yellow (its line under the time says it wasn't submitted).
     this.card.el.classList.toggle("practice", this.practiceOn);
     this.card.setSubmission(submission);
-    if (r.newPB && r.previousPB !== null) this.pbLedger(r.previousPB, r.time);
+    if (r.newPB && !r.tooShort && r.previousPB !== null) this.pbLedger(r.previousPB, r.time);
   }
 
   /**

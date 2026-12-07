@@ -45,3 +45,21 @@ export const pastRanked = (recordedTicks: number): boolean => recordedTicks > RA
 
 /** Shown once, the tick a running run's recording passes RANKED_MAX_TICKS. */
 export const PAST_RANKED_LINE = `Past ${RANKED_MAX_HOURS} hours: this run will be saved to your replays but can't go on the leaderboard.`;
+
+/**
+ * The shortest run the leaderboard takes, in ticks (0.1 s). Stacked start and end zones (bhop_green_fixx: the end zone
+ * 3 units above the start in one open shaft) let a run start and finish on the same tick or the next, timed at a few
+ * milliseconds. The shortest real run on any board is 18 ticks (2026-12-06). The server refuses a shorter replay as
+ * `too_short` (apps/api/src/runs.ts), the verifier lists it as a problem (verifier.ts), and the web game says so at the
+ * finish instead of a time and a PB (session.ts finishTooShort).
+ */
+export const MIN_RUN_TICKS = 10;
+
+/** The server's refusal of a replay under MIN_RUN_TICKS: final, never retried. */
+export const TOO_SHORT_CODE = "too_short";
+
+/** A run of `ticks` (end tick minus start tick) is too short to count. Zero (a same-tick start and finish) included. */
+export const tooShort = (ticks: number): boolean => ticks < MIN_RUN_TICKS;
+
+/** The end card's line for such a finish. */
+export const TOO_SHORT_LINE = "under 0.1 s, too short to count";

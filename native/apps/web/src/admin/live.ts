@@ -112,7 +112,7 @@ function roomCard(r0: RoomRow): Card {
     : null;
   const rosterBody = h("tbody");
   const rosterEmpty = h("tr", { class: "empty-row" }, h("td", { colspan: "5", class: "empty" }, "Nobody here."));
-  const roster = h("div", { class: "tablewrap" }, h("table", { class: "roster" }, h("thead", null, h("tr", null, h("th", { class: "num" }, "#"), h("th", null, "Player"), h("th", null, "Style"), h("th", null, "Idle"), h("th", null, ""))), rosterBody));
+  const roster = h("div", { class: "tablewrap" }, h("table", { class: "roster cards" }, h("thead", null, h("tr", null, h("th", { class: "num" }, "#"), h("th", null, "Player"), h("th", null, "Style"), h("th", null, "Idle"), h("th", null, ""))), rosterBody));
   const rows = new Map<string, { tr: HTMLTableRowElement; set: (p: RoomPlayer, v: RoomView) => void }>();
   const chatList = h("div", { class: "chat-tail", role: "log", "aria-label": `${r0.name} chat` });
   const chatIds = new Set<number>();
@@ -120,8 +120,8 @@ function roomCard(r0: RoomRow): Card {
   el.append(hero, head, ctl ?? h("span"), h("div", { class: "room-body" }, h("div", { class: "room-roster" }, roster, offline), h("div", { class: "room-chat" }, h("h3", null, "Chat", may("chat.read") ? h("a", { class: "go-link", href: `#/chat?room=${encodeURIComponent(r0.id)}` }, "Log", glyph("arrow")) : null), chatList)));
 
   const playerRow = (p0: RoomPlayer) => {
-    const nameCell = h("td");
-    const styleCell = h("td");
+    const nameCell = h("td", { class: "ro-who" });
+    const styleCell = h("td", { class: "ro-style" });
     const idleCell = h("td", { class: "time" });
     const actCell = h("td", { class: "acts" });
     const tr = h("tr", { tabindex: "0", "data-user": p0.id }, h("td", { class: "num faint" }, String(p0.slot)), nameCell, styleCell, idleCell, actCell);
@@ -361,13 +361,13 @@ export const lobbiesView: View = async (root) => {
                 { class: "tablewrap" },
                 h(
                   "table",
-                  { class: "roster" },
+                  { class: "roster cards" },
                   h("tbody", null, ...l.roster.map((p) =>
                     h(
                       "tr",
                       { tabindex: "0" },
-                      h("td", null, playerLink(p.id, p.name), p.id === l.hostId ? badge("host", "acc") : null, p.role ? badge(p.role, "acc") : null),
-                      h("td", null, STYLE_WORD[p.style] ?? p.style),
+                      h("td", { class: "ro-who" }, playerLink(p.id, p.name), p.id === l.hostId ? badge("host", "acc") : null, p.role ? badge(p.role, "acc") : null),
+                      h("td", { class: "ro-style" }, STYLE_WORD[p.style] ?? p.style),
                       h("td", { class: "time" }, `idle ${dur(r.now - p.lastActive)}`),
                       h("td", { class: "acts" }, manage && !p.role ? h("span", { class: "hover-acts" }, h("button", { class: "small ghost", onclick: async () => (await kickDialog({ id: p.id, name: p.name }, l.id, true)) && void draw() }, glyph("kick"), "Kick")) : null),
                     ),
@@ -394,12 +394,12 @@ export function chatRow(m: ChatRow, withPlayer = true, withActions = true): HTML
   return h(
     "tr",
     { class: "chat-row" },
-    h("td", { class: "time", title: when(m.created_at) }, ago(m.created_at)),
-    h("td", { class: "nowrap" }, m.room_id, m.map ? h("div", { class: "faint" }, m.map) : null),
-    withPlayer ? h("td", { class: "nowrap" }, playerLink(m.user_id, m.name)) : null,
-    h("td", { class: "msg" }, h("div", null, m.shown ?? m.raw), m.shown === null || differs || m.filtered ? h("div", { class: "raw" }, m.shown === null ? "Not shown to the room." : `Typed: ${m.raw}`) : null),
-    h("td", null, chatFlags(m)),
-    withActions ? h("td", { class: "acts" }, h("span", { class: "hover-acts" }, ctxBtn, ...lineActions(m, null).childNodes)) : null,
+    h("td", { class: "time c-when", title: when(m.created_at) }, ago(m.created_at)),
+    h("td", { class: "nowrap c-room" }, m.room_id, m.map ? h("div", { class: "faint" }, m.map) : null),
+    withPlayer ? h("td", { class: "nowrap c-who" }, playerLink(m.user_id, m.name)) : null,
+    h("td", { class: "msg c-msg" }, h("div", null, m.shown ?? m.raw), m.shown === null || differs || m.filtered ? h("div", { class: "raw" }, m.shown === null ? "Not shown to the room." : `Typed: ${m.raw}`) : null),
+    h("td", { class: "c-flags" }, chatFlags(m)),
+    withActions ? h("td", { class: "acts c-acts" }, h("span", { class: "hover-acts" }, ctxBtn, ...lineActions(m, null).childNodes)) : null,
   );
 }
 
@@ -486,7 +486,7 @@ export const chatView: View = async (root, params) => {
       h("button", { type: "submit", class: "primary" }, "Search"),
       clearUser,
     ),
-    h("div", { class: "tablewrap" }, h("table", { class: "chat-table" }, h("thead", null, h("tr", null, h("th", null, "When"), h("th", null, "Room"), h("th", null, "Player"), h("th", null, "Message"), h("th", null, ""), h("th", null, ""))), rowsBody)),
+    h("div", { class: "tablewrap" }, h("table", { class: "chat-table cards" }, h("thead", null, h("tr", null, h("th", null, "When"), h("th", null, "Room"), h("th", null, "Player"), h("th", null, "Message"), h("th", null, ""), h("th", null, ""))), rowsBody)),
     h("div", { class: "more" }, moreBtn),
   );
   await load(true);

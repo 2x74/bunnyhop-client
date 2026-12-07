@@ -1,16 +1,32 @@
-// Hold to restart (Settings → Keys; restart-hold.ts has the state machine and when a press needs the hold). main.ts routes the restart
-// keys through RestartGuard.press(). Only *when* the existing restart fires changes: the restart itself (and what the
-// replay records) is untouched. Chat commands (!r / !b) stay instant.
+// Hold to confirm (Settings → Keys; restart-hold.ts has the state machine, run-guard.ts the long run guard rule).
+// main.ts routes every key that ends or taints a run through RestartGuard.press(): the restart keys as before, and
+// since 0.0.46 the style, practice, noclip and checkpoint teleport keys once a timed run is past "Protect runs longer
+// than". Only *when* the existing action fires changes: the action itself (and what the replay records) is untouched.
+// Typed commands ask with "type it again" instead (chat-game.ts).
 
 import type { Input } from "./input";
 import { isTextField } from "./input";
 import { RestartRing } from "./hud/restart-ring";
-import { holdNeeded, RestartHold } from "./restart-hold";
+import { RestartHold } from "./restart-hold";
+import type { GuardAction } from "./run-guard";
 import { keyLabel, prefs, type Action } from "./ui/settings";
 
+/** The keys that can ask for the hold (run-guard.ts GUARD_TABLE, ask "hold"). */
+export type HeldAction = Extract<GuardAction, Action>;
 export type GuardedAction = "restart" | "restartBonus" | "restartMain";
-const GUARDED: readonly Action[] = ["restart", "restartBonus", "restartMain"];
-const VERB: Record<GuardedAction, string> = { restart: "restart", restartBonus: "switch track", restartMain: "go to the main track" };
+const HELD: readonly HeldAction[] = ["restart", "restartBonus", "restartMain", "cycleStyle", "practice", "noclip", "cpTeleport", "cpPrev", "cpNext"];
+const VERB: Record<HeldAction, string> = {
+  restart: "restart",
+  restartBonus: "switch track",
+  restartMain: "go to the main track",
+  cycleStyle: "switch style",
+  practice: "turn on practice",
+  noclip: "noclip",
+  cpTeleport: "teleport",
+  cpPrev: "teleport",
+  cpNext: "teleport",
+};
+export const isHeldAction = (a: string): a is HeldAction => (HELD as readonly string[]).includes(a);
 
 /** Label of the first holdable key bound to `a` ("R"). */
 function bindLabel(a: Action): string {
@@ -20,29 +36,32 @@ function bindLabel(a: Action): string {
 }
 
 export class RestartGuard {
-  private hold = new RestartHold<GuardedAction>();
+  private hold = new RestartHold<HeldAction>();
+  /** The key code that started the hold (passed back to fire). */
+  private code = "";
   /** The ring around the crosshair (also leave-confirm.ts's hold to leave). */
   readonly ring: RestartRing;
 
   constructor(
     private o: {
       input: Input;
-      fire: (a: GuardedAction) => void;
-      /** Seconds on the clock of the timed run in progress; 0 when none is running. */
-      runSeconds: () => number;
+      /** Runs the action now (the hold completed). */
+      fire: (a: HeldAction, code: string) => void;
+      /** Whether a press of `a` needs the hold right now (run-guard.ts guardNeeded, and the action would act). */
+      needs: (a: HeldAction) => boolean;
     },
   ) {
     this.ring = new RestartRing(document.getElementById("hud")!);
   }
 
-  /** input.onAction for the restart keys: true if a hold started (it fires later), false to run it now as before. */
-  press(a: Action): boolean {
-    const p = prefs.get();
-    if (!GUARDED.includes(a) || !holdNeeded(p.holdRestart, p.holdRestartAfter, this.o.runSeconds())) return false;
+  /** input.onAction for the guarded keys: true if a hold started (it fires later), false to run it now as before. */
+  press(a: Action, code = ""): boolean {
+    if (!isHeldAction(a) || !this.o.needs(a)) return false;
     // A press that can't be held (a wheel bind: no key stays down) acts right away.
     if (!this.o.input.actionHeld(a)) return false;
     const now = performance.now();
-    this.hold.begin(a as GuardedAction, now);
+    this.hold.begin(a, now);
+    this.code = code;
     this.ring.show(this.hold.progress(now));
     return true;
   }
@@ -61,7 +80,7 @@ export class RestartGuard {
     const r = this.hold.update(now, input.actionHeld(a));
     if (r?.result === "fire") {
       this.ring.hide();
-      this.o.fire(r.action);
+      this.o.fire(r.action, this.code);
     } else if (r?.result === "tap") this.ring.flash(`Hold ${bindLabel(r.action)} to ${VERB[r.action]}`);
     else this.ring.show(this.hold.progress(now));
   }

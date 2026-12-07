@@ -27,6 +27,7 @@
 /* Set, sort and style: text menus at the end of the one toolbar row (no boxes; the chevron says it's a menu). */
 .mb-menus { display: flex; align-items: center; gap: 0.2rem 1.4rem; margin-left: auto; flex-wrap: wrap; }
 .mb-menus select { field-sizing: content; max-width: 14rem; padding: 0.4rem 1.3rem 0.4rem 0; border: 0; border-radius: 0; background-color: transparent; background-position: right 0 center; color: var(--cream-2); font-weight: 650; font-size: var(--fs-sm); }
+.mb-menus .mb-set { max-width: 17rem; }
 .mb-menus select:hover { background-color: transparent; color: #fff; }
 .mb-menus select:focus-visible { box-shadow: 0 2px 0 var(--amber); }
 .mb-menus .mb-stylesel { color: var(--cream); }
@@ -85,6 +86,8 @@
 @keyframes mb-pulse { 50% { opacity: 0.55; } }
 /* (After the list in the DOM, which is empty and still takes the height: pulled up to where the rows start.) */
 .mb-list:empty { flex: 0 0 0; }
+.mb-note { margin: 0 0 var(--sp-3); padding-left: 0.5rem; font-size: var(--fs-sm); color: var(--dim); }
+.mb-note[hidden] { display: none; }
 .mb-empty { flex: 1; margin: var(--sp-6) 0; text-align: center; color: var(--dim); }
 .mb-empty .link-btn { padding: 0; font-size: inherit; color: var(--text); }
 

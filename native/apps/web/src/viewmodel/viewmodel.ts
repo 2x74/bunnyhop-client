@@ -48,7 +48,8 @@ import { BoneSetup } from "../player/studio/pose";
 import { STUDIO_SNAP, type StudioData } from "../player/studio/data";
 import { hasViewmodelAnims, loadViewmodelAnims, readyViewmodelAnims } from "../player/studio/loader";
 import { onPlayerContent } from "../content/player";
-import { prefs, verticalFov } from "../ui/settings";
+import { prefs } from "../ui/settings";
+import { verticalFov } from "../fov";
 import { ATTACK_SLASH, ATTACK_STAB, emitWeaponEvent as emitEvent } from "./events";
 import { viewmodelGeometry } from "./mesh";
 import { equippedKnife, onKnife } from "./knives/equipped";
@@ -706,6 +707,20 @@ export class Viewmodel {
   }
 
   /** Draws the viewmodel over the frame just rendered with `world` (depth cleared first). */
+  /**
+   * The parts render() sets up on the way in: the robe's sleeves and your glow's contour around the hands (shells made
+   * the first time a glow shows). Call before compiling the scene's programs ahead of its first frame, or those of the
+   * glow shell are linked inside that frame (the Loadout's open: ~0.15 s at 4x CPU).
+   */
+  syncParts(): void {
+    // Own glow (null unless a supporter turned it on), unless "In first person" is off. The contour only: aura flames
+    // around the hands would sit in the middle of the view.
+    const p = prefs.get();
+    this.robe.set(this.loadout, p.firstPersonRobe);
+    this.glow.set(this.glowOverride === undefined ? getPlayerGlow() : this.glowOverride, p.firstPersonGlow, false);
+    this.glow.sync([this.mesh], true, this.mesh.renderOrder);
+  }
+
   render(renderer: THREE.WebGLRenderer, world: THREE.PerspectiveCamera): void {
     const lowering = this.lowering;
     if (!this.visible && !lowering) return;
@@ -730,12 +745,7 @@ export class Viewmodel {
     m.multiplyMatrices(cam.matrixWorld, this.conv).multiply(this.m4);
     if (left) m.multiply(this.m4.makeScale(1, -1, 1));
     this.root.matrixWorldNeedsUpdate = true;
-    // Own glow (null unless a supporter turned it on), unless "In first person" is off. The contour only: aura flames
-    // around the hands would sit in the middle of the view.
-    const p = prefs.get();
-    this.robe.set(this.loadout, p.firstPersonRobe);
-    this.glow.set(this.glowOverride === undefined ? getPlayerGlow() : this.glowOverride, p.firstPersonGlow, false);
-    this.glow.sync([this.mesh], true, this.mesh.renderOrder);
+    this.syncParts();
     this.charm.draw(cam, this.conv, this.mesh.material as THREE.Material, true);
     const auto = renderer.autoClear;
     renderer.autoClear = false;

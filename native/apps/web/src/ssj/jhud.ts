@@ -40,6 +40,8 @@ export interface JhudPrefs {
   speedColors: number;
   /** Nothing shows after this jump; 0: no limit (JumpStats' cutoff). */
   cutoff: number;
+  /** Nothing shows for a jump that took off faster than this (u/s); 0: never hides. Slower jumps show again. */
+  hideAbove: number;
   colors: Record<JhudBand, string>;
 }
 
@@ -50,8 +52,22 @@ export const DEFAULT_JHUD: JhudPrefs = {
   analyzer: false,
   speedColors: 6,
   cutoff: 0,
+  hideAbove: 0,
   colors: { reallyBad: "#ff0000", bad: "#ffa500", meh: "#00ff00", good: "#00ffff", reallyGood: "#ffffff" },
 };
+
+/** Whether JHUD shows report `r`: not past "Stop after jump", and not faster than "Hide above". */
+export function jhudShows(r: JhudReport, p: Pick<JhudPrefs, "cutoff" | "hideAbove">): boolean {
+  return (!p.cutoff || r.jump <= p.cutoff) && !aboveSpeed(r.speed, p.hideAbove);
+}
+
+/** "Hide above" (JHUD, the strafe trainer): `speed` (horizontal u/s) is over `limit`; 0 never hides. */
+export function aboveSpeed(speed: number, limit: number): boolean {
+  return limit > 0 && speed > limit;
+}
+
+/** "Hide above" settings top out here (u/s). */
+export const HIDE_ABOVE_MAX = 10000;
 
 /** How long a jump stays up with no newer one (s): the plugins' hud text hold. */
 export const JHUD_HOLD = 1;
@@ -133,6 +149,33 @@ export function gainBand(gain: number): JhudBand {
 export function jhudBand(r: JhudReport, speedColors: number): JhudBand {
   if (r.jump === 1 || (r.jump <= SPEEDS.length && r.jump <= speedColors) || r.gain === null) return speedBand(Math.min(r.jump, SPEEDS.length), r.speed);
   return gainBand(r.gain);
+}
+
+/** How many jumps have a speed row (the table's length). */
+export const JHUD_SPEED_JUMPS = SPEEDS.length;
+
+/** A colour's name for the threshold lines: the default five by name, any other as its hex. */
+const COLOR_NAMES: Record<string, string> = { "#ff0000": "red", "#ffa500": "orange", "#00ff00": "green", "#00ffff": "cyan", "#ffffff": "white" };
+const colorName = (c: string) => COLOR_NAMES[c.toLowerCase()] ?? c;
+
+/** One jump's speed thresholds, best first: "white 633+, cyan 620+, green 610+, orange 605+, red under". */
+export function speedThresholds(jump: number, colors: Record<JhudBand, string>): string {
+  const s = SPEEDS[Math.min(Math.max(jump, 1), SPEEDS.length) - 1];
+  const parts = [3, 2, 1, 0].map((i) => `${colorName(colors[JHUD_BANDS[i + 1]])} ${s[i]}+`);
+  return `${parts.join(", ")}, ${colorName(colors.reallyBad)} under`;
+}
+
+/**
+ * !jhud speeds: the colour thresholds for the player's settings, one line per speed-coloured jump, then the gain rule
+ * that takes over after "Speed colours until jump". The table is the same in every style (JumpStats has one table).
+ */
+export function jhudSpeedLines(p: Pick<JhudPrefs, "speedColors" | "colors">): string[] {
+  const last = Math.min(Math.max(1, p.speedColors), SPEEDS.length);
+  const c = p.colors;
+  const lines = [`JHUD colours by take-off speed, jumps 1 to ${last} (Speed colours until jump):`];
+  for (let j = 1; j <= last; j++) lines.push(`${j}: ${speedThresholds(j, c)}`);
+  lines.push(`From jump ${last + 1}, by gain: ${colorName(c.reallyGood)} 90%+, ${colorName(c.good)} 80%+, ${colorName(c.meh)} 70%+, ${colorName(c.bad)} 60%+, ${colorName(c.reallyBad)} under`);
+  return lines;
 }
 
 /** SourceMod's %.2f cuts digits off rather than rounding (research/SSJ.md), so 87.52 stored as 87.5199966 prints 87.51. */

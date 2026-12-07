@@ -125,6 +125,8 @@ dialog.desktop-dialog { width: min(58rem, 96vw); }
 .desktop-get td { padding-top: 0.8rem; }
 .desktop-links { display: flex; flex-wrap: wrap; gap: 0 0.4rem; margin: 0.35rem 0 0 -0.5rem; }
 .desktop-note { font-size: var(--fs-xs); }
+.desktop-native { display: flex; flex-direction: column; align-items: flex-start; gap: 0.4rem; }
+.desktop-nomac { font-size: var(--fs-xs); }
 /* Narrow: each question with its three answers under it, named. */
 @media (max-width: 44rem) {
   .desktop-cmp, .desktop-cmp tbody, .desktop-cmp tr, .desktop-cmp th, .desktop-cmp td { display: block; }

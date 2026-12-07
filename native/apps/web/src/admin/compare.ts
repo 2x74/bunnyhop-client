@@ -141,6 +141,7 @@ function boardTable(x: CompareData): HTMLElement {
       ),
     ),
     "Nobody visible on this board.",
+    true,
   );
 }
 
@@ -164,6 +165,7 @@ export function runsTable(x: CompareData): HTMLElement {
       ),
     ),
     "No analysed runs.",
+    true,
   );
 }
 

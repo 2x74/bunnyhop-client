@@ -4,7 +4,7 @@
 // (layout id "jhud") is the same: two plain lines, one colour, replaced by the next jump.
 
 import { h } from "../ui/dom";
-import { jhudBand, jhudLines, type JhudPrefs, type JhudReport } from "./jhud";
+import { jhudBand, jhudLines, jhudShows, type JhudPrefs, type JhudReport } from "./jhud";
 import { SSJ_SEP, ssjItems, type SsjFields, type SsjItem, type SsjReport } from "./stats";
 import "./ssj.css";
 
@@ -72,7 +72,7 @@ export class JhudView {
 
   /** Shows a report (null, or past the cutoff: nothing). Returns whether there is something to show. */
   show(r: JhudReport | null, p: JhudPrefs): boolean {
-    const report = r && (!p.cutoff || r.jump <= p.cutoff) ? r : null;
+    const report = r && jhudShows(r, p) ? r : null;
     if (report === this.shown && p === this.shownPrefs) return !!report;
     this.shown = report;
     this.shownPrefs = p;

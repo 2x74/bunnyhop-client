@@ -8,6 +8,8 @@
 // (sim.ts, verifier.ts). Practice mode (the pause menu, !practice, its bind) makes every attempt practice until it's
 // turned off. DOM-free (test/practice-attempt.test.ts).
 
+import { tooShort } from "../run-limits";
+
 /**
  * A practice tool that moves the player outside the simulation, or a practice spawn (start-point.ts) that begins the
  * attempt there. (Infinite's noclip isn't one: the core flies it from the recorded commands, crates/core game/flight.rs.)
@@ -194,10 +196,12 @@ export function submitSegmentedProblem(o: {
 /**
  * What a finish does: "practice" (practice mode or a tool: the end card for your own reference, and a practice replay
  * kept on this device when the recording plays back; never uploaded or a PB), "unranked" (third person, a lesson, scripted commands, the debug hook, a gun: kept on this device, never
- * submitted or a PB), or "submit".
+ * submitted or a PB), "too_short" (under run-limits.ts MIN_RUN_TICKS: the card says so, nothing is uploaded) or "submit".
  */
-export function finishRoute(o: { practice: boolean; unranked: boolean }): "practice" | "unranked" | "submit" {
+export function finishRoute(o: { practice: boolean; unranked: boolean; ticks?: number }): "practice" | "unranked" | "too_short" | "submit" {
   if (o.practice) return "practice";
+  // Under the leaderboard's minimum (stacked zones, run-limits.ts): no time, PB or upload (session.ts finishTooShort).
+  if (o.ticks !== undefined && tooShort(o.ticks)) return "too_short";
   return o.unranked ? "unranked" : "submit";
 }
 

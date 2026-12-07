@@ -11,7 +11,7 @@ import { HUD_ELEMENTS, HUD_SCALE, type HudElId } from "../hud/layout";
 import { COLOR_BLIND_MODES } from "../palette";
 import { MODEL_LIGHTING_MODES } from "../graphics/presets";
 import { KINDS, TRIGGER_OPACITY, TRIGGER_STYLES, TRIGGER_THICKNESS } from "../triggers/volumes";
-import { JHUD_BANDS } from "../ssj/jhud";
+import { HIDE_ABOVE_MAX, JHUD_BANDS } from "../ssj/jhud";
 import { PAINT_COLORS } from "../paint/prefs";
 import { LANDING_MODES } from "../landing/prefs";
 import { KEY_SOUND_SETS } from "../audio/keysound-policy";
@@ -88,6 +88,7 @@ const hudDetail: Cvar[] = [
   num("hud_trainer_zone", "± % that counts as on pace, 2 to 30.", [2, 30], (p) => p.hud.strafeTrainer.zone, (p, v) => (p.hud.strafeTrainer.zone = v)),
   num("hud_trainer_height", "Trainer thickness, 0.5 to 3.", [0.5, 3], (p) => p.hud.strafeTrainer.height, (p, v) => (p.hud.strafeTrainer.height = v)),
   num("hud_trainer_dimbelow", "The trainer fades under this pace %, 0 to 90.", [0, 90], (p) => p.hud.strafeTrainer.dimBelow, (p, v) => (p.hud.strafeTrainer.dimBelow = v)),
+  num("hud_trainer_hideabove", `The trainer hides over this speed in u/s (0: never), 0 to ${HIDE_ABOVE_MAX}.`, [0, HIDE_ABOVE_MAX], (p) => p.hud.strafeTrainer.hideAbove, (p, v) => (p.hud.strafeTrainer.hideAbove = v), { int: true }),
   sw("hud_trainer_pace", "The pace number on the trainer.", (p) => p.hud.strafeTrainer.showPace, (p, v) => (p.hud.strafeTrainer.showPace = v)),
   sw("hud_trainer_hints", "Short hints under the trainer.", (p) => p.hud.strafeTrainer.hints, (p, v) => (p.hud.strafeTrainer.hints = v)),
   sw("hud_trainer_sound", "A tick on each jump, pitched by its zone.", (p) => p.hud.strafeTrainer.sound, (p, v) => (p.hud.strafeTrainer.sound = v)),
@@ -108,6 +109,7 @@ const hudDetail: Cvar[] = [
   sw("hud_jhud_analyzer", "JHUD's turning too fast / slow arrow.", (p) => p.hud.jhud.analyzer, (p, v) => (p.hud.jhud.analyzer = v)),
   num("hud_jhud_speedcolors", "JHUD jumps coloured by speed, 1 to 16.", [1, 16], (p) => p.hud.jhud.speedColors, (p, v) => (p.hud.jhud.speedColors = v), { int: true }),
   num("hud_jhud_cutoff", "JHUD stops after this jump (0: never), 0 to 30.", [0, 30], (p) => p.hud.jhud.cutoff, (p, v) => (p.hud.jhud.cutoff = v), { int: true }),
+  num("hud_jhud_hideabove", `JHUD hides jumps faster than this in u/s (0: never), 0 to ${HIDE_ABOVE_MAX}.`, [0, HIDE_ABOVE_MAX], (p) => p.hud.jhud.hideAbove, (p, v) => (p.hud.jhud.hideAbove = v), { int: true }),
   ...JHUD_BANDS.map((band) => col(`hud_jhud_color_${band.toLowerCase()}`, `JHUD colour for ${band}.`, (p) => p.hud.jhud.colors[band], (p, v) => (p.hud.jhud.colors[band] = v))),
   sw("cl_fjt_chat", "First jump tick in the chat.", (p) => p.hud.movement.fjtChat, (p, v) => (p.hud.movement.fjtChat = v)),
   sw("cl_ljstats", "Longjump stats.", (p) => p.hud.movement.lj, (p, v) => (p.hud.movement.lj = v)),
@@ -167,6 +169,10 @@ const otherDetail: Cvar[] = [
   pick("r_giquality", "GI quality: low or medium.", ["low", "medium"] as const, (p) => p.graphics.giQuality, (p, v) => (p.graphics.giQuality = v)),
 ];
 
+/** fps_max and fps_max_menu (0 also: none / the same as playing); Settings → Graphics → Frame rate's Custom… takes the same. */
+export const FPS_MAX_RANGE: [number, number] = [30, 1000];
+export const FPS_MENU_RANGE: [number, number] = [10, 1000];
+
 export const CVARS: readonly Cvar[] = [
   // ---- mouse (Source's names)
   num("sensitivity", "Mouse sensitivity. Degrees per count = sensitivity × m_yaw.", SENS_RANGE, (p) => p.sensitivity, (p, v) => (p.sensitivity = v), { check: (p, v) => sensProblem(n(v), p.mYaw) }),
@@ -188,10 +194,11 @@ export const CVARS: readonly Cvar[] = [
   sw("cl_nullbinds", "Null binds: with A and D held, the last one pressed wins.", (p) => p.nullBinds, (p, v) => (p.nullBinds = v), ["bh_nullbinds"]),
   sw("cl_wrelease", "Release W on jump.", (p) => p.wRelease, (p, v) => (p.wRelease = v), ["bh_wrelease"]),
   sw("cl_holdrestart", "Restart keys need a short hold.", (p) => p.holdRestart, (p, v) => (p.holdRestart = v), ["bh_holdrestart"]),
-  num("cl_holdrestart_after", "Restart keys need the hold once a timed run is this many minutes long (0: never).", HOLD_AFTER_RANGE, (p) => p.holdRestartAfter, (p, v) => (p.holdRestartAfter = v), { int: true }),
+  num("cl_holdrestart_after", "Past this many minutes of a timed run, anything that ends it or makes it practice asks first (0: never).", HOLD_AFTER_RANGE, (p) => p.holdRestartAfter, (p, v) => (p.holdRestartAfter = v), { int: true }),
   pick("cl_autorestart", "Restart a timed run once it's past: off, pb, wr or ghost.", ["off", "pb", "wr", "ghost"] as const, (p) => p.autoRestart.when, (p, v) => (p.autoRestart.when = v)),
   pick("cl_autorestart_action", "What auto restart does: restart or sound.", ["restart", "sound"] as const, (p) => p.autoRestart.action, (p, v) => (p.autoRestart.action = v)),
   sw("cl_cp_keepvelocity", "A checkpoint teleport keeps the speed you saved it with.", (p) => p.practice.keepVelocity, (p, v) => (p.practice.keepVelocity = v)),
+  sw("cl_noslide", "Practice mode only: landing without a jump stops you dead (!noslide).", (p) => p.practice.noSlide, (p, v) => (p.practice.noSlide = v)),
   sw("cl_cp_keep", "Keep your checkpoints on this device and bring them back when you return to the map.", (p) => p.practice.keepCheckpoints, (p, v) => (p.practice.keepCheckpoints = v)),
   // ---- view
   num("fov_desired", "Field of view, horizontal at 4:3.", [75, 120], (p) => p.fov, (p, v) => (p.fov = v)),
@@ -252,8 +259,8 @@ export const CVARS: readonly Cvar[] = [
   sw("cl_playerglow", "Supporter glows on players.", (p) => p.showPlayerGlow, (p, v) => (p.showPlayerGlow = v)),
   sw("cl_hopfx", "Other players' hop effects.", (p) => p.showHopFx, (p, v) => (p.showHopFx = v)),
   // ---- graphics
-  num("fps_max", "FPS limit while playing (0: none). Above your refresh rate needs r_uncapped 1.", [30, 1000], (p) => p.graphics.fpsLimit, (p, v) => (p.graphics.fpsLimit = v), { zero: true, int: true, aliases: ["maxfps"] }),
-  num("fps_max_menu", "FPS limit in menus (0: the same as playing).", [10, 1000], (p) => p.graphics.menuFps, (p, v) => (p.graphics.menuFps = v), { zero: true, int: true }),
+  num("fps_max", "FPS limit while playing (0: none). Above your refresh rate needs r_uncapped 1.", FPS_MAX_RANGE, (p) => p.graphics.fpsLimit, (p, v) => (p.graphics.fpsLimit = v), { zero: true, int: true, aliases: ["maxfps"] }),
+  num("fps_max_menu", "FPS limit in menus (0: the same as playing).", FPS_MENU_RANGE, (p) => p.graphics.menuFps, (p, v) => (p.graphics.menuFps = v), { zero: true, int: true }),
   sw("r_uncapped", "Exceed monitor FPS (an uncapped frame loop).", (p) => p.graphics.uncapped, (p, v) => (p.graphics.uncapped = v)),
   sw("r_lowlatency", "Low-latency canvas, after a reload.", (p) => p.graphics.lowLatency, (p, v) => (p.graphics.lowLatency = v)),
   pick("r_quality", "Quality preset: lowest, low, medium or high (custom when changed by hand).", PRESET_ORDER, (p) => (graphicsPreset(p.graphics) ?? "custom") as GraphicsPreset, (p, v) => applyGraphicsPreset(p.graphics, v), { derived: true }),
@@ -282,6 +289,7 @@ export const CVARS: readonly Cvar[] = [
   sw("r_pixelated", "Sharp pixels when the resolution is lowered.", (p) => p.graphics.pixelated, (p, v) => (p.graphics.pixelated = v)),
   sw("r_fullscreen", "Go fullscreen when clicking into the game.", (p) => p.graphics.fullscreen, (p, v) => (p.graphics.fullscreen = v)),
   pick("r_menubackground", "Main menu background: live, still or off.", ["live", "still", "off"] as const, (p) => p.graphics.menuBackground, (p, v) => (p.graphics.menuBackground = v)),
+  pick("r_loadoutpreviews", "Loadout 3D view: live (always moving) or still (drawn when it changes).", ["live", "still"] as const, (p) => p.graphics.loadoutPreviews, (p, v) => (p.graphics.loadoutPreviews = v)),
   // ---- sound
   num("volume", "Master volume, 0 to 1.", pct, (p) => p.volume, (p, v) => (p.volume = v)),
   num("snd_musicvolume", "Music volume, 0 to 1.", pct, (p) => p.audio.music, (p, v) => (p.audio.music = v)),
@@ -302,6 +310,7 @@ export const CVARS: readonly Cvar[] = [
   sw("snd_others", "Other players' sounds in servers.", (p) => p.audio.others, (p, v) => (p.audio.others = v)),
   sw("snd_ghosts", "Ghost sounds.", (p) => p.audio.ghosts, (p, v) => (p.audio.ghosts = v)),
   sw("snd_announcer", "The announcer.", (p) => p.audio.announcer.enabled, (p, v) => (p.audio.announcer.enabled = v)),
+  sw("snd_wrmusic", "A short tune on your own world records.", (p) => p.audio.wrMusic, (p, v) => (p.audio.wrMusic = v)),
   sw("snd_keysounds", "A short sound as a strafe key goes down.", (p) => p.audio.keySounds.enabled, (p, v) => (p.audio.keySounds.enabled = v)),
   pick("snd_keysounds_sound", `Key sound: ${KEY_SOUND_SETS.map(([s]) => s).join(", ")}.`, KEY_SOUND_SETS.map(([s]) => s), (p) => p.audio.keySounds.set, (p, v) => (p.audio.keySounds.set = v)),
   num("snd_keysounds_volume", "Key sound volume, 0 to 1.", pct, (p) => p.audio.keySounds.volume, (p, v) => (p.audio.keySounds.volume = v)),

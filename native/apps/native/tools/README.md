@@ -66,3 +66,14 @@ This checks a virtual display only; it establishes neither physical mouse
 behavior nor real Wayland/X11 driver performance. Use the
 [Linux tester handoff](../packaging/README.md#linux-tester-handoff) for those
 separate checks.
+
+## Physics v31 probes
+
+`v31-probes.ts` replays the three physics 31 scenarios of `crates/core/tests/physics_v31.rs` (bhop_edge_re's stage 2
+fail teleport, bhop_floccidrift's booster, bhop_eosin's proximity door) through the pinned verifier and the native
+runner at physics 30 and 31, and requires identical states plus each version's behaviour. Maps aren't in the
+repository; pass your own copies:
+
+```sh
+bun apps/native/tools/v31-probes.ts --edge-re bhop_edge_re.bsp --floccidrift bhop_floccidrift.bsp --eosin bhop_eosin.bsp
+```

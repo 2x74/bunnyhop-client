@@ -15,6 +15,7 @@ import { formatTime } from "../timer";
 import { landRows } from "./land";
 import { loadFailed } from "./load-failed";
 import { profileFor } from "./account-state";
+import { profileSyncFigure, syncFigure, syncNote, syncOver, type SyncStat } from "./sync-stat";
 
 export type PlayerStats = Awaited<ReturnType<typeof api.playerStats>>;
 
@@ -26,16 +27,17 @@ const hours = (seconds: number) => (seconds < 3600 ? fmtHours(seconds) : `${(sec
 const day = (at: number, utc = false) => new Date(at).toLocaleDateString(undefined, { month: "short", day: "numeric", ...(utc ? { timeZone: "UTC" } : {}) });
 const clock = (at: number) => new Date(at).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
 
-/** A row of numbers, label under value. A plain count (no unit) may count up (countUp). */
-function figures(items: ([string, string] | null)[], cls = ""): HTMLElement {
+/** A row of numbers, label under value (and a tooltip, if given). A plain count (no unit) may count up (countUp). */
+type Figure = [label: string, value: string, title?: string];
+function figures(items: (Figure | null)[], cls = ""): HTMLElement {
   return h(
     `dl.st-figs${cls}`,
     null,
     ...items
-      .filter((x): x is [string, string] => !!x)
-      .map(([label, value]) => {
+      .filter((x): x is Figure => !!x)
+      .map(([label, value, title]) => {
         const n = /^[\d,.\s]+$/.test(value) ? Number(value.replace(/[^\d]/g, "")) : NaN;
-        return h("div", null, h("dd", { "data-count": Number.isFinite(n) && n > 0 ? String(n) : undefined }, value), h("dt", null, label));
+        return h("div", title ? { title } : null, h("dd", { "data-count": Number.isFinite(n) && n > 0 ? String(n) : undefined }, value), h("dt", null, label));
       }),
   );
 }
@@ -209,6 +211,7 @@ export function playerStatsSection(id: string, o: { compact?: boolean; early?: P
             ["Jumps", number(s.totals.jumps)],
             ["Time played", hours(s.totals.playtimeSeconds)],
             ["Time on the clock", hours(s.totals.runTimeMs / 1000)],
+            profileSyncFigure(s),
           ], ".sm"),
           !o.compact || active ? block("Last 30 days", activityChart(s.activity)) : null,
           o.compact
@@ -221,6 +224,31 @@ export function playerStatsSection(id: string, o: { compact?: boolean; early?: P
   };
   load();
   return box;
+}
+
+/**
+ * "Show average sync on my profile", under your numbers (only while there is an average): off by default, and the
+ * line says who sees it now. Saved at once (POST /me/sync); a failed save puts the switch back.
+ */
+function syncSwitch(s: PlayerStats, sync: SyncStat): HTMLElement {
+  let show = !!s.syncPublic;
+  const toggle = h("input.switch.sm", { type: "checkbox", role: "switch", checked: show }) as HTMLInputElement;
+  const who = h("span.st-opt-note", { role: "status", "aria-live": "polite" });
+  const say = (text?: string) => (who.textContent = text ?? syncNote(sync, show));
+  say();
+  toggle.onchange = async () => {
+    toggle.disabled = true;
+    try {
+      show = (await api.saveSyncPublic(toggle.checked)).show;
+      s.syncPublic = show;
+      say();
+    } catch {
+      toggle.checked = show;
+      say("Not saved");
+    }
+    toggle.disabled = false;
+  };
+  return h("div.st-opt", null, h("label.st-opt-label", null, toggle, h("span", null, "Show average sync on my profile")), who);
 }
 
 function personalView(p: Profile, s: PlayerStats | null, play: (() => void) | null): HTMLElement {
@@ -262,7 +290,9 @@ function personalView(p: Profile, s: PlayerStats | null, play: (() => void) | nu
       ["Time played", hours(s?.totals.playtimeSeconds ?? p.stats.playtime)],
       ["Time on the clock", hours(s ? s.totals.runTimeMs / 1000 : p.stats.seconds)],
       ["Replay views", number(p.stats.replayViews ?? 0)],
+      syncFigure(s?.sync),
     ]),
+    s?.sync ? syncSwitch(s, s.sync) : null,
     s ? block("Last 30 days", activityChart(s.activity)) : null,
     h(
       "div.st-cols.three",

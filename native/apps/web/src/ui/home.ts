@@ -13,6 +13,7 @@ import { clampTier, tierLabel, tierName, tierNum } from "../tiers";
 import { formatTime } from "../timer";
 import { accountChip, me, myProfile } from "./account";
 import { suggestNextMaps } from "../progression";
+import { RECAP_MIN_RUNS, recapOfferedYear } from "../recap";
 import { profileNotices } from "./unlocks";
 import { STYLE_DEFS } from "../styles";
 import { wordmark } from "./brand";
@@ -59,6 +60,8 @@ export interface HomeActions {
   gauntlets?: () => void;
   /** The Daily Challenge screen (ui/daily.ts), on a day's board. */
   daily?: (day?: string) => void;
+  /** Your year recap (ui/recap.ts). */
+  recap?: () => void;
   /** Play the day's map from the Daily entry (menu.ts playDaily). */
   playDaily?: (day: string, map: string, style?: string) => void;
   /** The tutorial's place in the map list (also when the player hid it there). */
@@ -304,6 +307,20 @@ function dailyItem(a: HomeActions): HTMLElement {
   return el;
 }
 
+/**
+ * "2026 recap" on the menu, under Profile: only while a year's recap is offered (recap.ts RECAP_WINDOW, December 15 to
+ * January 15, like the winter backgrounds' window in ui/featured.ts) and once your profile says you have the runs for
+ * one. An estimate from your all-time runs: the recap itself counts the year's.
+ */
+function recapItem(a: HomeActions): HTMLElement | null {
+  const year = recapOfferedYear(Date.now());
+  if (year === null || !a.recap) return null;
+  const el = item(`${year} recap`, null, a.recap, { slug: "recap" });
+  el.hidden = true;
+  void myProfile().then((p) => (el.hidden = !p || p.stats.runs < RECAP_MIN_RUNS), () => {});
+  return el;
+}
+
 /** Offline: no profile, but the Loadout still works (kept on this device). */
 function loadoutItem(open: () => void): HTMLElement {
   return item("Loadout", null, open);
@@ -384,6 +401,7 @@ export function homeScreen(a: HomeActions): HTMLElement {
     a.gauntlets ? item("Gauntlets", weeklySub(), a.gauntlets) : null,
     last ? item("Continue", h("span.cont-sub", null, h("b", null, last), lastPB ? h("span", null, formatTime(lastPB.time)) : null), () => a.pick(last)) : null,
     api.available() ? profileItem(a) : a.loadout ? loadoutItem(a.loadout) : null,
+    api.available() ? recapItem(a) : null,
     api.available() ? item("Ranks", null, a.ranks) : null,
     a.stats ? item("Stats", null, a.stats) : null,
     // (Controls and "how to bhop": Settings → Keys links them; the tutorial teaches the rest.)

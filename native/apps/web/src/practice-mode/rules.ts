@@ -68,3 +68,38 @@ export function practiceKeyGate(o: { tool: PracticeTool; timedRun: boolean; menu
 
 /** The hint a gated key gives (once per run). */
 export const PRACTICE_KEY_HINT = "Type !cp to use checkpoints and noclip during a run.";
+
+/**
+ * Whether a practice action would turn a real timed run into practice right now: then the long run guard
+ * (run-guard.ts) asks first. A key only when it would act (practiceKeyGate); typed commands always act. Never: saving
+ * a checkpoint, noclip in Infinite (part of the style), a Segmented run's checkpoint loads (they keep the run real),
+ * a teleport with no checkpoint saved (it does nothing), turning practice mode off.
+ */
+export function practiceTaints(o: {
+  action: PracticeTool | "practice";
+  timedRun: boolean;
+  typed: boolean;
+  practiceOn: boolean;
+  menuOpen: boolean;
+  segmenting?: boolean;
+  flying?: boolean;
+  hasCheckpoint: boolean;
+}): boolean {
+  if (!o.timedRun) return false;
+  if (o.action === "practice") return !o.practiceOn;
+  if (o.action === "cpSave") return false;
+  if (!o.typed && practiceKeyGate({ tool: o.action, timedRun: o.timedRun, menuOpen: o.menuOpen }) !== "act") return false;
+  if (o.action === "noclip") return !o.flying;
+  return !o.segmenting && o.hasCheckpoint;
+}
+
+/**
+ * No slide (0.0.46, teto: "stopping dead when you land", for KZ-style blocks): whether this tick's landing stops the
+ * player. Only in practice mode (never a timed run that can count), on the tick the player touched the ground from the
+ * air without jumping again (a hop keeps its speed) and without a teleport. The stop itself is a speed set outside the
+ * simulation, the one a checkpoint teleport with Keep speed off uses (controller.ts): the attempt's replay is then
+ * practice-only (attempt.ts speedReset), as after such a teleport. The simulation and what is recorded are untouched.
+ */
+export function noSlideLanding(o: { enabled: boolean; practiceMode: boolean; wasGrounded: boolean; grounded: boolean; jumped: boolean; teleported: boolean; speed: number }): boolean {
+  return o.enabled && o.practiceMode && !o.wasGrounded && o.grounded && !o.jumped && !o.teleported && o.speed > 0;
+}

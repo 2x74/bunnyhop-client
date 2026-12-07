@@ -26,6 +26,7 @@ import { PAINT_COLORS } from "../paint/prefs";
 import { TRIGGER_OPACITY, TRIGGER_STYLES, TRIGGER_THICKNESS } from "../triggers/volumes";
 import { COLOR_BLIND_MODES } from "../palette";
 import { HUD_SCALE } from "../hud/layout";
+import { HIDE_ABOVE_MAX } from "../ssj/jhud";
 
 /** What this document is; checked on import so pasting the wrong thing fails with a sentence. */
 export const FORMAT = "bunnyhop.lol/settings";
@@ -190,6 +191,7 @@ const RULES: [string, Rule][] = [
   ["hud.strafeTrainer.zone", { range: [2, 30] }],
   ["hud.strafeTrainer.height", { range: [0.5, 3] }],
   ["hud.strafeTrainer.dimBelow", { range: [0, 90] }],
+  ["hud.strafeTrainer.hideAbove", { range: [0, HIDE_ABOVE_MAX], int: true }],
   ["hud.keys.pressed", color],
   ["hud.keys.idle", color],
   ["hud.ssj.mode", { oneOf: ["sixth", "every", "everySixth"] }],
@@ -197,6 +199,7 @@ const RULES: [string, Rule][] = [
   ["hud.logs.minGain", { range: [0, 100], int: true }],
   ["hud.jhud.speedColors", { range: [1, 16], int: true }],
   ["hud.jhud.cutoff", { range: [0, 30], int: true }],
+  ["hud.jhud.hideAbove", { range: [0, HIDE_ABOVE_MAX], int: true }],
   ["hud.jhud.colors.*", color],
   ["hud.place", { oneOf: ["off", "place", "top"] }],
   ["volume", pct],
@@ -228,6 +231,7 @@ const RULES: [string, Rule][] = [
   ["graphics.anisotropy", { oneOf: [1, 2, 4, 8, 16] }],
   ["graphics.preset", { oneOf: ["source", "classic", "enhanced", "cinematic"] }],
   ["graphics.menuBackground", { oneOf: ["live", "still", "off"] }],
+  ["graphics.loadoutPreviews", { oneOf: ["live", "still"] }],
   ["viewmodel.fov", { range: [40, 90] }],
   ["viewmodel.bob", { range: [0, 1.5] }],
   ["viewmodel.sway", { range: [0, 1.5] }],

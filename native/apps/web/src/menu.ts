@@ -36,6 +36,7 @@ import { profileScreen, type ProfileActions, type ProfileOpen, type ProfileTab }
 import { leaveRanksUrl, ranksScreen } from "./ui/ranks";
 import { gauntletResult, gauntletScreen, gauntletsScreen, leaveGauntletUrl, type GauntletScreens } from "./ui/gauntlets";
 import { dailyScreen, leaveDailyUrl } from "./ui/daily";
+import { leaveRecapUrl, recapScreen } from "./ui/recap";
 import { dailyPlayHref } from "./daily/state";
 import { STYLE_DEFS, STYLE_LINES, styleForTrack, styleLabel, trackStyleLocked, type StyleId } from "./styles";
 import { chatCommands } from "./chat-commands";
@@ -71,6 +72,8 @@ import { setBackdropFrozen } from "./ui/backdrop";
 import { openTutorial, TUTORIAL_BOARD, TUTORIAL_MAP, tutorialPrompt } from "./tutorial/entry";
 import { dismissKey, mascot, toast as notifyToast } from "./notify";
 import { allowLeave, attemptInProgress, modalOpen } from "./play-lock";
+import type { GuardAction } from "./run-guard";
+import { askEndRun } from "./ui/end-run-ask";
 import { exitGame, exitGameShown } from "./exit-game";
 import { confirmDialog } from "./ui/settings-transfer";
 import { stopMenuWork, menuIdleAllowed } from "./ui/menu-work";
@@ -113,7 +116,7 @@ export interface MenuActions {
   onClearPracticeReplays?: () => void;
 }
 
-type Screen = "home" | "maps" | "settings" | "controls" | "pause" | "loading" | "profile" | "ranks" | "servers" | "support" | "stats" | "gauntlets" | "gauntlet" | "daily";
+type Screen = "home" | "maps" | "settings" | "controls" | "pause" | "loading" | "profile" | "ranks" | "servers" | "support" | "stats" | "gauntlets" | "gauntlet" | "daily" | "recap";
 
 interface ShellHooks {
   /** Request pointer lock (resume play). */
@@ -145,6 +148,8 @@ const S = {
   gauntlet: { slug: "", attempt: null } as { slug: string; attempt: string | null },
   /** The daily screen's day (ui/daily.ts); null: today. */
   dailyDay: null as string | null,
+  /** The recap screen's player (ui/recap.ts); null: you. */
+  recapId: null as string | null,
   /** Map the browser previews when it opens (a /maps/<name> link). */
   mapsFocus: null as string | null,
   /** Current map's tier (pause menu + loading screen). undefined = not looked up yet. */
@@ -262,6 +267,7 @@ function build(s: Screen | undefined): HTMLElement | null {
         servers: () => push("servers"),
         gauntlets: api.available() ? () => push("gauntlets") : undefined,
         daily: api.available() ? (day) => openDaily(day ?? null) : undefined,
+        recap: api.available() ? () => openRecap(null) : undefined,
         playDaily,
         support: () => push("support"),
         stats: () => push("stats"),
@@ -308,6 +314,11 @@ function build(s: Screen | undefined): HTMLElement | null {
       return h("section.panel.panel-wide.panel-gauntlets", null, header("Gauntlets"), gauntletsScreen(gauntletActions()));
     case "daily":
       return h("section.panel.panel-wide.panel-daily", null, header("Daily Challenge"), dailyScreen(S.dailyDay, { open: openDaily, play: playDaily }));
+    case "recap": {
+      // (The title says whose once it has loaded.)
+      const head = header("Recap");
+      return h("section.panel.panel-wide.panel-recap", null, head, recapScreen(S.recapId, { title: (t) => void (head.querySelector("h2")!.textContent = t) }));
+    }
     case "gauntlet": {
       const g = S.gauntlet;
       // (The title is the gauntlet's once it has loaded.)
@@ -395,6 +406,7 @@ function render(dir: "in" | "out" = "in", animate = false): void {
   if (s !== "ranks" && s !== "profile") leaveRanksUrl();
   if (s !== "gauntlets" && s !== "gauntlet" && s !== "profile") leaveGauntletUrl();
   if (s !== "daily" && s !== "profile") leaveDailyUrl();
+  if (s !== "recap" && s !== "profile") leaveRecapUrl();
   const seq = ++renderSeq;
   const r = root();
   // Into a map: no view transition (it holds the page while it captures); the screen you were on takes off under the
@@ -433,6 +445,12 @@ function render(dir: "in" | "out" = "in", animate = false): void {
 export const openMap = (name: string): void => pickMap(name);
 
 function pickMap(name: string): void {
+  // In game, another map ends the run: a long one asks first (ui/end-run-ask.ts).
+  if (!S.pickResolve && S.actions && name !== S.actions.map) return void askEndRun("menuLeave").then((ok) => ok && pickMapNow(name));
+  pickMapNow(name);
+}
+
+function pickMapNow(name: string): void {
   localStorage.setItem(LAST_MAP, name);
   dropRouteParams();
   if (S.pickResolve) {
@@ -573,6 +591,19 @@ function resumeAnd(fn: () => void): () => void {
   return () => (fn(), S.hooks?.resume());
 }
 
+/** resumeAnd behind the long run guard's dialog (ui/end-run-ask.ts). */
+function guardedResume(a: GuardAction, fn: () => void): () => void {
+  return () =>
+    void askEndRun(a).then((ok) => {
+      if (ok) (fn(), S.hooks?.resume());
+    });
+}
+
+/** `fn` behind askEndRun (a row that leaves the map). */
+function guarded(a: GuardAction, fn: () => void): () => void {
+  return () => void askEndRun(a).then((ok) => ok && fn());
+}
+
 function styleTab(a: MenuActions, track: number): HTMLElement {
   const selected = a.style ?? "autohop";
   const bonuses = a.bonuses ?? [];
@@ -593,7 +624,7 @@ function styleTab(a: MenuActions, track: number): HTMLElement {
         const on = d.id === selected;
         return h(
           `button.style-row${on ? ".on" : ""}`,
-          { type: "button", role: "radio", "aria-checked": String(on), tabindex: on ? "0" : "-1", "data-style": d.id, onclick: () => a.onStyle!(d.id) },
+          { type: "button", role: "radio", "aria-checked": String(on), tabindex: on ? "0" : "-1", "data-style": d.id, onclick: guarded("menuStyle", () => a.onStyle!(d.id)) },
           h("b.sr-name", null, d.name),
           h("span.sr-line", null, STYLE_LINES[d.id]),
           pb ? h("span.sr-pb", { title: "Your best time" }, formatTime(pb.time)) : null,
@@ -618,7 +649,7 @@ function styleTab(a: MenuActions, track: number): HTMLElement {
           "div.track-list",
           { role: "group", "aria-label": "Tracks" },
           ...tracks.map((t) =>
-            h(`button.track-btn${t === track ? ".on" : ""}`, { type: "button", onclick: resumeAnd(() => a.onTrack!(t)), "aria-pressed": String(t === track), title: t === track ? "Restart this track" : undefined }, t ? trackName(t) : "Main"),
+            h(`button.track-btn${t === track ? ".on" : ""}`, { type: "button", onclick: guardedResume("menuTrack", () => a.onTrack!(t)), "aria-pressed": String(t === track), title: t === track ? "Restart this track" : undefined }, t ? trackName(t) : "Main"),
           ),
         ),
         nextTrack ? h("p.style-note", null, `${nextTrack} goes to the next track in game.`) : null,
@@ -809,7 +840,7 @@ function serverTab(): HTMLElement | null {
     listRow("Gift Supporter", () => openGiftDialog({ roomId: s.id })),
     // (Its own group, a gap above: these two take you out of the room.)
     listRow("Switch server", () => push("servers")),
-    listRow("Leave server", () => a.leave(), { sub: "You keep playing this map solo." }),
+    listRow("Leave server", guarded("menuLeave", () => a.leave()), { sub: "You keep playing this map solo." }),
   );
   upDown(list);
   return h("div.pp-room", null, roomHeader(s), list);
@@ -894,7 +925,7 @@ function pauseScreen(): HTMLElement {
   // above the account, well away from Play, in its own colour: it leaves the map and ends the run), and in the desktop app
   // Exit game under it
   const homeKey = mainMenuKeys();
-  const home = railItem("Main menu", goToMainMenu, { hint: keyLabel(homeKey[1] ?? homeKey[0]), icon: "leave" });
+  const home = railItem("Main menu", guarded("menuLeave", goToMainMenu), { hint: keyLabel(homeKey[1] ?? homeKey[0]), icon: "leave" });
   home.classList.add("pause-home");
   const sep = () => h("div.rail-sep", { role: "separator" });
   const clearStart = a?.clearStart?.() ?? null;
@@ -904,13 +935,13 @@ function pauseScreen(): HTMLElement {
     "nav.rail-list",
     { "aria-label": "Pause menu" },
     railItem(S.started ? "Resume" : "Play", () => S.hooks?.resume(), { primary: true, hint: S.started ? "Esc" : undefined, icon: "play" }),
-    S.started ? railItem("Restart", resumeAnd(() => S.hooks?.restart()), { hint: restartKey ? keyLabel(restartKey) : undefined, icon: "restart", sub: track ? trackName(track) : undefined }) : null,
-    a && track && a.onTrack ? railItem("Main track", resumeAnd(() => a.onTrack!(0)), { hint: bindHint("restartMain"), icon: "home" }) : null,
+    S.started ? railItem("Restart", guardedResume("menuRestart", () => S.hooks?.restart()), { hint: restartKey ? keyLabel(restartKey) : undefined, icon: "restart", sub: track ? trackName(track) : undefined }) : null,
+    a && track && a.onTrack ? railItem("Main track", guardedResume("menuTrack", () => a.onTrack!(0)), { hint: bindHint("restartMain"), icon: "home" }) : null,
     clearStart && S.started
       ? railItem("Clear start point", resumeAnd(clearStart), { hint: bindHint("clearStart"), icon: "restart", sub: "This one doesn't count" })
       : null,
     a?.practice && S.started
-      ? railItem(a.practice.on ? "Leave practice" : "Practice", resumeAnd(a.practice.toggle), {
+      ? railItem(a.practice.on ? "Leave practice" : "Practice", guardedResume("menuPractice", a.practice.toggle), {
           hint: bindHint("practice"),
           icon: "flag",
           sub: a.practice.on ? "Back to the start" : "Every run is practice",
@@ -994,7 +1025,7 @@ function pauseScreen(): HTMLElement {
       if (e.defaultPrevented || t.closest?.("textarea, select, [contenteditable]") || document.querySelector("dialog[open]")) return;
       if (overlay().classList.contains("hidden") || S.hooks?.locked() || S.hooks?.watching() || top() !== "pause") return;
       e.preventDefault();
-      goToMainMenu();
+      void askEndRun("menuLeave").then((ok) => ok && goToMainMenu());
       return;
     }
     const k = e.key.toLowerCase();
@@ -1242,6 +1273,7 @@ function openRoute(r: NavRequest): void {
     if (top() !== "gauntlets") push("gauntlets");
   } else if (r.screen === "gauntlet") openGauntlet(r.slug, r.attempt ?? null);
   else if (r.screen === "daily") openDaily(r.day ?? null);
+  else if (r.screen === "recap") openRecap(r.id ?? null);
   else if (top() !== "servers") push("servers");
 }
 
@@ -1282,12 +1314,24 @@ function openDaily(day: string | null): void {
   else push("daily");
 }
 
+/** The year recap (ui/recap.ts): a player's, or your own (null); replaces itself when it is already showing. */
+function openRecap(id: string | null): void {
+  S.recapId = id;
+  if (top() === "recap") render("in", true);
+  else push("recap");
+}
+
 /**
  * Plays the day's map from the Daily entry: the map with ?daily=<day> (main.ts runs it in the day's style, daily/mode.ts
  * tags its runs). A day that isn't Normal carries its style in the address. From the home screen the page goes on into
  * the map; in game it loads the map again.
  */
 function playDaily(day: string, map: string, style?: string): void {
+  if (!S.pickResolve) return void askEndRun("menuLeave").then((ok) => ok && playDailyNow(day, map, style));
+  playDailyNow(day, map, style);
+}
+
+function playDailyNow(day: string, map: string, style?: string): void {
   localStorage.setItem(LAST_MAP, map);
   dropRouteParams();
   const url = new URL(dailyPlayHref(day, map, style), location.origin);
@@ -1321,6 +1365,10 @@ export function menuToast(msg: string, ms?: number): void {
 function goToMap(map: string, style?: string, extra: Record<string, string> = {}): void {
   if (style) setSelectedStyle(style as Parameters<typeof setSelectedStyle>[0]);
   if (!Object.keys(extra).length) return pickMap(map);
+  void askEndRun("menuLeave").then((ok) => ok && goToMapNow(map, style, extra));
+}
+
+function goToMapNow(map: string, style: string | undefined, extra: Record<string, string>): void {
   const url = new URL(location.origin + "/");
   url.searchParams.set("map", map);
   if (style) url.searchParams.set("style", style);

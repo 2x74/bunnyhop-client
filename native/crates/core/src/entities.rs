@@ -97,6 +97,13 @@ impl Output {
         Self::from_fields(key, value, sep, strings)
     }
 
+    /// An output whose name doesn't start with "On" and isn't in the generic list (trigger_proximity's
+    /// `NearestEntityDistance`), for the one entity class that has it; `parse` keeps skipping such keys everywhere else.
+    pub fn parse_named(key: &str, value: &str) -> Option<Self> {
+        let sep = if value.contains('\x1b') { '\x1b' } else { ',' };
+        Self::from_fields(key, value, sep, &mut Interner::default())
+    }
+
     /// `AddOutput "OnTrigger target:input:param:delay:times"` form.
     pub fn parse_add_output(spec: &str) -> Option<Self> {
         let (key, value) = spec.trim().split_once(char::is_whitespace)?;

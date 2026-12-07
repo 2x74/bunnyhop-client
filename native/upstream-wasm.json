@@ -1,11 +1,11 @@
 {
   "schema": 1,
-  "status": "published",
-  "commit": "d8f1e8fff404ca315716a70d9e3342f656e526fc",
-  "toolchain": "1.99.1",
-  "url": "https://bunnyhop.lol/assets/bunnyhop_core-DScZxwxJ.wasm",
-  "sha256": "bb2e38b1e7237967fec27cfe08fb1c5dfae649894562e41a97355df45c6899b3",
-  "bytes": 1736218,
-  "physics": 30,
+  "status": "unpublished",
+  "commit": "80be4d81cd66863c4aa5f250ecedc6aedfd7636c",
+  "toolchain": "1.100.0",
+  "url": "",
+  "sha256": "9c0d45328663ce6e3386cca75c90a3c9ab29026981726c70cdd77b5bb6c7db39",
+  "bytes": 1722411,
+  "physics": 31,
   "rules": 6
 }

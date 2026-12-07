@@ -22,7 +22,7 @@ import { keyLabel, prefs } from "./ui/settings";
 import { RunMouseSettings, mouseFromPrefs } from "./mouse-settings";
 import { DEFAULT_TURN_SPEED, TURN_HOLD_BITS, turnSpeedOf } from "./turn-binds";
 import { decodeReplay, encodeReplay, grownLength, ReplayRecorder, replayFileName, replayStyle, sha256Hex, type Replay } from "./replay";
-import { PAST_RANKED_LINE, pastRanked, RANKED_MAX_HOURS, RANKED_MAX_TICKS, RECORDING_CAP_HOURS, RECORDING_CAP_TICKS } from "./run-limits";
+import { PAST_RANKED_LINE, pastRanked, RANKED_MAX_HOURS, RANKED_MAX_TICKS, RECORDING_CAP_HOURS, RECORDING_CAP_TICKS, TOO_SHORT_LINE, tooShort } from "./run-limits";
 import { isSegmented, nextStyle, StyleFilter, strafeKeys, styleDef, styleForTrack, styleLabel, stylePrespeedCap, styleSettings, styleStartReentryCap, trackStyleProblem, type StyleDef, type StyleId } from "./styles";
 import { onStyleChange, setSelectedStyle } from "./ui/style-picker";
 import { afterStep, beforeStep, checkpointMatches, FRAME_STRIDE, frameFlags, makeTimer, quantize, simulate, type SimResult } from "./sim";
@@ -379,6 +379,7 @@ export class RunSession {
   // Zones
 
   setZones(set: ZoneSet | null): void {
+    if (this.editor?.active) this.editor.toggle();
     this.zones = set;
     this.timer.zones = set?.zones ?? [];
     this.view.set(set?.zones ?? []);
@@ -395,7 +396,8 @@ export class RunSession {
         this.zones = s;
         this.timer.zones = s.zones;
         this.view.set(s.zones);
-        this.o.restart();
+        // Stage zones never time a run (zones.ts isSplitZone): a Contributor's edit doesn't restart it.
+        if (this.editor?.mode !== "stages") this.o.restart();
       },
       (m) => this.hud.toast(m, 5000),
     );
@@ -780,9 +782,11 @@ export class RunSession {
     if (update.split) this.onSplit(update.split);
     if (update.finished) {
       // Finish sting right away (the replay encode below is async): bigger for a PB.
+      // (A finish under the minimum length is never a PB or a record: finishTooShort.)
       const pb = getPB(this.o.map, this.runStyle, this.timer.track);
-      runSounds.finish(!this.unranked && (!pb || this.timer.timeMs() < pbMs(pb)) ? "pb" : "normal");
-      this.view.finish(this.timer.track, !this.unranked && this.hud.beatsRecord(this.timer.time())); // the end zone flares
+      const counts = !this.unranked && !tooShort(this.timer.endTick - this.timer.startTick);
+      runSounds.finish(counts && (!pb || this.timer.timeMs() < pbMs(pb)) ? "pb" : "normal");
+      this.view.finish(this.timer.track, counts && this.hud.beatsRecord(this.timer.time())); // the end zone flares
       noteStall("run-finish");
       void this.finish(state);
     }
@@ -992,10 +996,12 @@ export class RunSession {
     this.segmentedOffer = null; // (a practice finish offers its own)
     if (this.experimentalInput) return this.finishPractice();
     // A practice attempt never gets near the upload: its recording went through a teleport or noclip.
-    const route = finishRoute({ practice: this.prac.practice, unranked: this.unranked });
+    const route = finishRoute({ practice: this.prac.practice, unranked: this.unranked, ticks: this.timer.endTick - this.timer.startTick });
     if (route === "practice") return this.finishPractice();
     // Longer than the leaderboard takes (run-limits.ts): kept on this device, never uploaded.
     if (this.recordingCapped || pastRanked(this.recorder.length)) return this.finishUnrankable();
+    // A start and finish a tick or two apart (stacked zones): the server refuses it, so no time, PB or upload.
+    if (route === "too_short") return this.finishTooShort();
     const pbOwner = pbAccount();
     const pbEpoch = accountGeneration();
     const watched = this.watch.stop();
@@ -1274,6 +1280,32 @@ export class RunSession {
     holdReload(kept.then(() => ""));
     const where = (await kept) ? "The run so far is saved to your replays." : "Esc, Replays, Export last run saves the run so far.";
     this.hud.toast(`Recording stopped at ${RECORDING_CAP_HOURS} hours (the browser's memory). ${where}`, 12_000, "long-run");
+    await this.refreshMenu();
+  }
+
+  /**
+   * A finish under the leaderboard's minimum (run-limits.ts MIN_RUN_TICKS: stacked start and end zones): the end card
+   * without a time or a PB, and one line saying why. Never uploaded (the server refuses it), never a PB or a ghost; the
+   * replay is still the last run, to watch.
+   */
+  private async finishTooShort(): Promise<void> {
+    this.watch.stop();
+    this.clock.stop();
+    const t = this.timer;
+    const pb = getPB(this.o.map, this.runStyle, t.track);
+    this.hud.runFinished({
+      time: t.time(), previousPB: pb?.time ?? null, newPB: false, tooShort: true, jumps: t.jumps, strafes: t.strafes, sync: t.syncPercent(),
+      style: styleLabel(this.runStyle), track: t.track ? trackName(t.track) : null, onMap: this.onMap(),
+    });
+    const clientResult = ++this.clientResult;
+    void saveClientRun(this.clientSummary(false)).then((id) => clientResultSettled(id, () => this.clientResult === clientResult && this.timer === t && t.status === "finished"));
+    this.hud.setSubmission({ id: "", status: "rejected", reason: TOO_SHORT_LINE });
+    this.onSubmission?.({ id: "", status: "rejected", reason: TOO_SHORT_LINE });
+    const replay = this.buildReplay(t.endTick);
+    const bytes = await encodeReplay(replay);
+    if (this.experimentalInput) return;
+    this.lastRun = { replay, bytes };
+    runEnded();
     await this.refreshMenu();
   }
 
@@ -1616,7 +1648,9 @@ export class RunSession {
     else if (this.flying && !this.unranked) this.hud.setPractice("Noclip", true);
     else {
       const slow = this.timescale === 1 ? "" : ` · ${timescaleLabel(this.timescale)}`;
-      this.hud.setPractice(this.unranked && this.o.map !== TUTORIAL_MAP ? (this.practiceNoclip || this.flying ? "Practice · noclip" : "Practice") + slow : null, false, this.onPracticeSpawn ? practiceSpawnLine(clearStartKey()) : null);
+      // No slide (practice-mode/rules.ts noSlideLanding): only ever in practice mode, and said on the line.
+      const noSlide = this.practiceMode && prefs.get().practice.noSlide ? " · no slide" : "";
+      this.hud.setPractice(this.unranked && this.o.map !== TUTORIAL_MAP ? (this.practiceNoclip || this.flying ? "Practice · noclip" : "Practice") + noSlide + slow : null, false, this.onPracticeSpawn ? practiceSpawnLine(clearStartKey()) : null);
     }
     const pb = getPB(this.o.map, this.styleFor(t.track), t.track);
     const splitTotal = t.splitTotal();
@@ -1702,6 +1736,14 @@ export class RunSession {
   /** Game keys while pointer-locked. Returns true if consumed. */
   onKey(code: string): boolean {
     return this.editor?.onKey(code) ?? false;
+  }
+
+  /** !zones (chat-game.ts): the zone editor for stage zones only; 5 calls `send`. Closes it when open. */
+  stageEditor(send: (set: ZoneSet) => Promise<string>): void {
+    if (!this.editor) return;
+    if (this.editor.active) return void this.editor.toggle();
+    this.editor.send = send;
+    this.editor.toggle("stages");
   }
 
   // -------------------------------------------------------------------------------------------

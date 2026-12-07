@@ -18,7 +18,9 @@ function fixture(where: "room" | "solo" = "room") {
       key: () => null,
       practice: (cmd) => actions.push(cmd),
       style: () => "autohop",
-      setStyle: (id) => actions.push(id),
+      setStyle: (id) => {
+        actions.push(id);
+      },
       record: (kind) => actions.push(kind),
     },
     room:

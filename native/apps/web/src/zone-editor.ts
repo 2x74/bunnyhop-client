@@ -9,14 +9,18 @@
 // Editor, a dev tool (toggle with Z on the dev server or with ?debug=1; players have no key for it, main.ts):
 //   1  corner A at player feet      2  corner B at player feet (box extends 128u above the higher corner)
 //   3  set box as START zone        4  set box as END zone          (of the track being edited)
-//   6  add box as the next CHECKPOINT (split) of the track being edited
+//   6  add box as the next STAGE (split) of the track being edited   -  the same as a CHECKPOINT
 //   7  cycle the track being edited: main -> bonus 1 -> bonus 2 -> ... -> main
 //   8  delete the zones of the edited track that the player is standing in
 //   5  save (localStorage override + download <map>.zones.json)
 //   0  delete the localStorage override (falls back to maps/<map>.zones.json / entities on reload)
+// Contributors (0.0.46, !zones): the same editor in "stages" mode: 1, 2, 6, 7, 8, 5 sends to staff, 0 starts over.
+// Stage numbers show over the boxes while it's open.
 
 import * as THREE from "three";
 import { download } from "./pb";
+import { splitLabels } from "./stages";
+
 import { hexNum, palette, type Palette } from "./palette";
 import { normalizeZone, playerInZone, trackName, trackOf, tracksOf, zoneSetToJson, zoneStorageKey, type Zone, type ZoneKind, type ZoneSet } from "./zones";
 
@@ -147,16 +151,45 @@ function zoneMesh(z: Zone, color: number, rest: number): ZoneMesh {
   return { zone: z, root, curtain, color: col, line: lineMat, rest };
 }
 
+/**
+ * A number over a stage / checkpoint box (the zone editor shows them): a sprite of the HUD's stage number, which is the
+ * ordinal (stages.ts: stage 1 is the start, so the first stage box reads 2), not the file's index.
+ */
+function labelSprite(text: string, color: number): THREE.Sprite {
+  const c = document.createElement("canvas");
+  c.width = c.height = 128;
+  const g = c.getContext("2d")!;
+  g.font = "700 84px system-ui, sans-serif";
+  g.textAlign = "center";
+  g.textBaseline = "middle";
+  g.lineWidth = 10;
+  g.strokeStyle = "rgba(0,0,0,0.75)";
+  g.strokeText(text, 64, 68);
+  g.fillStyle = `#${color.toString(16).padStart(6, "0")}`;
+  g.fillText(text, 64, 68);
+  const tex = new THREE.CanvasTexture(c);
+  const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, transparent: true, depthTest: false, depthWrite: false }));
+  s.scale.set(48, 48, 1);
+  s.renderOrder = 6;
+  return s;
+}
+
 export class ZoneView {
   readonly root = new THREE.Group();
   private draft: THREE.Object3D | null = null;
   private zones: ZoneMesh[] = [];
   private tweens: Tween[] = [];
+  /** Stage / checkpoint numbers over the boxes (the zone editor turns them on). */
+  private labels = new THREE.Group();
+  private labelsOn = false;
 
   private drop(o: THREE.Object3D): void {
     this.root.remove(o);
     o.traverse((c) => {
-      if (c instanceof THREE.Mesh || c instanceof THREE.Line) {
+      if (c instanceof THREE.Sprite) {
+        c.material.map?.dispose();
+        c.material.dispose();
+      } else if (c instanceof THREE.Mesh || c instanceof THREE.Line) {
         c.geometry.dispose();
         (c.material as THREE.Material).dispose();
       }
@@ -168,6 +201,20 @@ export class ZoneView {
     this.tweens = [];
     this.zones = zones.map((z) => zoneMesh(z, zoneColor(z), z.kind === "stage" || z.kind === "checkpoint" ? 0.5 : 1));
     for (const m of this.zones) this.root.add(m.root);
+    this.labels = new THREE.Group();
+    for (const [z, text] of splitLabels(zones)) {
+      const sp = labelSprite(text, zoneColor(z));
+      sp.position.set((z.mins[0] + z.maxs[0]) / 2, z.maxs[2] + 28, -(z.mins[1] + z.maxs[1]) / 2);
+      this.labels.add(sp);
+    }
+    this.labels.visible = this.labelsOn;
+    this.root.add(this.labels);
+  }
+
+  /** Stage / checkpoint numbers over the boxes on or off (the zone editor while it's open). */
+  showLabels(on: boolean): void {
+    this.labelsOn = on;
+    this.labels.visible = on;
   }
 
   /** The colour-blind palette changed: every zone takes its colour from it (a flare under way carries on from it). */
@@ -222,13 +269,26 @@ export class ZoneView {
   }
 }
 
+/**
+ * "full": the dev tool, every kind of zone (start / end decide ranked times: dev server or ?debug=1 only).
+ * "stages": Contributors (!zones, chat-game.ts): stage zones only, and 5 sends them to staff (apps/api
+ * src/zone-proposals.ts) instead of keeping a local override. The server checks it too: a proposal may only change
+ * stage zones.
+ */
+export type ZoneEditorMode = "full" | "stages";
+
 export class ZoneEditor {
   active = false;
+  mode: ZoneEditorMode = "full";
   /** Track that 3/4/6/8 act on. */
   track = 0;
   private a: number[] | null = null;
   private b: number[] | null = null;
   private lastDraft = "";
+  /** The set the editor started from (stages mode: 0 puts it back). */
+  private readonly base: ZoneSet;
+  /** Stages mode's 5: sends the set's stage zones to staff; resolves to the line to show (session.ts openStageEditor). */
+  send: ((set: ZoneSet) => Promise<string>) | null = null;
 
   constructor(
     private set: ZoneSet,
@@ -236,7 +296,9 @@ export class ZoneEditor {
     private playerFeet: () => readonly number[],
     private onChange: (set: ZoneSet) => void,
     private notify: (msg: string) => void,
-  ) {}
+  ) {
+    this.base = set;
+  }
 
   private box(): Zone | null {
     if (!this.a) return null;
@@ -246,7 +308,23 @@ export class ZoneEditor {
   }
 
   help(): string {
-    return `ZONE EDITOR [${trackName(this.track)}] · 1 corner A · 2 corner B · 3 start · 4 end · 6 checkpoint · 9 anti-skip · 7 track · 8 delete here · 5 save · 0 clear override · Z exit`;
+    if (this.mode === "stages") {
+      return `Stage zones [${trackName(this.track)}] · 1 corner A · 2 corner B · 6 add stage · 8 delete stage here · 7 track · 5 send to staff · 0 start over · !zones closes`;
+    }
+    return `ZONE EDITOR [${trackName(this.track)}] · 1 corner A · 2 corner B · 3 start · 4 end · 6 stage · - checkpoint · 9 anti-skip · 7 track · 8 delete here · 5 save · 0 clear override · Z exit`;
+  }
+
+  /** Opens or closes the editor (Z on the dev server, !zones for Contributors). */
+  toggle(mode: ZoneEditorMode = this.mode): boolean {
+    this.mode = mode;
+    this.active = !this.active;
+    this.view.showLabels(this.active);
+    if (!this.active) {
+      this.view.setDraft(null);
+      this.a = this.b = null;
+    }
+    this.notify(this.active ? this.help() : mode === "stages" ? "Zone editor closed" : "zone editor off");
+    return this.active;
   }
 
   private commit(zones: Zone[], msg: string): void {
@@ -261,15 +339,19 @@ export class ZoneEditor {
     this.notify(msg);
   }
 
+  /** The next split index on track `t`: after every stage / checkpoint there, and at least 2 (stage 1 is the start). */
+  private nextIndex(t: number): number {
+    return Math.max(2, 1 + Math.max(0, ...this.set.zones.filter((z) => (z.kind === "checkpoint" || z.kind === "stage") && trackOf(z) === t).map((z) => z.index ?? 0)));
+  }
+
   /** Returns true if the key was consumed. */
   onKey(code: string): boolean {
-    if (code === "KeyZ") {
-      this.active = !this.active;
-      if (!this.active) this.view.setDraft(null);
-      this.notify(this.active ? this.help() : "zone editor off");
+    if (code === "KeyZ" && this.mode === "full") {
+      this.toggle("full");
       return true;
     }
     if (!this.active) return false;
+    const stagesOnly = this.mode === "stages";
     const feet = this.playerFeet();
     const zones = this.set.zones;
     switch (code) {
@@ -278,21 +360,25 @@ export class ZoneEditor {
         this.b = null;
         break;
       case "Digit2":
-        if (!this.a) return this.notify("place corner A first (1)"), true;
+        if (!this.a) return this.notify(stagesOnly ? "Place corner A first (1)" : "place corner A first (1)"), true;
         this.b = [Math.round(feet[0]), Math.round(feet[1]), Math.round(feet[2])];
         break;
       case "Digit3":
       case "Digit4":
       case "Digit6":
+      case "Minus":
       case "Digit9": {
+        if (stagesOnly && code !== "Digit6") return true;
         const box = this.box();
-        if (!box || !this.b) return this.notify("place corners A (1) and B (2) first"), true;
-        const kind: ZoneKind = code === "Digit3" ? "start" : code === "Digit4" ? "end" : code === "Digit9" ? "anti-skip" : "checkpoint";
+        if (!box || !this.b) return this.notify(stagesOnly ? "Place corners A (1) and B (2) first" : "place corners A (1) and B (2) first"), true;
+        const kind: ZoneKind = code === "Digit3" ? "start" : code === "Digit4" ? "end" : code === "Digit9" ? "anti-skip" : code === "Digit6" ? "stage" : "checkpoint";
         const t = this.track;
-        if (kind === "checkpoint") {
-          const index = 1 + Math.max(0, ...zones.filter((z) => (z.kind === "checkpoint" || z.kind === "stage") && trackOf(z) === t).map((z) => z.index ?? 0));
+        if (kind === "stage" || kind === "checkpoint") {
+          const index = this.nextIndex(t);
           this.a = this.b = null;
-          this.commit([...zones, normalizeZone("checkpoint", box.mins, box.maxs, t, index)], `${trackName(t)} checkpoint ${index} added · press 5 to save`);
+          const n = splitLabels([...zones, normalizeZone(kind, box.mins, box.maxs, t, index)]);
+          const label = [...n.entries()].find(([z]) => z.index === index && trackOf(z) === t)?.[1] ?? String(index);
+          this.commit([...zones, normalizeZone(kind, box.mins, box.maxs, t, index)], stagesOnly ? `Stage ${label} added. 5 sends your stages to staff` : `${trackName(t)} ${kind} ${label} added · press 5 to save`);
         } else if (kind === "anti-skip") {
           this.a = this.b = null;
           this.commit([...zones, normalizeZone(kind, box.mins, box.maxs, t)], `${trackName(t)} anti-skip zone added · press 5 to save`);
@@ -306,26 +392,45 @@ export class ZoneEditor {
         break;
       }
       case "Digit7": {
+        // Stages mode: only the tracks the map has (a new track needs a start and an end).
+        const tracks = tracksOf(zones);
+        if (stagesOnly) {
+          this.track = tracks[(tracks.indexOf(this.track) + 1) % tracks.length] ?? 0;
+          this.notify(this.help());
+          break;
+        }
         const max = Math.max(0, ...zones.map(trackOf));
         this.track = this.track >= max + 1 ? 0 : this.track + 1;
-        const exists = tracksOf(zones).includes(this.track);
+        const exists = tracks.includes(this.track);
         this.notify(`editing ${trackName(this.track)}${exists ? "" : " (new: set a start and an end zone)"} · ${this.help()}`);
         break;
       }
       case "Digit8": {
-        const keep = zones.filter((z) => !(trackOf(z) === this.track && playerInZone(feet, false, z)));
-        if (keep.length === zones.length) return this.notify(`not standing in any ${trackName(this.track)} zone`), true;
-        this.commit(keep, `deleted ${zones.length - keep.length} ${trackName(this.track)} zone(s) · press 5 to save`);
+        const keep = zones.filter((z) => !(trackOf(z) === this.track && (!stagesOnly || z.kind === "stage") && playerInZone(feet, false, z)));
+        if (keep.length === zones.length) return this.notify(stagesOnly ? "You're not standing in a stage zone" : `not standing in any ${trackName(this.track)} zone`), true;
+        this.commit(keep, stagesOnly ? `Deleted ${zones.length - keep.length === 1 ? "a stage zone" : `${zones.length - keep.length} stage zones`}` : `deleted ${zones.length - keep.length} ${trackName(this.track)} zone(s) · press 5 to save`);
         break;
       }
       case "Digit5": {
         const json = zoneSetToJson(this.set, true);
+        if (stagesOnly) {
+          if (!this.send) return this.notify("Sending isn't available here"), true;
+          this.notify("Sending…");
+          void this.send(this.set).then((line) => this.notify(line));
+          download(new TextEncoder().encode(json), `${this.set.map}.zones.json`, "application/json");
+          break;
+        }
         localStorage.setItem(zoneStorageKey(this.set.map), json);
         download(new TextEncoder().encode(json), `${this.set.map}.zones.json`, "application/json");
         this.notify(`saved ${this.set.map}.zones.json (localStorage + download; copy into maps/ to share)`);
         break;
       }
       case "Digit0":
+        if (stagesOnly) {
+          this.a = this.b = null;
+          this.commit([...this.base.zones], "Back to the map's own stages");
+          break;
+        }
         localStorage.removeItem(zoneStorageKey(this.set.map));
         this.notify("zone override cleared (reload to use map defaults)");
         break;

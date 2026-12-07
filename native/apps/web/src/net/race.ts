@@ -112,6 +112,17 @@ export class RaceUi {
     if (localStorage.getItem(RACE_OFF_KEY) === "1") this.o.send("/race off");
   }
 
+  /**
+   * In a race now: a !race duel or a room race you're in, from its countdown until it's over (a room race only until
+   * your own finish or DNF). Practice timescale is refused then (practice-mode/timescale.ts).
+   */
+  get racing(): boolean {
+    const r = this.race;
+    if (r && (r.state === "countdown" || r.state === "live" || r.state === "settling")) return true;
+    const room = this.room.race;
+    return this.room.participating && !!room && room.state !== "joining";
+  }
+
   /** Movement is held during the countdown (net/mp.ts filterInput). */
   get frozen(): boolean {
     const r = this.race;

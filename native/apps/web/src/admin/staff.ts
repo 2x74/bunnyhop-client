@@ -42,11 +42,14 @@ function groupRows(rows: ModRow[]): ModRow[][] {
  * invalidate) show as one line with the count and the players; Show opens the rows, each with its own Undo.
  */
 export function modTable(rows: ModRow[], withTarget = true): HTMLElement {
-  return table(
+  const wrap = table(
     ["When", "Who", "What", ...(withTarget ? ["Player"] : []), "Details", ""],
     groupRows(rows).flatMap((g) => (g.length >= GROUP_MIN ? groupLines(g, withTarget) : g.map((e) => modLine(e, withTarget)))),
     "Nothing on record.",
   );
+  // On a phone each row is a few lines (admin.css, "The panel on a phone": the l- classes are its hooks).
+  wrap.querySelector("table")?.classList.add("log-table", "cards");
+  return wrap;
 }
 
 /** A folded run of alike rows: one summary line, then the rows (hidden until Show). */
@@ -67,18 +70,18 @@ function groupLines(g: ModRow[], withTarget: boolean): HTMLTableRowElement[] {
   const head = h(
     "tr",
     { class: `log-group${e.undone_at ? " undone" : ""}` },
-    h("td", { class: "time", title: `${when(g[g.length - 1].created_at)} to ${when(e.created_at)}` }, ago(e.created_at)),
-    h("td", { class: "nowrap" }, e.actor_id === "token" ? h("span", { class: "faint" }, "Admin token") : playerLink(e.actor_id, e.actor_name), e.source === "room" ? h("span", { class: "sub-line" }, "in a room") : null),
-    h("td", { class: "nowrap" }, h("span", { class: `act-word ${k}` }, w), h("span", { class: "sub-line" }, `${g.length} times`)),
+    h("td", { class: "time l-when", title: `${when(g[g.length - 1].created_at)} to ${when(e.created_at)}` }, ago(e.created_at)),
+    h("td", { class: "nowrap l-who" }, e.actor_id === "token" ? h("span", { class: "faint" }, "Admin token") : playerLink(e.actor_id, e.actor_name), e.source === "room" ? h("span", { class: "sub-line" }, "in a room") : null),
+    h("td", { class: "nowrap l-what" }, h("span", { class: `act-word ${k}` }, w), h("span", { class: "sub-line" }, `${g.length} times`)),
     withTarget
       ? h(
           "td",
-          null,
+          { class: "l-target" },
           shown.flatMap((x, i) => [i ? ", " : "", x.target_user ? playerLink(x.target_user, x.target_name) : (x.target_name ?? "")]),
           names.length > shown.length ? h("span", { class: "faint" }, ` and ${names.length - shown.length} more`) : null,
         )
       : null,
-    h("td", { class: "msg" }, new Set(g.map((x) => detailSentence(x.action, x.details, x.room_id))).size === 1 ? detailSentence(e.action, e.details, e.room_id) : ""),
+    h("td", { class: "msg l-msg" }, new Set(g.map((x) => detailSentence(x.action, x.details, x.room_id))).size === 1 ? detailSentence(e.action, e.details, e.room_id) : ""),
     h("td", { class: "acts" }, toggle),
   );
   return [head, ...members];
@@ -103,11 +106,11 @@ function modLine(e: ModRow, withTarget: boolean): HTMLTableRowElement {
   return h(
     "tr",
     { class: e.undone_at ? "undone" : "" },
-    timeCell(e.created_at),
-    h("td", { class: "nowrap" }, e.actor_id === "token" ? h("span", { class: "faint" }, "Admin token") : playerLink(e.actor_id, e.actor_name), e.source === "room" ? h("span", { class: "sub-line" }, "in a room") : null),
-    h("td", { class: "nowrap" }, h("span", { class: `act-word ${k}` }, w), e.undone_at ? h("span", { class: "sub-line", title: when(e.undone_at) }, `undone ${ago(e.undone_at)}`) : null),
-    withTarget ? h("td", null, e.target_user ? playerLink(e.target_user, e.target_name) : (e.target_name ?? "")) : null,
-    h("td", { class: "msg" }, detailSentence(e.action, e.details, e.room_id), h("span", { class: "log-links" }, logLinks(e))),
+    h("td", { class: "time l-when", title: when(e.created_at) }, ago(e.created_at)),
+    h("td", { class: "nowrap l-who" }, e.actor_id === "token" ? h("span", { class: "faint" }, "Admin token") : playerLink(e.actor_id, e.actor_name), e.source === "room" ? h("span", { class: "sub-line" }, "in a room") : null),
+    h("td", { class: "nowrap l-what" }, h("span", { class: `act-word ${k}` }, w), e.undone_at ? h("span", { class: "sub-line", title: when(e.undone_at) }, `undone ${ago(e.undone_at)}`) : null),
+    withTarget ? h("td", { class: "l-target" }, e.target_user ? playerLink(e.target_user, e.target_name) : (e.target_name ?? "")) : null,
+    h("td", { class: "msg l-msg" }, detailSentence(e.action, e.details, e.room_id), h("span", { class: "log-links" }, logLinks(e))),
     h("td", { class: "acts" }, undo ? h("span", { class: "hover-acts" }, undo) : null),
   );
 }

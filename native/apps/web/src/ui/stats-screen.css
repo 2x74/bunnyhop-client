@@ -17,6 +17,10 @@
 .st-figs dt { color: var(--dim); font-size: var(--fs-sm); }
 .st-figs.sm dd { font-size: var(--fs-xl); }
 .st-page > .st-figs.sm { margin-top: -0.8rem; }
+/* "Show average sync on my profile": one quiet line right under your numbers. */
+.st-opt { display: flex; flex-wrap: wrap; align-items: center; gap: 0.3rem 1rem; margin-top: -1.2rem; }
+.st-opt-label { display: flex; align-items: center; gap: 0.6rem; font-size: var(--fs-sm); cursor: pointer; }
+.st-opt-note { color: var(--dim); font-size: var(--fs-sm); }
 
 .st-h { margin: 0 0 var(--sp-3); font-size: var(--fs-md); font-weight: 700; }
 .st-h-row { display: flex; align-items: baseline; justify-content: space-between; gap: var(--sp-4); }

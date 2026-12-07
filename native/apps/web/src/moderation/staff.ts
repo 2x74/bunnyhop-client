@@ -115,6 +115,11 @@ export const PERMISSIONS = {
   "maps.manage": "owner",
   /** Take a map's picture off world record holders' cards, or put it back (apps/api src/map-bg.ts, migrations/0108). */
   "maps.cardart": "admin",
+  /**
+   * Boards → Stage zones: approve or reject the stage zones Contributors send from the in-game zone editor (apps/api
+   * src/zone-proposals.ts). An approval goes live at once, in place on the pinned zones row: stages never time a run.
+   */
+  "zones.review": "admin",
   /** Pulse → what the Worker costs (D1 rows read and written today, from Cloudflare's analytics). */
   "costs.read": "admin",
   /**
@@ -185,6 +190,7 @@ const LABELS: Record<Permission, string> = {
   "maps.read": "see the maps list",
   "maps.manage": "change map tiers or retire maps",
   "maps.cardart": "turn a map's picture on cards off or on",
+  "zones.review": "approve stage zones",
   "costs.read": "see what the servers cost",
   "analytics.read": "see player analytics",
   "progression.backfill": "pay achievement XP for achievements already held",

@@ -1,5 +1,6 @@
-// Timescale (!timescale, !ts, and Timescale in the pause menu's Style tab): slow motion for working out a route, only in solo
-// practice mode. Only the frame loop's time accumulator is scaled (main.ts): the sim, the recording, the timer, SSJ and
+// Timescale (!timescale, !ts, and Timescale in the pause menu's Style tab): slow motion for working out a route, only in
+// practice mode. Rooms allow it since 0.0.46 (hena's ask): the others see you move slowly at your real pace (the room
+// clock stretch, net/slow-clock.ts) with a "practice · 0.5x" tag, never while spectating or racing. Only the frame loop's time accumulator is scaled (main.ts): the sim, the recording, the timer, SSJ and
 // the HUD stay tick-based, and the timer shows game time. Mouse turn keeps its real-time rate, so each slowed tick
 // carries more of it, as with CS:S host_timescale. Sounds fire on tick events and space out by themselves; no pitch
 // shift. 0.1 to 1: above 1 isn't offered.
@@ -16,7 +17,10 @@ export const TIMESCALE_STEPS = [1, 0.75, 0.5, 0.25] as const;
 
 export interface TimescaleContext {
   practiceMode: boolean;
-  inRoom: boolean;
+  /** Spectating in a room: you have no body to slow. */
+  spectating: boolean;
+  /** In a !race duel or a room race, from its countdown until it's over (net/race.ts racing). */
+  racing: boolean;
   tutorial: boolean;
   gauntlet: boolean;
   segmented: boolean;
@@ -25,7 +29,8 @@ export interface TimescaleContext {
 
 /** Why the timescale can't be used now, or null. */
 export function timescaleBlocked(c: TimescaleContext): string | null {
-  if (c.inRoom) return "Timescale only works in solo practice.";
+  if (c.spectating) return "No timescale while spectating.";
+  if (c.racing) return "No timescale during a race.";
   if (c.tutorial) return "Timescale isn't available in the tutorial.";
   if (c.gauntlet) return "No timescale during a gauntlet.";
   if (c.experiment) return "Timescale is off while the input experiment runs.";
@@ -86,11 +91,11 @@ export function runTicks(acc: number, elapsed: number, now: number, scale: numbe
   return acc;
 }
 
-/** !timescale [0.1-1] (alias !ts): solo practice only; in rooms it answers why not. */
+/** !timescale [0.1-1] (alias !ts): practice mode only, also in rooms; where it's blocked it answers why not. */
 export function registerTimescaleCommand(t: Timescale, context: () => TimescaleContext): () => void {
   return registerChatCommand({
     name: "timescale", aliases: ["ts"], args: "[0.1-1]", help: "slow motion in practice",
-    about: "slows the game down in practice mode, from 0.1 to 1. The timer shows game time. It goes back to 1 when you leave practice.",
+    about: "slows the game down in practice mode, from 0.1 to 1. The timer shows game time. It goes back to 1 when you leave practice. In a room the others see you slowed, with the speed on your practice tag. Not while spectating or in a race.",
     group: "practice", panelOnly: true, where: "both",
     run: (ctx, arg) => {
       if (!arg.trim()) {

@@ -1,5 +1,6 @@
 // Queue: the home page. One list of everything waiting on staff, by kind: anticheat cases, tickets waiting on staff (new,
-// or the player wrote back), flagged names, moderators' term suggestions and runs that failed to verify. Each row opens
+// or the player wrote back), flagged names, moderators' term suggestions, runs that failed to verify and stage zones
+// Contributors sent (zones.review). Each row opens
 // its case; names, suggestions and errors are settled right here. j / k move, Enter opens. Only the kinds the viewer
 // may act on (GET /admin/queue decides). When the last item clears, the hop arc lands on "Nothing is waiting".
 
@@ -17,9 +18,10 @@ interface QueueData {
   names?: { total: number; items: { id: string; name: string; problem: string }[] };
   suggestions?: { total: number; items: { term: string; whole: boolean; by: string | null; byName: string | null; at: number; reason: string | null }[] };
   errors?: { total: number; items: { id: string; user_id: string; user_name: string; map: string; style: string; track: number; reason: string | null; attempts: number; created_at: number }[] };
+  zones?: { total: number; items: { id: number; map: string; author_id: string; author_name: string | null; stage_count: number; note: string | null; created_at: number }[] };
 }
 
-const total = (q: QueueData) => (q.cases?.total ?? 0) + (q.tickets?.total ?? 0) + (q.names?.total ?? 0) + (q.suggestions?.total ?? 0) + (q.errors?.total ?? 0);
+const total = (q: QueueData) => (q.cases?.total ?? 0) + (q.tickets?.total ?? 0) + (q.names?.total ?? 0) + (q.suggestions?.total ?? 0) + (q.errors?.total ?? 0) + (q.zones?.total ?? 0);
 
 /** The rail's number on Queue: everything waiting. */
 export function setQueueBadge(count: number): void {
@@ -197,6 +199,24 @@ export const queueView: View = async (root) => {
             );
             return row;
           }),
+        ),
+        group(
+          "zones",
+          "Stage zones",
+          d.zones?.total ?? 0,
+          "#/zones",
+          (d.zones?.items ?? []).map((z) =>
+            h(
+              "div",
+              { class: "q-row row-go", "data-key": `z:${z.id}`, "data-href": "#/zones", tabindex: "-1" },
+              h("span", { class: "q-kind" }, "Stages"),
+              h("span", { class: "q-who" }, playerLink(z.author_id, z.author_name)),
+              mapArt(z.map),
+              h("span", { class: "q-what" }, z.map, h("span", { class: "faint" }, ` ${z.stage_count} stage${z.stage_count === 1 ? "" : "s"}${z.note ? `, ${z.note}` : ""}`)),
+              h("span", { class: "q-meta" }),
+              h("span", { class: "q-age" }, age(z.created_at)),
+            ),
+          ),
         ),
       ].filter((x): x is HTMLElement => !!x),
     );

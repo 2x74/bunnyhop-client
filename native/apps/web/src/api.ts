@@ -315,6 +315,10 @@ export interface Submission {
   progress?: number;
   /** Present once verified. */
   rank?: number;
+  /** Players on the board, as you see it. */
+  rankOf?: number;
+  /** The place your old PB held, only when this run moved you up (hud/rank-change.ts). */
+  prevRank?: number;
   time?: number;
   /** Present when rejected (desync, wrong map hash, zone mismatch, ...). */
   reason?: string;
@@ -699,6 +703,19 @@ export interface ApiPlayer extends PlayerMarks {
   name: string;
   avatarUrl: string | null;
   provider?: string;
+}
+
+/** GET /players/:id/recap (apps/api src/recap.ts RecapView). */
+export interface RecapView {
+  year: number;
+  player: ApiPlayer;
+  /** Their bunny colourway's colour ("#rrggbb"), or null. */
+  colour: string | null;
+  mine: boolean;
+  recap: import("./recap").Recap | null;
+  /** Finished runs in the year, and how many a recap takes. */
+  runs: number;
+  need: number;
 }
 
 /** Staff role the API reports for a player (progression.ts StaffRole): "owner" | "admin" | "moderator". */
@@ -1312,6 +1329,14 @@ export const api = {
   async saveNameBadges(settings: { nameBadges: string[]; gifterColors?: string[]; gifterAnimated?: boolean }, dispatch?: RequestDispatch): Promise<NameBadgeSettings> {
     return json("/me/name-badges", post(settings), dispatch);
   },
+  /** May this player send stage zones for `map` (Contributors and zones.review staff; apps/api/src/zone-proposals.ts). */
+  async zoneAccess(map: string): Promise<{ allowed: boolean; reason?: string; sha256?: string; base?: string }> {
+    return json(`/zones/access?map=${encodeURIComponent(map)}`, { cache: "no-store" });
+  },
+  /** Sends stage zones to staff (!zones, zone-editor.ts stages mode). ApiError: not_zoner, outdated_map_version, rate_limited, bad_request. */
+  async proposeStages(p: { map: string; sha256: string; base: string | null; stages: unknown[]; note?: string }): Promise<{ id: number; stages: number }> {
+    return json("/zones/proposals", post(p));
+  },
   /** A supporter's name look, badge switch, About listing (403 not_supporter for everyone else). */
   async saveSupporter(s: Partial<Pick<SupporterSettings, "nameColor" | "nameEffect" | "nameColor2" | "nameFont" | "nameStyle" | "avatarDeco" | "cardBorder" | "cardEffect" | "hoverFx" | "showBadge" | "showOnBoard" | "playerGlow">>, dispatch?: RequestDispatch): Promise<SupporterSettings> {
     return json("/me/supporter", post(s), dispatch);
@@ -1409,8 +1434,16 @@ export const api = {
   async reportPlaytime(seconds:number,dispatch?:RequestDispatch):Promise<unknown> {
     return json("/me/playtime",post({seconds}),dispatch);
   },
-  async playerStats(id: string): Promise<{ totals: { verifiedRuns: number; jumps: number; playtimeSeconds: number; runTimeMs: number; mapsCompleted: number }; styles: { style: string; runs: number; maps: number }[]; maps: { map: string; runs: number }[]; activity: { at: number; runs: number }[] }> {
+  /**
+   * `sync`: the player's average sync over their Normal PB runs, sent for your own stats and for a player who shows it
+   * on their profile (else null). `syncPublic`: your own stats only, the "Show average sync on my profile" switch.
+   */
+  async playerStats(id: string): Promise<{ totals: { verifiedRuns: number; jumps: number; playtimeSeconds: number; runTimeMs: number; mapsCompleted: number }; styles: { style: string; runs: number; maps: number }[]; maps: { map: string; runs: number }[]; activity: { at: number; runs: number }[]; sync?: { avg: number; runs: number } | null; syncPublic?: boolean }> {
     return json(`/players/${encodeURIComponent(id)}/stats`);
+  },
+  /** "Show average sync on my profile" (Stats, Your stats): off by default. */
+  async saveSyncPublic(show: boolean): Promise<{ show: boolean }> {
+    return json("/me/sync", post({ show }));
   },
   async statBoard(board: StatBoardId, opts: BoardReadOptions = {}, init: RequestInit = {}): Promise<StatBoardPage> {
     const p = new URLSearchParams();
@@ -1552,6 +1585,16 @@ export const api = {
     return json(`/version`, { cache: "no-store" });
   },
   // --- profiles + ranks
+  /** A player's year recap as you may see it (apps/api src/recap.ts): null numbers under the floor of finished runs. */
+  async playerRecap(id: string): Promise<RecapView> {
+    return json<RecapView>(`/players/${encodeURIComponent(id)}/recap`, { cache: "no-cache" });
+  },
+  /** The recap's card as a JPEG, drawn for you (GET /players/:id/recap.jpg); null when there is none or it can't be had. */
+  async recapImage(id: string): Promise<Blob | null> {
+    const res = await request(`/players/${encodeURIComponent(id)}/recap.jpg`);
+    if (!res.ok || !(res.headers.get("content-type") ?? "").startsWith("image/")) return null;
+    return res.blob();
+  },
   async profile(id: string): Promise<Profile> {
     return json<Profile>(`/players/${encodeURIComponent(id)}`, { cache: "no-cache" });
   },

@@ -15,7 +15,8 @@ export interface SfxEntry {
 export interface MusicEntry {
   id: string;
   title: string;
-  role: "menu" | "game";
+  /** "wr": a world record tune (audio/wr-music.ts, the manifest's own "wr" list). */
+  role: "menu" | "game" | "wr";
   duration: number;
   bpm?: number;
   loopStart?: number;
@@ -26,6 +27,8 @@ export interface MusicEntry {
 export interface AudioManifest {
   sfx: Record<string, SfxEntry>;
   music: MusicEntry[];
+  /** World record tunes (audio/wr-music.ts): fetched only when a run may be one, never in the music rotation. */
+  wr?: MusicEntry[];
   credits: string[];
 }
 
@@ -63,4 +66,8 @@ export function sfxPath(id: string, variant: number): string {
 
 export function musicPath(id: string): string {
   return `music/${id}`;
+}
+
+export function wrPath(id: string): string {
+  return `wr/${id}`;
 }

@@ -166,6 +166,9 @@ label.set-name { cursor: pointer; }
 /* At least the track's 5rem + the number box (at 11rem the box ran past the row's edge in windows under ~1000 px). */
 .settings .range { width: clamp(12.25rem, 17vw, 16.5rem); }
 .settings .num-input { width: 4.4rem; }
+/* Frame rate rows: Custom… swaps the list for a number box (ui/fps-select.ts). */
+.fps-select { display: flex; justify-content: flex-end; }
+.fps-select .num-input[aria-invalid="true"] { border-color: var(--loss); }
 .settings .seg button { display: inline-flex; align-items: center; gap: 0.35rem; }
 .settings .select { max-width: 13rem; }
 .btn-inner { display: inline-flex; align-items: center; gap: 0.45rem; }

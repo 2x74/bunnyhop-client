@@ -18,7 +18,8 @@
 // ghosts, trails and hats the same little model the unlock card shows: notify/item3d-scenes.ts); a few are drawn
 // per frame into a corner of this same canvas and copied out to a small 2D canvas before the frame is drawn, so they
 // share the hero's context and its compiled shaders (one context, no second GPU warm-up). They're cached per page by
-// what they show. No WebGL at all: the constructor throws and the view keeps its CSS swatches.
+// what they show, and stored across page loads and releases (thumb-store.ts, thumb-key.ts). How a thumbnail is drawn
+// lives in ui/loadout-thumbs.ts, not here: that file is part of the stored thumbnails' look hash, this one isn't. No WebGL at all: the constructor throws and the view keeps its CSS swatches.
 //
 // Renders only while on screen and the tab is visible. Once its canvas leaves the DOM it's parked, not disposed: the next
 // Loadout (or Support's preview) opened within PARK_MS takes it over (LoadoutStage.acquire) with its GL context, compiled
@@ -26,34 +27,42 @@
 // disposes itself (and the GL context). Bunny geometry (the bunny views, item thumbnails) is built in the prebuild worker
 // (player/bunny/prebuild.ts) and item models' shaders compile in parallel before their thumbnail is drawn, so neither
 // blocks a frame. Reduced motion: no sway, no turntable spin (dragging still turns it).
+//
+// Settings → Graphics → Loadout previews (Low and Lowest pick Still): Still draws the hero only while something changes
+// (a hover, a pick, a drag and its fling, an inspect, a new knife's framing, thumbnails being drawn) and otherwise
+// leaves the last frame up: no sway, no turntable, the hands held at their idle pose. The ghost and hop views play for a
+// few seconds after each change, so the trail and the effect are on the frame they stop on.
 
 import * as THREE from "three";
 import { DragVelocity } from "./drag-velocity";
-import { Viewmodel, type ViewmodelInput } from "../viewmodel/viewmodel";
+import { Viewmodel } from "../viewmodel/viewmodel";
 import { KnifeShowcase, prewarmShowcase } from "../viewmodel/knives/showcase";
-import { KNIVES, knifeById, type KnifeDef } from "../viewmodel/knives/index";
+import { KNIVES, type KnifeDef } from "../viewmodel/knives/index";
 import { carrot } from "../viewmodel/knives/carrot";
-import { FINISH_CODE, specOf } from "../viewmodel/finishes/shader";
-import { ensureViewmodelLayout } from "../viewmodel/finishes/layout";
+import { cosmeticsStill, cosmeticsStudio, FINISH_CODE, FINISH_LOD, specOf } from "../viewmodel/finishes/shader";
 import { viewmodelGeometry } from "../viewmodel/mesh";
-import { vmRig } from "../viewmodel/rig";
-import { getLoadout, getOutfit, getPlayerGlow, onOutfit } from "../player/cosmetics";
+import { getGhostCosmetics, getHeldLoadout, getLoadout, getOutfit, getPlayerGlow, onOutfit } from "../player/cosmetics";
 import { GLOVE_STYLE_IDS, gloveStyle, hiltSkin, type CosmeticLoadout, type GloveStyleId } from "../loadout";
 import type { PlayerGlow } from "../player/glow-config";
 import { prefs } from "./settings";
 import { BunnyScene, type BunnyLook } from "./bunny-preview";
-import { HERO, type PreviewSpec } from "../notify/item-preview";
+import type { PreviewSpec } from "../notify/item-preview";
 import type { ItemScene } from "../notify/item3d-scenes";
 import { compileModel, prebuildBunny, prebuildViewmodels } from "../player/bunny/prebuild";
-import { parallelCompile } from "../graphics/warm-programs";
+import { parallelCompile, prepareHiddenDraws, warmIfNew } from "../graphics/warm-programs";
 import { bunnyParts } from "../player/bunny/prebuild-parts";
 import { hasBunnyGeometry } from "../player/bunny/mesh";
 import { hasHatGeometry } from "../player/bunny/hats";
 import { hasBackGeometry } from "../player/bunny/backs";
 import { loadoutFor } from "../loadout";
 import { menuIdleAllowed, onMenuMapStart } from "./menu-work";
-import { loadThumb, saveThumb } from "./thumb-store";
+import { loadThumb, pruneThumbs, saveThumb } from "./thumb-store";
+import { beginThumb, copyThumb, crop, drawGloveThumb, drawItemThumb, drawKnifeThumb, endThumb, fit, itemCamera, knifeBasis, knifeOf, measure, NO_ATTACK, pad, putReadback, sampleOf, idleProbe, STAGE_CLEAR, STAGE_GL, still, thumbCamera, thumbSize, vmKnife, worldCamera, type Rect } from "./loadout-thumbs";
 import { playerLookTier } from "../player/look-tier";
+import { cosmeticsTier } from "../viewmodel/finishes/detail";
+import { readyAnimRig, readyViewmodelAnims } from "../player/studio/loader";
+import { playerContent } from "../content/player";
+import { hash64, liveKey, thumbKey, THUMB_LOOK, type ThumbState } from "./thumb-key";
 import { CamoStage, prewarmCamoGun } from "./camo-stage";
 import { softwareContext } from "../gfx-auto";
 import { sharedRenderer } from "../shared-gl";
@@ -69,9 +78,7 @@ export type StageLook = Pick<BunnyLook, "outfit" | "ghost" | "trail" | "shape" |
   charm?: boolean;
 };
 
-/** Thumbnail size in device pixels (16:10). */
-export const THUMB_W = 384;
-export const THUMB_H = 240;
+export { THUMB_W, THUMB_H } from "./loadout-thumbs";
 
 export type ThumbJob =
   | { key: string; kind: "knife"; knife: string; loadout: CosmeticLoadout; focus?: "hilt" }
@@ -79,13 +86,11 @@ export type ThumbJob =
   /** A colourway, ghost colour, trail or hat: the unlock card's model (built on demand, then dropped). */
   | { key: string; kind: "item"; spec: PreviewSpec; built?: ItemScene | null; scene?: ItemScene | null };
 
-const NO_ATTACK = { primary: false, secondary: false };
-const still = (yaw: number, pitch: number): ViewmodelInput => ({ velocity: [0, 0, 0], grounded: true, viewOffsetZ: 64, sidemove: 0, yaw, pitch, landed: 0 });
-const knifeOf = (id: string | null | undefined): KnifeDef => knifeById(id) ?? carrot;
-const vmKnife = (k: KnifeDef): KnifeDef | null => (k.id === "carrot" ? null : k);
 const FINISH_CODES = [...new Set(Object.values(FINISH_CODE))];
 /** A knife thumbnail's program variant: its finish code and whether a hilt skin is on (KnifeShowcase.material). */
 const knifeProgram = (l: CosmeticLoadout): string => `${FINISH_CODE[specOf(l).kind] ?? 0}|${hiltSkin(l.hilt) ? 1 : 0}`;
+/** A knife thumbnail's models: the knife, its finish's program variant and the hilt (warmNext). */
+const knifeParts = (j: { knife: string; loadout: CosmeticLoadout }): string => `${j.knife}|${knifeProgram(j.loadout)}|${j.loadout.hilt ?? ""}`;
 /** The shortest frame the stage draws (~62 fps, as the menu background: attract.ts). */
 const FRAME_MIN_MS = 1000 / 62;
 /** Thumbnails drawn and waiting to be read back at once (gpuFree). Each read costs a frame about 1.5 ms of copying. */
@@ -99,18 +104,24 @@ const thumbCache = new Map<string, HTMLCanvasElement>();
 const KEEP_ITEMS: Partial<Record<PreviewSpec["kind"], number>> = { gun: 48 };
 const MAX_THUMBS = 240;
 /**
- * Thumbnails are also kept across page loads (thumb-store.ts), as long as this chunk is the same build: its hashed URL
- * changes whenever this file or any model code it imports changes. Not in dev (one URL for every edit).
+ * Thumbnails are also kept across page loads and releases (thumb-store.ts) under keys of everything they depend on
+ * (thumb-key.ts). Not in dev (no look hashes). Medal / nameplate / frame / card tiles (text in the page's fonts) are kept
+ * per build: this chunk's hashed URL.
  */
-const THUMB_STORE = import.meta.env.DEV ? null : new URL(import.meta.url).pathname;
-/** A stored thumbnail's key: the job's, plus what else the drawing depends on (the player-material look; for gloves,
- * the viewmodel settings that place the hand). */
-function storedKey(job: ThumbJob): string {
-  const vm = job.kind === "glove" ? `|${JSON.stringify(prefs.get().viewmodel)}` : "";
-  return `${job.key}|t${playerLookTier()}${vm}`;
+const BUILD = import.meta.env.DEV ? null : new URL(import.meta.url).pathname;
+/** The hosted animation files' hashes (thumb-key.ts ThumbState.content), per content group. */
+let contentOf: { group: unknown; key: string } | null = null;
+function contentKey(): string {
+  const c = playerContent();
+  if (!c) return "";
+  if (contentOf?.group !== c.group) {
+    const files = c.group.files;
+    contentOf = { group: c.group, key: hash64(Object.keys(files).sort().map((k) => `${k}:${files[k].sha256}`).join(",")) };
+  }
+  return contentOf.key;
 }
 
-/** How long a stage whose view closed waits to be taken over before it frees its GL context. */
+/** How long a stage whose view closed/** How long a stage whose view closed waits to be taken over before it frees its GL context. */
 const PARK_MS = 60_000;
 /** Stages alive (attached or parked): acquire() takes one whose canvas left the page. */
 const stages = new Set<LoadoutStage>();
@@ -137,36 +148,6 @@ function bunnyReady(outfit: string | null | undefined, l: CosmeticLoadout): bool
   }
 }
 
-type Rect = [number, number, number, number];
-
-/**
- * Sample vertices per geometry: the blade (finishUV PART.blade), the rest of the knife (guard, grip, pommel: parts 2-3)
- * and the right glove (vertices that follow the right hand or its fingers).
- */
-interface Samples {
-  blade: number[];
-  knife: number[];
-  hand: number[];
-}
-const samples = new WeakMap<THREE.BufferGeometry, Samples>();
-function sampleOf(g: THREE.BufferGeometry): Samples {
-  let s = samples.get(g);
-  if (s) return s;
-  ensureViewmodelLayout(g);
-  const r = vmRig();
-  const right = new Set(r.names.map((n, i) => (/Right_(Hand|Index|Middle|Ring|Pinky|Thumb)|R_wrist/.test(n) ? i : -1)).filter((i) => i >= 0));
-  const F = g.getAttribute("finishUV");
-  const SI = g.getAttribute("skinIndex");
-  s = { blade: [], knife: [], hand: [] };
-  for (let i = 0; i < F.count; i += 2) {
-    const part = F.getZ(i);
-    if (part > 0.5 && part < 1.5) s.blade.push(i);
-    else if (part > 1.5 && part < 3.5) s.knife.push(i);
-    else if (right.has(SI.getX(i))) s.hand.push(i);
-  }
-  samples.set(g, s);
-  return s;
-}
 
 const union = (a: Rect | null, b: Rect | null): Rect | null => (!a ? b : !b ? a : [Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.max(a[2], b[2]), Math.max(a[3], b[3])]);
 /** What's on the real screen of a rect (the arm and the grip run off its bottom / right edge in game). */
@@ -182,7 +163,7 @@ export class LoadoutStage {
   /** Called when the view changes (the toggle follows it). */
   onView: ((v: StageView) => void) | null = null;
   private renderer: THREE.WebGLRenderer;
-  private world = new THREE.PerspectiveCamera(74, 16 / 9, 1, 1000);
+  private world = worldCamera();
   private vm: Viewmodel;
   /** Always idle: framing bounds and glove thumbnails. */
   private probe: Viewmodel;
@@ -191,8 +172,8 @@ export class LoadoutStage {
   private closeScene = new THREE.Scene();
   private thumbScene = new THREE.Scene();
   private closeCam = new THREE.PerspectiveCamera(24, 1, 0.5, 400);
-  private thumbCam = new THREE.PerspectiveCamera(18, THUMB_W / THUMB_H, 0.5, 600);
-  private itemCam = new THREE.PerspectiveCamera(24, THUMB_W / THUMB_H, 0.05, 4000);
+  private thumbCam = thumbCamera();
+  private itemCam = itemCamera();
   private shown: CosmeticLoadout;
   private look: StageLook = { outfit: null, ghost: null, trail: null, veil: false };
   private bunny: BunnyScene | null = null;
@@ -207,6 +188,16 @@ export class LoadoutStage {
   private visible = true;
   private disposed = false;
   private reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
+  /** Loadout previews: Still (see the top of the file). */
+  private get still(): boolean {
+    return prefs.get().graphics.loadoutPreviews === "still";
+  }
+  /** No sway, spin or flourish: reduced motion, or Still. */
+  private get calm(): boolean {
+    return this.reduced || this.still;
+  }
+  /** Still: frames are drawn until then (ms, performance.now) after any change (kick), longer for the ghost and hop views. */
+  private playUntil = 0;
   private host: HTMLElement | null = null;
   private ro: ResizeObserver;
   private io: IntersectionObserver;
@@ -271,7 +262,7 @@ export class LoadoutStage {
     this.canvas = document.createElement("canvas");
     this.canvas.className = "lo-canvas";
     this.canvas.setAttribute("aria-hidden", "true");
-    this.renderer = new THREE.WebGLRenderer({ canvas: this.canvas, antialias: true, alpha: true, powerPreference: "high-performance" });
+    this.renderer = new THREE.WebGLRenderer({ canvas: this.canvas, ...STAGE_GL });
     // Software GL (SwiftShader, llvmpipe: a blocklisted GPU, hardware acceleration off): no stage, the tiles keep their
     // swatches. There every stage frame and every new shader held up the whole page for seconds.
     if (softwareContext(this.renderer.getContext())) {
@@ -282,13 +273,14 @@ export class LoadoutStage {
     // No shader info logs: each program's first use then asks the GPU process once instead of four times, and every one
     // of those waits for what it has queued (the same shaders are checked in game).
     this.renderer.debug.checkShaderErrors = false;
-    this.renderer.setClearColor(0x000000, 0);
+    // Its models' programs are each drawn once off screen before they show (prebuild.ts compileModel): the framebuffer
+    // that takes those draws is made now, while the new context has nothing queued.
+    prepareHiddenDraws(this.renderer);
+    this.renderer.setClearColor(STAGE_CLEAR.color, STAGE_CLEAR.alpha);
     this.shown = initial;
     this.vm = new Viewmodel();
     this.vm.setVisible(true);
-    this.probe = new Viewmodel();
-    this.probe.glowOverride = null; // tile thumbnails: the item, never a glow
-    this.probe.seek("idle", 0);
+    this.probe = idleProbe(new Viewmodel());
     this.closeScene.add(this.show.root);
     this.thumbScene.add(this.thumbShow.root);
     const outfit = getOutfit();
@@ -478,7 +470,7 @@ export class LoadoutStage {
 
   /** A small confirm when something is equipped: a draw for a knife, an inspect for a finish or a hilt, a spin up close. */
   flourish(kind: string): void {
-    if (this.disposed || this.reduced) return;
+    if (this.disposed || this.calm) return;
     if (bunnyView(this.viewMode)) {
       this.bunny?.flourish();
       this.kick();
@@ -513,16 +505,55 @@ export class LoadoutStage {
     return thumbCache.get(key) ?? null;
   }
 
+  /** What a thumbnail drawn now depends on besides what it shows (thumb-key.ts ThumbState). */
+  thumbState(): ThumbState {
+    const { tw, th } = thumbSize(this.canvas.width, this.canvas.height);
+    const p = prefs.get();
+    return {
+      w: tw,
+      h: th,
+      pixelRatio: this.renderer.getPixelRatio(),
+      antialias: !!this.renderer.getContext().getContextAttributes()?.antialias,
+      lookTier: playerLookTier(),
+      cosTier: cosmeticsTier(),
+      still: cosmeticsStill(),
+      studio: cosmeticsStudio(),
+      finishLod: FINISH_LOD,
+      reducedMotion: this.reduced,
+      graphics: p.graphics,
+      viewmodel: p.viewmodel,
+      firstPersonRobe: p.firstPersonRobe,
+      firstPersonGlow: p.firstPersonGlow,
+      showPlayerGlow: p.showPlayerGlow,
+      showHopFx: p.showHopFx,
+      outfit: getOutfit(),
+      glow: getPlayerGlow(),
+      heldLoadout: getHeldLoadout(),
+      ghost: getGhostCosmetics(),
+      animRig: !!readyAnimRig(),
+      vmAnims: !!readyViewmodelAnims(),
+      content: contentKey(),
+    };
+  }
+
+  /** A thumbnail's key in the store (thumb-key.ts), or null when it isn't stored (dev). */
+  private storedKey(job: ThumbJob): string | null {
+    return thumbKey(job, this.thumbState(), THUMB_LOOK, BUILD);
+  }
+
   requestThumb(job: ThumbJob, done: (c: HTMLCanvasElement) => void): void {
     const hit = thumbCache.get(job.key);
     if (hit) return done(hit);
     const list = this.waiting.get(job.key);
     if (list) return void list.push(done);
     this.waiting.set(job.key, [done]);
-    if (!THUMB_STORE) return this.queueThumb(job);
-    // Stored from an earlier visit: shown without drawing anything; else queued to draw.
+    const sk = this.storedKey(job);
+    if (!sk) return this.queueThumb(job);
+    // Stored from an earlier visit (this release or an earlier one that drew it the same): shown without drawing
+    // anything; else queued to draw. Stored ones another release can't show are pruned once, in idle time.
+    void pruneThumbs((k) => liveKey(k, THUMB_LOOK, BUILD));
     this.looking.add(job.key);
-    void loadThumb(THUMB_STORE, storedKey(job)).then((c) => {
+    void loadThumb(sk).then((c) => {
       this.looking.delete(job.key);
       if (this.disposed || !this.waiting.has(job.key)) return;
       if (!c) return this.queueThumb(job);
@@ -550,6 +581,8 @@ export class LoadoutStage {
    * waited inside that frame for the GPU process (0.1-0.2 s a program on Metal, more on SwiftShader).
    */
   private knifeWarm = new Map<string, boolean>();
+  /** Knife thumbnails' whole scene (knifeParts: the knife, its finish and hilt) compiled: their thumbnails may draw. */
+  private partsWarm = new Set<string>();
   /**
    * A thumbnail's GPU step under way: a program compiling, or a drawn thumbnail being read back. Without
    * KHR_parallel_shader_compile (SwiftShader) there's one at a time: each of them ends in a call that waits for
@@ -575,6 +608,31 @@ export class LoadoutStage {
     for (const job of this.jobs) {
       if (job.kind === "knife") {
         const key = knifeProgram(job.loadout);
+        if (this.knifeWarm.get(key) === true && !this.partsWarm.has(knifeParts(job))) {
+          // The finish's program is ready: the rest of this knife and hilt (a hilt's own pieces have programs of their
+          // own) compiled before its thumbnail draws too. Linked in the thumbnail's frame they held up the Hilt tab's
+          // first frames (0.1-0.2 s each at 4x CPU).
+          const parts = knifeParts(job);
+          const s = this.thumbShow;
+          s.setKnife(knifeOf(job.knife));
+          s.setFinish(specOf(job.loadout));
+          s.setHilt(hiltSkin(job.loadout.hilt));
+          // (Without KHR_parallel_shader_compile every probe would wait on a fence: drawn as before there.)
+          const wait = this.serial() ? null : warmIfNew(this.renderer, this.thumbScene, this.thumbCam, this.thumbScene);
+          if (!wait) {
+            this.partsWarm.add(parts);
+            continue;
+          }
+          this.compiling++;
+          void wait
+            .catch(() => {})
+            .finally(() => {
+              this.partsWarm.add(parts);
+              this.compiling--;
+              this.kick();
+            });
+          return;
+        }
         if (this.knifeWarm.has(key)) continue;
         this.knifeWarm.set(key, false);
         const [code, hilt] = key.split("|");
@@ -638,25 +696,20 @@ export class LoadoutStage {
 
   /** The next job that can draw now (item models only once built). */
   private nextJob(): ThumbJob | null {
-    const i = this.jobs.findIndex((j) => (j.kind === "item" ? !!j.scene : j.kind === "knife" ? this.knifeWarm.get(knifeProgram(j.loadout)) === true : true));
+    const i = this.jobs.findIndex((j) => (j.kind === "item" ? !!j.scene : j.kind === "knife" ? this.knifeWarm.get(knifeProgram(j.loadout)) === true && this.partsWarm.has(knifeParts(j)) : true));
     return i < 0 ? null : this.jobs.splice(i, 1)[0];
   }
 
   private runJob(job: ThumbJob): void {
     const r = this.renderer;
-    const pr = r.getPixelRatio();
     const bw = this.canvas.width, bh = this.canvas.height;
-    // Full size when the hero's canvas has room (it nearly always does), else as big as it allows.
-    const k = Math.min(1, bw / THUMB_W, bh / THUMB_H);
-    const tw = Math.floor(THUMB_W * k), th = Math.floor(THUMB_H * k);
-    r.setScissorTest(true);
-    r.setViewport(0, 0, tw / pr, th / pr);
-    r.setScissor(0, 0, tw / pr, th / pr);
-    r.clear();
-    if (job.kind === "knife") this.drawKnifeThumb(job.knife, job.loadout, job.focus);
-    else if (job.kind === "glove") this.drawGloveThumb(job.loadout, tw, th);
+    // Its stored key with the state it's drawn in (an animation finishing loading later doesn't relabel it).
+    const sk = this.storedKey(job);
+    const { tw, th } = beginThumb(r, bw, bh);
+    if (job.kind === "knife") drawKnifeThumb(r, this.thumbShow, this.thumbScene, this.thumbCam, job.knife, job.loadout, job.focus);
+    else if (job.kind === "glove") drawGloveThumb(r, this.probe, this.world, job.loadout, tw, th);
     else if (job.scene) {
-      this.drawItemThumb(job.scene, job.spec);
+      drawItemThumb(r, this.itemCam, job.scene, job.spec);
       // Disposed once the next model of its kind has drawn: disposing it now would release its shader programs, and
       // the next colourway / hat would compile the same ones again. Gun camos keep more: their programs differ by
       // pattern, stamp and sheen, so the next camo often didn't share the last one's and a later one linked it again
@@ -674,15 +727,14 @@ export class LoadoutStage {
     // of another GPU readback per tile.
     const done = () => {
       if (this.disposed) return;
-      if (THUMB_STORE) saveThumb(THUMB_STORE, storedKey(job), out);
+      if (sk) saveThumb(sk, out);
       this.deliver(job.key, out);
     };
     if (!this.readBack(out, tw, th, done)) {
-      out.getContext("2d", { willReadFrequently: true })!.drawImage(this.canvas, 0, bh - th, tw, th, 0, 0, tw, th);
+      copyThumb(out, this.canvas, tw, th);
       done();
     }
-    r.setScissorTest(false);
-    r.setViewport(0, 0, bw / pr, bh / pr);
+    endThumb(r, bw, bh);
   }
 
   /** Thumbnail readbacks still in flight (readBack). */
@@ -760,151 +812,15 @@ export class LoadoutStage {
       gl.getBufferSubData(gl.PIXEL_PACK_BUFFER, 0, px);
       gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
       gl.deleteBuffer(r.buf);
-      const img = new ImageData(w, h);
-      const d = img.data;
-      // GL rows run bottom up; ImageData's top down, unpremultiplied.
-      for (let y = 0; y < h; y++) {
-        let i = (h - 1 - y) * w * 4, o = y * w * 4;
-        for (let x = 0; x < w; x++, i += 4, o += 4) {
-          const a = px[i + 3];
-          if (a === 255) (d[o] = px[i]), (d[o + 1] = px[i + 1]), (d[o + 2] = px[i + 2]);
-          else if (a > 0) {
-            const k = 255 / a;
-            d[o] = Math.min(255, Math.round(px[i] * k));
-            d[o + 1] = Math.min(255, Math.round(px[i + 1] * k));
-            d[o + 2] = Math.min(255, Math.round(px[i + 2] * k));
-          }
-          d[o + 3] = a;
-        }
-      }
-      r.out.getContext("2d", { willReadFrequently: true })!.putImageData(img, 0, 0);
+      putReadback(r.out, px, w, h);
       r.done();
     }
     if (!lost) for (const [sync] of signaled) if (!left.some((r) => r.sync === sync)) gl.deleteSync(sync);
     this.reads = left;
   }
 
-  /** The knife alone, tip up and to the right, its face turned a little to the light (`focus` "hilt": framed on its hilt). */
-  private drawKnifeThumb(id: string, l: CosmeticLoadout, focus?: "hilt"): void {
-    const s = this.thumbShow;
-    s.setKnife(knifeOf(id));
-    s.setFinish(specOf(l));
-    s.setHilt(hiltSkin(l.hilt));
-    const q = knifeBasis().premultiply(new THREE.Quaternion().setFromEuler(new THREE.Euler(0, 0.38, 0.56, "YXZ")));
-    s.root.quaternion.copy(q);
-    // Fit the knife as turned to the 16:10 frame (a narrow lens: close to an orthographic product shot).
-    const cam = this.thumbCam;
-    const tv = Math.tan(THREE.MathUtils.degToRad(cam.fov / 2));
-    const hb = focus === "hilt" ? s.hiltAt(q) : null;
-    if (hb) {
-      // The hilt fills most of the tile, a little of the blade showing past the guard.
-      const d = Math.max(hb.e.y / tv, hb.e.x / (tv * cam.aspect)) * 1.35 + hb.e.z;
-      cam.position.set(hb.c.x, hb.c.y, hb.c.z + d);
-      cam.lookAt(hb.c);
-    } else {
-      const e = s.extentAt(q);
-      const d = Math.max(e.y / tv, e.x / (tv * cam.aspect)) * 1.1 + e.z;
-      cam.position.set(0, 0, d);
-      cam.lookAt(0, 0, 0);
-    }
-    cam.updateProjectionMatrix();
-    this.renderer.render(this.thumbScene, cam);
-  }
-
-  /** A colourway / ghost / trail / hat as the unlock card shows it, at its hero angle. */
-  private drawItemThumb(s: ItemScene, spec: PreviewSpec): void {
-    const h = HERO[spec.kind];
-    s.pivot.quaternion.setFromEuler(new THREE.Euler(h.tilt, h.yaw, 0, "XYZ"));
-    s.pivot.scale.setScalar(1);
-    s.pivot.position.set(0, 0, 0);
-    const cam = this.itemCam;
-    const fov = THREE.MathUtils.degToRad(cam.fov / 2);
-    // A tile is wider than the card's square: the standing bunny can come closer.
-    const fill = spec.kind === "bunny" || spec.kind === "ghost" ? 1.3 : spec.kind === "trail" ? 1.7 : spec.kind === "gun" ? 1.4 : spec.kind === "hop" ? 1.05 : h.fill;
-    cam.position.set(0, 0, (s.radius / Math.sin(fov)) * (0.98 / fill));
-    cam.lookAt(0, 0, 0);
-    cam.near = cam.position.z * 0.05;
-    cam.far = cam.position.z * 3;
-    cam.updateProjectionMatrix();
-    s.frame?.(1 / 60, cam, 1);
-    this.renderer.render(s.scene, cam);
-  }
-
-  /** Your right fist in the gloves (holding your knife), as it sits on screen, cropped close. */
-  private drawGloveThumb(l: CosmeticLoadout, w: number, h: number): void {
-    const p = this.probe;
-    p.setKnife(vmKnife(knifeOf(l.knife)));
-    p.setLoadout(l);
-    p.update(0, still(0, 0), NO_ATTACK);
-    const b = this.measure(p).hand;
-    this.renderer.clear();
-    if (!b) return;
-    const rect = fit(pad(b, 0.18, 0.18), THUMB_W / THUMB_H, 0.2);
-    this.crop(p, rect, w, h);
-    p.render(this.renderer, this.world);
-  }
-
   // -------------------------------------------------------------------------------------------
   // Framing
-
-  /**
-   * Screen bounds (fractions of the virtual 16:9 screen) of a viewmodel's blade, the rest of its knife, its right hand,
-   * and the charm hanging from the knife when one is worn (a box round its centre the size it is drawn at).
-   */
-  private measure(vm: Viewmodel): { blade: Rect | null; knife: Rect | null; hand: Rect | null; charm: Rect | null } {
-    const r = this.renderer;
-    const cam = vm.camera;
-    cam.clearViewOffset();
-    this.world.aspect = 16 / 9;
-    this.world.updateProjectionMatrix();
-    // One render (into a single scissored pixel) updates the viewmodel's matrices and camera for the projection.
-    const scissor = r.getScissorTest();
-    const sc = new THREE.Vector4(), vp = new THREE.Vector4();
-    r.getScissor(sc);
-    r.getViewport(vp);
-    r.setScissorTest(true);
-    r.setScissor(0, 0, 1, 1);
-    vm.render(r, this.world);
-    r.setScissor(sc);
-    r.setScissorTest(scissor);
-    r.setViewport(vp);
-    const mesh = vm.mesh;
-    const g = mesh.geometry;
-    const s = sampleOf(g);
-    const P = g.getAttribute("position"), SI = g.getAttribute("skinIndex");
-    const bm = mesh.skeleton.boneMatrices!;
-    const M = new THREE.Matrix4();
-    const v = new THREE.Vector3();
-    const bounds = (idx: number[]): Rect | null => {
-      let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
-      for (const i of idx) {
-        M.fromArray(bm, SI.getX(i) * 16);
-        v.fromBufferAttribute(P, i).applyMatrix4(M).applyMatrix4(mesh.matrixWorld).project(cam);
-        if (v.z > 1) continue;
-        const fx = (v.x + 1) / 2, fy = (1 - v.y) / 2;
-        x0 = Math.min(x0, fx), x1 = Math.max(x1, fx), y0 = Math.min(y0, fy), y1 = Math.max(y1, fy);
-      }
-      return Number.isFinite(x0) ? [x0, y0, x1, y1] : null;
-    };
-    // The charm (viewmodel/charms): its centre is kept in the eye's frame; conv takes that frame to the camera's.
-    let charm: Rect | null = null;
-    const inner = vm as unknown as { charm: { worn: boolean; rig: { centre: [number, number, number] } }; conv: THREE.Matrix4 };
-    if (inner.charm.worn) {
-      v.set(...inner.charm.rig.centre).applyMatrix4(inner.conv).applyMatrix4(cam.matrixWorld).project(cam);
-      const fx = (v.x + 1) / 2, fy = (1 - v.y) / 2;
-      // (About 110 px tall on a 1080p screen at size 100: the charms' own measure.)
-      const ry = 0.06 * ((this.shown.charmSize ?? 100) / 100), rx = (ry * 9) / 16;
-      if (v.z <= 1 && Number.isFinite(fx) && Number.isFinite(fy)) charm = [fx - rx, fy - ry, fx + rx, fy + ry];
-    }
-    return { blade: bounds(s.blade), knife: bounds(s.knife), hand: bounds(s.hand), charm };
-  }
-
-  /** Points the viewmodel camera at `rect` (fractions of the virtual 16:9 screen) for a w x h viewport. */
-  private crop(vm: Viewmodel, rect: Rect, w: number, h: number): void {
-    const fw = w / (rect[2] - rect[0]);
-    const fh = h / (rect[3] - rect[1]);
-    vm.camera.setViewOffset(fw, fh, rect[0] * fw, rect[1] * fh, w, h);
-  }
 
   /** The idle framing for the knife the hero shows (cached per knife and viewmodel settings). */
   private targetRect(): Rect {
@@ -921,7 +837,7 @@ export class LoadoutStage {
       this.probe.seek("idle", 0);
       // A second of stillness first: the charm comes to rest where it hangs (its cord starts out straight).
       for (let i = 0; i < 60; i++) this.probe.update(1 / 60, still(0, 0), NO_ATTACK);
-      const m = this.measure(this.probe);
+      const m = measure(this.renderer, this.probe, this.world, this.shown.charmSize);
       this.probe.seek("idle", 0);
       const b = union(m.charm, onScreen(m.knife)) ?? union(m.knife, m.hand);
       // Nearly twice as close as the knife's own framing: the charm is a tenth of the screen tall in game.
@@ -931,7 +847,7 @@ export class LoadoutStage {
       this.probe.setKnife(vmKnife(k));
       this.probe.setLoadout(this.shown);
       this.probe.update(0, still(0, 0), NO_ATTACK);
-      const m = this.measure(this.probe);
+      const m = measure(this.renderer, this.probe, this.world, this.shown.charmSize);
       // The whole blade, wherever it goes; the fist and grip as far as the screen shows them in game, plus up to
       // FIST_MARGIN below its bottom edge, so a low framing (v0.0.6's default) still shows the whole fist.
       const grip = belowEdge(onScreen(union(m.knife, m.hand)), union(m.knife, m.hand));
@@ -975,8 +891,9 @@ export class LoadoutStage {
     this.frame(0);
   }
 
-  private frame(dt: number): void {
+  private frame(dt: number, now = performance.now()): void {
     if (this.disposed || this.renderer.getContext().isContextLost()) return;
+    if (this.bunny) this.bunny.still = this.still;
     this.t += dt;
     this.collectReads();
     // A few thumbnails first (into a corner, copied out), then the hero over the whole canvas.
@@ -990,8 +907,8 @@ export class LoadoutStage {
     }
     if (this.viewMode === "fp") this.drawFirstPerson(dt);
     else if (this.viewMode === "close") this.drawCloseUp(dt);
-    else if (this.viewMode === "gun") this.guns?.drawFirstPerson(this.renderer, dt, this.w, this.h, this.reduced);
-    else if (this.viewMode === "gunside") this.guns?.drawSide(this.renderer, dt, this.w, this.h, this.reduced, !!this.dragging);
+    else if (this.viewMode === "gun") this.guns?.drawFirstPerson(this.renderer, dt, this.w, this.h, this.calm, this.still && now >= this.playUntil);
+    else if (this.viewMode === "gunside") this.guns?.drawSide(this.renderer, dt, this.w, this.h, this.calm, !!this.dragging);
     else this.drawBunny(dt);
     this.fenceReads();
   }
@@ -1005,6 +922,7 @@ export class LoadoutStage {
     if (this.bunnyReady !== b) {
       if (this.bunnyCompiling !== b) {
         this.bunnyCompiling = b;
+        this.bunnyRevision = b.revision;
         void b.compile(this.renderer).finally(() => {
           if (this.bunnyCompiling === b) this.bunnyReady = b;
           this.kick();
@@ -1012,10 +930,24 @@ export class LoadoutStage {
       }
       return;
     }
+    // A new look (the ghost, another hat): any programs it adds compile first, the same way (none new: drawn now).
+    if (this.bunnyRevision !== b.revision) {
+      this.bunnyRevision = b.revision;
+      const wait = b.warmNew(this.renderer);
+      if (wait) {
+        this.bunnyReady = null;
+        void wait.catch(() => {}).finally(() => {
+          if (this.bunnyCompiling === b) this.bunnyReady = b;
+          this.kick();
+        });
+        return;
+      }
+    }
     b.render(this.renderer, this.w, this.h);
   }
   private bunnyReady: BunnyScene | null = null;
   private bunnyCompiling: BunnyScene | null = null;
+  private bunnyRevision = -1;
 
   private drawFirstPerson(dt: number): void {
     // Look-around: a slow wander (not with reduced motion) plus the drag, easing back when let go.
@@ -1024,10 +956,13 @@ export class LoadoutStage {
       this.lookYaw -= this.lookYaw * ease;
       this.lookPitch -= this.lookPitch * ease;
     }
-    const wander = this.reduced ? 0 : 1;
+    const wander = this.calm ? 0 : 1;
     const yaw = Math.sin(this.t * 0.5) * 6 * wander + this.lookYaw;
     const pitch = 2 + Math.sin(this.t * 0.33) * 3 * wander + this.lookPitch;
-    this.vm.update(dt, still(yaw, pitch), { ...NO_ATTACK, inspect: this.inspectHeld });
+    // (Still: the hands hold their pose between changes; an inspect or a draw plays out.)
+    const vmo = this.vm as unknown as { action: string };
+    const held = this.still && vmo.action === "idle" && !this.vm.inspects.active && !this.inspectHeld;
+    this.vm.update(held ? 0 : dt, still(yaw, pitch), { ...NO_ATTACK, inspect: this.inspectHeld });
     // v_knife_t's 12.5 s idle turns the fist over about halfway through (a fidget that hides most blades): the hero
     // loops its calm first seconds instead (they barely move, so the restart doesn't show).
     const vm = this.vm as unknown as { action: string; actionT: number };
@@ -1041,6 +976,7 @@ export class LoadoutStage {
     if (this.vmReady !== true) {
       if (this.vmReady === false) {
         this.vmReady = null;
+        this.vm.syncParts();
         void compileModel(this.renderer, this.vm.scene, this.vm.camera, this.vm.scene, 3000).finally(() => {
           this.vmReady = true;
           this.kick();
@@ -1054,14 +990,14 @@ export class LoadoutStage {
     this.renderer.clear();
     if (!this.rect) this.rect = [...target];
     else {
-      const k = 1 - Math.exp(-dt * 7);
+      const k = this.still ? 1 : 1 - Math.exp(-dt * 7);
       for (let i = 0; i < 4; i++) this.rect[i] += (target[i] - this.rect[i]) * k;
     }
     this.world.aspect = 16 / 9;
     this.world.updateProjectionMatrix();
     this.world.position.set(0, 0, 0);
     this.world.rotation.set(0, 0, 0);
-    this.crop(this.vm, this.rect, this.w, this.h);
+    crop(this.vm, this.rect, this.w, this.h);
     this.vm.render(this.renderer, this.world);
   }
   /** The hero viewmodel's programs: not compiled in this context yet (false), compiling (null), ready (true). */
@@ -1077,17 +1013,17 @@ export class LoadoutStage {
       this.tilt += this.tiltV * moved;
       this.spinV *= damp;
       this.tiltV *= damp;
-      this.idleSpin += ((this.reduced ? 0 : 0.42) - this.idleSpin) * (1 - Math.exp(-dt * 1.5));
+      this.idleSpin += ((this.calm ? 0 : 0.42) - this.idleSpin) * (1 - Math.exp(-dt * 1.5));
       this.spin += this.idleSpin * dt;
       this.tilt += (0.08 - this.tilt) * (1 - Math.exp(-dt * (this.settle > 0 ? 5 : 1.2)));
       this.settle = Math.max(0, this.settle - dt);
     }
     this.tilt = Math.max(-0.7, Math.min(0.7, this.tilt));
-    const bob = this.reduced ? 0 : Math.sin(this.t * 0.9) * 0.025;
+    const bob = this.calm ? 0 : Math.sin(this.t * 0.9) * 0.025;
     const q = knifeBasis().premultiply(new THREE.Quaternion().setFromEuler(new THREE.Euler(this.tilt + bob, this.spin, 0.16, "XYZ")));
     this.show.root.quaternion.copy(q);
     // A living hilt's idle (viewmodel/hilts/live: it holds itself still under reduced motion and Potato).
-    this.show.tick(dt);
+    this.show.tick(this.still ? 0 : dt);
     const cam = this.closeCam;
     cam.aspect = this.w / this.h;
     const tv = Math.tan(THREE.MathUtils.degToRad(cam.fov / 2));
@@ -1104,6 +1040,9 @@ export class LoadoutStage {
   }
 
   private kick(): void {
+    // Still: a change keeps frames coming a little while (the ghost / hop views a few seconds: a trail to see).
+    const now = performance.now();
+    this.playUntil = Math.max(this.playUntil, now + (this.viewMode === "ghost" || this.viewMode === "hop" ? 3000 : 250));
     if (this.raf || !this.visible || this.disposed) return;
     // (A frame's worth back: the first frame isn't held back by the frame cap below.)
     this.last = performance.now() - 2 * FRAME_MIN_MS;
@@ -1117,10 +1056,32 @@ export class LoadoutStage {
       // every one of those frames.
       const menuFps = prefs.get().graphics.menuFps;
       if (now - this.last < Math.max(FRAME_MIN_MS, menuFps > 0 ? 1000 / menuFps : 0) - 1) return;
-      this.frame(Math.min(0.1, (now - this.last) / 1000));
+      this.frame(Math.min(0.1, (now - this.last) / 1000), now);
       this.last = now;
+      // Still: nothing left moving, the last frame stays up until the next change.
+      if (this.still && !this.moving(now)) {
+        cancelAnimationFrame(this.raf);
+        this.raf = 0;
+      }
     };
     this.raf = requestAnimationFrame(step);
+  }
+
+  /** Still: whether the next frame would differ from this one (see the top of the file). */
+  private moving(now: number): boolean {
+    if (now < this.playUntil || this.dragging) return true;
+    // Thumbnails being drawn, read back or compiled for.
+    if (this.jobs.length || this.reads.length || this.compiling || this.building) return true;
+    const v = this.viewMode;
+    if (v === "fp") {
+      const vm = this.vm as unknown as { action: string };
+      if (this.vmReady !== true || this.vm.inspects.active || vm.action !== "idle") return true;
+      return Math.abs(this.lookYaw) > 0.02 || Math.abs(this.lookPitch) > 0.02;
+    }
+    if (v === "close") return this.settle > 0 || Math.abs(this.spinV) > 0.01 || Math.abs(this.tiltV) > 0.01 || Math.abs(this.tilt - 0.08) > 0.002;
+    if (gunView(v)) return !!this.guns?.moving;
+    // (The ghost and hop views loop: they stop when playUntil runs out.)
+    return !!this.bunny && (this.bunnyReady !== this.bunny || (v === "bunny" && this.bunny.moving));
   }
 
   private onVis = () => {
@@ -1138,6 +1099,7 @@ export class LoadoutStage {
       this.spinV = this.tiltV = 0;
       this.idleSpin = 0;
       this.dragVel.start(e.timeStamp, e.clientX, e.clientY);
+      this.kick();
     };
     const move = (e: PointerEvent) => {
       const d = this.dragging;
@@ -1169,6 +1131,7 @@ export class LoadoutStage {
         this.bunny.release(vx, this.w);
       }
       c.classList.remove("dragging");
+      this.kick();
       if (this.viewMode === "gunside" && this.guns) this.guns.spinV = Math.max(-9, Math.min(9, vx * (4.2 / Math.max(240, this.w))));
       if (this.viewMode === "close") {
         const k = 4.2 / Math.max(240, this.w);
@@ -1268,36 +1231,6 @@ export class LoadoutStage {
     this.renderer.forceContextLoss();
     this.canvas.remove();
   }
-}
-
-/** Knife-local -> world for a knife lying across the screen: tip to the right, flat face to the camera. */
-function knifeBasis(): THREE.Quaternion {
-  // Knife-local x (through the blade) -> +z (toward the camera), z (toward the tip) -> +x, y (across) -> z × x = -y.
-  const m = new THREE.Matrix4().makeBasis(new THREE.Vector3(0, 0, 1), new THREE.Vector3(0, -1, 0), new THREE.Vector3(1, 0, 0));
-  return new THREE.Quaternion().setFromRotationMatrix(m);
-}
-
-/** Grows bounds by fractions of their width / height. */
-function pad(b: Rect, px: number, py: number): Rect {
-  const w = b[2] - b[0], h = b[3] - b[1];
-  return [b[0] - w * px, b[1] - h * py, b[2] + w * px, b[3] + h * py];
-}
-
-/**
- * Bounds (fractions of the 16:9 screen) -> a crop with the viewport's aspect that holds them with their centre at
- * `anchor` (fractions of the viewport; the hero keeps the bottom left for its caption), at least `minH` of the screen
- * tall (so a small knife isn't blown up past what the hands look like in game).
- */
-function fit(b: Rect, aspect: number, minH: number, anchor: [number, number] = [0.5, 0.5]): Rect {
-  const cx = (b[0] + b[2]) / 2, cy = (b[1] + b[3]) / 2;
-  const [ax, ay] = anchor;
-  // In screen units (16 x 9) so the aspect comparison is honest.
-  let wu = Math.max((cx - b[0]) / ax, (b[2] - cx) / (1 - ax)) * 16;
-  let hu = Math.max((cy - b[1]) / ay, (b[3] - cy) / (1 - ay), minH) * 9;
-  if (wu / hu > aspect) hu = wu / aspect;
-  else wu = hu * aspect;
-  const fw = wu / 16, fh = hu / 9;
-  return [cx - fw * ax, cy - fh * ay, cx - fw * ax + fw, cy - fh * ay + fh];
 }
 
 function scaleRect(r: Rect, s: number): Rect {

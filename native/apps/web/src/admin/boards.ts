@@ -116,13 +116,14 @@ export const mapsView: View = async (root, params) => {
     return h(
       "tr",
       { "data-map": m.name, class: m.retired ? "retired" : "" },
-      h("td", null, h("span", { class: "map-line" }, mapArt(m.name), h("a", { class: "map-name", href: `/maps/${encodeURIComponent(m.name)}`, target: "_blank", rel: "noopener" }, m.name)), m.title && m.title !== m.name ? h("div", { class: "faint" }, m.title) : null),
-      h("td", null, tierCell),
-      h("td", null, state(m), m.cardArt === false ? [" ", badge("off cards", "")] : null),
-      h("td", { class: "num" }, m.finishers ? n(m.finishers) : h("span", { class: "faint" }, "0")),
-      h("td", null, m.wr ? [h("span", { class: "t-run" }, fmtTime(m.wr.time)), " ", playerLink(m.wr.userId, m.wr.name)] : h("span", { class: "faint" }, "—")),
-      h("td", { class: "num" }, m.flags ? h("a", { class: "warn-text", href: `#/runs?map=${encodeURIComponent(m.name)}` }, String(m.flags)) : h("span", { class: "faint" }, "0")),
-      h("td", { class: "num" }, m.feedback ? h("a", { href: `#/feedback?map=${encodeURIComponent(m.name)}&status=open` }, String(m.feedback)) : h("span", { class: "faint" }, "0")),
+      // (The m- classes and data-th are the phone layout's hooks: admin.css, "The panel on a phone".)
+      h("td", { class: "m-name" }, h("span", { class: "map-line" }, mapArt(m.name), h("a", { class: "map-name", href: `/maps/${encodeURIComponent(m.name)}`, target: "_blank", rel: "noopener" }, m.name)), m.title && m.title !== m.name ? h("div", { class: "faint" }, m.title) : null),
+      h("td", { class: "m-tier" }, tierCell),
+      h("td", { class: "m-state" }, state(m), m.cardArt === false ? [" ", badge("off cards", "")] : null),
+      h("td", { class: "num m-fin", "data-th": "Finishers" }, m.finishers ? n(m.finishers) : h("span", { class: "faint" }, "0")),
+      h("td", { class: "m-wr" }, m.wr ? [h("span", { class: "t-run" }, fmtTime(m.wr.time)), " ", playerLink(m.wr.userId, m.wr.name)] : h("span", { class: "faint" }, "—")),
+      h("td", { class: "num m-flags", "data-th": "Flags" }, m.flags ? h("a", { class: "warn-text", href: `#/runs?map=${encodeURIComponent(m.name)}` }, String(m.flags)) : h("span", { class: "faint" }, "0")),
+      h("td", { class: "num m-fb", "data-th": "Feedback" }, m.feedback ? h("a", { href: `#/feedback?map=${encodeURIComponent(m.name)}&status=open` }, String(m.feedback)) : h("span", { class: "faint" }, "0")),
       h("td", { class: "acts" }, h("span", { class: "hover-acts" }, manage ? h("button", { class: `small ghost${m.retired ? "" : " danger-text"}`, onclick: () => void setRetired(m) }, m.retired ? "Put back…" : "Retire…") : null, art && m.cardArt !== undefined ? h("button", { class: "small ghost", onclick: () => void setCardArt(m), title: "The map's picture on world record holders' cards" }, m.cardArt ? "Off cards…" : "On cards…") : null, h("a", { class: "btn small ghost", href: `/?map=${encodeURIComponent(m.name)}`, target: "_blank", rel: "noopener" }, glyph("play"), "Play"))),
     );
   };
@@ -161,7 +162,7 @@ export const mapsView: View = async (root, params) => {
       tiers,
       help(manage ? "Changing a tier or retiring a map re-scores every board on it (the same path the deploy SQL used). The state reads re-scoring until it's done, usually within a minute. Retiring takes a map off the ranked boards; dropping it from the map list is still a content deploy." : "The owner changes tiers and retires maps."),
     ),
-    h("div", { class: "tablewrap" }, h("table", { class: "maps-table" }, h("thead", null, h("tr", null, ["Map", "Tier", "State", "Finishers", "World record", "Flags", "Feedback", ""].map((t) => h("th", { class: t === "Finishers" || t === "Flags" || t === "Feedback" ? "num" : undefined }, t)))), body)),
+    h("div", { class: "tablewrap" }, h("table", { class: "maps-table cards" }, h("thead", null, h("tr", null, ["Map", "Tier", "State", "Finishers", "World record", "Flags", "Feedback", ""].map((t) => h("th", { class: t === "Finishers" || t === "Flags" || t === "Feedback" ? "num" : undefined }, t)))), body)),
   );
   paint();
   const rows = () => [...body.querySelectorAll<HTMLElement>("tr[data-map]")];

@@ -1,0 +1,90 @@
+/* The year recap screen (ui/recap.ts): the card laid out for the screen, the rest as plain rows (stats-screen.css
+   .st-rows), then the card to share. --rc-tint is the player's colourway (recap.ts recapTint): the avatar's ring and the
+   season's bars. */
+
+.rc { display: flex; flex-direction: column; gap: var(--sp-8); }
+
+/* The top: the map they ran most, washed to ink on the left where the numbers sit. No frame around it. */
+.rc-hero { position: relative; isolation: isolate; overflow: hidden; display: flex; min-height: 31rem; border-radius: var(--radius-lg); background: var(--ink-1); }
+.rc-hero .rc-art { position: absolute; inset: 0; z-index: -1; aspect-ratio: auto; }
+.rc-hero .rc-art::after {
+  background:
+    linear-gradient(90deg, rgba(12, 12, 15, 0.96) 0%, rgba(12, 12, 15, 0.88) 44%, rgba(12, 12, 15, 0.4) 66%, rgba(12, 12, 15, 0) 88%),
+    linear-gradient(180deg, rgba(12, 12, 15, 0.6) 0%, rgba(12, 12, 15, 0) 28%, rgba(12, 12, 15, 0) 72%, rgba(12, 12, 15, 0.7) 100%);
+}
+.rc-hero-body { box-sizing: border-box; display: flex; flex-direction: column; gap: var(--sp-6); width: min(100%, 46rem); padding: clamp(1.25rem, 3vw, 2.6rem); }
+
+.rc-who { display: flex; align-items: center; gap: 1rem; align-self: flex-start; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.rc-who:focus-visible { outline: none; box-shadow: var(--ring); border-radius: var(--radius-sm); }
+.rc-avatar { flex: none; width: 4rem; height: 4rem; border-radius: 50%; object-fit: cover; box-shadow: 0 0 0 3px var(--rc-tint); }
+.rc-avatar.pc-plate { font-size: 1.9rem; }
+.rc-who-text { display: flex; flex-direction: column; gap: 0.15rem; min-width: 0; }
+.rc-name { display: flex; align-items: center; gap: 0.4rem; font-size: 1.6rem; font-weight: 800; letter-spacing: -0.02em; line-height: 1.15; }
+.rc-who:hover .rc-name > span:first-child { text-decoration: underline; text-underline-offset: 0.18em; text-decoration-thickness: 2px; }
+.rc-since { color: var(--dim); }
+
+.rc-year { display: flex; align-items: flex-end; flex-wrap: wrap; gap: 0.2rem 1.4rem; }
+.rc-year b { margin-left: -0.04em; color: var(--accent); font-size: clamp(4.6rem, 12vw, 9rem); font-weight: 850; letter-spacing: -0.045em; line-height: 0.82; font-variant-numeric: tabular-nums; }
+.rc-year > span { display: flex; flex-direction: column; gap: 0.1rem; padding-bottom: 0.25rem; }
+.rc-year strong { font-size: clamp(1.25rem, 2.4vw, 1.8rem); font-weight: 700; line-height: 1.15; }
+.rc-year small { color: var(--dim); font-size: clamp(1rem, 1.8vw, 1.35rem); }
+
+.rc-facts { margin: 0; display: grid; grid-template-columns: repeat(3, minmax(0, 11.5rem)); gap: var(--sp-5) var(--sp-4); }
+.rc-facts > div { display: flex; flex-direction: column; gap: 0.15rem; min-width: 0; }
+.rc-facts dd { margin: 0; font-size: clamp(1.7rem, 3.6vw, 2.7rem); font-weight: 800; letter-spacing: -0.03em; line-height: 1.05; font-variant-numeric: tabular-nums; }
+.rc-facts dt { order: 2; color: var(--dim); font-size: var(--fs-md); }
+
+/* The season: a bar a day. Square-root heights (set in --v), so a quiet day still shows beside a marathon. */
+.rc-strip { margin: 0; max-width: 40rem; }
+.rc-bars { display: flex; align-items: flex-end; gap: 1px; height: 3.2rem; }
+.rc-bars span { flex: 1; min-width: 0; height: max(4px, calc(var(--v) * 100%)); border-radius: 2px 2px 0 0; background: var(--rc-tint); }
+.rc-bars span.zero { height: 2px; border-radius: 0; background: rgba(239, 233, 221, 0.2); }
+.rc-bars span.later { height: 0; }
+.rc-bars span:not(.zero):not(.later):hover { filter: brightness(1.2); }
+.rc-months { position: relative; height: 1.3rem; margin-top: 0.4rem; color: var(--faint); font-size: var(--fs-xs); }
+.rc-months span { position: absolute; top: 0; }
+
+/* The map behind, named in its corner. */
+.rc-map { position: absolute; top: clamp(1.1rem, 2.4vw, 2rem); right: clamp(1.1rem, 2.4vw, 2rem); display: flex; flex-direction: column; align-items: flex-end; gap: 0.1rem; max-width: 40%; padding: 0; border: 0; background: none; color: var(--text); font: inherit; text-align: right; cursor: pointer; text-shadow: 0 1px 12px rgba(12, 12, 15, 0.9); }
+.rc-map b { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--fs-lg); font-weight: 700; }
+.rc-map span { opacity: 0.85; font-size: var(--fs-sm); }
+.rc-map:hover b { text-decoration: underline; text-underline-offset: 0.18em; }
+.rc-map:focus-visible { outline: none; box-shadow: var(--ring); border-radius: var(--radius-sm); }
+
+/* Under it: the rest as rows, and the card. */
+.rc-below { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 27rem); gap: var(--sp-8); align-items: start; }
+.rc-row { width: 100%; }
+.rc-row .rc-row-value { min-width: 0; white-space: nowrap; }
+.rc-row .st-row-main { flex: 0 1 auto; margin-right: auto; }
+.rc-row .st-row-dim { overflow: hidden; text-overflow: ellipsis; }
+.rc-card { aspect-ratio: 1200 / 630; overflow: hidden; border-radius: var(--radius); background: var(--raise); }
+.rc-card.none { display: none; }
+.rc-card img { display: block; width: 100%; height: auto; }
+.rc-actions { display: flex; flex-wrap: wrap; gap: 0.6rem; margin-top: var(--sp-4); }
+
+/* No recap yet. */
+.rc-none { display: flex; flex-direction: column; align-items: flex-start; gap: 0.5rem; padding-top: var(--sp-6); }
+.rc-none-line { margin: 0; font-size: var(--fs-lg); }
+.rc-none-line.dim { color: var(--dim); font-size: var(--fs-md); }
+
+.rc-skeleton { display: flex; flex-direction: column; gap: var(--sp-8); }
+.rc-sk-hero { height: 31rem; border-radius: var(--radius-lg); }
+.rc-sk-rows { height: 14rem; }
+
+@media (max-width: 52rem) {
+  .rc { gap: var(--sp-6); }
+  /* One column. The picture sits behind everything, washed evenly, and the map is named under the season. */
+  .rc-hero { flex-direction: column; min-height: 0; }
+  .rc-hero .rc-art::after { background: linear-gradient(180deg, rgba(12, 12, 15, 0.82) 0%, rgba(12, 12, 15, 0.9) 100%); }
+  .rc-hero-body { gap: var(--sp-5); width: 100%; }
+  .rc-avatar { width: 3.2rem; height: 3.2rem; }
+  .rc-name { font-size: 1.3rem; }
+  .rc-facts { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--sp-4) var(--sp-3); }
+  .rc-facts dt { font-size: var(--fs-sm); }
+  .rc-map { position: static; align-items: flex-start; max-width: none; padding: 0 1.25rem 1.25rem; text-align: left; }
+  .rc-below { grid-template-columns: minmax(0, 1fr); gap: var(--sp-6); }
+  /* A row's detail drops under it. */
+  .rc-row { flex-wrap: wrap; row-gap: 0.1rem; }
+  .rc-row .st-row-dim { order: 3; flex-basis: 100%; font-size: var(--fs-xs); }
+  .rc-sk-hero { height: 26rem; }
+}

@@ -12,7 +12,7 @@ using Core = std::unique_ptr<BhContext, decltype(&bh_destroy)>;
 
 std::vector<BhZone> fixture_zones(uint32_t track) {
     return {{0, track, 0, {-100, -100, -10000}, {100, 100, 1000}},
-            {1, track, 0, {150, -100, -10000}, {1000, 100, 1000}}};
+            {1, track, 0, {400, -100, -10000}, {1000, 100, 1000}}};
 }
 
 Core load(const std::filesystem::path &directory) {

@@ -236,12 +236,14 @@ export const COMMANDS: readonly { name: string; args?: string; help: string }[] 
   { name: "inputcheck", help: "Check that your mouse, keys and scroll wheel reach the game as they should." },
   { name: "benchmark", help: "Run the graphics benchmark (Settings → Graphics → Run benchmark)." },
   { name: "noclip", help: "Practice noclip, where practice allows it." },
+  { name: "stage", args: "<n>", help: "Go to the start of a stage as practice (also sm_stage, !s). 1 restarts." },
+  { name: "stages", help: "List this track's stages with your PB's time at each (also !stages)." },
   { name: "exec", args: "[name]", help: "Load a saved config. No name: list them." },
   { name: "host_writeconfig", args: "[name]", help: "Save your binds, aliases and settings as a config (also writecfg)." },
   { name: "wait", help: "In a key's alias: run the rest one tick later." },
 ];
 
-const COMMAND_NAMES = new Set(COMMANDS.map((c) => c.name).concat(["key_listboundkeys", "say_team", "writecfg", "quit", "exit", "unalias"]));
+const COMMAND_NAMES = new Set(COMMANDS.map((c) => c.name).concat(["key_listboundkeys", "say_team", "writecfg", "quit", "exit", "unalias", "sm_stage", "sm_s", "sm_stages"]));
 
 /** Edit distance (did-you-mean). */
 function distance(a: string, b: string): number {
@@ -408,6 +410,14 @@ export class ConsoleRunner {
         return this.writeConfig(args);
       case "wait":
         return; // (a key's alias: bind-run.ts; typed, there's nothing to wait for)
+      // Stages (stages.ts): the chat commands, so the timer rule and the answers are the same ones.
+      case "stage":
+      case "sm_stage":
+      case "sm_s":
+        return this.chat(`!s ${args.join(" ")}`.trim());
+      case "stages":
+      case "sm_stages":
+        return this.chat("!stages");
       case "kill":
         if (!h.action?.("restart")) this.out("kill: only in a map.", "err");
         return;

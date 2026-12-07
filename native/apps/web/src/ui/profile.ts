@@ -8,6 +8,7 @@ import { profileSocial } from "./profile-social";
 import { openFeedback } from "../feedback/state";
 import { profileGauntlets } from "./profile-gauntlets";
 import { profileDaily } from "./profile-daily";
+import { RECAP_MIN_RUNS, recapOfferedYear } from "../recap";
 import { profileMapper } from "./profile-mapper";
 import { playerStatsSection, type PlayerStats } from "./stats-screen";
 import { withReplayViews } from "./replay-views";
@@ -632,7 +633,26 @@ function render(root: HTMLElement, p: Profile, a: ProfileActions, open: ProfileO
       : null;
     const { points, gauntlets, stats } = early;
     Object.assign(early, { points: undefined, gauntlets: undefined, stats: undefined });
-    const ov = h("div.pf-ov", null, next, recent, topPoints(p, points), profileMapper(p), profileGauntlets(p.player.id, gauntlets), profileDaily(p.player), playerStatsSection(p.player.id, { compact: true, early: stats }));
+    // The year recap, while one is offered (recap.ts RECAP_WINDOW) and the player has the runs for it.
+    const recapYear = recapOfferedYear(Date.now());
+    const recap =
+      recapYear !== null && p.stats.runs >= RECAP_MIN_RUNS
+        ? h(
+            "section.pf-sec.pf-recap",
+            null,
+            h(
+              "div.pf-rows",
+              null,
+              h(
+                "button.pf-next-row",
+                { type: "button", style: "--tc:var(--amber)", onclick: () => navigate({ screen: "recap", id: p.mine ? null : p.player.id }) },
+                h("span.pf-run-map", null, h("b", null, `${recapYear} recap`)),
+                h("span.pf-go", null, "Open ›"),
+              ),
+            ),
+          )
+        : null;
+    const ov = h("div.pf-ov", null, recap, next, recent, topPoints(p, points), profileMapper(p), profileGauntlets(p.player.id, gauntlets), profileDaily(p.player), playerStatsSection(p.player.id, { compact: true, early: stats }));
     scrollCue(ov);
     return ov;
   }
