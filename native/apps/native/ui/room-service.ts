@@ -307,7 +307,9 @@ export function validRoomEvent(message: ServerMsg): boolean {
 export class NativeRoomService {
   readonly view: RoomView = {
     id: null,
-    generation: 0,
+    // The host ignores rooms older than the last one it knew. This page may be a second one (menu_reload.hpp), so it
+    // starts past every room an earlier page can have joined.
+    generation: Date.now(),
     status: "closed",
     detail: "",
     room: null,

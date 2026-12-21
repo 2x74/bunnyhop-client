@@ -16,6 +16,8 @@ public:
     MenuWebView(const MenuWebView &) = delete;
     MenuWebView &operator=(const MenuWebView &) = delete;
 
+    // The page is loaded again when its process dies (menu_reload.hpp): a `menuReloading` message, then `ready` from
+    // the new page.
     bool available() const;
     // Alpha composition over the SDL window; false for the separate GTK window.
     bool supports_backdrop() const;

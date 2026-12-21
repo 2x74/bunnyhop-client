@@ -25,6 +25,7 @@
 #include "still_encoder.hpp"
 #include "native_math.hpp"
 #include "menu_webview.hpp"
+#include "menu_reload.hpp"
 #include "online.hpp"
 #include "renderer.hpp"
 #include "console_bind_host.hpp"
@@ -439,6 +440,7 @@ int run(const native::Options &opt) {
     native::FrameDiagnostics frame_diagnostics;
     native::TurnSettings configured_turns;
     native::RunRecorder recorder;
+    native::MenuHandover menu_handover;
     native::PracticeSegmented practice_segmented;
     native::RunLength run_length(bh_record_ranked_commands());
     auto &discord_settings = room_bridge.discord_settings;
@@ -741,13 +743,16 @@ int run(const native::Options &opt) {
         if (!native::practice_allows_event(practice.active, event.value("type", std::string()))
             || !turn_admission.allows_event(event.value("type", std::string())))
             return;
-        if (!menu || !menu_ready || opt.frames || !opt.menu_smoke.empty()) return;
+        if (!menu || opt.frames || !opt.menu_smoke.empty()) return;
         event["generation"] = heartbeat.generation;
         event["map"] = map_id;
         event["style"] = active_style;
         event["build"] = identity.value("build", std::string("bunnyhop-native/local"));
         event["wasm"] = identity.value("wasm", std::string());
-        menu->evaluate_js("window.bunnyhopNativeMenu?.onRunEvent?.(" + event.dump() + ")");
+        if (menu_ready)
+            menu->evaluate_js("window.bunnyhopNativeMenu?.onRunEvent?.(" + event.dump() + ")");
+        else
+            menu_handover.hold(std::move(event));
     };
     auto tutorial_practice = [&]() {
         return tutorial_runner.practice(map_id);
@@ -2689,7 +2694,14 @@ int run(const native::Options &opt) {
                         backdrop_failed.clear();
                         backdrop_cut = false;
                         gameplay_backdrop_due = bool(core);
+                        for (const auto &held : menu_handover.take_finishes())
+                            menu->evaluate_js("window.bunnyhopNativeMenu?.onRunEvent?.(" + held.dump() + ")");
                         run_event({{"type", "reset"}});
+                        if (!menu_handover.room.empty())
+                            menu->evaluate_js(
+                                    "window.bunnyhopNativeMenu?.joinRoom?.("
+                                    + nlohmann::json(std::exchange(menu_handover.room, {})).dump() + ")"
+                            );
                         std::cout << "Native menu ready: " << raw << '\n';
                         menu_script.ready(menu.get());
                         menu_files.menu_ready();
@@ -3489,6 +3501,17 @@ int run(const native::Options &opt) {
                     else if (type == "menuError") {
                         error = message.value("error", std::string("Menu failed"));
                         std::cerr << "Menu: " << error << '\n';
+                    } else if (type == "menuReloading") {
+                        std::cerr << "Menu page lost; loading it again\n";
+                        menu_ready = false;
+                        if (!room.id.empty()) {
+                            menu_handover.room = room.id;
+                            apply_room_event(
+                                    {{"id", room.id},
+                                     {"generation", room.generation},
+                                     {"event", {{"t", "nativeLeave"}}}}
+                            );
+                        }
                     } else if (type == "menuLog") {
                         std::cerr << "Menu: " << message.value("text", std::string()) << '\n';
                     } else if (type == "worldRecord") {
