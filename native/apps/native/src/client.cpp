@@ -111,6 +111,7 @@
 #include "sky_library.hpp"
 #include "menu_messages.hpp"
 #include "budget_script.hpp"
+#include "process_memory.hpp"
 #include "free_cameras.hpp"
 #include "menu_cursor.hpp"
 #include "numbered_menus.hpp"
@@ -5298,6 +5299,7 @@ int run(const native::Options &opt) {
 }  // namespace
 
 int main(int argc, char **argv) {
+    native::configure_allocator();
     native::console::connect(argc, argv);
     if (const auto plan = native::update_helper::plan_argument(argc, argv)) return native::update_helper::run(*plan);
     if (const auto spec = native::video_worker::argument(argc, argv)) return native::video_worker::run(*spec);
@@ -5313,7 +5315,8 @@ int main(int argc, char **argv) {
     // flags before parsing so malformed smoke invocations cannot wait for input.
     for (int i = 1; i < argc; ++i)
         if (std::string(argv[i]) == "--hidden" || std::string(argv[i]) == "--menu-smoke"
-            || std::string(argv[i]) == "--menu-home-smoke" || std::string(argv[i]) == "--runtime-smoke")
+            || std::string(argv[i]) == "--menu-home-smoke" || std::string(argv[i]) == "--runtime-smoke"
+            || std::string(argv[i]) == "--budget-script")
             interactive_errors = false;
     try {
         native::Options opt = native::options(argc, argv);
