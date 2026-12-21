@@ -31,7 +31,7 @@ inline void sample_triangle(const std::array<double, 9> &p, std::vector<float> &
 
 // An exported mesh as the client keeps it: interleaved vertices and the triangles' indices.
 struct MeshView {
-    std::span<const float> vertices;
+    std::vector<float> vertices;
     size_t stride = 26;
     std::vector<uint32_t> indices;
 

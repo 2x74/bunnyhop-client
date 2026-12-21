@@ -115,7 +115,6 @@ class NativeViewmodel {
     std::unordered_map<std::string, Mesh> meshes;
     std::vector<std::string> weapons;
     std::shared_ptr<const native_vm::ModelData> modelData;
-    const std::vector<float> &data;
     const nlohmann::json &metadata;
     std::vector<float> pose;
     std::unordered_set<int> borrowedPrograms;
@@ -724,6 +723,11 @@ class NativeViewmodel {
         return false;
     }
 
+    void upload_piece(GLenum target, size_t offset, size_t floats) {
+        const auto piece = modelData->mesh(offset);
+        gl.BufferData(target, GLsizeiptr(floats * sizeof(float)), piece.data(), GL_STATIC_DRAW);
+    }
+
     void upload_mesh(const std::string &name) {
         auto at = meshes.find(name);
         if (at == meshes.end()) return;
@@ -734,24 +738,20 @@ class NativeViewmodel {
         if (!m.vbo) {
             gl.GenBuffers(1, &m.vbo);
             gl.BindBuffer(GL_ARRAY_BUFFER, m.vbo);
-            gl.BufferData(
-                    GL_ARRAY_BUFFER, m.vertices * vertex_floats * sizeof(float), data.data() + m.offset, GL_STATIC_DRAW
-            );
+            upload_piece(GL_ARRAY_BUFFER, m.offset, m.vertices * vertex_floats);
             gl.GenBuffers(1, &m.glowVbo);
             gl.BindBuffer(GL_ARRAY_BUFFER, m.glowVbo);
-            gl.BufferData(GL_ARRAY_BUFFER, m.vertices * 3 * sizeof(float), data.data() + m.glowOffset, GL_STATIC_DRAW);
+            upload_piece(GL_ARRAY_BUFFER, m.glowOffset, m.vertices * 3);
             for (size_t e = 0; e < extra_attributes.size(); ++e) {
                 if (m.extraOffsets[e] == no_extra) continue;
                 gl.GenBuffers(1, &m.extraVbos[e]);
                 gl.BindBuffer(GL_ARRAY_BUFFER, m.extraVbos[e]);
-                gl.BufferData(
-                        GL_ARRAY_BUFFER, m.vertices * 4 * sizeof(float), data.data() + m.extraOffsets[e], GL_STATIC_DRAW
-                );
+                upload_piece(GL_ARRAY_BUFFER, m.extraOffsets[e], m.vertices * 4);
             }
             if (m.indices) {
                 gl.GenBuffers(1, &m.ebo);
                 gl.BindBuffer(GL_ELEMENT_ARRAY_BUFFER, m.ebo);
-                gl.BufferData(GL_ELEMENT_ARRAY_BUFFER, m.indices * 4, data.data() + m.indexOffset, GL_STATIC_DRAW);
+                upload_piece(GL_ELEMENT_ARRAY_BUFFER, m.indexOffset, m.indices);
             }
         }
         {
@@ -834,8 +834,9 @@ class NativeViewmodel {
         const size_t a = size_t(frame), b = std::min(a + 1, c.frames - 1);
         const float f = float(frame - a);
         pose.resize(entry.bones * 12);
+        const float *frames = modelData->poses(c.offset);
         for (size_t i = 0; i < pose.size(); i++) {
-            const float x = data[c.offset + a * pose.size() + i], y = data[c.offset + b * pose.size() + i];
+            const float x = frames[a * pose.size() + i], y = frames[b * pose.size() + i];
             pose[i] = x + (y - x) * f;
         }
         native_render::turn_spinner(pose, spinner, spinDegrees);
@@ -1288,7 +1289,6 @@ public:
     )
         : gl(g)
         , modelData(native_vm::ModelData::load(assetRoot))
-        , data(modelData->vertices)
         , metadata(modelData->metadata) {
         hopAssetRoot = assetRoot;
         if (std::filesystem::exists(assetRoot / "hop-fx.json"))
@@ -1329,11 +1329,12 @@ public:
                 for (size_t e = 0; e < extra_attributes.size(); ++e)
                     if (raw["extras"].contains(extra_attributes[e])) {
                         m.extraOffsets[e] = raw["extras"][extra_attributes[e]].get<size_t>() / 4;
-                        if (m.extraOffsets[e] + m.vertices * 4 > data.size())
+                        if (!modelData->holds(m.extraOffsets[e], m.vertices * 4))
                             throw std::runtime_error("Invalid native mesh range");
                     }
-            if (m.glowOffset + m.vertices * 3 > data.size() || !m.vertices || m.vertices > 4000000
-                || m.offset + m.vertices * vertex_floats > data.size() || m.indexOffset + m.indices > data.size())
+            if (!m.vertices || m.vertices > 4000000 || !modelData->holds(m.glowOffset, m.vertices * 3)
+                || !modelData->holds(m.offset, m.vertices * vertex_floats)
+                || (m.indices && !modelData->holds(m.indexOffset, m.indices)))
                 throw std::runtime_error("Invalid native mesh range");
             meshes.emplace(name, m);
         }
@@ -1345,14 +1346,14 @@ public:
             for (const auto &c : raw.at("clips")) {
                 Clip t{c.at("name"), c.at("duration"), c.at("frames"), size_t(c.at("offset")) / 4};
                 if (!t.frames || t.frames > 1024 || !std::isfinite(t.duration) || t.duration < 0
-                    || t.offset + t.frames * e.bones * 12 > data.size())
+                    || !modelData->holds(t.offset, t.frames * e.bones * 12))
                     throw std::runtime_error("Invalid native pose range");
                 const auto joints = c.value("jointBones", std::vector<int>{});
                 if (joints.size() > t.joint_bones.size()) throw std::runtime_error("Invalid knife joint count");
                 t.joint_count = joints.size();
                 std::copy(joints.begin(), joints.end(), t.joint_bones.begin());
                 t.angle_offset = c.value("angleOffset", size_t(0)) / 4;
-                if (t.angle_offset + t.frames * t.joint_count > data.size())
+                if (t.joint_count && !modelData->holds(t.angle_offset, t.frames * t.joint_count))
                     throw std::runtime_error("Invalid knife angle range");
                 e.clips.push_back(t);
             }
@@ -1362,7 +1363,7 @@ public:
         previewKnifeRig = native_vm::KnifeRig::from_json(metadata.at("knifeRig"));
         previewKnifeBones = std::set<int>(previewKnifeRig.knife.begin(), previewKnifeRig.knife.end());
         firstPerson = std::make_unique<native_vm::FirstPersonWeapons>(
-                native_vm::FirstPersonConfig::from_metadata(metadata), data
+                native_vm::FirstPersonConfig::from_metadata(metadata), *modelData
         );
         shaders = std::make_unique<native_render::PlayerShaderSources>(assetRoot);
         if (!cpu_only) prepare_graphics(mode);
@@ -2025,10 +2026,10 @@ public:
 
     // A mesh's vertices, `mesh_vertex_floats` each: position, normal, colour, then four bone ids first. Empty when
     // absent.
-    std::span<const float> mesh_vertices(const std::string &name) const {
+    std::vector<float> mesh_vertices(const std::string &name) const {
         const auto at = meshes.find(name);
         if (at == meshes.end()) return {};
-        return {data.data() + at->second.offset, at->second.vertices * vertex_floats};
+        return modelData->mesh(at->second.offset);
     }
 
     // The website's per-body hat fit (fit_headwear), so framing matches how the headwear is drawn.
@@ -2496,8 +2497,8 @@ private:
     // The knife's idle at rest (its first frame: the website's rest pose for a charm's fit), or none.
     std::span<const float> rest_skins(const Entry &entry) const {
         const Clip *idle = clip(entry, "idle");
-        if (!idle || idle->offset + entry.bones * 12 > data.size()) return {};
-        return {data.data() + idle->offset, entry.bones * 12};
+        if (!idle) return {};
+        return {modelData->poses(idle->offset), entry.bones * 12};
     }
 
     std::optional<native_charm::MeshView> charm_mesh_view(const std::string &name) const {
@@ -2505,10 +2506,10 @@ private:
         if (found == meshes.end()) return std::nullopt;
         const auto &m = found->second;
         native_charm::MeshView view;
-        view.vertices = {data.data() + m.offset, m.vertices * vertex_floats};
+        view.vertices = modelData->mesh(m.offset);
         view.stride = vertex_floats;
         view.indices.resize(m.indices);
-        std::memcpy(view.indices.data(), data.data() + m.indexOffset, m.indices * 4);
+        if (m.indices) std::memcpy(view.indices.data(), modelData->mesh(m.indexOffset).data(), m.indices * 4);
         return view;
     }
 

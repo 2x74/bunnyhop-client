@@ -21,9 +21,11 @@ constexpr float gun_inspect = 36, gun_dry = 37, silencer_on = 40, silenced_holst
 constexpr float silenced_draw = 43;
 constexpr uint32_t usp_id = 3, m4a1_id = 18;
 
-struct Library {
+struct Library : native_vm::PoseSource {
     std::vector<float> data;
     native_vm::PoseEntry knife, gun;
+
+    const float *poses(size_t offset) const override { return data.data() + offset; }
 
     void clip(native_vm::PoseEntry &entry, const char *name, double duration, float id, float z = 0) {
         constexpr double samples_per_second = 30;
@@ -106,7 +108,7 @@ struct Harness {
 
     explicit Harness(native_vm::FirstPersonConfig setup = config(), size_t knife_bones = 1, size_t gun_bones = 1)
         : library(knife_bones, gun_bones) {
-        weapons = std::make_unique<native_vm::FirstPersonWeapons>(std::move(setup), library.data);
+        weapons = std::make_unique<native_vm::FirstPersonWeapons>(std::move(setup), library);
     }
 
     // One frame (a tick each), with these events.

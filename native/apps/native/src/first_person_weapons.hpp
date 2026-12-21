@@ -235,7 +235,7 @@ struct WeaponState {
 
 class FirstPersonWeapons {
 public:
-    explicit FirstPersonWeapons(FirstPersonConfig config, std::span<const float> data)
+    explicit FirstPersonWeapons(FirstPersonConfig config, const PoseSource &data)
         : config_(std::move(config))
         , data_(data) {
         if (config_.knife_rig) work_.size_for(*config_.knife_rig);
@@ -676,9 +676,10 @@ private:
     void sample_joint_angles(const PoseClip &clip, double seconds, double weight, std::array<double, 4> &angles) const {
         const double f = std::clamp(seconds * 60, 0., double(clip.frames - 1));
         const size_t i = size_t(f), next = std::min(i + 1, clip.frames - 1);
+        const float *frames = clip.joint_count ? data_.poses(clip.angle_offset) : nullptr;
         for (size_t joint = 0; joint < clip.joint_count; joint++) {
-            const double a = data_[clip.angle_offset + i * clip.joint_count + joint];
-            const double b = data_[clip.angle_offset + next * clip.joint_count + joint];
+            const double a = frames[i * clip.joint_count + joint];
+            const double b = frames[next * clip.joint_count + joint];
             angles[joint] += (a + (b - a) * (f - double(i))) * weight;
         }
     }
@@ -880,7 +881,7 @@ private:
     };
 
     FirstPersonConfig config_;
-    std::span<const float> data_;
+    const PoseSource &data_;
     WeaponState current_, knife_;
     GunLowering lowering_;
     bool lowering_knife_ = false;

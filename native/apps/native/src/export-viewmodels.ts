@@ -96,24 +96,46 @@ const STRIDE = 26;
 /** The Cape lengths native carries (percent steps from the shortest); the website builds every 5. */
 const NATIVE_CAPE_STEP = 20;
 const EXTRA_ATTRIBUTES = ["backfx", "hairRoot"] as const;
-const pieces: Buffer[] = [];
-let byteOffset = 0;
-const put = (data: Float32Array) => {
-  const offset = byteOffset;
-  pieces.push(Buffer.from(data.buffer, data.byteOffset, data.byteLength));
-  byteOffset += data.byteLength;
-  return offset;
-};
 const meshes: Record<string, any> = {},
   entries: Record<string, any> = {};
+/** Each distinct array once: [floats, floats in a row or 0, compressed bytes], in file order (native_model_data.hpp). */
+const pieces: [number, number, number][] = [];
+const packed: Buffer[] = [];
 const blobs = new Map<string, number>();
-const putUnique = (v: Float32Array) => {
-  const key = createHash("sha256")
-    .update(new Uint8Array(v.buffer, v.byteOffset, v.byteLength))
-    .digest("hex");
+let byteOffset = 0;
+/**
+ * The rows as planes: per column the four bytes of each value in a plane of their own, each value the difference from
+ * the row above. Lossless, and a quarter smaller than the rows compressed as they are.
+ */
+function packPlanes(v: Float32Array, stride: number): Uint8Array {
+  const words = new Uint32Array(v.buffer, v.byteOffset, v.length);
+  const rows = v.length / stride;
+  const planes = new Uint8Array(v.byteLength);
+  for (let column = 0; column < stride; column++) {
+    const at = column * 4 * rows;
+    for (let row = 0; row < rows; row++) {
+      const above = row ? words[(row - 1) * stride + column] : 0;
+      const value = (words[row * stride + column] - above) >>> 0;
+      planes[at + row] = value & 255;
+      planes[at + rows + row] = (value >>> 8) & 255;
+      planes[at + rows * 2 + row] = (value >>> 16) & 255;
+      planes[at + rows * 3 + row] = value >>> 24;
+    }
+  }
+  return planes;
+}
+/** Adds the array unless it is there already, and returns its byte offset in the unpacked bundle. */
+const putUnique = (v: Float32Array, stride = 0) => {
+  if (!v.length) return 0;
+  const bytes = new Uint8Array(v.buffer, v.byteOffset, v.byteLength);
+  const key = createHash("sha256").update(bytes).digest("hex");
   const at = blobs.get(key);
   if (at !== undefined) return at;
-  const offset = put(v);
+  const compressed = deflateSync(stride ? packPlanes(v, stride) : bytes, { level: 9 });
+  const offset = byteOffset;
+  pieces.push([v.length, stride, compressed.length]);
+  packed.push(compressed);
+  byteOffset += v.byteLength;
   blobs.set(key, offset);
   return offset;
 };
@@ -202,9 +224,9 @@ function geometry(name: string, source: any) {
   }
   meshes[name] = {
     glowOffset: putUnique(smooth),
-    offset: putUnique(new Float32Array(unique)),
+    offset: putUnique(new Float32Array(unique), STRIDE),
     vertices: unique.length / STRIDE,
-    indexOffset: putUnique(new Float32Array(indices.buffer)),
+    indexOffset: putUnique(new Float32Array(indices.buffer), 1),
     indices: indices.length,
     ...(extras.length
       ? {
@@ -281,7 +303,14 @@ function bakeInspect(
     for (let i = 0; i < vr.names.length; i++) concat(W, i * 12, vr.inv, i * 12, S, i * 12);
     baked.set(S, f * S.length);
   }
-  return { name, duration: c.len, frames, offset: putUnique(baked), jointBones, angleOffset: putUnique(angles) };
+  return {
+    name,
+    duration: c.len,
+    frames,
+    offset: putUnique(baked, S.length),
+    jointBones,
+    angleOffset: putUnique(angles),
+  };
 }
 /**
  * Poses the gun's idle with one grip-idle field held at `value` (the animator writes its pose each update; this sets
@@ -424,7 +453,7 @@ for (const glove of GLOVE_STYLE_IDS) {
         for (let i = 0; i < vr.names.length; i++) concat(W, i * 12, vr.inv, i * 12, S, i * 12);
         baked.set(S, f * S.length);
       }
-      clips.push({ name: action, duration, frames, offset: putUnique(baked) });
+      clips.push({ name: action, duration, frames, offset: putUnique(baked, S.length) });
     }
     const inspect = inspectSetFor(def),
       arm = new Arm(vr);
@@ -486,7 +515,8 @@ for (const glove of GLOVE_STYLE_IDS) {
             concat(poser.bonesW, i * 12, gr.hands.inv, i * 12, matrix, i * 12);
           baked.set(matrix, f * matrix.length);
         }
-        clips.push({ name: action + (silenced ? ":silenced" : ""), duration, frames, offset: putUnique(baked) });
+        const offset = putUnique(baked, matrix.length);
+        clips.push({ name: action + (silenced ? ":silenced" : ""), duration, frames, offset });
       }
     entries[`gun:${def.id}:${glove}`] = { bones: gr.count, meshes: [`hands:${glove}`, `fpgun:${def.id}`], clips };
   }
@@ -611,7 +641,7 @@ const hatFits = Object.fromEntries(
         }
         baked.set(skin, f * skin.length);
       }
-      clips.push({ name: `${action}:${pitch}`, duration, frames, offset: putUnique(baked) });
+      clips.push({ name: `${action}:${pitch}`, duration, frames, offset: putUnique(baked, skin.length) });
     }
   entries.bunny = { bones: br.names.length, meshes: [], clips };
 }
@@ -663,15 +693,14 @@ function outfitPatterns(): Record<string, { kind: number[]; shape: number[]; col
 // The charms' meshes go in the same blob as everything else.
 const charms = writeCharms(geometry);
 await mkdir(directory, { recursive: true });
-const compressed = deflateSync(Buffer.concat(pieces), { level: 9 });
-await writeFile(resolve(directory, "viewmodels.bin.z"), compressed);
+await writeFile(resolve(directory, "viewmodels.bin.z"), Buffer.concat(packed));
 await rm(resolve(directory, "viewmodels.bin"), { force: true });
 await writeFile(
   resolve(directory, "viewmodels.json"),
   JSON.stringify({
-    version: 3,
+    version: 4,
     stride: STRIDE,
-    bytes: byteOffset,
+    pieces,
     weapons: ids.map((id) => (id === "knife" ? id : (gunById(id)?.id ?? ""))),
     meshes,
     entries,
@@ -802,8 +831,9 @@ for (const name of [
 ])
   await rm(resolve(directory, name + ".glsl"), { force: true });
 await assertPortableDirectory(directory);
+const packedBytes = packed.reduce((sum, piece) => sum + piece.length, 0);
 console.log(
-  `native original meshes/poses/cosmetics: ${(byteOffset / 1048576).toFixed(1)} MiB native data, ${(compressed.byteLength / 1048576).toFixed(1)} MiB packaged -> ${directory}`,
+  `native original meshes/poses/cosmetics: ${(byteOffset / 1048576).toFixed(1)} MiB native data, ${(packedBytes / 1048576).toFixed(1)} MiB packaged -> ${directory}`,
 );
 
 // Hosted actor clips share the pinned verifier decoder; package no procedural-only release.
