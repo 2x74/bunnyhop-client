@@ -12,6 +12,8 @@ mod v30;
 mod segmented;
 #[path = "practice_segmented_tests.rs"]
 mod practice_segmented;
+#[path = "record_resume_tests.rs"]
+mod record_resume;
 
 #[path = "map_audio_tests.rs"]
 mod map_audio;

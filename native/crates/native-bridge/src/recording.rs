@@ -650,6 +650,29 @@ impl Map {
         }
         result
     }
+    /// The finished recording carries on as the attempt's, as the website's recorder does past a finish: a run started
+    /// again without a restart is then in the replay too. Only on the tick it ended, before anything else is stepped.
+    /// Moved, not copied (76 bytes a tick). A Segmented recording never stopped, so there is nothing to do.
+    pub fn resume_record(&mut self) -> Result<(), String> {
+        if self.recorder.is_some() {
+            return Ok(());
+        }
+        let tick = self.game.tick;
+        let on_last_tick = self
+            .completed_record
+            .as_ref()
+            .is_some_and(|data| data.checkpoints.last().is_some_and(|cp| cp.tick == tick));
+        if !self.record_valid || !on_last_tick {
+            return Err("no recording finished on this tick".into());
+        }
+        let data = self.completed_record.take().unwrap();
+        self.recorder = Some(Recorder {
+            writer: None,
+            checkpoint_interval: data.header["checkpointInterval"].as_u64().unwrap_or(100) as u32,
+            data,
+        });
+        Ok(())
+    }
     /// A recording stopped at the cap, as a replay of everything played: the run's start if it had one, and no finish.
     fn capped(&self, mut data: ReplayData) -> ReplayData {
         if let Some(timer) = self.timer.as_ref().filter(|t| t.state.status != 0) {

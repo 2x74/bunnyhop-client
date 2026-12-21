@@ -3873,7 +3873,8 @@ int run(const native::Options &opt) {
                     run_event(heartbeat.invalidate(native::RunHeartbeat::Reset::start));
                     score_notice = "Practice turn controls: local replay only";
                 }
-                if (!recorder.path.empty() && (!recorder.ended || practice.segmented)) {
+                // Past a finish too, while the recording goes on: the next run's replay holds these ticks.
+                if (timing_before.recording) {
                     require(recorder.input.mark_timed(core.get(), input_timeline.tick_contributed()),
                             core.get(),
                             "Marking timed input recording");
@@ -4002,6 +4003,13 @@ int run(const native::Options &opt) {
                 );
             }
             BhAttackReport attack{};
+            if (!viewer.active && recorder.started_over(timing)) {
+                recorder.next_attempt();
+                run_event(heartbeat.invalidate());
+                heartbeat.restart();
+            } else if ((timing.update_flags & 1) && recorder.unrecorded(timing)) {
+                toast("This run isn't being recorded. Press R to restart.", 5000);
+            }
             if (!viewer.active && !practice.active && !tutorial_practice() && !opt.frames
                 && opt.runtime_smoke.empty()) {
                 if (curr.events & 2) activity.jump(map_id);
@@ -4238,7 +4246,10 @@ int run(const native::Options &opt) {
                 run_event(heartbeat.invalidate(native::RunHeartbeat::Reset::start));
             }
             const bool run_too_short = run_state.status == 2 && native::too_short(run_state);
-            if (!viewer.active && run_state.status == 2 && !recorder.ended) {
+            const bool just_finished = !viewer.active && run_state.status == 2 && !recorder.ended;
+            if (just_finished) {
+                // A run started over in another track's start zone is compared with that track's best.
+                if (run_state.track != active_track) hud.context(replay_list, map_id, active_style, run_state.track);
                 hud.result.finish(
                         heartbeat.generation,
                         run_state.seconds,
@@ -4249,8 +4260,8 @@ int run(const native::Options &opt) {
                 if (run_too_short && practice.counts()) hud.result.too_short(native::too_short_line);
             }
             const bool practice_attempt = !practice.counts();
-            if (practice_attempt && !viewer.active && run_state.status == 2 && !recorder.ended) {
-                recorder.ended = true;
+            if (just_finished) recorder.finish();
+            if (practice_attempt && just_finished) {
                 const native::SegmentedReasons reasons{
                         active_style,
                         map_id == native::TutorialRunner::map_id,
@@ -4286,8 +4297,7 @@ int run(const native::Options &opt) {
                 if (const auto line = practice_segmented.finish(core.get(), reasons, std::move(details)))
                     toast(std::string(*line), 8000);
             }
-            if (!practice_attempt && !viewer.active && run_state.status == 2 && !recorder.ended) {
-                recorder.ended = true;
+            if (!practice_attempt && just_finished) {
                 practice_segmented.replaced();
                 if (!recorder.path.empty()) {
                     try {
@@ -4361,6 +4371,7 @@ int run(const native::Options &opt) {
                     }
                 }
             }
+            if (just_finished) recorder.carry_on(core.get());
             if (hud.auto_restart_due(
                         auto_restart,
                         heartbeat.generation,

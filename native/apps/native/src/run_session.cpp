@@ -8,6 +8,10 @@
 namespace native {
 namespace {
 
+// BhRunState::status.
+constexpr uint32_t run_started = 1;
+constexpr uint32_t run_finished = 2;
+
 void require(bool ok, BhContext *core, const char *operation) {
     if (!ok) {
         const char *error = bh_last_error(core);
@@ -51,6 +55,7 @@ void RunHeartbeat::sent(std::chrono::steady_clock::time_point now) {
 void RunRecorder::clear(bool recording_ended) {
     diagnostics.reset();
     ended = recording_ended;
+    finished_ = false;
     path.clear();
     pending_capture.reset();
 }
@@ -90,7 +95,7 @@ void RunRecorder::resume_segment(BhContext *core) {
     path = next_path();
     BhRunState run{};
     require(bh_run_state(core, &run), core, "Reading restored timer");
-    ended = run.status == 2;
+    ended = finished_ = run.status == 2;
     pending_capture.reset();
     diagnostics.reset();
 }
@@ -101,6 +106,31 @@ std::string RunRecorder::write(BhContext *core) {
     size_t byte_count = 0;
     require(bh_record_write_bhr_bytes(core, path.c_str(), &bytes, &byte_count), core, "Writing native replay");
     return {reinterpret_cast<const char *>(bytes), byte_count};
+}
+
+void RunRecorder::finish() {
+    ended = finished_ = true;
+}
+
+void RunRecorder::carry_on(BhContext *core) {
+    // Refused when nothing was recorded, as in most practice. A run that needed it says so (unrecorded).
+    bh_record_resume(core);
+}
+
+bool RunRecorder::started_over(const BhRunState &run) const {
+    if (!finished_ || run.status == run_finished) return false;
+    // Without a path nothing was being recorded: the next finish is only shown.
+    return run.recording || path.empty();
+}
+
+void RunRecorder::next_attempt() {
+    const bool recording = !path.empty();
+    clear(false);
+    if (recording) path = next_path();
+}
+
+bool RunRecorder::unrecorded(const BhRunState &run) const {
+    return finished_ && run.status == run_started && !run.recording && !path.empty();
 }
 
 nlohmann::json RunRecorder::finish_event(

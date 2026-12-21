@@ -1478,6 +1478,11 @@ pub unsafe extern "C" fn bh_record_begin(
 pub unsafe extern "C" fn bh_record_end(ctx: *mut BhContext) -> c_int {
     unsafe { call(ctx, |c| c.map()?.finish_record(true, "ended")) }
 }
+/// Carries on the recording that finished on this tick (Map::resume_record). Write it first: this releases it.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn bh_record_resume(ctx: *mut BhContext) -> c_int {
+    unsafe { call(ctx, |c| c.map()?.resume_record()) }
+}
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn bh_sha256(
     bytes: *const u8,

@@ -165,6 +165,10 @@ int bh_record_begin(
         BhContext *ctx, const char *path, const char *style, const char *player, uint32_t checkpoint_interval
 );
 int bh_record_end(BhContext *ctx);
+/* Carries on the recording that finished on this tick, so a run started again without a restart is recorded too. Call
+ * it after writing the finished replay and before the next step; it fails later than that, or with nothing finished.
+ */
+int bh_record_resume(BhContext *ctx);
 /* Optional presentation trailers: events at the current recording state tick, capped at 20000 each.
  * kind is stored as u8. Inspect kinds: start1,next2,held3,released4. No simulation/verification effect.
  * Packed loadout is existing loadout.ts packLoadout text (<=255 UTF-8 bytes); empty removes it.
