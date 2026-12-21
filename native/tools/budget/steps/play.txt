@@ -1,0 +1,11 @@
+# From the launch to playing: the map is on disk already.
+wait ready
+paint
+map bhop_eazy
+wait map bhop_eazy
+resume
+wait play
+sleep 1
+menu
+paint
+quit

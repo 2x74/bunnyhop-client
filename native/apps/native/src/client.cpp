@@ -110,6 +110,7 @@
 #include "pending_uploads.hpp"
 #include "sky_library.hpp"
 #include "menu_messages.hpp"
+#include "budget_script.hpp"
 #include "free_cameras.hpp"
 #include "menu_cursor.hpp"
 #include "numbered_menus.hpp"
@@ -2142,6 +2143,14 @@ int run(const native::Options &opt) {
     if (!opt.presentation_smoke.empty()) {
         return native::run_presentation_smoke(opt, window.get(), gl, game, hud);
     }
+    std::unique_ptr<native::BudgetScript> budget_script;
+    if (!opt.budget_script.empty())
+        budget_script = std::make_unique<native::BudgetScript>(
+                data_location::from_utf8(opt.budget_script), data_location::from_utf8(opt.budget_output)
+        );
+    const std::function<void()> open_menu = [&] {
+        show_menu(true);
+    };
     native::VideoSmoke video_smoke({opt, game, viewer, curr, prev, camera_controls, preferences});
     video_smoke.begin();
     while (running) {
@@ -2637,7 +2646,8 @@ int run(const native::Options &opt) {
         }
         if (had_input_activity) activity.input(std::chrono::duration<double>(Clock::now().time_since_epoch()).count());
         if (menu)
-            for (const auto &raw : menu->drain_messages()) {
+            for (const auto &raw :
+                 budget_script ? budget_script->messages(menu->drain_messages()) : menu->drain_messages()) {
                 try {
                     if (raw.size() > 12 * 1024 * 1024) throw std::runtime_error("Menu command too large");
                     auto message = nlohmann::json::parse(raw);
@@ -5227,6 +5237,11 @@ int run(const native::Options &opt) {
         }
         frame_diagnostics.mark(native::FrameDiagnostics::kMenu, SDL_GetTicksNS());
         menu_smoke.frame(now, started);
+        if (budget_script) {
+            static const std::string no_map;
+            const bool map_up = core && !download.valid() && !map_preparing;
+            budget_script->frame({menu.get(), window.get(), menu_ready, map_up ? map_id : no_map, running, open_menu});
+        }
         const double elapsed = std::chrono::duration<double>(now - title_time).count();
         if (elapsed >= .5) {
             display_fps = title_frames / elapsed;

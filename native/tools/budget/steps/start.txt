@@ -1,0 +1,4 @@
+# From the launch to a menu you can click.
+wait ready
+paint
+quit

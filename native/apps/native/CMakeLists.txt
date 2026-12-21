@@ -188,6 +188,7 @@ if(BUNNYHOP_BUILD_CLIENT)
         src/room_bridge.cpp
         src/runtime_smoke.cpp
         src/client_smoke.cpp
+        src/budget_script.cpp
         src/room_smoke.cpp
         src/practice_controller.cpp
         src/tutorial_runner.cpp

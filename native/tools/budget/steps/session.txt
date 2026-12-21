@@ -1,0 +1,41 @@
+# About a minute and a half: the home screen, minimised, play, paused, and the menu key.
+wait ready
+paint
+sleep 6
+mark home
+sleep 8
+mark end
+minimize
+sleep 2
+mark home-minimised
+sleep 6
+mark end
+restore
+sleep 1
+map bhop_eazy
+wait map bhop_eazy
+resume
+wait play
+sleep 5
+mark play
+sleep 10
+mark end
+menu
+paint
+sleep 2
+mark paused
+sleep 6
+mark end
+minimize
+sleep 1
+mark paused-minimised
+sleep 6
+mark end
+restore
+sleep 1
+resume
+wait play
+sleep 1
+menu
+paint
+quit

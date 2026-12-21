@@ -22,6 +22,8 @@ struct Options {
     std::optional<std::array<float, 5>> camera;
     // Voice chat's frame cost with this many synthetic talkers (voice_load.hpp); 0 measures the same loop without.
     std::optional<unsigned> voice_load;
+    // Drives a measuring run from a file and writes when each step finished to budget_output (budget_script.hpp).
+    std::string budget_script, budget_output;
 };
 
 Options options(int argc, char **argv);

@@ -96,6 +96,9 @@ Options options(int argc, char **argv) {
             if (s.size() != 1 || s[0] < '0' || s[0] > '6')
                 throw std::runtime_error("--voice-load takes 0 to 6 talkers");
             out.voice_load = unsigned(s[0] - '0');
+        } else if (arg == "--budget-script") {
+            out.budget_script = value();
+            out.budget_output = value();
         } else if (arg == "--hidden")
             out.hidden = true;
         else if (arg == "--help" || arg == "-h")
@@ -135,6 +138,7 @@ void print_help(std::ostream &output) {
               "  [--menu-smoke OUTPUT_PREFIX] (with --online-map; live API reads only, no scores)\n"
               "  [--menu-home-smoke OUTPUT_PREFIX] (home menu over the real map tour backdrop; no gameplay "
               "or scores)\n"
+              "  [--budget-script STEPS OUTPUT] (runs the steps in a file and writes when each one finished)\n"
               "No map: open the map browser. WASD move, Space/wheel jump, Ctrl crouch, E use, R restart, "
               "Esc menu, F10 Settings, Alt+Enter fullscreen.\n"
               "Frame-limited mode simulates one fixed tick per rendered frame; screenshot implies --frames "
