@@ -34,6 +34,8 @@ export type NativeRunEvent =
         replayBase64?: string;
         /** The archive's name for the replay (pending_uploads.hpp), where a failed upload is sent again from. */
         replayId?: string;
+        /** The replay couldn't be written to the archive: these bytes are all there is. */
+        unsaved?: boolean;
         diagnostics?: RunDiagnostics;
         mouse?: RunMouse;
         /** Past the ranked length: saved locally and never uploaded, so no replay bytes come with it. */
@@ -165,6 +167,8 @@ interface Session {
   quiet?: boolean;
   /** A practice finish sent to Segmented (segmentedFinish): no room, race, gauntlet or daily of the attempt on screen. */
   detached?: boolean;
+  /** Its replay isn't in the local archive. */
+  unsaved?: boolean;
 }
 interface Upload {
   /** Empty for a run restored from disk until its replay is read back from the archive. */
@@ -436,7 +440,8 @@ export class NativeRunService {
       this.dependencies.send({ type: "runService", generation: session.generation, status, ...extra });
   }
   private kept(session: Session, message: string): void {
-    this.status(session, "kept", { message: `${message} Replay remains in your local native archive.`, local: true });
+    const archived = session.unsaved ? "" : " Replay remains in your local native archive.";
+    this.status(session, "kept", { message: message + archived, local: !session.unsaved });
   }
   async receive(value: unknown): Promise<void> {
     if (!value || typeof value !== "object" || Array.isArray(value)) return;
@@ -506,6 +511,7 @@ export class NativeRunService {
       }
       await this.beat(session, { ...identity, tick: Number(event.tick), hash: event.hash, paused: event.paused });
     } else if (event.type === "finish") {
+      session.unsaved = event.unsaved === true;
       session.finished = true; // tokens are frozen in send order; late replies are gaps
       if (event.tooLong === true) {
         this.kept(session, TOO_LONG);
@@ -536,6 +542,7 @@ export class NativeRunService {
       account: undefined,
       accountBlocked: false,
       detached: true,
+      unsaved: event.unsaved === true,
     };
     const replayId = validReplayId(event.replayId) ? event.replayId : null;
     const details = { diagnostics: null, mouse: this.runMouse(event.mouse), replayId };
@@ -661,7 +668,8 @@ export class NativeRunService {
       return;
     }
     if (busy) {
-      if (!this.sendStored(session, upload, `${BUSY} ${SENDS_ITSELF_LATER}`)) this.kept(session, BUSY);
+      if (!this.sendStored(session, upload, `${BUSY} ${SENDS_ITSELF_LATER}`))
+        this.waitInMemory(session, upload, BUSY, SENDS_AGAIN);
       return;
     }
     this.status(session, "checking", { message: "Checking native release compatibility…" });
@@ -690,13 +698,7 @@ export class NativeRunService {
   }
   private waitForAccount(session: Session, upload: Upload): void {
     if (this.sendStored(session, upload, `${ACCOUNT_UNKNOWN} ${SENDS_ITSELF}`)) return;
-    if (this.waitingForAdmission.size >= MAX_WAITING_RUNS) {
-      this.kept(session, ACCOUNT_UNKNOWN);
-      return;
-    }
-    this.waitingForAdmission.set(session, upload);
-    this.kept(session, `${ACCOUNT_UNKNOWN} ${CHECKS_AGAIN}`);
-    void this.retryAdmission(session, upload);
+    this.waitInMemory(session, upload, ACCOUNT_UNKNOWN, CHECKS_AGAIN);
   }
   // The replay stays in the local archive whatever happens here. This only keeps its upload (with the heartbeats the
   // archive doesn't have), so it can go up without the player doing anything: on disk when it can, else in memory.
@@ -705,12 +707,15 @@ export class NativeRunService {
     const stored =
       admission === "unknown" ? SENDS_ITSELF : admission === "not yet" ? SENDS_ITSELF_LATER : SENDS_ITSELF_IF_ACCEPTED;
     if (this.sendStored(session, upload, `${reason} ${stored}`)) return;
+    const next = admission === "unknown" ? CHECKS_AGAIN : admission === "not yet" ? SENDS_AGAIN : UPLOADS_LATER;
+    this.waitInMemory(session, upload, reason, next);
+  }
+  private waitInMemory(session: Session, upload: Upload, reason: string, next: string): void {
     if (this.waitingForAdmission.size >= MAX_WAITING_RUNS) {
       this.kept(session, reason);
       return;
     }
     this.waitingForAdmission.set(session, upload);
-    const next = admission === "unknown" ? CHECKS_AGAIN : admission === "not yet" ? SENDS_AGAIN : UPLOADS_LATER;
     this.kept(session, `${reason} ${next}`);
     void this.retryAdmission(session, upload);
   }
@@ -824,7 +829,8 @@ export class NativeRunService {
   // An upload that got no answer, a 5xx, 408 or 429 (web uploads.ts "network"). It's written to disk with the
   // heartbeat tokens, which exist nowhere else, and sent again with a backoff; a restart picks it up (resumeStored).
   private retryLater(session: Session, upload: Upload): void {
-    if (!this.sendStored(session, upload, `${OFFLINE} ${SENDS_ITSELF}`)) this.kept(session, OFFLINE);
+    if (!this.sendStored(session, upload, `${OFFLINE} ${SENDS_ITSELF}`))
+      this.waitInMemory(session, upload, OFFLINE, CHECKS_AGAIN);
   }
   /** Writes the run to disk and sends it from there, now or once others are done. False: it can't be stored. */
   private sendStored(session: Session, upload: Upload, message: string): boolean {

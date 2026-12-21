@@ -112,7 +112,9 @@ std::string RunRecorder::write(BhContext *core) {
     require(bh_record_end(core), core, "Finishing native recording");
     const uint8_t *bytes = nullptr;
     size_t byte_count = 0;
-    require(bh_record_write_bhr_bytes(core, path.c_str(), &bytes, &byte_count), core, "Writing native replay");
+    saved = bh_record_write_bhr_bytes(core, path.c_str(), &bytes, &byte_count);
+    require(saved || byte_count, core, "Writing native replay");
+    if (!saved) std::cerr << "Saving native replay: " << bh_last_error(core) << '\n';
     return {reinterpret_cast<const char *>(bytes), byte_count};
 }
 
@@ -148,15 +150,21 @@ nlohmann::json RunRecorder::finish_event(
         const nlohmann::json &play,
         const nlohmann::json &mouse
 ) const {
-    return {{"type", "finish"},
+    nlohmann::json event{
+            {"type", "finish"},
             {"track", track},
             {"timeMs", score_ms(seconds)},
             {"timingPolicy", timing_policy},
             {"diagnostics", diagnostics.serialize(play)},
             {"mouse", mouse},
-            // The archive's name for the replay: where a failed upload is sent again from (pending_uploads.hpp).
-            {"replayId", data_location::utf8(data_location::from_utf8(path).filename())},
-            {"replayBase64", base64(bytes)}};
+            {"replayBase64", base64(bytes)}
+    };
+    // The archive's name for the replay: where a failed upload is sent again from (pending_uploads.hpp).
+    if (saved)
+        event["replayId"] = data_location::utf8(data_location::from_utf8(path).filename());
+    else
+        event["unsaved"] = true;
+    return event;
 }
 
 nlohmann::json RunRecorder::too_long_finish_event(uint32_t track) {

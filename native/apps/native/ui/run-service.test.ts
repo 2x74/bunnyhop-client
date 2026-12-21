@@ -980,6 +980,23 @@ describe("a build the server may not list", () => {
     await f.wake();
     expect(f.uploads).toHaveLength(1);
   });
+  test("a run whose replay couldn't be saved waits in memory, and nothing says it was", async () => {
+    const f = waitingFixture([allowed]);
+    const accept = f.api.submitRun;
+    let failures = 1;
+    f.api.submitRun = async (bytes, options) => {
+      if (failures-- > 0) throw new Error("offline");
+      return accept(bytes, options);
+    };
+    // Not a gauntlet candidate, which is held for its attempt.
+    await f.service.receive({ ...segmentedFinish(1), replayId: undefined, unsaved: true });
+    expect(f.statuses.at(-1)?.message).toBe(
+      "The replay could not reach the server. Leave the game open and the run uploads once that works.",
+    );
+    await f.wake();
+    expect(f.uploads).toHaveLength(1);
+    expect(f.statuses.at(-1)?.status).toBe("verified");
+  });
   test("it stops after its retries and says so", async () => {
     const f = waitingFixture([unlisted]);
     await finishWithBeat(f.service);

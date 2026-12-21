@@ -1,4 +1,5 @@
 #include "run_session.hpp"
+#include "base64.hpp"
 #include "practice_controller.hpp"
 #include "practice_segmented.hpp"
 #include "ghost_slots.hpp"
@@ -480,6 +481,26 @@ void second_run_unrecorded(const std::filesystem::path &root) {
     assert(recorder.ended);
 }
 
+// A replay file that can't be written (a full disk, a folder that is gone) is only missing here: its bytes still go
+// up, and the event names no file to send it again from.
+void unsaved_replay_still_uploads(const std::filesystem::path &root) {
+    Course course(root, "autohop");
+    native::RunRecorder recorder;
+    recorder.begin(course.core.get(), root, "unsaved", "bunnyhop-native/test", "autohop", "player", {}, "");
+    course.go_until(450, 2);
+    recorder.finish();
+    const auto path = recorder.path;
+    recorder.path = native::data_location::utf8(root / "no-such-folder" / "run.bhr");
+    const auto unsaved = recorder.write(course.core.get());
+    assert(!recorder.saved && !unsaved.empty());
+    const auto event = recorder.finish_event(0, 1.0, unsaved);
+    assert(event.at("replayBase64") == native::base64(unsaved));
+    assert(event.at("unsaved") == true && !event.contains("replayId"));
+    recorder.path = path;
+    assert(recorder.write(course.core.get()) == unsaved && recorder.saved);
+    assert(recorder.finish_event(0, 1.0, unsaved).contains("replayId"));
+}
+
 // Null binds or Release W turned on after a finish: marked while the recording goes on, and nothing to do (never an
 // error) once it doesn't.
 void input_marks_after_a_finish(const std::filesystem::path &root) {
@@ -531,4 +552,5 @@ int main() {
     second_run(root, "segmented");
     second_run_unrecorded(root);
     input_marks_after_a_finish(root);
+    unsaved_replay_still_uploads(root);
 }

@@ -1538,8 +1538,8 @@ pub unsafe extern "C" fn bh_record_write_bhr(ctx: *mut BhContext, path: *const c
         })
     }
 }
-/// bh_record_write_bhr, also handing back the bytes written (valid until the next call), so the caller can send them
-/// without reading the file back.
+/// bh_record_write_bhr, also handing back the replay's bytes (valid until the next call), so the caller can send them
+/// without reading the file back. When only the file can't be written it fails with the bytes handed back all the same.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn bh_record_write_bhr_bytes(
     ctx: *mut BhContext,
@@ -1550,9 +1550,10 @@ pub unsafe extern "C" fn bh_record_write_bhr_bytes(
     unsafe {
         call(ctx, |c| {
             let m = c.map()?;
-            m.written_replay = m.record_to_write()?.write_bhr_bytes(Path::new(string(path)?))?;
+            m.written_replay = m.record_to_write()?.encode_bhr()?;
             output(bytes, m.written_replay.as_ptr())?;
-            output(byte_count, m.written_replay.len())
+            output(byte_count, m.written_replay.len())?;
+            recording::save_new(Path::new(string(path)?), &m.written_replay)
         })
     }
 }

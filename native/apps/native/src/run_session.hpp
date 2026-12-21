@@ -52,8 +52,10 @@ struct RunRecorder {
     // Marks the next command's input in the replay's header, past a finish too: the next run's replay holds those
     // commands. `run` is the timer before the command; without a recording there is nothing to mark.
     void mark_input(BhContext *core, const BhRunState &run, const InputMarks &marks);
-    // Writes the finished replay to `path` and returns the bytes written.
+    // Writes the finished replay to `path` and returns its bytes. A file that can't be written (a full disk) doesn't
+    // cost the run its upload: `saved` says whether there is one.
     std::string write(BhContext *core);
+    bool saved = true;
 
     // A run or a practice attempt finished; its replay is written after this.
     void finish();

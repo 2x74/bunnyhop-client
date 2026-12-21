@@ -4305,28 +4305,31 @@ int run(const native::Options &opt) {
                         );
                         // Local vault failures cannot withhold an otherwise valid replay submission.
                         const auto id = data_location::utf8(data_location::from_utf8(recorder.path).filename());
-                        replay_library.archive(
-                                id,
-                                {{"map", map_id},
-                                 {"style", active_style},
-                                 {"track", run_state.track},
-                                 {"time", run_state.seconds},
-                                 {"timeMs", native::score_ms(run_state.seconds)},
-                                 {"timingPolicy", native::timing_policy},
-                                 {"jumps", run_state.jumps},
-                                 {"strafes", run_state.strafes},
-                                 {"sync", run_state.sync_percent},
-                                 {"finishedAt", epoch_ms()},
-                                 {"client", identity.value("build", std::string("local"))},
-                                 {"view", runner_view},
-                                 {"eligible",
-                                  !turn_admission.local_only && bool(run_state.recording_valid)
-                                          && !run_length.too_long(run_state) && !run_too_short},
-                                 {"rankedTooLong", run_length.too_long(run_state)}},
-                                prefs.capture_pb_screenshots
-                        );
+                        if (recorder.saved)
+                            replay_library.archive(
+                                    id,
+                                    {{"map", map_id},
+                                     {"style", active_style},
+                                     {"track", run_state.track},
+                                     {"time", run_state.seconds},
+                                     {"timeMs", native::score_ms(run_state.seconds)},
+                                     {"timingPolicy", native::timing_policy},
+                                     {"jumps", run_state.jumps},
+                                     {"strafes", run_state.strafes},
+                                     {"sync", run_state.sync_percent},
+                                     {"finishedAt", epoch_ms()},
+                                     {"client", identity.value("build", std::string("local"))},
+                                     {"view", runner_view},
+                                     {"eligible",
+                                      !turn_admission.local_only && bool(run_state.recording_valid)
+                                              && !run_length.too_long(run_state) && !run_too_short},
+                                     {"rankedTooLong", run_length.too_long(run_state)}},
+                                    prefs.capture_pb_screenshots
+                            );
+                        else
+                            toast("This run's replay couldn't be saved on this device.", 8000);
                         refresh_replays();
-                        if (!turn_admission.local_only && !run_too_short && active_style == "autohop"
+                        if (recorder.saved && !turn_admission.local_only && !run_too_short && active_style == "autohop"
                             && run_state.track == 0) {
                             const auto old = backdrop_pbs.find(map_id);
                             if (old == backdrop_pbs.end() || !old->is_object()
