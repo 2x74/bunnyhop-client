@@ -409,6 +409,7 @@ int run(const native::Options &opt) {
     auto &replay_compare_import = game.replay_compare_import;
     native::GraphicsMenuPacer graphics_menu_pacer;
     native::GlErrorCheck gl_error_check;
+    native::GraphicsFailures graphics_failures;
     auto &video = game.video;
     native::ReplayCamera third_camera;
     auto &video_music_catalog = video.music_catalog;
@@ -4937,9 +4938,15 @@ int run(const native::Options &opt) {
             renderer->screenshot(opt.screenshot, width, height);
         }
         display_tryout.draw(hud, width, height, SDL_GetTicksNS());
-        if (gl_error_check.due(opt.frames || !opt.runtime_smoke.empty())) {
+        // Scripted runs and smoke modes fail on the first one.
+        const bool strict_graphics = opt.frames || !opt.runtime_smoke.empty();
+        if (gl_error_check.due(strict_graphics)) {
             const GLenum gl_error = gl.GetError();
-            if (gl_error != GL_NO_ERROR) throw std::runtime_error("OpenGL error " + std::to_string(gl_error));
+            const auto action = graphics_failures.gl(gl_error, SDL_GetTicksNS());
+            if (action == native::GraphicsFailures::Action::stop || (strict_graphics && gl_error != GL_NO_ERROR))
+                throw std::runtime_error("OpenGL error " + std::to_string(gl_error));
+            if (action == native::GraphicsFailures::Action::report)
+                std::cerr << "OpenGL error " << gl_error << "; carrying on\n";
         }
         const uint64_t swap_start_ns = SDL_GetTicksNS();
         frame_diagnostics.mark(native::FrameDiagnostics::kRender, swap_start_ns);
@@ -4950,8 +4957,13 @@ int run(const native::Options &opt) {
             swapped = SDL_GL_SwapWindow(window.get());
         const uint64_t swap_end_ns = SDL_GetTicksNS();
         // Right after a display mode switch a failed swap means the mode doesn't show: windowed instead (below).
-        if (!swapped && !display_guard.checking())
-            throw std::runtime_error(std::string("Swapping framebuffer failed: ") + SDL_GetError());
+        if (!display_guard.checking()) {
+            const auto action = graphics_failures.swap(swapped, swap_end_ns);
+            if (action == native::GraphicsFailures::Action::stop || (strict_graphics && !swapped))
+                throw std::runtime_error(std::string("Swapping framebuffer failed: ") + SDL_GetError());
+            if (action == native::GraphicsFailures::Action::report)
+                std::cerr << "Swapping framebuffer failed: " << SDL_GetError() << "; carrying on\n";
+        }
         frame_diagnostics.mark(native::FrameDiagnostics::kSwap, swap_end_ns);
         window_controller.settle(swap_end_ns);
         const bool window_visible = focused && native::window_can_show(window.get());
