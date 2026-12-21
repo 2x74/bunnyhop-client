@@ -70,9 +70,10 @@ void check_reload() {
     SDL_Window *window = SDL_CreateWindow("Bunnyhop menu reload test", 800, 600, SDL_WINDOW_HIDDEN);
     assert(window);
     {
-        native::MenuWebView menu(window, "<!doctype html><html><head></head><body><script>"
-                                         "webkit.messageHandlers.bunnyhop.postMessage({type:'ready'})"
-                                         "</script></body></html>");
+        native::MenuWebView menu(window,
+                                 "<!doctype html><html><head></head><body><script>"
+                                 "webkit.messageHandlers.bunnyhop.postMessage({type:'ready'})"
+                                 "</script></body></html>");
         const auto wait_for = [&](const std::string &type) {
             const auto deadline = SDL_GetTicks() + 15000;
             while (SDL_GetTicks() < deadline) {
