@@ -41,7 +41,7 @@ const httpError = (status: number, code = "server_error", message = "failed") =>
 function fixture(
   answers: Answer[],
   store = new MemoryStore(),
-  account = "user-1",
+  account: string | null = "user-1",
   sleep: (ms: number) => Promise<void> = async () => {},
   version: () => Promise<VersionPolicy> = async () => allowed,
 ) {
@@ -49,6 +49,7 @@ function fixture(
   const uploads: { bytes: string; beats: string[] }[] = [];
   const uploaded: string[] = [];
   let me = account;
+  let checks = 0;
   const api: RunApi = {
     runBeat: async () => ({ sid: "session", token: `t${uploads.length}` }),
     submitRun: async (sent, options) => {
@@ -63,7 +64,10 @@ function fixture(
     version,
     origin: () => "https://bunnyhop.lol",
     send: (status) => statuses.push(status),
-    account: async () => me,
+    account: async () => {
+      checks++;
+      return me;
+    },
     uploads: store,
     sleep,
     retryDelayMs: () => 0,
@@ -75,7 +79,8 @@ function fixture(
     statuses,
     uploads,
     uploaded,
-    signIn: (id: string) => {
+    accountChecks: () => checks,
+    signIn: (id: string | null) => {
       me = id;
       service.refreshAccount();
     },
@@ -322,6 +327,81 @@ describe("a run finished before the server could take it survives a restart", ()
     await finishedRun(f);
     expect(f.uploads).toHaveLength(1);
     expect(f.statuses.at(-1)?.status).toBe("verified");
+  });
+});
+
+describe("a run finished while the account can't be checked", () => {
+  /** Sleeps that end when the test says so. */
+  function clock() {
+    const wakes: (() => void)[] = [];
+    return {
+      sleep: () => new Promise<void>((resolve) => wakes.push(resolve)),
+      wake: async () => {
+        for (const wake of wakes.splice(0)) wake();
+        await settle();
+      },
+    };
+  }
+
+  test("is stored for the account that played it, and sent after a restart", async () => {
+    const closed = fixture([], new MemoryStore(), "user-1", clock().sleep);
+    await settle();
+    closed.signIn(null);
+    await finishedRun(closed);
+    expect(closed.uploads).toEqual([]);
+    expect((await closed.store.list())[0]).toMatchObject({ account: "user-1", beats: [], gaps: 2 });
+    expect(closed.statuses.at(-1)?.message).toContain("Your account could not be checked.");
+    expect(closed.statuses.at(-1)?.message).toContain("even after a restart");
+
+    const next = fixture([], closed.store);
+    await settle();
+    expect(next.uploads).toHaveLength(1);
+  });
+
+  test("goes up once the check works again, without using up its attempts", async () => {
+    const time = clock();
+    const f = fixture([], new MemoryStore(), "user-1", time.sleep);
+    await settle();
+    f.signIn(null);
+    await finishedRun(f);
+    for (let round = 0; round < 2 * RETRY_ATTEMPTS; round++) await time.wake();
+    expect(f.uploads).toEqual([]);
+    expect((await f.store.list())[0].attempts).toBe(0);
+    f.signIn("user-1");
+    await time.wake();
+    expect(f.uploads).toHaveLength(1);
+    expect(f.statuses.at(-1)?.status).toBe("verified");
+  });
+
+  test("waits in memory when the game started offline, and is stored as soon as the account is known", async () => {
+    const f = fixture([], new MemoryStore(), null, clock().sleep);
+    await finishedRun(f);
+    expect(f.store.records.size).toBe(0);
+    expect(f.statuses.at(-1)?.message).toContain("Leave the game open");
+    f.signIn("user-1");
+    await settle();
+    expect((await f.store.list())[0]).toMatchObject({ id: replayId, account: "user-1" });
+  });
+
+  test("the check is made again by itself", async () => {
+    const time = clock();
+    const f = fixture([], new MemoryStore(), null, time.sleep);
+    await settle();
+    expect(f.accountChecks()).toBe(1);
+    await time.wake();
+    expect(f.accountChecks()).toBe(2);
+  });
+
+  test("another account never gets it", async () => {
+    const time = clock();
+    const f = fixture([], new MemoryStore(), "user-1", time.sleep);
+    await settle();
+    f.signIn(null);
+    await finishedRun(f);
+    f.signIn("user-2");
+    await time.wake();
+    expect(f.uploads).toEqual([]);
+    expect(f.store.records.size).toBe(1);
   });
 });
 

@@ -134,8 +134,10 @@ export interface RunServiceDependencies {
   /** Between gauntlet resends (web gauntlet/state.ts RETRY_MS), and how many before it's given up (the grace period). */
   gauntletRetryMs?: number;
   gauntletRetries?: number;
-  /** Confirmed account only; stale/offline identity must return null. */
+  /** Confirmed account only; stale/offline identity must return null, which means unknown, not signed out. */
   account?: () => Promise<string | null>;
+  /** Between account checks while they fail. */
+  accountRetryMs?: number;
   /** Between checks for a run waiting on the server to accept this build, and how many before it's given up. */
   admissionRetryMs?: number;
   admissionRetries?: number;
@@ -172,6 +174,8 @@ interface Upload {
   /** The replay's name in the local archive, when the host said. */
   replayId: string | null;
 }
+/** An account revision that may send (accountRevision), or why nothing may be sent for this session. */
+type Ownership = number | "unknown" | "blocked";
 type Admission = "admitted" | "not admitted" | "unknown";
 /**
  * done: the server took the run (any verdict). refused: a 4xx a resend can't change. offline: no answer, a 5xx, 408 or
@@ -198,6 +202,10 @@ const UPLOADS_LATER = "Update from Settings, or leave the game open and the run 
 const CHECK_FAILED = "Could not check whether this game version is accepted.";
 const CHECKS_AGAIN = "Leave the game open and the run uploads once that works.";
 const NOT_YET = "The server can't take this run yet.";
+const ACCOUNT_RETRY_MS = 15_000;
+const ACCOUNT_CHANGED = "Account changed during this attempt. Restart to submit under your current account.";
+const ACCOUNT_UNKNOWN = "Your account could not be checked.";
+const NOT_SENT = "This run isn't on the server yet.";
 const OFFLINE = "The replay could not reach the server.";
 const SENDS_ITSELF = "It uploads by itself once the server answers, even after a restart.";
 const SENDS_ITSELF_LATER = "It uploads by itself once the server can, even after a restart.";
@@ -297,7 +305,8 @@ export function replayBytes(base64: string): Uint8Array {
 export class NativeRunService {
   private current: Session | null = null;
   private readonly completed = new Set<Session>();
-  private readonly waitingForAdmission = new Set<Session>();
+  /** Runs that can only wait in memory: no archive id, or no account known yet to store them for. */
+  private readonly waitingForAdmission = new Map<Session, Upload>();
   private readonly retrying = new Set<Session>();
   /** Stored runs being sent again, by replay id, so a resume after an account check doesn't send one twice. */
   private readonly retryingIds = new Set<string>();
@@ -308,7 +317,10 @@ export class NativeRunService {
   private readonly sleep: (ms: number) => Promise<void>;
   private readonly pollLimit: number;
   private readonly pollDelay: number;
+  /** Null while a check has failed, undefined before the first. */
   private accountId: string | null | undefined;
+  /** The account of the last check that worked. Attempts started or finished while checks fail are bound to it. */
+  private lastAccountId: string | undefined;
   private accountRevision = 0;
   private accountReady: Promise<void> = Promise.resolve();
   constructor(private readonly dependencies: RunServiceDependencies) {
@@ -318,7 +330,10 @@ export class NativeRunService {
     this.pollDelay = Math.max(0, dependencies.pollDelayMs ?? 1000);
     this.refreshAccount();
   }
-  /** Suspend network writes until a refresh confirms which account owns them. */
+  /**
+   * Suspend network writes until a refresh confirms which account owns them. A check that fails changes nothing about
+   * the runs: they wait, and the check is made again.
+   */
   refreshAccount(): void {
     if (!this.dependencies.account) return;
     const revision = ++this.accountRevision;
@@ -328,38 +343,52 @@ export class NativeRunService {
       .then((id) => {
         if (revision !== this.accountRevision) return;
         this.accountId = id;
+        if (!id) {
+          void this.checkAccountAgain(revision);
+          return;
+        }
+        this.lastAccountId = id;
         const sessions = [
           ...this.completed,
-          ...this.waitingForAdmission,
+          ...this.waitingForAdmission.keys(),
           ...this.retrying,
           ...(this.current ? [this.current] : []),
         ];
         for (const session of new Set(sessions)) {
-          if (session.account !== undefined && session.account !== id) {
+          if (typeof session.account === "string" && session.account !== id) {
             session.accountBlocked = true;
-            this.kept(session, "Account changed during this attempt. Restart to submit under your current account.");
+            this.kept(session, ACCOUNT_CHANGED);
           }
         }
-        if (id) void this.resumeStored(id);
+        this.storeWaiting(id);
+        void this.resumeStored(id);
       });
   }
-  private async ownsAccount(session: Session): Promise<number | null> {
+  /** Runs finished before any account was known can be stored now that one is. */
+  private storeWaiting(account: string): void {
+    for (const [session, upload] of this.waitingForAdmission) {
+      if (session.account) continue;
+      session.account = account;
+      if (this.sendStored(session, upload, `${NOT_SENT} ${SENDS_ITSELF}`)) this.waitingForAdmission.delete(session);
+    }
+  }
+  private async checkAccountAgain(revision: number): Promise<void> {
+    await this.sleep(this.dependencies.accountRetryMs ?? ACCOUNT_RETRY_MS);
+    if (revision === this.accountRevision) this.refreshAccount();
+  }
+  private async ownsAccount(session: Session): Promise<Ownership> {
     let revision: number;
     do {
       revision = this.accountRevision;
       await this.accountReady;
     } while (revision !== this.accountRevision);
-    if (!this.active(session) || session.accountBlocked) return null;
-    if (!this.accountId) {
-      session.accountBlocked = true;
-      this.kept(session, "Account could not be confirmed. Reconnect and restart before submitting.");
-      return null;
-    }
+    if (!this.active(session) || session.accountBlocked) return "blocked";
+    if (!this.accountId) return "unknown";
     session.account ??= this.accountId;
     if (session.account !== this.accountId) {
       session.accountBlocked = true;
-      this.kept(session, "Account changed during this attempt. Restart to submit under your current account.");
-      return null;
+      this.kept(session, ACCOUNT_CHANGED);
+      return "blocked";
     }
     return revision;
   }
@@ -368,7 +397,12 @@ export class NativeRunService {
     return async (send) => {
       for (;;) {
         const revision = await this.ownsAccount(session);
-        if (revision === null || !this.active(session) || session.accountBlocked || (!completed && session.finished))
+        if (
+          typeof revision !== "number" ||
+          !this.active(session) ||
+          session.accountBlocked ||
+          (!completed && session.finished)
+        )
           throw new Error("Native attempt cannot send under this account");
         if (revision !== this.accountRevision) continue;
         // The HTTP adapter has prepared headers. No await may separate this
@@ -416,14 +450,20 @@ export class NativeRunService {
         carryPause: false,
         handshake: null,
         finished: false,
-        account: this.accountId,
+        account: this.accountId ?? this.lastAccountId,
         accountBlocked: false,
       };
       this.status(this.current, "reset");
       return;
     }
     const session = this.current;
-    if (!session || session.generation !== generation || session.finished || session.accountBlocked) return;
+    if (!session || session.generation !== generation || session.finished) return;
+    if (session.accountBlocked) {
+      if (event.type !== "finish") return;
+      session.finished = true;
+      this.kept(session, ACCOUNT_CHANGED);
+      return;
+    }
     if (event.style === "segmented" && event.type === "beat") return;
     if (!validIdentity(event)) {
       if (event.type === "finish") {
@@ -525,7 +565,10 @@ export class NativeRunService {
     for (;;) {
       if (this.dependencies.account) {
         const revision = await this.ownsAccount(session);
-        if (revision === null) return;
+        if (typeof revision !== "number") {
+          session.carryPause ||= event.paused;
+          return;
+        }
         // Refresh can start between the ownership promise resolving and this
         // continuation. Observe its revision in the same turn as dispatch.
         if (revision !== this.accountRevision) continue;
@@ -587,7 +630,8 @@ export class NativeRunService {
   private async finish(session: Session, base64: unknown, details: Omit<Upload, "bytes">): Promise<void> {
     const event = session.identity!;
     const context = session.detached ? {} : this.dependencies.context?.(event, session.generation);
-    if (this.dependencies.account && (await this.ownsAccount(session)) === null) return;
+    const owner = this.dependencies.account ? await this.ownsAccount(session) : null;
+    if (owner === "blocked") return;
     if (typeof base64 !== "string") {
       this.kept(session, "No replay bytes were supplied.");
       return;
@@ -604,6 +648,11 @@ export class NativeRunService {
       return;
     }
     const upload: Upload = { bytes, ...details };
+    // A gauntlet candidate goes on: submit holds it for its attempt.
+    if (owner === "unknown" && !context?.gauntlet) {
+      this.waitForAccount(session, upload);
+      return;
+    }
     this.status(session, "checking", { message: "Checking native release compatibility…" });
     const admission = await this.admission(event);
     if (!this.active(session)) return;
@@ -628,6 +677,16 @@ export class NativeRunService {
       return null;
     }
   }
+  private waitForAccount(session: Session, upload: Upload): void {
+    if (this.sendStored(session, upload, `${ACCOUNT_UNKNOWN} ${SENDS_ITSELF}`)) return;
+    if (this.waitingForAdmission.size >= MAX_WAITING_RUNS) {
+      this.kept(session, ACCOUNT_UNKNOWN);
+      return;
+    }
+    this.waitingForAdmission.set(session, upload);
+    this.kept(session, `${ACCOUNT_UNKNOWN} ${CHECKS_AGAIN}`);
+    void this.retryAdmission(session, upload);
+  }
   // The replay stays in the local archive whatever happens here. This only keeps its upload (with the heartbeats the
   // archive doesn't have), so it can go up without the player doing anything: on disk when it can, else in memory.
   private waitForAdmission(session: Session, upload: Upload, admission: Admission | "not yet"): void {
@@ -639,7 +698,7 @@ export class NativeRunService {
       this.kept(session, reason);
       return;
     }
-    this.waitingForAdmission.add(session);
+    this.waitingForAdmission.set(session, upload);
     const next = admission === "unknown" ? CHECKS_AGAIN : admission === "not yet" ? SENDS_AGAIN : UPLOADS_LATER;
     this.kept(session, `${reason} ${next}`);
     void this.retryAdmission(session, upload);
@@ -650,7 +709,7 @@ export class NativeRunService {
     try {
       for (let tries = 0; tries < retries; tries++) {
         await this.sleep(this.dependencies.admissionRetryMs ?? ADMISSION_RETRY_MS);
-        if (session.accountBlocked) return;
+        if (session.accountBlocked || !this.waitingForAdmission.has(session)) return;
         if ((await this.admission(event)) !== "admitted") continue;
         // The room, race or gauntlet it was played for has moved on: it goes up as a plain run.
         const delivery = await this.deliver(session, upload, {}, true);
@@ -696,12 +755,15 @@ export class NativeRunService {
   ): Promise<Submission | Exclude<Delivery, "done" | "stopped"> | null> {
     for (let tries = 0; ; tries++) {
       // No await may separate the last ownership check from submitRun (accountDispatch fences the fetch itself).
-      while (this.dependencies.account) {
-        const revision = await this.ownsAccount(session);
-        if (revision === null) return null;
-        if (revision === this.accountRevision) break;
+      let owner: Ownership | null = null;
+      while (this.dependencies.account && owner !== "unknown") {
+        owner = await this.ownsAccount(session);
+        if (owner === "blocked") return null;
+        if (owner === this.accountRevision) break;
       }
+      if (owner === "unknown" && !context.gauntlet) return "not yet";
       try {
+        if (owner === "unknown") throw new Error(ACCOUNT_UNKNOWN);
         const result = await bounded(
           this.dependencies.api.submitRun(upload.bytes, {
             beats: tokens,
