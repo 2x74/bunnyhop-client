@@ -679,6 +679,9 @@ int bh_practice_segmented(BhContext *ctx, BhPracticeSegmented *out);
 int bh_record_write_segmented_bhr_bytes(BhContext *ctx, const char *path, const uint8_t **bytes, size_t *byte_count);
 /* Camera collision: clear fraction [0,1] across current world/props/brushes, ignores player clips. */
 int bh_trace_camera(BhContext *ctx, const float start[3], const float end[3], float radius, float *out_fraction);
+/* The same with radius 0, for several threads at once while the context's own thread waits for them and makes no other
+ * call on it. Returns the fraction, or -1 when nothing was traced. */
+float bh_trace_line_shared(const BhContext *ctx, const float start[3], const float end[3]);
 
 /* Infinite's noclip on physics v24+: the core flies every command carrying IN_FLIGHT (1 << 24), and the replay
  * records it, so the run after a flight counts. While the flag is on, bh_step/bh_step_look* add the bit to every live

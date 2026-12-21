@@ -85,7 +85,7 @@ pub use practice::{
     bh_practice_from_replay,
     BhNoclipState, bh_noclip_move, bh_practice_enter, bh_practice_free, bh_practice_noclip_exit,
     bh_practice_noclip_tick, bh_practice_restore, bh_practice_restore_v2, bh_practice_save, bh_practice_save_v2,
-    bh_trace_camera,
+    bh_trace_camera, bh_trace_line_shared,
 };
 pub use run::{BhRunOptions, BhRunState, BhZone};
 

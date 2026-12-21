@@ -10,14 +10,17 @@
 #include "nlohmann/json.hpp"
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cctype>
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
+#include <future>
 #include <limits>
 #include <numeric>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace native_precip {
@@ -286,21 +289,14 @@ struct Columns {
     std::vector<Layout> layout;
     int traces = 0;
     bool truncated = false;
+
+    float *cell(const Layout &l, int row, int column) {
+        return &data[(size_t(l.y + row) * size_t(width) + size_t(l.x + column)) * 2];
+    }
 };
 
-/**
- * For each cell (centre) of each volume, the first air below the volume's top and how far down it reaches (website
- * buildColumns, the same search and the same trace budget). `trace(sx, sy, sz, ex, ey, ez)`: the fraction of the line
- * travelled before a solid, 0 when it starts in one (the core's bh_trace_camera with radius 0).
- */
-template <class Trace>
-Columns build_columns(
-        const std::vector<Volume> &vols,
-        Trace &&trace,
-        int max_cells = 131072,
-        int max_traces = 400000,
-        int atlas_width = 2048
-) {
+/** Where each volume's cells lie in the atlas. */
+inline Columns lay_out_columns(const std::vector<Volume> &vols, int max_cells, int atlas_width) {
     double area = 0;
     for (const auto &v : vols)
         area += (v.max[0] - v.min[0]) * (v.max[1] - v.min[1]);
@@ -341,54 +337,113 @@ Columns build_columns(
         out.data[i] = float(empty_column);
         out.data[i + 1] = float(-empty_column);
     }
+    return out;
+}
+
+/** Searches one cell's column; `traces` counts towards `max_traces`. False when the budget was spent before it. */
+template <class Trace>
+bool search_column(
+        const Volume &v, const Layout &l, int r, int c, Trace &trace, int &traces, int max_traces, float *out
+) {
     const auto t = [&](double sx, double sy, double sz, double ex, double ey, double ez) {
-        ++out.traces;
+        ++traces;
         return double(trace(sx, sy, sz, ex, ey, ez));
     };
+    // Snowfall stays in the volume; a streak's column goes down to the first solid, however far.
+    const double top = v.max[2], bottom = v.kind == Kind::snowfall ? v.min[2] : std::min(v.min[2], -16384.);
+    const double px = std::min(v.max[0], v.min[0] + (c + .5) * l.cell),
+                 py = std::min(v.max[1], v.min[1] + (r + .5) * l.cell);
+    if (traces >= max_traces) {
+        out[0] = float(v.min[2]);
+        out[1] = float(top);
+        return false;
+    }
+    const double start = top - .5;
+    const double f = t(px, py, start, px, py, bottom);
+    if (f > 0) {
+        out[0] = float(start + (bottom - start) * f);
+        out[1] = float(top);
+        return true;
+    }
+    // The top is inside a solid (sky, roof, the void): step down to the first air, then find that solid's
+    // underside. Snowfall looks only within the volume's height; a streak anywhere below, in at most 16
+    // steps.
+    const double lowest = v.kind == Kind::snowfall ? v.min[2] : bottom;
+    double above = start, step = 32, z = start - step;
+    int probes = 0;
+    while (z > lowest && probes++ < 16 && traces < max_traces) {
+        const double g = t(px, py, z, px, py, bottom);
+        if (g > 0) {
+            const double up = t(px, py, z, px, py, above);
+            out[0] = float(z + (bottom - z) * g);
+            out[1] = float(z + (above - z) * up);
+            break;
+        }
+        above = z;
+        if (start - z >= 128) step = std::min(step * 2, 512.);
+        z -= step;
+    }
+    return true;
+}
+
+/**
+ * For each cell (centre) of each volume, the first air below the volume's top and how far down it reaches (website
+ * buildColumns, the same search and the same trace budget). `trace(sx, sy, sz, ex, ey, ez)`: the fraction of the line
+ * travelled before a solid, 0 when it starts in one (the core's bh_trace_camera with radius 0).
+ */
+template <class Trace>
+Columns build_columns(
+        const std::vector<Volume> &vols,
+        Trace &&trace,
+        int max_cells = 131072,
+        int max_traces = 400000,
+        int atlas_width = 2048
+) {
+    auto out = lay_out_columns(vols, max_cells, atlas_width);
     for (size_t vi = 0; vi < vols.size(); ++vi) {
-        const auto &v = vols[vi];
         const auto &l = out.layout[vi];
-        // Snowfall stays in the volume; a streak's column goes down to the first solid, however far.
-        const double top = v.max[2], bottom = v.kind == Kind::snowfall ? v.min[2] : std::min(v.min[2], -16384.);
         for (int r = 0; r < l.rows; ++r)
-            for (int c = 0; c < l.cols; ++c) {
-                const double px = std::min(v.max[0], v.min[0] + (c + .5) * l.cell),
-                             py = std::min(v.max[1], v.min[1] + (r + .5) * l.cell);
-                const size_t o = (size_t(l.y + r) * size_t(out.width) + size_t(l.x + c)) * 2;
-                if (out.traces >= max_traces) {
+            for (int c = 0; c < l.cols; ++c)
+                if (!search_column(vols[vi], l, r, c, trace, out.traces, max_traces, out.cell(l, r, c)))
                     out.truncated = true;
-                    out.data[o] = float(v.min[2]);
-                    out.data[o + 1] = float(top);
-                    continue;
-                }
-                const double start = top - .5;
-                const double f = t(px, py, start, px, py, bottom);
-                if (f > 0) {
-                    out.data[o] = float(start + (bottom - start) * f);
-                    out.data[o + 1] = float(top);
-                    continue;
-                }
-                // The top is inside a solid (sky, roof, the void): step down to the first air, then find that solid's
-                // underside. Snowfall looks only within the volume's height; a streak anywhere below, in at most 16
-                // steps.
-                const double lowest = v.kind == Kind::snowfall ? v.min[2] : bottom;
-                double above = start, step = 32, z = start - step;
-                int probes = 0;
-                while (z > lowest && probes++ < 16 && out.traces < max_traces) {
-                    const double g = t(px, py, z, px, py, bottom);
-                    if (g > 0) {
-                        const double up = t(px, py, z, px, py, above);
-                        out.data[o] = float(z + (bottom - z) * g);
-                        out.data[o + 1] = float(z + (above - z) * up);
-                        break;
-                    }
-                    above = z;
-                    if (start - z >= 128) step = std::min(step * 2, 512.);
-                    z -= step;
-                }
-            }
     }
     return out;
+}
+
+/**
+ * The same columns from several threads; `trace` must be safe to call from all of them. Which cells the trace budget
+ * leaves out depends on their order, so a map that runs over it is searched again in order.
+ */
+template <class Trace>
+Columns
+build_columns_parallel(const std::vector<Volume> &vols, Trace &&trace, unsigned threads, int max_traces = 400000) {
+    constexpr int max_cells = 131072, atlas_width = 2048;
+    auto out = lay_out_columns(vols, max_cells, atlas_width);
+    std::vector<std::pair<size_t, int>> rows;
+    for (size_t vi = 0; vi < vols.size(); ++vi)
+        for (int r = 0; r < out.layout[vi].rows; ++r)
+            rows.emplace_back(vi, r);
+    std::atomic<size_t> next = 0;
+    std::atomic<int> traces = 0;
+    const auto search = [&] {
+        for (size_t at = next++; at < rows.size() && traces <= max_traces; at = next++) {
+            const auto [vi, r] = rows[at];
+            const auto &l = out.layout[vi];
+            int used = 0;
+            for (int c = 0; c < l.cols; ++c)
+                search_column(vols[vi], l, r, c, trace, used, std::numeric_limits<int>::max(), out.cell(l, r, c));
+            traces += used;
+        }
+    };
+    {
+        // Each one's destructor waits for its thread.
+        std::vector<std::future<void>> helpers;
+        for (unsigned i = 1; i < threads; ++i)
+            helpers.push_back(std::async(std::launch::async, search));
+        search();
+    }
+    out.traces = traces;
+    return traces <= max_traces ? out : build_columns(vols, trace, max_cells, max_traces, atlas_width);
 }
 
 struct Span {

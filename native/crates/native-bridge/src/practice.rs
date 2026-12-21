@@ -475,6 +475,23 @@ pub unsafe extern "C" fn bh_practice_free(ctx: *mut BhContext, handle: u32) -> c
         })
     }
 }
+/// `bh_trace_camera` with radius 0, for several threads at once while the thread that owns the context waits for them
+/// and makes no other call on it. The trace only reads the game. Returns -1 when nothing was traced.
+///
+/// # Safety
+/// `ctx` must be live, and `start` and `end` must each point to three floats.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn bh_trace_line_shared(ctx: *const BhContext, start: *const f32, end: *const f32) -> f32 {
+    let trace = || {
+        let map = unsafe { ctx.as_ref()?.map.as_ref()? };
+        let start = unsafe { start.cast::<[f32; 3]>().as_ref()? };
+        let end = unsafe { end.cast::<[f32; 3]>().as_ref()? };
+        finite(start).ok()?;
+        finite(end).ok()?;
+        Some(map.game.trace_camera(*start, *end, 0.0))
+    };
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(trace)).ok().flatten().unwrap_or(-1.0)
+}
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn bh_trace_camera(
     ctx: *mut BhContext,

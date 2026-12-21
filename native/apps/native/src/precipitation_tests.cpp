@@ -163,6 +163,15 @@ void test_fields() {
     }
 }
 
+/** Several threads find the same columns, also on a map that runs over the trace budget. */
+void test_parallel_columns(const std::vector<native_precip::Volume> &v) {
+    for (const int max_traces : {400000, 5000}) {
+        const auto one = native_precip::build_columns(v, trace, 131072, max_traces);
+        const auto several = native_precip::build_columns_parallel(v, trace, 4, max_traces);
+        assert(several.data == one.data && several.traces == one.traces && several.truncated == one.truncated);
+    }
+}
+
 void test_columns_and_spans() {
     const auto v = native_precip::volumes(entities(), models());
     const auto columns = native_precip::build_columns(v, trace, 4096);
@@ -173,6 +182,7 @@ void test_columns_and_spans() {
         assert(l.x == x[i] && l.y == 0 && l.cell == 17 && l.cols == size[i] && l.rows == size[i]);
     }
     assert(fnv(columns.data) == 703304423u);
+    test_parallel_columns(v);
 
     struct Probe {
         Kind kind;
