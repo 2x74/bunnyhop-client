@@ -37,6 +37,8 @@ struct Preferences {
     int hold_restart_after_minutes;
     // Other players' hop effects (cl_hopfx) and your Robe's sleeves in first person (cl_firstpersonrobe).
     bool show_hop_fx;
+    // Off hides everyone else in a room.
+    bool show_players;
     bool first_person_robe;
     bool show_ghost;
     float ghost_opacity;

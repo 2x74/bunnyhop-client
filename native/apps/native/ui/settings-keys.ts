@@ -118,6 +118,7 @@ export const REQUESTED_KEYS: readonly RequestedKey[] = [
   render("ghost.routeOnly", boolean),
   render("tags.players", boolean),
   render("showHopFx", boolean),
+  render("showPlayers", boolean),
   render("firstPersonRobe", boolean),
   render("tags.throughWalls", boolean),
   render("graphics.potato", boolean),

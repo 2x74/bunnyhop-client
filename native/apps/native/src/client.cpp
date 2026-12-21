@@ -469,7 +469,7 @@ int run(const native::Options &opt) {
     native::NativeTriggerMenu trigger_menu;
     native::FreeCameras free_cameras;
     const native::FreeLookInput free_look_input{input_timeline, input, held_codes};
-    bool third_person = false, flashlight = false, hide_players = false, show_scores = false;
+    bool third_person = false, flashlight = false, show_scores = false;
     try {
         const auto path = cache / "start-points.json";
         if (std::filesystem::exists(path) && std::filesystem::file_size(path) <= 1024 * 1024)
@@ -2888,9 +2888,7 @@ int run(const native::Options &opt) {
                             apply_preferences();
                             toast(std::string(action == "showTriggers" ? "Triggers" : "Player clips")
                                   + (on ? " shown" : " hidden"));
-                        } else if (action == "hidePlayers")
-                            hide_players = message.value("hidden", !hide_players);
-                        else if (action == "openRoom") {
+                        } else if (action == "openRoom") {
                             show_menu(true);
                             menu->evaluate_js("window.bunnyhopNativeMenu?.open?.('room')");
                         } else if (core && !download.valid()) {
@@ -4582,7 +4580,7 @@ int run(const native::Options &opt) {
             } else
                 eye_camera.skip_frame();
             if (spectator) room.spectator_run(display_run, display_style, *spectator, steady_seconds, epoch_ms());
-            if (hide_players) actors.clear();
+            if (!prefs.show_players) actors.clear();
             // The selected route also decides which actor route-only hides on this first frame.
             renderer->route_context(active_track, active_style, !viewer.active && !spectator && !tutorial_runner.demo);
             native::PrimaryGhost primary_ghost;
