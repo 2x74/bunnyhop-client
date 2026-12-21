@@ -1,4 +1,4 @@
-// Runs whose upload failed for the connection or the server (a 5xx, 408 or 429), kept on disk by the host
+// Runs the server couldn't take yet (no connection, a 5xx, a limit, a version it doesn't list), kept on disk by the host
 // (pending_uploads.hpp) with what the upload needs besides the replay: the heartbeat tokens, which exist nowhere else,
 // the account that played it and the settings sent with it. run-service.ts sends them again with a backoff while the
 // game is open, and after a restart, only for that account. The replay stays in the local archive under `id`.

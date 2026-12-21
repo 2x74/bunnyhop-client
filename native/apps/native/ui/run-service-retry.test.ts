@@ -43,6 +43,7 @@ function fixture(
   store = new MemoryStore(),
   account = "user-1",
   sleep: (ms: number) => Promise<void> = async () => {},
+  version: () => Promise<VersionPolicy> = async () => allowed,
 ) {
   const statuses: RunServiceStatus[] = [];
   const uploads: { bytes: string; beats: string[] }[] = [];
@@ -59,7 +60,7 @@ function fixture(
   };
   const service = new NativeRunService({
     api,
-    version: async () => allowed,
+    version,
     origin: () => "https://bunnyhop.lol",
     send: (status) => statuses.push(status),
     account: async () => me,
@@ -84,11 +85,12 @@ function fixture(
 /** Lets the service's background retries run to completion. */
 const settle = () => new Promise((resolve) => setTimeout(resolve, 20));
 
-async function finishedRun(f: ReturnType<typeof fixture>) {
-  await f.service.receive({ type: "reset", generation: 1 });
-  await f.service.receive({ type: "beat", generation: 1, ...identity, tick: 0, hash: "1234abcd", paused: false });
-  await f.service.receive({ type: "beat", generation: 1, ...identity, tick: 400, hash: "1234abcd", paused: false });
-  await f.service.receive({ type: "finish", generation: 1, ...identity, replayId, replayBase64: btoa(bytes) });
+async function finishedRun(f: ReturnType<typeof fixture>, id = replayId, generation = 1) {
+  const beat = { type: "beat", generation, ...identity, hash: "1234abcd", paused: false };
+  await f.service.receive({ type: "reset", generation });
+  await f.service.receive({ ...beat, tick: 0 });
+  await f.service.receive({ ...beat, tick: 400 });
+  await f.service.receive({ type: "finish", generation, ...identity, replayId: id, replayBase64: btoa(bytes) });
   await settle();
 }
 
@@ -204,6 +206,122 @@ describe("a failed upload survives a restart", () => {
   test("a record that isn't one this client wrote is ignored", () => {
     expect(parsePendingUpload(replayId, { id: replayId })).toBeNull();
     expect(parsePendingUpload("../x.bhr", { id: "../x.bhr" })).toBeNull();
+  });
+});
+
+describe("a run finished before the server could take it survives a restart", () => {
+  const never = () => new Promise<void>(() => {});
+  const notListed: VersionPolicy = { wasm: identity.wasm, native: [] };
+  const refusal = (code: string) => async () => ({ id: "", status: "rejected", code });
+  const offline = () => Promise.reject(new TypeError("Failed to fetch"));
+
+  for (const [name, answers, version, message] of [
+    ["offline", [], offline, "Could not check whether this game version is accepted."],
+    ["on a build the server doesn't list", [], async () => notListed, "isn't accepted"],
+    ["when the server refuses the build", [refusal("client_build_not_allowed")], undefined, "isn't accepted"],
+    ["over a guest's limit", [refusal("guest_limit")], undefined, "can't take this run yet"],
+    ["over the rate limit", [refusal("rate_limited")], undefined, "can't take this run yet"],
+  ] as [string, Answer[], (() => Promise<VersionPolicy>) | undefined, string][]) {
+    test(name, async () => {
+      const closed = fixture(answers, new MemoryStore(), "user-1", never, version);
+      await finishedRun(closed);
+      const [record] = await closed.store.list();
+      expect(record).toMatchObject({ id: replayId, account: "user-1", beats: ["t0", "t0"], attempts: 0 });
+      expect(closed.statuses.at(-1)?.message).toContain(message);
+      expect(closed.statuses.at(-1)?.message).toContain("even after a restart");
+
+      const next = fixture([], closed.store);
+      await settle();
+      expect(next.uploads).toEqual([{ bytes, beats: ["t0", "t0"] }]);
+      expect(next.uploaded).toEqual([identity.map]);
+      expect(next.store.records.size).toBe(0);
+    });
+  }
+
+  test("waiting for the server uses up none of the run's attempts", async () => {
+    let checks = 0;
+    const version = async () => (++checks > 3 * RETRY_ATTEMPTS ? allowed : notListed);
+    const f = fixture([], new MemoryStore(), "user-1", undefined, version);
+    await finishedRun(f);
+    expect(f.uploads).toHaveLength(1);
+    expect(f.statuses.at(-1)?.status).toBe("verified");
+    expect(f.store.records.size).toBe(0);
+  });
+
+  test("an account check while it waits doesn't send it twice", async () => {
+    const wakes: (() => void)[] = [];
+    let online = false;
+    const f = fixture(
+      [],
+      new MemoryStore(),
+      "user-1",
+      () => new Promise((resolve) => wakes.push(resolve)),
+      () => (online ? Promise.resolve(allowed) : offline()),
+    );
+    await finishedRun(f);
+    f.signIn("user-1");
+    await settle();
+    online = true;
+    for (const wake of wakes.splice(0)) wake();
+    await settle();
+    expect(f.uploads).toHaveLength(1);
+  });
+
+  test("every run of an evening offline is stored, and all go up once the server answers", async () => {
+    const wakes: (() => void)[] = [];
+    let online = false;
+    const store = new MemoryStore();
+    const f = fixture(
+      [],
+      store,
+      "user-1",
+      () => new Promise((resolve) => wakes.push(resolve)),
+      () => (online ? Promise.resolve(allowed) : offline()),
+    );
+    const runs = 11;
+    for (let run = 1; run <= runs; run++) {
+      const id = `bhop_eazy-${run}.bhr`;
+      store.replays.set(id, btoa(bytes));
+      await finishedRun(f, id, run);
+    }
+    expect(store.records.size).toBe(runs);
+    online = true;
+    for (let round = 0; round < 3; round++) {
+      for (const wake of wakes.splice(0)) wake();
+      await settle();
+    }
+    expect(f.uploads).toHaveLength(runs);
+    expect(store.records.size).toBe(0);
+  });
+
+  test("runs of a version that's no longer accepted don't hold up the others", async () => {
+    const closed = fixture([], new MemoryStore(), "user-1", never, offline);
+    await finishedRun(closed);
+    const store = closed.store;
+    const [record] = await store.list();
+    for (let run = 1; run <= 10; run++) {
+      const id = `a-${run}.bhr`;
+      store.records.set(id, { ...record, id, build: "bunnyhop-native/00000000000a" });
+    }
+    // The oldest are listed first.
+    store.records.delete(replayId);
+    store.records.set(replayId, record);
+    const next = fixture([], store);
+    await settle();
+    expect(next.uploads).toHaveLength(1);
+    expect(store.records.size).toBe(10);
+  });
+
+  test("a full disk doesn't stop the upload while the game stays open", async () => {
+    const store = new MemoryStore();
+    store.save = async () => {
+      throw new Error("disk full");
+    };
+    let checks = 0;
+    const f = fixture([], store, "user-1", undefined, () => (checks++ ? Promise.resolve(allowed) : offline()));
+    await finishedRun(f);
+    expect(f.uploads).toHaveLength(1);
+    expect(f.statuses.at(-1)?.status).toBe("verified");
   });
 });
 

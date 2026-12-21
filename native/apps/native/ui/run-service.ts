@@ -200,6 +200,9 @@ const CHECKS_AGAIN = "Leave the game open and the run uploads once that works.";
 const NOT_YET = "The server can't take this run yet.";
 const OFFLINE = "The replay could not reach the server.";
 const SENDS_ITSELF = "It uploads by itself once the server answers, even after a restart.";
+const SENDS_ITSELF_LATER = "It uploads by itself once the server can, even after a restart.";
+const SENDS_ITSELF_IF_ACCEPTED =
+  "Update from Settings. This run uploads by itself if the version is accepted again, even after a restart.";
 /** Runs sent again at once; each holds its replay in memory while it waits. */
 const MAX_RETRYING_RUNS = 8;
 const SENDS_AGAIN = "Leave the game open and the run uploads once it can.";
@@ -298,6 +301,8 @@ export class NativeRunService {
   private readonly retrying = new Set<Session>();
   /** Stored runs being sent again, by replay id, so a resume after an account check doesn't send one twice. */
   private readonly retryingIds = new Set<string>();
+  /** Runs were stored while MAX_RETRYING_RUNS others were being sent; they're next once one of those is done. */
+  private storedBacklog = false;
   private latestGeneration = -1;
   private readonly now: () => number;
   private readonly sleep: (ms: number) => Promise<void>;
@@ -611,17 +616,25 @@ export class NativeRunService {
     else if (delivery === "not admitted" || delivery === "not yet") this.waitForAdmission(session, upload, delivery);
   }
   private async admission(event: Identity): Promise<Admission> {
+    const policy = await this.versionPolicy();
+    if (!policy) return "unknown";
+    return nativeBuildAllowed(policy, event, this.now()) ? "admitted" : "not admitted";
+  }
+  /** Null when the server can't be asked. */
+  private async versionPolicy(): Promise<VersionPolicy | null> {
     try {
-      const version = await bounded(this.dependencies.version(), 10_000);
-      return nativeBuildAllowed(version, event, this.now()) ? "admitted" : "not admitted";
+      return await bounded(this.dependencies.version(), 10_000);
     } catch {
-      return "unknown";
+      return null;
     }
   }
   // The replay stays in the local archive whatever happens here. This only keeps its upload (with the heartbeats the
-  // archive doesn't have) in memory, so it can go up without the player doing anything.
+  // archive doesn't have), so it can go up without the player doing anything: on disk when it can, else in memory.
   private waitForAdmission(session: Session, upload: Upload, admission: Admission | "not yet"): void {
     const reason = admission === "unknown" ? CHECK_FAILED : admission === "not yet" ? NOT_YET : NOT_ADMITTED;
+    const stored =
+      admission === "unknown" ? SENDS_ITSELF : admission === "not yet" ? SENDS_ITSELF_LATER : SENDS_ITSELF_IF_ACCEPTED;
+    if (this.sendStored(session, upload, `${reason} ${stored}`)) return;
     if (this.waitingForAdmission.size >= MAX_WAITING_RUNS) {
       this.kept(session, reason);
       return;
@@ -737,14 +750,30 @@ export class NativeRunService {
   // An upload that got no answer, a 5xx, 408 or 429 (web uploads.ts "network"). It's written to disk with the
   // heartbeat tokens, which exist nowhere else, and sent again with a backoff; a restart picks it up (resumeStored).
   private retryLater(session: Session, upload: Upload): void {
+    if (!this.sendStored(session, upload, `${OFFLINE} ${SENDS_ITSELF}`)) this.kept(session, OFFLINE);
+  }
+  /** Writes the run to disk and sends it from there, now or once others are done. False: it can't be stored. */
+  private sendStored(session: Session, upload: Upload, message: string): boolean {
     const record = this.pendingRecord(session, upload);
-    if (!record || this.retrying.size >= MAX_RETRYING_RUNS) {
-      this.kept(session, OFFLINE);
-      return;
+    if (!record || !this.dependencies.uploads) return false;
+    this.kept(session, message);
+    if (this.retrying.size >= MAX_RETRYING_RUNS) {
+      void this.store(record).then(() => {
+        this.storedBacklog = true;
+      });
+      return true;
     }
     this.retrying.add(session);
-    this.kept(session, `${OFFLINE} ${SENDS_ITSELF}`);
     void this.retryStored(session, upload, record);
+    return true;
+  }
+  /** A full disk only costs the run its restart: it's still in memory. */
+  private async store(record: PendingUpload): Promise<void> {
+    try {
+      await this.dependencies.uploads?.save(record);
+    } catch (error) {
+      console.warn("Could not store a run waiting to upload", error);
+    }
   }
   private pendingRecord(session: Session, upload: Upload): PendingUpload | null {
     const identity = session.identity;
@@ -767,7 +796,7 @@ export class NativeRunService {
     let record = first;
     this.retryingIds.add(record.id);
     try {
-      await this.dependencies.uploads?.save(record);
+      await this.store(record);
       for (let round = 0; record.attempts < RETRY_ATTEMPTS; round++) {
         await this.sleep((this.dependencies.retryDelayMs ?? retryDelayMs)(round));
         if (session.accountBlocked || !this.active(session)) return; // still stored, for its own account
@@ -775,14 +804,14 @@ export class NativeRunService {
         // Waiting for the server to accept this build, or for the connection, uses up nothing.
         if ((await this.admission(session.identity!)) !== "admitted") continue;
         record = { ...record, attempts: record.attempts + 1 };
-        await this.dependencies.uploads?.save(record);
+        await this.store(record);
         if (!upload.bytes.length && !(await this.readBack(record, upload))) return;
         const delivery = await this.deliver(session, upload, {}, true);
         if (delivery === "offline") continue;
         if (delivery === "stopped") return;
         if (delivery === "not admitted" || delivery === "not yet") {
           record = { ...record, attempts: record.attempts - 1 };
-          await this.dependencies.uploads?.save(record);
+          await this.store(record);
           continue;
         }
         await this.dependencies.uploads?.remove(record.id);
@@ -796,6 +825,10 @@ export class NativeRunService {
     } finally {
       this.retrying.delete(session);
       this.retryingIds.delete(record.id);
+      if (this.storedBacklog && this.accountId) {
+        this.storedBacklog = false;
+        void this.resumeStored(this.accountId);
+      }
     }
   }
   /** A restored run's replay, from the archive. False (and the record dropped) when the replay is gone. */
@@ -813,14 +846,23 @@ export class NativeRunService {
   private async resumeStored(account: string): Promise<void> {
     const store = this.dependencies.uploads;
     if (!store || this.dependencies.origin() !== LIVE_ORIGIN) return;
+    const records = await store.list();
+    if (!records.length) return;
     const now = this.now();
-    for (const record of await store.list()) {
+    const policy = await this.versionPolicy();
+    for (const record of records) {
       if (expired(record, now)) {
         await store.remove(record.id);
         continue;
       }
       if (record.account !== account || this.retryingIds.has(record.id)) continue;
-      if (this.retrying.size >= MAX_RETRYING_RUNS) return;
+      // Runs of a version that's no longer accepted stay on disk and are looked at next time: holding a place here,
+      // they would keep newer runs from going up.
+      if (policy && !nativeBuildAllowed(policy, record, now)) continue;
+      if (this.retrying.size >= MAX_RETRYING_RUNS) {
+        this.storedBacklog = true;
+        return;
+      }
       const session = restoredSession(record);
       this.retrying.add(session);
       const upload: Upload = {
