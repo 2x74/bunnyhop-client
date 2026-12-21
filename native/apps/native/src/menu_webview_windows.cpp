@@ -693,6 +693,14 @@ bool MenuWebView::supports_backdrop() const {
     return false;
 }
 
+bool MenuWebView::covers_window() const {
+    return true;
+}
+
+bool MenuWebView::own_window() const {
+    return false;
+}
+
 const std::string &MenuWebView::error() const {
     return impl_->state->error;
 }

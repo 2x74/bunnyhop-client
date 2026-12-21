@@ -112,6 +112,7 @@
 #include "menu_messages.hpp"
 #include "budget_script.hpp"
 #include "process_memory.hpp"
+#include "idle_redraw.hpp"
 #include "free_cameras.hpp"
 #include "menu_cursor.hpp"
 #include "numbered_menus.hpp"
@@ -410,6 +411,7 @@ int run(const native::Options &opt) {
     auto &replay_timeline = game.replay_timeline;
     auto &replay_compare_import = game.replay_compare_import;
     native::GraphicsMenuPacer graphics_menu_pacer;
+    native::IdleRedraw idle_redraw;
     native::GlErrorCheck gl_error_check;
     native::GraphicsFailures graphics_failures;
     auto &video = game.video;
@@ -2251,6 +2253,9 @@ int run(const native::Options &opt) {
                     break;
                 case SDL_EVENT_WINDOW_MINIMIZED:
                     window_modes.minimized();
+                    break;
+                case SDL_EVENT_WINDOW_EXPOSED:
+                    idle_redraw.exposed();
                     break;
                 case SDL_EVENT_WINDOW_DISPLAY_CHANGED:
                 case SDL_EVENT_WINDOW_DISPLAY_SCALE_CHANGED:
@@ -4428,6 +4433,23 @@ int run(const native::Options &opt) {
         }
         int width = 0, height = 0;
         SDL_GetWindowSizeInPixels(window.get(), &width, &height);
+        const bool window_on_screen = native::window_on_screen(window.get(), focused);
+        const bool backdrop_new = !renderer && backdrop && backdrop->drawable() && backdrop_shown != backdrop->map();
+        const bool backdrop_moving = menu && menu->supports_backdrop() && focused && !menu_reduced_motion;
+        // Scripted runs count and capture frames, and the low latency swapchain's waits expect one present a frame.
+        const bool draw_frame =
+                opt.frames || opt.hidden || !opt.menu_smoke.empty() || !opt.runtime_smoke.empty()
+                || low_latency.active()
+                || idle_redraw.due(
+                        {.on_screen = window_on_screen,
+                         .covered = menu && menu->visible() && menu->covers_window() && !simulation_active,
+                         .moving = renderer ? true : backdrop_moving,
+                         .wanted = backdrop_new || recorder.pending_capture || display_guard.checking()
+                                   || display_tryout.active() || (gameplay_backdrop_due && menu && menu->visible()),
+                         .width = width,
+                         .height = height},
+                        SDL_GetTicksNS()
+                );
         low_latency.render_start(width, height);
         if (renderer && !video.preparing()) {
             const float blend = (opt.frames || !simulation_active) ? 1.0f : float(input_scheduler.seconds() / step_dt);
@@ -4696,15 +4718,10 @@ int run(const native::Options &opt) {
             if (!room.id.empty() || ghosts.enabled) renderer->expect_room_actors();
             renderer->set_room_actors(actors);
             renderer->set_world_time(native::world_visual_seconds(prev.tick, curr.tick, blend, step_dt, viewer.active));
-            renderer->draw(
-                    width,
-                    height,
-                    eye,
-                    camera_input,
-                    &state,
-                    (viewer.active || opt.frames) ? curr.tick * step_dt
-                                                  : std::chrono::duration<double>(now - started).count()
-            );
+            const double render_seconds = (viewer.active || opt.frames)
+                                                  ? curr.tick * step_dt
+                                                  : std::chrono::duration<double>(now - started).count();
+            if (draw_frame) renderer->draw(width, height, eye, camera_input, &state, render_seconds);
             for (const auto cue : renderer->inspect_cues())
                 audio.inspect_cue(cue);
             renderer->clear_inspect_cues();
@@ -4878,9 +4895,9 @@ int run(const native::Options &opt) {
         bool backdrop_drawn = false;
         if (backdrop && !renderer) {
             backdrop->poll(!download.valid());
-            backdrop_drawn = backdrop->draw(width, height, backdrop_dt, backdrop_still);
+            if (draw_frame) backdrop_drawn = backdrop->draw(width, height, backdrop_dt, backdrop_still);
         }
-        if (!renderer && !backdrop_drawn) {
+        if (!renderer && !backdrop_drawn && draw_frame) {
             gl.Viewport(0, 0, width, height);
             gl.ClearColor(.03f, .04f, .06f, 1);
             gl.Clear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
@@ -4964,7 +4981,7 @@ int run(const native::Options &opt) {
         bool swapped = true;
         if (low_latency.active())
             low_latency.present(prefs.vsync);
-        else
+        else if (draw_frame)
             swapped = SDL_GL_SwapWindow(window.get());
         const uint64_t swap_end_ns = SDL_GetTicksNS();
         // Right after a display mode switch a failed swap means the mode doesn't show: windowed instead (below).
@@ -4993,7 +5010,7 @@ int run(const native::Options &opt) {
             case native::DisplayOutcome::none:
                 break;
         }
-        frame_pacer.after_swap(gl, prefs.limit_queued_frames && !opt.frames);
+        if (draw_frame) frame_pacer.after_swap(gl, prefs.limit_queued_frames && !opt.frames);
         frame_diagnostics.mark(native::FrameDiagnostics::kGpuWait, SDL_GetTicksNS());
         sky_library.frame(menu && menu->visible());
         if (renderer) renderer->use_sky(sky_library.current_id(), sky_library.current());
@@ -5268,6 +5285,8 @@ int run(const native::Options &opt) {
             running = false;
         }
         frame_diagnostics.mark(native::FrameDiagnostics::kOther, SDL_GetTicksNS());
+        graphics_menu_pacer.background = !window_on_screen && room.id.empty();
+        graphics_menu_pacer.menu_in_own_window = menu && menu->own_window();
         graphics_menu_pacer.frame(
                 bool(core),
                 backdrop_drawn && !backdrop_still,

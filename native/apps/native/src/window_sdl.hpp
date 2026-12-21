@@ -16,6 +16,13 @@ inline bool window_can_show(SDL_Window *window) {
     return !(SDL_GetWindowFlags(window) & (SDL_WINDOW_HIDDEN | SDL_WINDOW_MINIMIZED | SDL_WINDOW_OCCLUDED));
 }
 
+// A covered window that still has the focus is being played or captured by a recorder.
+inline bool window_on_screen(SDL_Window *window, bool focused) {
+    const auto flags = SDL_GetWindowFlags(window);
+    if (flags & (SDL_WINDOW_HIDDEN | SDL_WINDOW_MINIMIZED)) return false;
+    return focused || !(flags & SDL_WINDOW_OCCLUDED);
+}
+
 // Always on top is optional: some video drivers have none (Wayland), and SDL fails the call there with
 // "That operation is not supported". Only a change is sent, and a refusal never fails the rest of a settings change.
 // Returns whether the window now has the wanted state.

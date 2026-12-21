@@ -294,6 +294,11 @@ public:
 
     Status status() const { return status_; }
 
+    // draw() has something to show.
+    bool drawable() const {
+        return status_ == Status::ready && graphics_.background != native::GraphicsSettings::Background::off;
+    }
+
     const std::string &map() const { return wanted; }
 
     const std::string &error() const { return error_; }

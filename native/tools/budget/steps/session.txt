@@ -18,7 +18,7 @@ resume
 wait play
 sleep 5
 mark play
-sleep 10
+sleep 8
 mark end
 menu
 paint
