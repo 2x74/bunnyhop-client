@@ -410,8 +410,9 @@ protected:
     }
 
     int sync() override {
-        auto *original = original_.load();
-        return original ? original->pubsync() : 0;
+        // Without a console the original can't flush. Failing here would mark the stream bad and lose its later lines.
+        if (auto *original = original_.load()) original->pubsync();
+        return 0;
     }
 
 private:
