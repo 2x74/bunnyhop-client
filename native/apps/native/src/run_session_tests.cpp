@@ -480,6 +480,30 @@ void second_run_unrecorded(const std::filesystem::path &root) {
     assert(recorder.ended);
 }
 
+// Null binds or Release W turned on after a finish: marked while the recording goes on, and nothing to do (never an
+// error) once it doesn't.
+void input_marks_after_a_finish(const std::filesystem::path &root) {
+    Course course(root, "autohop");
+    native::RunRecorder recorder;
+    recorder.begin(course.core.get(), root, "marks", "bunnyhop-native/test", "autohop", "player", {}, "");
+    native::InputMarks marks;
+    course.go_until(450, 2);
+    recorder.finish();
+    recorder.write(course.core.get());
+    marks.null_binds = true;
+    // The core refuses a mark with no recording open. That closed the game.
+    assert(!native::RecordingInput(recorder.input).mark(course.core.get(), marks));
+    assert(bh_run_state(course.core.get(), &course.run) && !course.run.recording);
+    recorder.mark_input(course.core.get(), course.run, marks);
+    recorder.carry_on(course.core.get());
+    assert(bh_run_state(course.core.get(), &course.run) && course.run.recording);
+    marks.w_release = true;
+    recorder.mark_input(course.core.get(), course.run, marks);
+    BhRecordOptionsV29 options{};
+    assert(bh_record_options_read_v29(course.core.get(), &options));
+    assert(options.null_binds && options.w_release && !options.timed_input);
+}
+
 int main() {
     invalidation();
     const auto root =
@@ -506,4 +530,5 @@ int main() {
     second_run(root, "autohop");
     second_run(root, "segmented");
     second_run_unrecorded(root);
+    input_marks_after_a_finish(root);
 }

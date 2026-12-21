@@ -4,6 +4,11 @@
 
 namespace native {
 
+// How one command was made, for the replay's header.
+struct InputMarks {
+    bool timed = false, null_binds = false, w_release = false;
+};
+
 class RecordingInput {
 public:
     TurnSettings turns;
@@ -55,6 +60,14 @@ public:
             return false;
         }
         return true;
+    }
+
+    // False when the core refuses one, which it does with no recording open.
+    bool mark(BhContext *core, const InputMarks &marks) {
+        const bool timed = mark_timed(core, marks.timed);
+        const bool null_binds = !marks.null_binds || mark_null_binds(core);
+        const bool w_release = !marks.w_release || mark_w_release(core);
+        return timed && null_binds && w_release;
     }
 
     bool restore(BhContext *core) {

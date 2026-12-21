@@ -3873,12 +3873,8 @@ int run(const native::Options &opt) {
                     run_event(heartbeat.invalidate(native::RunHeartbeat::Reset::start));
                     score_notice = "Practice turn controls: local replay only";
                 }
-                // Past a finish too, while the recording goes on: the next run's replay holds these ticks.
-                if (timing_before.recording) {
-                    require(recorder.input.mark_timed(core.get(), input_timeline.tick_contributed()),
-                            core.get(),
-                            "Marking timed input recording");
-                }
+                native::InputMarks marks;
+                marks.timed = input_timeline.tick_contributed();
                 const bool freecam_on = free_cameras.freecam.active();
                 if (!freecam_on && !(input.pulse & native::give_mask)) {
                     if (const auto give = kept_weapons.next()) {
@@ -3889,11 +3885,9 @@ int run(const native::Options &opt) {
                 // keeps this attempt off the Segmented board.
                 const uint32_t given = (input.pulse & native::give_mask) >> native::give_shift;
                 if (given && !native::ranked_command_weapon(given)) practice.gun_used = true;
-                if (native::apply_null_binds(
-                            input, input_timeline, hud.preferences().null_binds, active_style, practice.active
-                    )) {
-                    require(recorder.input.mark_null_binds(core.get()), core.get(), "Marking null binds recording");
-                }
+                marks.null_binds = native::apply_null_binds(
+                        input, input_timeline, hud.preferences().null_binds, active_style, practice.active
+                );
                 std::optional<native::WReleaseContext> w_release;
                 if (hud.preferences().w_release) {
                     BhSettings style_settings{};
@@ -3906,9 +3900,8 @@ int run(const native::Options &opt) {
                             style_settings.autohop != 0
                     );
                 }
-                if (w_release) {
-                    require(recorder.input.mark_w_release(core.get()), core.get(), "Marking Release W recording");
-                }
+                marks.w_release = w_release.has_value();
+                recorder.mark_input(core.get(), timing_before, marks);
                 // R1: while freecam flies, the body gets the command of a player who let go of everything.
                 cmd = freecam_on ? native::neutral_command(input) : input.command(w_release);
                 native::apply_landfix(cmd, hud.preferences().landfix);

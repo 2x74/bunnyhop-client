@@ -49,6 +49,9 @@ struct RunRecorder {
           const std::string &loadout,
           const std::string &charm = {});
     void resume_segment(BhContext *core);
+    // Marks the next command's input in the replay's header, past a finish too: the next run's replay holds those
+    // commands. `run` is the timer before the command; without a recording there is nothing to mark.
+    void mark_input(BhContext *core, const BhRunState &run, const InputMarks &marks);
     // Writes the finished replay to `path` and returns the bytes written.
     std::string write(BhContext *core);
 
@@ -74,6 +77,7 @@ struct RunRecorder {
 
 private:
     bool finished_ = false;
+    bool mark_failed_ = false;
 };
 
 }  // namespace native

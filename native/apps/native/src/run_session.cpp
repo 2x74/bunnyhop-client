@@ -3,6 +3,7 @@
 #include "data_location.hpp"
 #include "run_timing.hpp"
 #include <cstdio>
+#include <iostream>
 #include <stdexcept>
 
 namespace native {
@@ -98,6 +99,13 @@ void RunRecorder::resume_segment(BhContext *core) {
     ended = finished_ = run.status == 2;
     pending_capture.reset();
     diagnostics.reset();
+}
+
+void RunRecorder::mark_input(BhContext *core, const BhRunState &run, const InputMarks &marks) {
+    if (!run.recording || input.mark(core, marks) || mark_failed_) return;
+    mark_failed_ = true;
+    const char *error = bh_last_error(core);
+    std::cerr << "Marking recorded input: " << (error ? error : "native core failed") << '\n';
 }
 
 std::string RunRecorder::write(BhContext *core) {
