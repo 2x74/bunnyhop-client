@@ -205,12 +205,15 @@ const NOT_YET = "The server can't take this run yet.";
 const ACCOUNT_RETRY_MS = 15_000;
 const ACCOUNT_CHANGED = "Account changed during this attempt. Restart to submit under your current account.";
 const ACCOUNT_UNKNOWN = "Your account could not be checked.";
+const BUSY = "Four other runs are still uploading.";
 const NOT_SENT = "This run isn't on the server yet.";
 const OFFLINE = "The replay could not reach the server.";
 const SENDS_ITSELF = "It uploads by itself once the server answers, even after a restart.";
-const SENDS_ITSELF_LATER = "It uploads by itself once the server can, even after a restart.";
+const SENDS_ITSELF_LATER = "This run uploads by itself soon, even after a restart.";
 const SENDS_ITSELF_IF_ACCEPTED =
   "Update from Settings. This run uploads by itself if the version is accepted again, even after a restart.";
+/** Finished runs uploading at once; each holds its replay in memory. */
+const MAX_UPLOADS = 4;
 /** Runs sent again at once; each holds its replay in memory while it waits. */
 const MAX_RETRYING_RUNS = 8;
 const SENDS_AGAIN = "Leave the game open and the run uploads once it can.";
@@ -304,7 +307,10 @@ export function replayBytes(base64: string): Uint8Array {
 
 export class NativeRunService {
   private current: Session | null = null;
+  /** Finished runs whose upload isn't over. */
   private readonly completed = new Set<Session>();
+  /** Runs the server has, waiting for their verdict. */
+  private readonly awaitingVerdict = new Set<Session>();
   /** Runs that can only wait in memory: no archive id, or no account known yet to store them for. */
   private readonly waitingForAdmission = new Map<Session, Upload>();
   private readonly retrying = new Set<Session>();
@@ -350,6 +356,7 @@ export class NativeRunService {
         this.lastAccountId = id;
         const sessions = [
           ...this.completed,
+          ...this.awaitingVerdict,
           ...this.waitingForAdmission.keys(),
           ...this.retrying,
           ...(this.current ? [this.current] : []),
@@ -415,6 +422,7 @@ export class NativeRunService {
     return (
       this.current === session ||
       this.completed.has(session) ||
+      this.awaitingVerdict.has(session) ||
       this.waitingForAdmission.has(session) ||
       this.retrying.has(session)
     );
@@ -503,18 +511,9 @@ export class NativeRunService {
         this.kept(session, TOO_LONG);
         return;
       }
-      if (this.completed.size >= 4) {
-        this.kept(session, "Four completed runs are still awaiting the server.");
-        return;
-      }
-      this.completed.add(session);
-      try {
-        const replayId = validReplayId(event.replayId) ? event.replayId : null;
-        const details = { diagnostics: plainObject(event.diagnostics), mouse: this.runMouse(event.mouse), replayId };
-        await this.finish(session, event.replayBase64, details);
-      } finally {
-        this.completed.delete(session);
-      }
+      const replayId = validReplayId(event.replayId) ? event.replayId : null;
+      const details = { diagnostics: plainObject(event.diagnostics), mouse: this.runMouse(event.mouse), replayId };
+      await this.finish(session, event.replayBase64, details);
     }
   }
   /**
@@ -538,16 +537,9 @@ export class NativeRunService {
       accountBlocked: false,
       detached: true,
     };
-    const busy = this.completed.size >= 4;
-    this.completed.add(session);
-    try {
-      if (busy) return this.kept(session, "Four completed runs are still awaiting the server.");
-      const replayId = validReplayId(event.replayId) ? event.replayId : null;
-      const details = { diagnostics: null, mouse: this.runMouse(event.mouse), replayId };
-      await this.finish(session, event.replayBase64, details);
-    } finally {
-      this.completed.delete(session);
-    }
+    const replayId = validReplayId(event.replayId) ? event.replayId : null;
+    const details = { diagnostics: null, mouse: this.runMouse(event.mouse), replayId };
+    await this.finish(session, event.replayBase64, details);
   }
   private async beat(
     session: Session,
@@ -628,6 +620,21 @@ export class NativeRunService {
     } else await request;
   }
   private async finish(session: Session, base64: unknown, details: Omit<Upload, "bytes">): Promise<void> {
+    const busy = this.completed.size >= MAX_UPLOADS;
+    this.completed.add(session);
+    try {
+      await this.upload(session, base64, details, busy);
+    } finally {
+      this.completed.delete(session);
+      this.awaitingVerdict.delete(session);
+    }
+  }
+  private async upload(
+    session: Session,
+    base64: unknown,
+    details: Omit<Upload, "bytes">,
+    busy: boolean,
+  ): Promise<void> {
     const event = session.identity!;
     const context = session.detached ? {} : this.dependencies.context?.(event, session.generation);
     const owner = this.dependencies.account ? await this.ownsAccount(session) : null;
@@ -651,6 +658,10 @@ export class NativeRunService {
     // A gauntlet candidate goes on: submit holds it for its attempt.
     if (owner === "unknown" && !context?.gauntlet) {
       this.waitForAccount(session, upload);
+      return;
+    }
+    if (busy) {
+      if (!this.sendStored(session, upload, `${BUSY} ${SENDS_ITSELF_LATER}`)) this.kept(session, BUSY);
       return;
     }
     this.status(session, "checking", { message: "Checking native release compatibility…" });
@@ -737,6 +748,7 @@ export class NativeRunService {
     if (result === null) return "stopped";
     if (typeof result === "string") return result;
     if (!this.active(session)) return "done";
+    if (this.completed.delete(session)) this.awaitingVerdict.add(session);
     this.attachDiagnostics(result.id, upload.diagnostics);
     this.verdict(session, result);
     await this.pollVerdict(session, result);

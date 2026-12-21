@@ -405,6 +405,35 @@ describe("a run finished while the account can't be checked", () => {
   });
 });
 
+describe("quick finishes in a row", () => {
+  const never = () => new Promise<never>(() => {});
+  /** Finishes without waiting for the uploads, as the host does. */
+  async function finishes(f: ReturnType<typeof fixture>, runs: number) {
+    for (let generation = 1; generation <= runs; generation++) {
+      await f.service.receive({ type: "reset", generation });
+      const id = `bhop_eazy-${generation}.bhr`;
+      void f.service.receive({ type: "finish", generation, ...identity, replayId: id, replayBase64: btoa(bytes) });
+      await settle();
+    }
+  }
+
+  test("runs waiting for a verdict don't stop the next upload", async () => {
+    const queued: Answer = async () => ({ id: "stored", status: "queued" });
+    const f = fixture(Array(6).fill(queued), new MemoryStore(), "user-1", never);
+    await finishes(f, 6);
+    expect(f.uploads).toHaveLength(6);
+    expect(f.statuses.some((status) => status.status === "kept")).toBe(false);
+  });
+
+  test("a finish while four others are still uploading is stored, not dropped", async () => {
+    const f = fixture(Array(4).fill(never), new MemoryStore(), "user-1", never);
+    await finishes(f, 5);
+    expect(f.uploads).toHaveLength(4);
+    expect([...f.store.records.keys()]).toEqual(["bhop_eazy-5.bhr"]);
+    expect(f.statuses.at(-1)?.message).toContain("uploads by itself");
+  });
+});
+
 // !submitseg (practice_segmented.hpp): the offer's own upload, detached from the attempt on screen.
 describe("a practice finish sent to Segmented", () => {
   const segmented = { ...identity, style: "segmented" as const };
