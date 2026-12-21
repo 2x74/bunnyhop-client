@@ -503,7 +503,11 @@ class Renderer {
     std::vector<BhMaterialLook> materialLooks;
     NativeMapEffects mapEffects;
     std::unique_ptr<NativePresentation> presentation;
+    // Made when the first player or ghost is expected: most maps are played alone, and closing its GL contexts waits
+    // for the driver's shader compiler.
     std::unique_ptr<ActorWarmup> actorWarmup;
+    bool actorWarmupTried = false;
+    std::filesystem::path modelAssets;
     std::unique_ptr<NativeViewmodel> viewmodel;
     bool viewmodelVisible = true, floorWeaponsVisible = true;
     std::optional<uint32_t> viewmodelWeapon;
@@ -3035,13 +3039,9 @@ public:
             viewmodel->prepare_graphics();
         else
             viewmodel = std::make_unique<NativeViewmodel>(gl, assetRoot);
+        modelAssets = assetRoot;
         viewmodel->set_inspect_style(inspectQuiet);
         viewmodel->prepare_room_fallback();
-        try {
-            actorWarmup = std::make_unique<ActorWarmup>(assetRoot);
-        } catch (const std::exception &error) {
-            std::cerr << "Player warm-up context: " << error.what() << '\n';
-        }
         co_yield "resource";
         gl.Enable(GL_DEPTH_TEST);
         gl.DepthFunc(GL_LEQUAL);
@@ -3345,6 +3345,17 @@ public:
             viewmodel->draw_actor(actor, projection, eye, seconds);
     }
 
+    // Players or ghosts are about to join: gets their warm-up ready now rather than in the frame that first shows one.
+    void expect_room_actors() {
+        if (actorWarmupTried || !viewmodel) return;
+        actorWarmupTried = true;
+        try {
+            actorWarmup = std::make_unique<ActorWarmup>(modelAssets);
+        } catch (const std::exception &error) {
+            std::cerr << "Player warm-up context: " << error.what() << '\n';
+        }
+    }
+
     bool room_actors_ready() const {
         return !actorWarmup || std::all_of(roomActors.begin(), roomActors.end(), [&](const auto &actor) {
             return actorWarmup->ready(actor);
@@ -3354,6 +3365,10 @@ public:
     void set_room_actors(const std::vector<native_render::Actor> &actors) {
         roomActors = actors;
         if (roomActors.size() > 64) roomActors.resize(64);
+        const auto other = [](const auto &actor) {
+            return actor.id != native_render::own_actor_id;
+        };
+        if (std::any_of(roomActors.begin(), roomActors.end(), other)) expect_room_actors();
         for (const auto &actor : roomActors)
             queue_remote_shot(actor);
     }

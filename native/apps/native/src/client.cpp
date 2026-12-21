@@ -4692,6 +4692,7 @@ int run(const native::Options &opt) {
                     viewer.active,
                     steady_seconds
             );
+            if (!room.id.empty() || ghosts.enabled) renderer->expect_room_actors();
             renderer->set_room_actors(actors);
             renderer->set_world_time(native::world_visual_seconds(prev.tick, curr.tick, blend, step_dt, viewer.active));
             renderer->draw(

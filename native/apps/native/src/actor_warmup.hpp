@@ -16,6 +16,8 @@ class ActorWarmup {
         std::mutex mutex;
         std::condition_variable changed;
         bool stop = false, failed = false, budget = false;
+        // The worker holds an actor it hasn't finished.
+        bool working = false;
         std::unordered_map<std::string, std::shared_ptr<Work>> cache;
         std::deque<std::shared_ptr<Work>> queue;
     };
@@ -141,6 +143,7 @@ class ActorWarmup {
                     current->queued = false;
                     current.reset();
                 }
+                state->working = bool(current);
                 if (!current) continue;
                 isolated_ready = false;
             }
@@ -156,18 +159,23 @@ class ActorWarmup {
                 current->graphics = std::move(graphics);
                 current->queued = false;
                 current.reset();
+                state->working = false;
             } catch (const std::exception &error) {
                 std::cerr << "Player warm-up: " << error.what() << '\n';
                 std::lock_guard lock(state->mutex);
                 current->failed = true;
                 current->queued = false;
                 current.reset();
+                state->working = false;
             }
         }
     }
 
     void run() {
         SDL_SetCurrentThreadPriority(SDL_THREAD_PRIORITY_LOW);
+        // Two sets of models and their shaders, which only a room with other players needs. Built for everyone, they
+        // also held up leaving the map while the driver finished compiling.
+        if (!frame_budget()) return;
         try {
             Pass isolated(isolatedContext, assets);
             Pass shared(context, assets);
@@ -225,6 +233,7 @@ public:
             work->queued = false;
             return true;
         });
+        if (state->queue.empty() && !state->working) return;
         state->budget = true;
         state->changed.notify_one();
     }
