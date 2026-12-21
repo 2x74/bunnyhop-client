@@ -291,6 +291,8 @@ struct GraphicsMenuPacer {
     // frame and the loop only looks after downloads and messages. Menu in its own window: GTK draws the menu from this
     // loop, which then has to come round as often as it always did.
     bool background = false, menu_in_own_window = false;
+    // The next map is being read or uploaded behind the loading screen: only a short rest between its steps.
+    bool preparing_map = false;
 
     void settings(const nlohmann::json &settings) {
         limit = settings.value("graphicsMenuFps", 0);
@@ -311,7 +313,8 @@ struct GraphicsMenuPacer {
           double spent,
           Delay delay,
           PreciseDelay precise_delay) const {
-        constexpr uint64_t background_delay_ns = 50'000'000;
+        constexpr uint64_t preparing_delay_ns = 1'000'000, background_delay_ns = 50'000'000;
+        if (preparing_map && !scripted && !captured) return void(delay(preparing_delay_ns));
         if (background && !scripted && !captured && !(menu_visible && menu_in_own_window))
             return void(delay(background_delay_ns));
         if (pace(menu_visible, spent, delay)) return;

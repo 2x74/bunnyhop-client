@@ -3641,7 +3641,7 @@ int run(const native::Options &opt) {
                 update = {{"loading", loading}, {"loadProgress", load_progress}, {"error", ""}};
             }
             if (menu && menu_ready) menu->evaluate_js(menu_state.publish_now(update));
-        } else if (map_preparing && map_preparation.poll(gl, assets)) {
+        } else if (map_preparing && map_preparation.poll(gl, assets, !captured)) {
             map_preparing = false;
             try {
                 auto &result = map_preparation.download;
@@ -5285,6 +5285,7 @@ int run(const native::Options &opt) {
             running = false;
         }
         frame_diagnostics.mark(native::FrameDiagnostics::kOther, SDL_GetTicksNS());
+        graphics_menu_pacer.preparing_map = map_preparing;
         graphics_menu_pacer.background = !window_on_screen && room.id.empty();
         graphics_menu_pacer.menu_in_own_window = menu && menu->own_window();
         graphics_menu_pacer.frame(

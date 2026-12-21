@@ -142,7 +142,7 @@ void test_the_loop_slows_down_behind_the_menu_and_in_the_background() {
         const auto delay = [&](uint64_t ns) {
             total += ns;
         };
-        pacer.frame(true, false, false, false, false, captured, false, menu_visible, 0, delay, delay);
+        pacer.frame(true, false, captured, false, false, captured, false, menu_visible, 0, delay, delay);
         return total;
     };
     assert(slept(false, true) == 50'000'000);
@@ -155,6 +155,10 @@ void test_the_loop_slows_down_behind_the_menu_and_in_the_background() {
     pacer.background = false;
     assert(slept(false, true) == 16'000'000);
     assert(slept(false, false) == 10'000'000);
+    // Behind the loading screen only; a map prepared while playing leaves the game's frames alone.
+    pacer.preparing_map = true;
+    pacer.game_limit = 0;
+    assert(slept(false, true) == 1'000'000 && slept(true, false) == 0);
 }
 
 void test_an_idle_window_keeps_its_picture() {

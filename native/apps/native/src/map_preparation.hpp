@@ -57,7 +57,11 @@ public:
         return GameSession::prepare(path, content, settings, detail);
     }
 
-    bool poll(Gl &gl, const std::filesystem::path &assets) {
+    // Behind the loading screen the load gets nearly the whole frame (GraphicsMenuPacer::preparing_map leaves out the
+    // idle sleep): the menu page animates in its own process and hears from here about sixty times a second.
+    static constexpr auto loading_screen_budget = std::chrono::milliseconds(12);
+
+    bool poll(Gl &gl, const std::filesystem::path &assets, bool loading_screen) {
         viewmodels.poll();
         if (!download.error.empty() || !prepared) return true;
         try {
@@ -68,7 +72,7 @@ public:
                     return give_up_on_worker();
                 renderer = std::make_unique<Renderer>(gl, prepared->core.get(), assets, true, viewmodels.get());
             }
-            return renderer->poll_loading();
+            return loading_screen ? renderer->poll_loading(loading_screen_budget) : renderer->poll_loading();
         } catch (const std::exception &failure) {
             download.error = failure.what();
             renderer.reset();

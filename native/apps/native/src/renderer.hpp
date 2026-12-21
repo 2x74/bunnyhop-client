@@ -2284,8 +2284,10 @@ public:
         }
     }
 
-    bool poll_loading() {
-        constexpr auto frame_budget = std::chrono::milliseconds(2);
+    // One frame's worth of loading steps. Behind a game that is being played, only the default.
+    static constexpr std::chrono::steady_clock::duration small_loading_budget = std::chrono::milliseconds(2);
+
+    bool poll_loading(std::chrono::steady_clock::duration frame_budget = small_loading_budget) {
         const auto start = std::chrono::steady_clock::now();
         do {
             if (loading.step()) return true;
