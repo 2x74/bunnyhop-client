@@ -3528,6 +3528,7 @@ int run(const native::Options &opt) {
                                 throw std::runtime_error("Invalid world record time");
                             }
                             known_world_record = native::score_seconds(ms);
+                            hud.extras.show_world_record(*known_world_record);
                         }
                     } else if (type == "hudLeaderboard") {
                         if (message.value("generation", ~uint64_t(0)) != heartbeat.generation

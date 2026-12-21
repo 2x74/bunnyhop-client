@@ -703,6 +703,7 @@ public:
         if (context_map_ != map || context_style_ != style || context_track_ != track) {
             extras.personal_best.reset();
             extras.pb.assign("");
+            extras.world_record.assign("");
             extras.place.assign("");
             context_map_ = map;
             context_style_ = style;
@@ -1733,6 +1734,7 @@ private:
     static constexpr float fps_from_right = 135;
     static constexpr float fps_top = 20;
     static constexpr float pb_below_fps = 22;
+    static constexpr float wr_below_pb = 20;
     static constexpr float timer_from_bottom = 154;
     static constexpr float status_above_timer = 32;
     static constexpr float speed_from_bottom = 105;
@@ -1916,10 +1918,17 @@ private:
             label.format("%.0f FPS", fps);
             text(x, y, label.view(), 14, dim);
         }
-        if (extras.pb.empty()) return;
         // The best time sits under the FPS counter, or in its place when the counter is off.
-        const auto [x, y] = place("pb", w - fps_from_right, fps_top + (fps_shown ? pb_below_fps : 0));
-        text(x, y, extras.pb.view(), 13, dim);
+        float best_time_top = fps_top + (fps_shown ? pb_below_fps : 0);
+        if (!extras.pb.empty()) {
+            const auto [x, y] = place("pb", w - fps_from_right, best_time_top);
+            text(x, y, extras.pb.view(), 13, dim);
+            const auto &pb_place = layout_place("pb");
+            if (!pb_place || pb_place->visible || editing_) best_time_top += wr_below_pb;
+        }
+        if (extras.world_record.empty() || !personal_element_on("wr")) return;
+        const auto [x, y] = place("wr", w - fps_from_right, best_time_top);
+        text(x, y, extras.world_record.view(), 13, dim);
     }
 
     // The run status ("IN START", "READY") sits over the timer, as in v0.5.1, and follows it unless it has a place
@@ -2003,7 +2012,7 @@ private:
 
     bool lesson_ = false;
 
-    // These two are off until the player turns them on, even in a layout that doesn't list them.
+    // Off until the player turns them on, even in a layout that doesn't list them.
     bool personal_element_on(std::string_view id) const {
         const auto &entry = layout_place(id);
         return editing_ || (entry && entry->visible);

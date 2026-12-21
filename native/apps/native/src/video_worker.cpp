@@ -30,8 +30,8 @@ constexpr size_t max_spec_bytes = size_t(64) << 20;
 constexpr size_t max_jobs = 256;
 constexpr int max_name_attempts = 1000;
 // Elements that never belong in a video: the live counters, chat and the viewer's banner.
-constexpr std::array<std::string_view, 8> never_in_video = {
-        "fps", "chat", "notice", "replay", "spectators", "practice", "pb", "ghostKeys"
+constexpr std::array<std::string_view, 9> never_in_video = {
+        "fps", "chat", "notice", "replay", "spectators", "practice", "pb", "wr", "ghostKeys"
 };
 // "Timer and sync": everything but the speed, keys and graph, which have their own switches.
 constexpr std::array<std::string_view, 15> run_elements = {

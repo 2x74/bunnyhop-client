@@ -21,6 +21,8 @@ struct HudDemoState {
                  {"ghostButtons", left | jump},
                  {"ghostDelta", -.042}}
         );
+        constexpr double demo_world_record_seconds = 15.204;
+        extras.show_world_record(demo_world_record_seconds);
         constexpr int demo_speed_difference = 42;
         extras.ghost_speed.show(demo_speed_difference);
         constexpr double demo_tick_interval = .01;

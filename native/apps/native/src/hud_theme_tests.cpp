@@ -245,7 +245,7 @@ void test_defaults_and_saved_settings() {
     assert(defaults["crosshairColor"] == "#4dff6a" && defaults["crosshairGap"] == 4);
     assert(defaults["fpsLimit"] == 1000);
     assert(defaults["hudLayoutWeb"]["fps"]["on"] == false);
-    assert(defaults["hudLayoutWeb"].size() == 26);
+    assert(defaults["hudLayoutWeb"].size() == 27);
     assert(defaults["hudLayoutWeb"]["jhud"]["on"] == false && defaults["hudLayoutWeb"]["ghostSpeed"]["on"] == false);
     assert(defaults["ghostOpacity"] == .55 && defaults["strafeTrainerSmoothing"] == 8);
     assert(defaults["strafeTrainerHints"] == false);
@@ -974,6 +974,8 @@ void test_movement_widgets_and_restart() {
     const auto extras_owner = std::make_unique<native::HudExtras>();
     auto &extras = *extras_owner;
     extras.contract({{"pb", 12.345}, {"spectators", {"Watcher"}}, {"ghostButtons", native::left}});
+    extras.show_world_record(11.9);
+    assert(extras.pb.view() == "PB 12.345s" && extras.world_record.view() == "WR 11.900s");
     BhRunState run{};
     run.track = 1;
     run.split_count = 3;
@@ -1148,10 +1150,15 @@ void test_crosshair_pixels() {
 // Layout codes made by the website's encodeLayout (hud/layout.ts): its Classic layout, and one with a moved timer,
 // the FPS counter on and a minimal keys overlay.
 constexpr const char *web_classic_code =
-        "bhl1.CocAAPXEMocAAPdoMocC0PdULYcAAPPkK4cAAPmOMocAAPiUMgcAAPq6MoQAAAR-MgQDUgR-KAYAlv7UMgQAAP2oMoAAeACgMoL"
+        "bhl1.C4cAAPXEMocAAPdoMocC0PdULYcAAPPkK4cAAPmOMocAAPiUMgcAAPq6MoQAAAR-MgQDUgR-KAYAlv7UMgQAAP2oMoAAeACgMoL"
         "_iACgMgAAeAHCMoYAePgwMoj_dP8kMgEAAAiYOQf9EvXEMgQAAPrsKwQAAPvwKwQAAPjGMoMAeP2oMoQAAAFAMgQAAP2oMgcC0PXELYY"
-        "AeP7UMgFkB____5qjsg";
+        "AeP7UMgL_iAGQMgFkB____5qjsg";
 constexpr const char *web_custom_code =
+        "bhl1.C4cAAPXEMoEE0gH0RocC0PdULYcAAPPkK4cAAPmOMocAAPiUMgcAAPq6MoQAAAR-MgQDUgR-KAYAlv7UMgQAAP2oMoAAeACgMoL"
+        "_iACgMoAAeAHCMoYAePgwMoj_dP8kMgEAAAiYOQf9EvXEMgQAAPrsKwQAAPvwKwQAAPjGMoMAeP2oMoQAAAFAMgQAAP2oMgcC0PXELYY"
+        "AeP7UMgL_iAGQMgI8Bf-2PZqjsg";
+// The same custom layout from before the world record was an element (version 10).
+constexpr const char *web_version_10_code =
         "bhl1.CocAAPXEMoEE0gH0RocC0PdULYcAAPPkK4cAAPmOMocAAPiUMgcAAPq6MoQAAAR-MgQDUgR-KAYAlv7UMgQAAP2oMoAAeACgMoL"
         "_iACgMoAAeAHCMoYAePgwMoj_dP8kMgEAAAiYOQf9EvXEMgQAAPrsKwQAAPvwKwQAAPjGMoMAeP2oMoQAAAFAMgQAAP2oMgcC0PXELYY"
         "AeP7UMgI8Bf-2PZqjsg";
@@ -1172,6 +1179,7 @@ void test_new_elements_in_old_layouts() {
     layout.erase("jhud");
     layout.erase("ghostSpeed");
     layout.erase("voice");
+    layout.erase("wr");
     native::save_settings(file, {{"hudLayoutWeb", layout}});
     const auto settings = native::load_settings(file);
     std::filesystem::remove(file);
@@ -1191,6 +1199,7 @@ void test_presets_keep_personal_elements() {
         const auto moved = native::patch_settings(settings, native::hud_preset(id, settings), false);
         assert(moved.at("hudLayoutWeb").at("jhud").at("on") == true);
         assert(moved.at("hudLayoutWeb").at("ghostSpeed").at("on") == false);
+        assert(moved.at("hudLayoutWeb").at("wr").at("on") == false);
         assert(native::hud_layout_is_preset(moved, id));
     }
 }
@@ -1252,6 +1261,8 @@ void test_layout_codes() {
     assert(older && older->at("hudLayoutWeb").at("timer") == custom->at("hudLayoutWeb").at("timer"));
     assert(older->at("hudLayoutWeb").at("jhud") == defaults.at("hudLayoutWeb").at("jhud"));
     assert(older->at("hudLayoutWeb").at("ghostSpeed") == defaults.at("hudLayoutWeb").at("ghostSpeed"));
+    const auto version_10 = native::decode_hud_layout(web_version_10_code);
+    assert(version_10 && version_10->at("hudLayoutWeb") == custom->at("hudLayoutWeb"));
     const auto version_9 = native::decode_hud_layout(web_version_9_code);
     assert(version_9 && version_9->at("hudLayoutWeb").at("timer") == custom->at("hudLayoutWeb").at("timer"));
     assert(version_9->at("hudLayoutWeb").at("voice") == defaults.at("hudLayoutWeb").at("voice"));

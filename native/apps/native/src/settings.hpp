@@ -69,7 +69,8 @@ inline Json default_hud_layout_web() {
             {"practice", place(true, 4, 0, .032)},
             {"jhud", place(false, 4, 0, -.06)},
             {"ghostSpeed", place(false, 7, .072, -.262, .9)},
-            {"voice", place(true, 6, .012, -.03)}};
+            {"voice", place(true, 6, .012, -.03)},
+            {"wr", place(false, 2, -.012, .04)}};
 }
 
 // Revision of the viewmodel defaults (viewmodel/defaults.ts VIEWMODEL_REV): 3 is v0.0.29's wider framing, with the
@@ -440,11 +441,12 @@ inline Json hud_capabilities() {
 
 // The HUD elements a layout may place. hud.hpp draws them; ui/hud-layout.ts lists them.
 inline const std::set<std::string> hud_elements = {
-        "crosshair",     "map",      "fps",           "timer",     "speed",     "runStats",   "status",   "jumpStats",
-        "strafeTrainer", "splits",   "speedGraph",    "keys",      "health",    "notice",     "replay",   "split",
-        "track",         "stage",    "stats",         "sync",      "ghostKeys", "graph",      "pb",       "chat",
-        "ammo",          "startPre", "strafeOffsets", "firstJump", "longJump",  "spectators", "practice", "jhud",
-        "ghostSpeed",    "voice"
+        "crosshair", "map",       "fps",           "timer",     "speed",      "runStats",
+        "status",    "jumpStats", "strafeTrainer", "splits",    "speedGraph", "keys",
+        "health",    "notice",    "replay",        "split",     "track",      "stage",
+        "stats",     "sync",      "ghostKeys",     "graph",     "pb",         "chat",
+        "ammo",      "startPre",  "strafeOffsets", "firstJump", "longJump",   "spectators",
+        "practice",  "jhud",      "ghostSpeed",    "voice",     "wr"
 };
 
 inline bool valid_bind_code(const std::string &code) {

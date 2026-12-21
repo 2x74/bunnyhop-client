@@ -14,10 +14,11 @@ struct HudEditorElement {
     bool web;
 };
 
-inline constexpr std::array<HudEditorElement, 29> hud_editor_elements = {{
+inline constexpr std::array<HudEditorElement, 30> hud_editor_elements = {{
         {"map", "Map / style", true},
         {"fps", "FPS", true},
         {"pb", "Personal best", true},
+        {"wr", "World record", true},
         {"timer", "Timer", true},
         {"status", "Run status", false},
         {"speed", "Speed", true},
@@ -151,6 +152,7 @@ inline Json hud_preset(std::string_view id, const Json &settings = default_setti
         set("map", 0, .012, .016, 1.1);
         set("fps", 2, -.012, .02);
         set("pb", 2, -.012, .05, 1.2);
+        set("wr", 2, -.012, .08, 1.2);
         set("chat", 3, .015, .12);
         set("spectators", 3, .015, -.14);
         status(7, 0, -.21);
@@ -160,7 +162,7 @@ inline Json hud_preset(std::string_view id, const Json &settings = default_setti
     layout["strafeTrainer"]["on"] = strafe_trainer_enabled(settings);
     // Like the website's personal elements, these keep their switch: a preset doesn't turn them off behind your back.
     const auto &current = settings.at("hudLayoutWeb");
-    for (const char *personal : {"jhud", "ghostSpeed"}) {
+    for (const char *personal : {"jhud", "ghostSpeed", "wr"}) {
         if (current.contains(personal)) layout[personal]["on"] = current.at(personal).value("on", false);
     }
     return {{"hudLayoutWeb", std::move(layout)}, {"hudLayout", std::move(native)}};

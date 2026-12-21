@@ -103,12 +103,12 @@ struct HudPlace {
     }
 };
 
-inline constexpr std::array<std::string_view, 35> hud_ids = {
-        "crosshair", "map",           "fps",       "timer",      "speed",      "runStats",   "status",
-        "jumpStats", "strafeTrainer", "splits",    "speedGraph", "keys",       "health",     "notice",
-        "replay",    "track",         "stage",     "sync",       "ghostKeys",  "pb",         "chat",
-        "startPre",  "strafeOffsets", "firstJump", "longJump",   "spectators", "practice",   "split",
-        "stats",     "graph",         "ammo",      "result",     "jhud",       "ghostSpeed", "voice"
+inline constexpr std::array<std::string_view, 36> hud_ids = {
+        "crosshair",     "map",        "fps",        "timer", "speed",  "runStats", "status",        "jumpStats",
+        "strafeTrainer", "splits",     "speedGraph", "keys",  "health", "notice",   "replay",        "track",
+        "stage",         "sync",       "ghostKeys",  "pb",    "chat",   "startPre", "strafeOffsets", "firstJump",
+        "longJump",      "spectators", "practice",   "split", "stats",  "graph",    "ammo",          "result",
+        "jhud",          "ghostSpeed", "voice",      "wr"
 };
 
 inline std::string_view canonical_hud_id(std::string_view id) {
@@ -133,7 +133,7 @@ inline std::array<float, 2> hud_element_size(std::string_view id) {
     id = canonical_hud_id(id);
     if (id == "map") return {340, 44};
     if (id == "fps") return {70, 19};
-    if (id == "pb") return {100, 18};
+    if (id == "pb" || id == "wr") return {100, 18};
     if (id == "timer") return {186, 46};
     if (id == "status") return {74, 20};
     if (id == "speed") return {124, 34};

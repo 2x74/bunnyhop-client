@@ -611,6 +611,7 @@ inline Json ssj_chat_patch(const Json &message) {
 
 struct HudExtras {
     HudLabel<96> pb;
+    HudLabel<32> world_record;
     HudLabel<64> place;
     std::array<HudLabel<128>, 12> spectators;
     size_t spectator_count = 0;
@@ -705,6 +706,8 @@ struct HudExtras {
         }
         if (personal_best) pb.format("PB %.3fs", *personal_best);
     }
+
+    void show_world_record(double seconds) { world_record.format("WR %.3fs", seconds); }
 
     void contract(const Json &message) {
         const auto time = message.find("pb");
