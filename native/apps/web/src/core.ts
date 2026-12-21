@@ -412,7 +412,7 @@ export const PHYSICS_V16 = 16;
 /** RNGFix parity: uphill / downhill inclines, edge bugs, trigger jumping and telehops as on RNGFix servers. */
 export const PHYSICS_V17 = 17;
 /** The physics version new runs are played and recorded with. */
-export const PHYSICS_VERSION = 31;
+export const PHYSICS_VERSION = 32;
 /** Climbable surface properties used by bhop_synthetic_fix. */
 export const PHYSICS_V18 = 18;
 /** Scoped entity makers and known velocity-script equivalents. */
@@ -440,6 +440,8 @@ export const PHYSICS_V29 = 29;
 export const PHYSICS_V30 = 30;
 /** Per-map (research/PHYSICS-31.md): trigger_teleport targets resolve to a point destination first (bhop_edge_re, bhop_cluster_fix, bhop_peachrace, bhop_boxes_snowy, bhop_doms), the player's AddOutput gravity reads like atof (bhop_floccidrift), trigger_proximity (bhop_eosin's door). Everything else plays as v30. */
 export const PHYSICS_V31 = 31;
+/** Per-map (research/PHYSICS-32.md): a filter with an empty name matches an unnamed player, as in CS:S, on bhop_pym (its start no longer sends everyone back) and bhop_kotodama2 (its bonus booster works). Every other map plays as v31. */
+export const PHYSICS_V32 = 32;
 /** Versions this code knows (the wasm build must support them too, see Core.setSettings). */
 export const isPhysicsVersion = (v: unknown): v is number => Number.isInteger(v) && (v as number) >= PHYSICS_V1 && (v as number) <= PHYSICS_VERSION;
 

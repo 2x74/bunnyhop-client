@@ -928,3 +928,28 @@ pub(crate) fn build_v26(bsp: &playsrc_bsp::Bsp, entities: &[Entity], outputs: &[
     let candidate = BUILDS_V26.iter().find(|b| b.fingerprint == fingerprint)?;
     (build_digest_v25(bsp, entities, outputs) == candidate.digest).then_some(candidate)
 }
+
+/// Builds on which a filter_activator_name with no `filtername` matches an unnamed entity from physics v32, as CS:S does
+/// (`Game::filter_name_matches`; srcds and SDK evidence in research/PHYSICS-32.md). The rule itself is Source's and holds
+/// everywhere, but our restart also clears the player's name, which a CS:S server doesn't, so a map whose start sits in such
+/// a trigger would meet it on every run (bhop_apathy, bhop_crash_egypt): each map is reviewed with its board runs first.
+/// Matched like `BUILDS_V26`: entity fingerprint, then the v25 build digest.
+pub(crate) struct EmptyFilterName {
+    pub map: &'static str,
+    pub fingerprint: u32,
+    pub digest: &'static str,
+}
+
+pub(crate) const EMPTY_FILTER_NAME_V32: &[EmptyFilterName] = &[
+    // The start room's wall and stage 4's two gates. Full BSP
+    // 9cd609d7952ac1a37f0dc11121e2e2a62449f38e93492d91d481c6d8613b364a.
+    EmptyFilterName { map: "bhop_pym", fingerprint: 0x880b979d, digest: "cb30ce66ea01a12fb269d55dae6ac3fd53742d23012b5aa7a41612d3d5ec3ff0" },
+    // The room around the bonus booster. Full BSP 9598a01a47c9664614e9caaefa3cbc2c13d06e8577fbb39340476afbcdc50fe4.
+    EmptyFilterName { map: "bhop_kotodama2", fingerprint: 0x6c32d086, digest: "da59d5b8b00380275da75996bd1f1a84af9f85213ab7ad4ae1912f426dad4f00" },
+];
+
+pub(crate) fn empty_filter_name_v32(bsp: &playsrc_bsp::Bsp, entities: &[Entity], outputs: &[Vec<crate::entities::Output>]) -> Option<&'static EmptyFilterName> {
+    let fingerprint = entity_fingerprint(entities);
+    let candidate = EMPTY_FILTER_NAME_V32.iter().find(|b| b.fingerprint == fingerprint)?;
+    (build_digest_v25(bsp, entities, outputs) == candidate.digest).then_some(candidate)
+}

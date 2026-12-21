@@ -5,8 +5,8 @@ import { resolve, join } from "node:path";
 const root = resolve(import.meta.dir, "../../..");
 const archive = join(root, "target/qualification-inputs.tar.gz");
 const inputs = join(root, "target/qualification-inputs");
-const commit = "80be4d81cd66863c4aa5f250ecedc6aedfd7636c";
-const expectedArchive = "e22040c068aec36476d5e533f6672e14ae0d32b67daf400bac1426bee04f6bc8";
+const commit = "3ff308f4bc587c210d7b366fa9ced88d2ca8843f";
+const expectedArchive = "b45424ca62d1a7fd6990b4594713bcabc6e51cf9d89d0fef00e40417d91e1b88";
 const expectedFiles: Record<string, string> = {
   "baseline.wasm": "08de4923bdfc4f01678420c1f4e62ca5567c4e2501e4c36bfdef45ebb1871d58",
   "bhop_eazy.bsp": "4abc652f775d1639451a20c3a91d5903b41307981ea48395ba0b561e869cd1fe",

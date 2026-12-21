@@ -201,7 +201,7 @@ pub const PHYSICS_V16: u32 = 16;
 /// slope or a ledge no longer depends on where inside a tick the player meets it.
 pub const PHYSICS_V17: u32 = 17;
 /// The version new recordings use.
-pub const PHYSICS_LATEST: u32 = PHYSICS_V31;
+pub const PHYSICS_LATEST: u32 = PHYSICS_V32;
 /// v18: ladder surface properties, preserving historical replay behavior.
 pub const PHYSICS_V18: u32 = 18;
 /// v19: scoped map mechanics (template instances and explicit velocity scripts). No new movement fix bits.
@@ -278,6 +278,12 @@ pub const PHYSICS_V30: u32 = 30;
 ///   whose anti-glitch gate needs them, with its outputs on EventQueueFix's clock (`map_fixes::EVENT_CLOCK_V30`; the map
 ///   has no run older than v31).
 pub const PHYSICS_V31: u32 = 31;
+/// v32 (research/PHYSICS-32.md). No new fix bits: gated on the version number and an exact map build.
+/// - A filter_activator_name with no `filtername` matches an entity without a targetname, as CS:S's `NamesMatch` does, on
+///   the reviewed builds in `map_fixes::EMPTY_FILTER_NAME_V32`: bhop_pym (its start sent every player back) and
+///   bhop_kotodama2 (its bonus booster did).
+///   Everywhere else, and before v32, an empty filter name matches nothing. Every other map plays exactly as on v31.
+pub const PHYSICS_V32: u32 = 32;
 /// v31: the point entity classes a trigger_teleport target resolves to before any other entity with the name
 /// (`Game::teleport_destination`).
 const TELEPORT_DESTINATION_CLASSES_V31: &[&str] = &["info_teleport_destination", "info_target", "info_landmark"];
@@ -505,6 +511,16 @@ pub fn map_build_v26_for(bsp: &Bsp, list: &EntityList) -> Option<&'static str> {
     map_fixes::build_v26(bsp, &list.entities, &list.outputs).map(|b| b.map)
 }
 
+/// The reviewed physics 32 build a parsed BSP is (`map_fixes::EMPTY_FILTER_NAME_V32`, full digest), if any (tests, tools).
+pub fn map_empty_filter_name_v32_for(bsp: &Bsp, list: &EntityList) -> Option<&'static str> {
+    map_fixes::empty_filter_name_v32(bsp, &list.entities, &list.outputs).map(|b| b.map)
+}
+
+/// Every map in `game/map_fixes.rs` `EMPTY_FILTER_NAME_V32` (tests, tools).
+pub fn map_empty_filter_name_v32_table() -> Vec<&'static str> {
+    map_fixes::EMPTY_FILTER_NAME_V32.iter().map(|b| b.map).collect()
+}
+
 /// A parsed entity lump's fingerprint, as `MECHANICS_V19` and `PARENTED_DOORS_V21` pin it (tests, tools).
 pub fn map_entity_fingerprint(entities: &[Entity]) -> u32 {
     map_fixes::entity_fingerprint(entities)
@@ -621,7 +637,7 @@ pub fn physics_fixes(version: u32) -> Option<u32> {
         PHYSICS_V15 => Some(PHYSICS_FIX_V15),
         PHYSICS_V16 => Some(PHYSICS_FIX_V16),
         PHYSICS_V17 => Some(PHYSICS_FIX_V17),
-        PHYSICS_V18 | PHYSICS_V19 | PHYSICS_V20 | PHYSICS_V21 | PHYSICS_V22 | PHYSICS_V23 | PHYSICS_V24 | PHYSICS_V25 | PHYSICS_V26 | PHYSICS_V27 | PHYSICS_V28 | PHYSICS_V29 | PHYSICS_V30 | PHYSICS_V31 => Some(PHYSICS_FIX_ALL),
+        PHYSICS_V18 | PHYSICS_V19 | PHYSICS_V20 | PHYSICS_V21 | PHYSICS_V22 | PHYSICS_V23 | PHYSICS_V24 | PHYSICS_V25 | PHYSICS_V26 | PHYSICS_V27 | PHYSICS_V28 | PHYSICS_V29 | PHYSICS_V30 | PHYSICS_V31 | PHYSICS_V32 => Some(PHYSICS_FIX_ALL),
         v if v & !PHYSICS_DIAG_FIXES == PHYSICS_DIAG && v & PHYSICS_DIAG_FIXES & !PHYSICS_FIX_ALL == 0 => Some(v & PHYSICS_DIAG_FIXES),
         _ => None,
     }
@@ -1630,6 +1646,8 @@ pub struct Game {
     /// A reviewed physics 25 build (`map_fixes::BUILDS_V25`), matched on its full digest at load.
     map_build_v25: Option<&'static map_fixes::BuildV25>,
     map_build_v26: Option<&'static map_fixes::BuildV26>,
+    /// This exact build is in `map_fixes::EMPTY_FILTER_NAME_V32`.
+    map_empty_filter_name: bool,
     /// Exact reviewed entity build matched by map_fixes::PARENTED_DOORS_V21: from physics v21 its parented doors follow
     /// their parents (`door_follows_parent`). Fixed at load.
     map_parented_doors: bool,
@@ -1768,6 +1786,7 @@ impl Game {
         // v25 exact builds (`map_fixes::BUILDS_V25`): entity CRC, then a digest of entities, outputs and brush collision.
         let map_build_v25 = map_fixes::build_v25(bsp, &entities, &outputs);
         let map_build_v26 = map_fixes::build_v26(bsp, &entities, &outputs);
+        let map_empty_filter_name = map_fixes::empty_filter_name_v32(bsp, &entities, &outputs).is_some();
         let map_mechanics = map_fixes::mechanics_v19(&entities).or(map_build_v25.and_then(|b| b.mechanics.as_ref())).or(map_build_v26.and_then(|b| b.mechanics.as_ref()));
         let map_parented_doors = map_fixes::parented_doors_v21(&entities).is_some();
         let map_parented_doors_v24 = map_fixes::parented_doors_v24(&entities).is_some();
@@ -1899,6 +1918,7 @@ impl Game {
             map_mechanics,
             map_build_v25,
             map_build_v26,
+            map_empty_filter_name,
             map_parented_doors,
             map_parented_doors_v24,
             map_event_clock,
@@ -3818,9 +3838,13 @@ impl Game {
     /// Source CFilterName only special-cases the exact, case-sensitive !player token.
     /// Other procedural names are target selectors, not filter-name selectors. Identity comes
     /// from Actor, so a renamed player still passes and a prop named !player does not.
+    /// Source `NamesMatch` (baseentity.cpp): an entity without a targetname matches an empty query (or `*`), a named one
+    /// doesn't. `name_matches` has no such case; from v32 the reviewed builds do (`map_fixes::EMPTY_FILTER_NAME_V32`).
     fn filter_name_matches(&self, pattern: &str, name: &str, is_player: bool) -> bool {
         if self.settings.physics_version >= PHYSICS_V26 && pattern == "!player" {
             is_player
+        } else if pattern.is_empty() && self.map_empty_filter_name && (PHYSICS_V32..=PHYSICS_LATEST).contains(&self.settings.physics_version) {
+            name.is_empty()
         } else {
             name_matches(pattern, name)
         }
