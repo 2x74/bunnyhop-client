@@ -138,9 +138,12 @@ html.native-clock-stopped *, html.native-clock-stopped *::before, html.native-cl
 .native-loadout .native-profile-body { overflow:hidden; }
 .native-loadout .pf-layout { grid-template-rows:minmax(0,1fr); }
 .native-loadout .pf-main { min-height:0; }
-.native-room-columns { display:grid;grid-template-columns:minmax(12rem,1fr) minmax(18rem,2fr);gap:1.5rem;margin-top:1rem; }
-.native-room-player { display:flex;align-items:center;gap:.6rem;min-height:2.8rem; }
-.native-room-player small { margin-left:auto; }
+.native-room-columns { display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:1.5rem;margin-top:1rem; }
+.native-room-columns>* { min-width:0; }
+.native-room-player { display:flex;flex-wrap:wrap;align-items:center;gap:.35rem .6rem;min-height:2.8rem;padding:.35rem 0;border-bottom:1px solid var(--line); }
+.native-room-player>.link-btn { margin-right:auto;min-width:0;overflow-wrap:anywhere; }
+.native-room-voice,.native-room-voice label { display:flex;align-items:center;gap:.5rem; }
+.native-room-voice input[type=range] { width:7rem; }
 .native-room-chat { height:18rem;overflow:auto;border:1px solid var(--line);padding:.7rem; }
 .native-room-chat p { margin:.2rem 0;white-space:pre-wrap;overflow-wrap:anywhere; }
 .native-room-chat-form { display:flex;gap:.6rem;margin-top:.6rem; }
@@ -150,7 +153,7 @@ html.native-clock-stopped *, html.native-clock-stopped *::before, html.native-cl
 .native-cosmetic-card { display:flex;flex-direction:column;align-items:flex-start;gap:.5rem;padding:1rem;background:var(--panel);border:1px solid var(--line);border-radius:var(--r-2);text-align:left; }
 .native-cosmetic-card[aria-pressed=true] { border-color:var(--amber); }
 .native-cosmetic-swatch { width:100%;height:2.5rem;border-radius:var(--r-1); }
-@media(max-width:800px) { .native-room-columns{grid-template-columns:1fr;} }
+@media(max-width:800px) { .native-room-columns{grid-template-columns:minmax(0,1fr);} }
 
 /* Credits. Links are buttons because the webview refuses to navigate; they are
    styled as links so they still read as one. */
