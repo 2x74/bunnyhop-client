@@ -11,6 +11,26 @@ struct ResultReward {
     HudLabel<128> detail;
 };
 
+// Why a run isn't on the board, in the server's or the run service's own words (ui/run-service.ts), short enough for
+// the card and a toast.
+inline std::string unranked_line(std::string_view status, const nlohmann::json &message) {
+    constexpr unsigned longest_columns = 110;
+    auto reason = json_text(message, "message", 400);
+    // The first sentence says why; what follows is where the replay is and when it is sent again.
+    if (const auto end = reason.find(". "); end != std::string::npos) reason.resize(end);
+    while (reason.ends_with('.'))
+        reason.pop_back();
+    if (status == "rejected") {
+        const bool checked = !json_text(message, "id").empty();
+        if (reason.empty()) return checked ? "Not accepted: the replay didn't check out." : "Not submitted.";
+        reason = (checked ? "Not accepted: " : "Not submitted: ") + reason;
+    } else if (reason.empty())
+        return status == "kept" ? "Saved on this device." : "Couldn't submit. Saved on this device.";
+    auto shown = text_prefix(reason, longest_columns);
+    shown += shown.size() < reason.size() ? "…" : ".";
+    return json_flag(message, "sendsLater") ? shown + " It uploads by itself later." : shown;
+}
+
 class HudResult {
 public:
     uint64_t generation = ~uint64_t(0);
@@ -21,7 +41,7 @@ public:
     std::array<ResultReward, 12> rewards;
     size_t reward_count = 0;
     // The submission line under the time, as on the website's result card.
-    HudLabel<96> status_line;
+    HudLabel<160> status_line;
     bool status_bad = false;
     // The Daily Challenge's line under a verified run (ui/daily-native.ts): its place, or why it didn't count.
     HudLabel<128> daily_line;
@@ -63,6 +83,13 @@ public:
         status_bad = true;
     }
 
+    // Nothing could be submitted: the replay itself failed. Without this the card would say "Submitting…" for good.
+    void failed(std::string_view line) {
+        stamp = ResultStamp::rejected;
+        status_line.assign(line);
+        status_bad = true;
+    }
+
     bool visible(double now) const { return now >= started && now - started < 14; }
 
     void submission_rewards(const nlohmann::json &message) {
@@ -92,8 +119,13 @@ public:
         }
     }
 
-    void service(const nlohmann::json &message, uint64_t attempt, double now) {
-        if (generation != attempt || message.value("generation", ~uint64_t(0)) != attempt) return;
+    // The card takes the answers for the run it shows, also once the next attempt is on.
+    bool shows(const nlohmann::json &message) const {
+        return message.value("generation", ~uint64_t(0)) == generation && started > -100;
+    }
+
+    void service(const nlohmann::json &message, double now) {
+        if (!shows(message)) return;
         const auto status = json_text(message, "status");
         if (status == "rejected" || status == "error")
             stamp = ResultStamp::rejected;
@@ -150,14 +182,18 @@ private:
             status_line.format("Rank #%u", message.value("rank", 0u));
         else if (status == "verified")
             status_line.assign("Verified");
-        else if (status == "rejected")
-            status_line.assign("Not accepted: the replay didn't check out.");
-        else if (status == "error")
-            status_line.assign("Couldn't submit. Saved on this device.");
-        else if (status == "kept")
-            status_line.assign("Saved on this device.");
+        else if (status == "rejected" || status == "error" || status == "kept")
+            status_line.assign(unranked_line(status, message));
     }
 };
+
+// A run that isn't on the card any more would otherwise miss the board without a word.
+inline std::optional<std::string> earlier_run_toast(const HudResult &card, const nlohmann::json &message, double now) {
+    const auto status = json_text(message, "status");
+    if (status != "rejected" && status != "error" && status != "kept") return std::nullopt;
+    if (card.shows(message) && card.visible(now)) return std::nullopt;
+    return "Earlier run. " + unranked_line(status, message);
+}
 
 inline std::string_view result_word(const HudResult &result) {
     if (result.stamp == ResultStamp::rejected) return "";

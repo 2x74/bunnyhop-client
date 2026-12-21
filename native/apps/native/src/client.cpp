@@ -3541,8 +3541,15 @@ int run(const native::Options &opt) {
                         updater.service_status(
                                 message.value("generation", uint64_t(-1)), message.value("status", std::string())
                         );
-                        if (message.value("generation", uint64_t(-1)) != heartbeat.generation) continue;
-                        hud.result.service(message, heartbeat.generation, double(SDL_GetTicksNS()) / 1e9);
+                        // Logged whichever run it is about: this line is what a "my run isn't showing" report has.
+                        std::cout << "Score service: " << message.dump() << '\n';
+                        const double seconds = double(SDL_GetTicksNS()) / 1e9;
+                        hud.result.service(message, seconds);
+                        if (message.value("generation", uint64_t(-1)) != heartbeat.generation) {
+                            if (const auto line = native::earlier_run_toast(hud.result, message, seconds))
+                                toast(*line, 8000);
+                            continue;
+                        }
                         if (message.value("status", std::string()) == "verified" && message.contains("rank"))
                             hud.extras.leaderboard(message.value("rank", 0u), message.value("topPercent", 0.));
                         if (message.value("status", std::string()) == "verified" && !practice.active
@@ -3555,7 +3562,6 @@ int run(const native::Options &opt) {
                         }
                         if (!practice.active && !turn_admission.local_only)
                             score_notice = message.value("message", std::string());
-                        std::cout << "Score service: " << message.dump() << '\n';
                     } else if (type == "quit")
                         running = false;
                     else if (type == "smoke" && !opt.menu_smoke.empty()) {
@@ -4385,6 +4391,7 @@ int run(const native::Options &opt) {
                         std::cout << "Native finish " << run_state.seconds << " seconds; replay " << recorder.path
                                   << '\n';
                     } catch (const std::exception &e) {
+                        hud.result.failed("Not submitted: this run's replay couldn't be made.");
                         error = std::string("Replay was not submitted: ") + e.what();
                         std::cerr << error << '\n';
                     }

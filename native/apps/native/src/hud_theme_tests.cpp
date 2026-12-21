@@ -832,9 +832,9 @@ void test_results_toasts_and_room_widgets() {
     result.finish(4, 12.345, 1, 13, true);
     assert(result.delta && *result.delta < 0 && result.stamp == native::ResultStamp::pending);
     assert(result.status_line.view() == "Submitting…");
-    result.service({{"generation", 3}, {"status", "verified"}, {"announcer", "wr"}}, 4, 1.5);
+    result.service({{"generation", 3}, {"status", "verified"}, {"announcer", "wr"}}, 1.5);
     assert(result.stamp == native::ResultStamp::pending);
-    result.service({{"generation", 4}, {"status", "uploading"}}, 4, 1.5);
+    result.service({{"generation", 4}, {"status", "uploading"}}, 1.5);
     assert(result.status_line.view() == "Verifying replay…");
     result.service(
             {{"generation", 4},
@@ -842,7 +842,6 @@ void test_results_toasts_and_room_widgets() {
              {"announcer", "wr"},
              {"rank", 1u},
              {"rewards", native::Json::array({{{"title", "+120 XP"}, {"detail", "New hat unlocked"}}})}},
-            4,
             1.5
     );
     assert(result.status_line.view() == "Rank #1" && result.record_started == 1.5);
@@ -854,7 +853,6 @@ void test_results_toasts_and_room_widgets() {
              {"rank", 1u},
              {"daily", "Daily Challenge: 1st of 40"},
              {"dailyGood", true}},
-            4,
             1.5
     );
     assert(result.daily_line.view() == "Daily Challenge: 1st of 40" && result.daily_good);
@@ -882,26 +880,57 @@ void test_results_toasts_and_room_widgets() {
              {"xp", 120u},
              {"level", {{"level", 12u}}},
              {"achievements", native::Json::array({"First finish"})}},
-            4,
             2
     );
     assert(result.reward_count == 3);
     assert(result.rewards[0].title.view() == "+120 XP");
     assert(result.rewards[1].title.view() == "Level 12");
     assert(result.rewards[2].detail.view() == "First finish");
-    result.service({{"generation", 3}, {"status", "verified"}, {"xp", 999u}}, 4, 2);
+    result.service({{"generation", 3}, {"status", "verified"}, {"xp", 999u}}, 2);
     assert(result.rewards[0].title.view() == "+120 XP");
-    result.service({{"generation", 4}, {"status", "rejected"}}, 4, 2);
+    result.service({{"generation", 4}, {"status", "rejected"}}, 2);
     assert(result.status_bad && native::result_word(result).empty());
     result.finish(6, 10, 3, 12.5, true);
-    result.service({{"generation", 6}, {"status", "verified"}, {"rank", 3u}, {"prevRank", 16u}}, 6, 3);
+    result.service({{"generation", 6}, {"status", "verified"}, {"rank", 3u}, {"prevRank", 16u}}, 3);
     assert(result.status_line.view() == "Rank #16 → #3");
-    result.service({{"generation", 6}, {"status", "verified"}, {"rank", 3u}, {"prevRank", 3u}}, 6, 3);
+    result.service({{"generation", 6}, {"status", "verified"}, {"rank", 3u}, {"prevRank", 3u}}, 3);
     assert(result.status_line.view() == "Rank #3");
     result.finish(5, 0.05, 3, 12.5, true);
     result.too_short(native::too_short_line);
     assert(!result.delta && native::result_word(result).empty());
     assert(result.status_bad && result.status_line.view() == "Under 0.1 s, too short to count");
+    // The reason, not that there is one: the server's, the run service's, or neither.
+    result.finish(7, 10, 3, 12.5, true);
+    const auto line = [&](native::Json message) {
+        message["generation"] = 7;
+        result.service(message, 3);
+        return result.status_line.view();
+    };
+    assert(line({{"status", "rejected"}, {"id", "r1"}, {"message", "start zone left at 412 u/s"}})
+           == "Not accepted: start zone left at 412 u/s.");
+    assert(line({{"status", "rejected"}, {"id", "r1"}}) == "Not accepted: the replay didn't check out.");
+    assert(line({{"status", "rejected"}, {"message", "run is 7 ticks, under the 10-tick minimum"}})
+           == "Not submitted: run is 7 ticks, under the 10-tick minimum.");
+    assert(line({{"status", "kept"},
+                 {"message",
+                  "The server refused this run: this map build has been superseded. Replay remains in your local "
+                  "native archive."}})
+           == "The server refused this run: this map build has been superseded.");
+    assert(line({{"status", "kept"},
+                 {"sendsLater", true},
+                 {"message", "The replay could not reach the server. It uploads by itself once the server answers."}})
+           == "The replay could not reach the server. It uploads by itself later.");
+    assert(line({{"status", "kept"}}) == "Saved on this device.");
+    assert(line({{"status", "rejected"}, {"message", std::string(300, 'x')}}).ends_with("x…"));
+    // The next attempt doesn't take the card's verdict away. Once the card is gone, a run that didn't make it says so.
+    const native::Json refused{{"generation", 7}, {"status", "rejected"}, {"id", "r1"}, {"message", "bad clock"}};
+    assert(!native::earlier_run_toast(result, refused, 4));
+    assert(native::earlier_run_toast(result, refused, 60) == "Earlier run. Not accepted: bad clock.");
+    result.finish(8, 10, 61, 12.5, true);
+    assert(native::earlier_run_toast(result, refused, 62) == "Earlier run. Not accepted: bad clock.");
+    assert(!native::earlier_run_toast(result, {{"generation", 7}, {"status", "verified"}}, 62));
+    result.failed("Not submitted.");
+    assert(result.status_bad && native::result_word(result).empty());
     native::Toasts toasts;
     for (unsigned i = 0; i < 8; ++i)
         toasts.push(std::to_string(i), 1);

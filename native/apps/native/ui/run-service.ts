@@ -62,6 +62,8 @@ export interface RunServiceStatus extends RunProgression {
   beats?: number;
   gaps?: number;
   local?: boolean;
+  /** Kept for now: it's sent again without the player doing anything. */
+  sendsLater?: boolean;
   /** POST /runs?gauntlet=: whether the run became the attempt's split (gauntlet-native.ts). */
   gauntlet?: GauntletSplitResult;
   /** A gauntlet candidate that couldn't reach the server: kept and sent again (web gauntlet/mode.ts "held"). */
@@ -439,9 +441,13 @@ export class NativeRunService {
     if (this.active(session) && !session.quiet && (!session.accountBlocked || status === "kept"))
       this.dependencies.send({ type: "runService", generation: session.generation, status, ...extra });
   }
-  private kept(session: Session, message: string): void {
+  private kept(session: Session, message: string, sendsLater = false): void {
     const archived = session.unsaved ? "" : " Replay remains in your local native archive.";
-    this.status(session, "kept", { message: message + archived, local: !session.unsaved });
+    this.status(session, "kept", {
+      message: message + archived,
+      local: !session.unsaved,
+      ...(sendsLater ? { sendsLater } : {}),
+    });
   }
   async receive(value: unknown): Promise<void> {
     if (!value || typeof value !== "object" || Array.isArray(value)) return;
@@ -716,7 +722,7 @@ export class NativeRunService {
       return;
     }
     this.waitingForAdmission.set(session, upload);
-    this.kept(session, `${reason} ${next}`);
+    this.kept(session, `${reason} ${next}`, true);
     void this.retryAdmission(session, upload);
   }
   private async retryAdmission(session: Session, upload: Upload): Promise<void> {
@@ -836,7 +842,7 @@ export class NativeRunService {
   private sendStored(session: Session, upload: Upload, message: string): boolean {
     const record = this.pendingRecord(session, upload);
     if (!record || !this.dependencies.uploads) return false;
-    this.kept(session, message);
+    this.kept(session, message, true);
     if (this.retrying.size >= MAX_RETRYING_RUNS) {
       void this.store(record).then(() => {
         this.storedBacklog = true;

@@ -117,6 +117,7 @@ describe("failed native uploads are sent again", () => {
       expect(f.uploaded).toEqual([identity.map]);
       const kept = f.statuses.find((s) => s.status === "kept");
       expect(kept?.message).toContain("uploads by itself");
+      expect(kept?.sendsLater).toBe(true);
     });
   }
 

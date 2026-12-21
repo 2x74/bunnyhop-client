@@ -561,7 +561,6 @@ void hud_parity_smoke(Gl &gl, NativeHud &hud, int width, int height, Save save) 
              {"announcer", "wr"},
              {"rank", 1u},
              {"rewards", Json::array({{{"title", "+120 XP"}, {"detail", "Level 12 | New hat unlocked"}}})}},
-            1,
             3.2
     );
     clear();
