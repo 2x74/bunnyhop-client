@@ -9,9 +9,11 @@ const identity = {
   build: "bunnyhop-native/123456789abc",
   wasm: "bunnyhop-web/abcdef012345",
 };
+// Far off: an upload a test leaves unanswered times out a minute later, and with no version admitted by then its retry
+// would spin on this file's instant sleep and hang the whole test process.
 const allowed: VersionPolicy = {
   wasm: identity.wasm,
-  native: [{ build: identity.build, wasm: identity.wasm, until: Date.now() + 60_000 }],
+  native: [{ build: identity.build, wasm: identity.wasm, until: Date.now() + 24 * 3600_000 }],
 };
 const replayId = "bhop_eazy-1763500000000000000.bhr";
 const bytes = "bhr-mock-transport-bytes";
