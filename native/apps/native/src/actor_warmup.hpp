@@ -30,8 +30,8 @@ class ActorWarmup {
     std::unordered_map<std::string, Admission> actors;
 
     static bool same_look(const native_render::Actor &a, const native_render::Actor &b) {
-        return a.outfit == b.outfit && a.loadout == b.loadout && a.charm == b.charm
-               && a.frame.weapon == b.frame.weapon && a.emptyHand == b.emptyHand && a.silenced == b.silenced
+        return a.outfit == b.outfit && a.loadout == b.loadout && a.charm == b.charm && a.frame.weapon == b.frame.weapon
+               && a.emptyHand == b.emptyHand && a.silenced == b.silenced
                && NativeViewmodel::ghost_source_of(a) == NativeViewmodel::ghost_source_of(b);
     }
 

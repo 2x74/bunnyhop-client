@@ -1098,9 +1098,7 @@ struct State {
         const bool shaped = !acting;
         const bool clear = !s.ducking && !s.ladder && s.water < swimming_water;
         const double horizontal = std::hypot(s.velocity[0], s.velocity[1]);
-        bank = bodyBank.update(
-                dt, s.yaw, s.grounded, horizontal, s.sidemove, true, resetNow, motion, shaped, clear
-        );
+        bank = bodyBank.update(dt, s.yaw, s.grounded, horizontal, s.sidemove, true, resetNow, motion, shaped, clear);
         if (shaped) {
             apply_carve(out, d.bind, upperBody, bank, hop.arms_weight);
             legs.apply(out, leg_input(s, dt, resetNow, seconds));

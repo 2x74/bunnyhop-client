@@ -107,8 +107,7 @@ inline void turn_toward(
             0
     };
     for (size_t k = 0; k < 3; k++)
-        m[k * 4 + 3] =
-                float(pivot[k] - (m[k * 4] * pivot[0] + m[k * 4 + 1] * pivot[1] + m[k * 4 + 2] * pivot[2]));
+        m[k * 4 + 3] = float(pivot[k] - (m[k * 4] * pivot[0] + m[k * 4 + 1] * pivot[1] + m[k * 4 + 2] * pivot[2]));
     for (int i : sub)
         apply_turn(m.data(), skin.data() + size_t(i) * 12);
 }
@@ -259,6 +258,7 @@ public:
     KnifeGrip(const std::vector<std::string> &names, const std::vector<float> &bind) {
         hand = biped_bone(names, "R_Hand");
         if (hand < 0) return;
+
         // Per digit, each segment's direction root to tip in the hand's bind frame: x along the fingers, -y the palm's
         // side, -z the thumb's side.
         struct Digit {

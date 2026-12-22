@@ -1,7 +1,7 @@
 #pragma once
 // What else the bunny wears (web player/bunny/wear.ts, loadout.ts "worn"): a tail, a sock on an ear, slippers, a scarf
-// or leg warmers. The meshes and their hanging bones come from the website at build time (export-worn.ts); this is which
-// one a loadout draws, and the springs those bones hang on. Nothing here allocates per frame.
+// or leg warmers. The meshes and their hanging bones come from the website at build time (export-worn.ts); this is
+// which one a loadout draws, and the springs those bones hang on. Nothing here allocates per frame.
 #include "actor_springs.hpp"
 #include "back_slot.hpp"
 #include <algorithm>
@@ -104,7 +104,8 @@ private:
     std::unordered_map<std::string, const Item *> fits_;
 };
 
-// What else is on the back (wear.ts wearOver): an item there, the Robe (over the seat too), or the medal (on the chest).
+// What else is on the back (wear.ts wearOver): an item there, the Robe (over the seat too), or the medal (on the
+// chest).
 inline std::string_view over_of(std::string_view back) {
     if (back.empty()) return "none";
     if (back == native_back::robe_item) return "robe";
@@ -185,9 +186,8 @@ public:
         for (size_t i = 0; i < std::min(bones.size(), max_bones); ++i) {
             const auto &bone = bones[i];
             const bool on_rig = bone.carrier < rig_bones;
-            const float *carrier =
-                    on_rig ? rig.data() + bone.carrier * floats_per_bone
-                           : skin.data() + (bone.carrier - rig_bones) * floats_per_bone;
+            const float *carrier = on_rig ? rig.data() + bone.carrier * floats_per_bone
+                                          : skin.data() + (bone.carrier - rig_bones) * floats_per_bone;
             swing(springs_[i], bone, frame, target_of(bone, carrier, frame, in), in.dt);
             turn(carrier, bone, held_direction(springs_[i], bone, carrier, frame), skin.data() + i * floats_per_bone);
         }

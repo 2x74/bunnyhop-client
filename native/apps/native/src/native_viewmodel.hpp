@@ -161,8 +161,7 @@ class NativeViewmodel {
         }
         if (parts && parts->outfit == actor.outfit && parts->loadout == actor.loadout
             && parts->continuation == actor.charm && parts->weapon == actor.frame.weapon
-            && parts->silenced == actor.silenced
-            && parts->emptyHand == actor.emptyHand) {
+            && parts->silenced == actor.silenced && parts->emptyHand == actor.emptyHand) {
             return {parts->names.data(), parts->count};
         }
         if (!parts) parts = &actorParts[nextActorParts++ % actorParts.size()];
@@ -433,9 +432,7 @@ class NativeViewmodel {
         const auto id = native_worn::worn_id(continuation);
         if (id.empty()) return;
         out.worn = id;
-        out.wornItem = wornCatalog.find(
-                native_worn::fit_key(id, out.bodyLook, out.body, out.hoodDown, out.back.id)
-        );
+        out.wornItem = wornCatalog.find(native_worn::fit_key(id, out.bodyLook, out.body, out.hoodDown, out.back.id));
     }
 
     // The Life Ring frames the hoodie's mark, printed small in its hole (prebuild-parts.ts printOf). A body without the

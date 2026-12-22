@@ -340,9 +340,8 @@ inline Matrix34 turn_about(const Vec3 &degrees, const Vec3 &pivot) {
     Matrix34 m{};
     angle_matrix(degrees[0], degrees[1], degrees[2], 0, 0, 0, m);
     for (size_t row = 0; row < 3; row++)
-        m[row * 4 + 3] = float(
-                pivot[row] - (m[row * 4] * pivot[0] + m[row * 4 + 1] * pivot[1] + m[row * 4 + 2] * pivot[2])
-        );
+        m[row * 4 + 3] =
+                float(pivot[row] - (m[row * 4] * pivot[0] + m[row * 4 + 1] * pivot[1] + m[row * 4 + 2] * pivot[2]));
     return m;
 }
 
@@ -426,9 +425,7 @@ inline void apply_knife_pose(
         move_rigidly(world, shift, rig.left_arm);
     }
     if (moves(pose.thumb))
-        place_finger(
-                rig, world, Finger::thumb, add(grip.thumb, pose.thumb), grip.thumb_spread, grip.thumb_oppose
-        );
+        place_finger(rig, world, Finger::thumb, add(grip.thumb, pose.thumb), grip.thumb_spread, grip.thumb_oppose);
     if (pose.knife) {
         float *handle = world.data() + size_t(rig.knife_handle) * floats_per_bone;
         Matrix34 before{}, moved{};

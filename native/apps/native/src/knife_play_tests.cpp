@@ -36,9 +36,7 @@ struct Worst {
 };
 
 struct Run {
-    Run(const Json &run, const native_vm::KnifeRig &knife_rig)
-        : data(run)
-        , rig(knife_rig) {}
+    Run(const Json &run, const native_vm::KnifeRig &knife_rig) : data(run), rig(knife_rig) {}
 
     const Json &data;
     const native_vm::KnifeRig &rig;
@@ -134,13 +132,13 @@ struct Run {
         return compared;
     }
 };
+
 // The knife as the bundle has it, with a draw and swings that hold still: only what the client adds moves.
 struct StillKnife : native_vm::PoseSource {
     std::vector<float> skin;
     native_vm::PoseEntry entry;
 
-    StillKnife(const native_vm::KnifeRig &rig, const std::vector<float> &held)
-        : skin(held.size()) {
+    StillKnife(const native_vm::KnifeRig &rig, const std::vector<float> &held) : skin(held.size()) {
         native_vm::to_skin(rig, held, skin);
         entry.bones = rig.bones();
         entry.clips = {{"idle", 0, 1, 0}, {"held", 0, 1, 0}, {"draw", 1, 1, 0}, {"slash1", 1, 1, 0}};

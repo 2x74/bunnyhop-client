@@ -648,14 +648,7 @@ private:
         const bool idle = state.action == Action::idle;
         const auto *clip = plays && idle && state.held ? state.held : state.clip();
         if (!state.entry || !clip) return;
-        sample_clip(
-                data_,
-                *state.entry,
-                *clip,
-                idle ? in.seconds : time_in(state, in.seconds),
-                idle,
-                state.pose
-        );
+        sample_clip(data_, *state.entry, *clip, idle ? in.seconds : time_in(state, in.seconds), idle, state.pose);
         if (!rigged) {
             blend_inspect_flat(state);
             return;
