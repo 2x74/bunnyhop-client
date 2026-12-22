@@ -6,9 +6,9 @@ export const APP_NAME = "bunnyhop.lol - Native",
   APP_ID = "lol.bunnyhop.native",
   MAC_APP = `${APP_NAME}.app`;
 export const ICON_HASHES = {
-  "icon-512.png": "b556536d4834d01e67941ef94b535aba627fcabf0576394e1416d7fcc7df28ad",
-  "icon.ico": "ba98c24713ffdc554e119b336a171833efa8f59df665c360b43075fef4b90a1a",
-  "icon.icns": "fcd60a26e5a3025bd9c189aea8ee90a8950244b77422f5729f5a0cbe516d51ee",
+  "icon-512.png": "0928771b96674a5a8e8416b0d317e758d29d0678235af7cc83004b7286a1fd90",
+  "icon.ico": "411a6c35de903e46ff8affbaac46fcd7ac5485ea6bd320ebb99698bd146eb750",
+  "icon.icns": "02bc66a4000888e462e5f1005898296c846921d71c69b0a2ec5887ba30ba4367",
 } as const;
 export const ICON_SOURCE = resolve(import.meta.dir, "../assets");
 export function verifyIcon(file: string, name: keyof typeof ICON_HASHES) {
