@@ -10,9 +10,16 @@ const INDEX = {
     name,
     title: name,
     tier: 1,
+    thumbnail: `/thumbs/${name}.card.webp`,
+    hero: `/thumbs/${name}.hero.webp`,
     size: name === "bhop_huge" ? HUGE : 1 << 20,
   })),
 };
+
+const PIXEL = Buffer.from(
+  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==",
+  "base64",
+);
 
 interface Sent {
   type: string;
@@ -31,6 +38,7 @@ async function withMenu(menuMaps: object, run: (page: Page) => Promise<void>): P
       const { pathname } = new URL(route.request().url());
       if (pathname === "/menu-maps") return route.fulfill({ contentType: "text/html", body: html });
       if (pathname === "/index-list.json") return route.fulfill({ json: INDEX });
+      if (pathname.startsWith("/thumbs/")) return route.fulfill({ contentType: "image/png", body: PIXEL });
       return route.abort();
     });
     await page.addInitScript(
@@ -111,6 +119,13 @@ test("every five minutes at home the next map comes, but not behind a game", asy
     await page.evaluate(() => window.bunnyhopNativeMenu.onState({ map: "bhop_badges" }));
     await seconds(page, 600);
     expect((await asked(page)).length).toBe(2);
+  });
+});
+
+test("the map's picture shows behind the menu while the host has no scene yet", async () => {
+  await withMenu(mine("visit"), async (page) => {
+    await askedFor(page, 1);
+    await page.waitForFunction(() => document.body.classList.contains("attract-live"));
   });
 });
 

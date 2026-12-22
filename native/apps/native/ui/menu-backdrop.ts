@@ -90,12 +90,12 @@ function paintArt(): void {
   if (artMap === map && root().querySelector(".native-backdrop-art")) return;
   artMap = map;
   const art = mapArt(map, null, { className: "native-backdrop-art", size: "hero", eager: true, priority: true });
-  const ready = () =>
-    artMap === map && (source || art.classList.contains("loaded") || art.querySelector("img.lqip")) && live(true);
-  art.addEventListener("load", ready, { capture: true });
+  const show = () => artMap === map && live(true);
+  // Hears the event before the picture itself does, so its "loaded" class is not there yet.
+  art.addEventListener("load", show, { capture: true });
   for (const old of root().querySelectorAll(".native-backdrop-art, .native-backdrop-still")) old.remove();
   root().append(art);
-  ready();
+  if (source || art.classList.contains("loaded") || art.querySelector("img.lqip")) show();
 }
 
 function setSource(next: "scene" | "static" | null): void {
