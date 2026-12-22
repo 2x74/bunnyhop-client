@@ -5,8 +5,9 @@ import { resolve, join } from "node:path";
 const root = resolve(import.meta.dir, "../../..");
 const archive = join(root, "target/qualification-inputs.tar.gz");
 const inputs = join(root, "target/qualification-inputs");
-const commit = "3ff308f4bc587c210d7b366fa9ced88d2ca8843f";
-const expectedArchive = "b45424ca62d1a7fd6990b4594713bcabc6e51cf9d89d0fef00e40417d91e1b88";
+// The files of website commit 3ff308f4b. The archive is public and holds no commits, which carry their author's email.
+const websiteTree = "891e9e1cf639a708b4950c173fc9999138553bd5";
+const expectedArchive = "6c78a6d0fcda500d1b590ef124575f9ec9bec05917806cfe0d912554f330b72d";
 const expectedFiles: Record<string, string> = {
   "baseline.wasm": "08de4923bdfc4f01678420c1f4e62ca5567c4e2501e4c36bfdef45ebb1871d58",
   "bhop_eazy.bsp": "4abc652f775d1639451a20c3a91d5903b41307981ea48395ba0b561e869cd1fe",
@@ -63,7 +64,7 @@ if (Bun.argv.includes("--stage")) {
     "--website",
     join(inputs, "website"),
     "--commit",
-    commit,
+    websiteTree,
     "--maps",
     "maps",
     "--output",
