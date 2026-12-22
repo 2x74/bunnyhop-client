@@ -107,7 +107,8 @@ import { NativeRunGuard } from "./run-guard-native";
 import { SoloTier } from "./solo-tier";
 import { noteSubmittedRun, setGameInfo } from "../../web/src/feedback/state";
 import { latestMouseDiagnostics } from "./mouse-diagnostics";
-import { installMenuBackdrop, requestBackdrop, syncBackdrop } from "./menu-backdrop";
+import { installMenuBackdrop, syncBackdrop } from "./menu-backdrop";
+import { installMenuMaps, showMenuBackground, syncMenuMaps } from "./menu-maps";
 import {
   gauntletResult,
   gauntletScreen,
@@ -486,6 +487,7 @@ function render(): void {
     state.error || (typeof state.loading === "string" ? state.loading : state.loading ? "Loading map…" : "");
   status.dataset.kind = state.error ? "error" : "";
   syncBackdrop();
+  syncMenuMaps();
   paintLoading();
   if (screen === "home" && state.map) {
     // The newest local replay of this map and track: the Replays tab's "last run".
@@ -628,9 +630,7 @@ function render(): void {
         if (state.loading) logToHost(`daily ${map} ignored: another map is loading`);
         else playDaily(day, map, style, endsAt);
       },
-      background: (map, pb) => {
-        if (screen === "home" && !state.map) requestBackdrop(map, pb);
-      },
+      background: () => void showMenuBackground(),
     });
     for (const control of home.querySelectorAll<HTMLButtonElement>(".home-menu button, .home-tile"))
       control.disabled = !!state.loading;
@@ -1557,6 +1557,7 @@ installTutorialProgress();
 installHudTheme();
 initCustomCss();
 installMenuBackdrop();
+installMenuMaps();
 watchMenuMotion();
 render();
 void maybeStartOnboarding(introHooks);

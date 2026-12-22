@@ -67,8 +67,8 @@ export interface HomeActions {
   recap?: () => void;
   /** A bunnyhop.lol page the native client has no screen for (opened in the browser). */
   web: (path: string) => void;
-  /** The map the background shows (backgroundPick), once known, with your PB's replay there when it has one. */
-  background?: (map: string | null, pb?: { runId: string; bytes: Uint8Array } | null) => void;
+  /** The home screen is up: the map behind it is asked for (menu-maps.ts). */
+  background?: () => void;
 }
 
 export const LAST_MAP = "bunnyhop:last-map";
@@ -90,23 +90,6 @@ function item(
     },
     h("span.mb-label", null, h("span.mb-title", null, label), sub ? h("small", null, sub) : null),
     o.hint ? h("span.mb-hint", { "aria-hidden": "true" }, o.hint) : null,
-  );
-}
-
-/** The map the host draws behind the menu, with your PB's replay there when it has one. */
-function askBackground(a: HomeActions): void {
-  if (!a.background) return;
-  void backgroundPick().then(
-    (pick) => {
-      const pb = pick?.pbReplay ? getPB(pick.map.name, "autohop") : null;
-      a.background?.(
-        pick?.map.name ?? null,
-        pick?.pbReplay
-          ? { runId: pb && "runId" in pb && typeof pb.runId === "string" ? pb.runId : "local-pb", bytes: pick.pbReplay }
-          : null,
-      );
-    },
-    () => a.background?.(null),
   );
 }
 
@@ -407,7 +390,7 @@ export function homeScreen(a: HomeActions): HTMLElement {
   const cont = continueMap(a.style);
   const last = cont?.map ?? null;
   const learn = tutorialOnHome(!!localStorage.getItem(ONBOARDED_KEY));
-  askBackground(a);
+  a.background?.();
   // Play: with nothing to continue, straight into the first map to try (the one behind the menu); else the map list.
   let plateMap: string | null = null;
   const play = () => (!last && plateMap ? a.pick(plateMap) : a.play());

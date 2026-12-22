@@ -30,6 +30,26 @@ const MAX_REPLAY = 16 << 20;
 const key = (map: string | null) => `${map ?? ""}|${requestedReplay?.runId ?? ""}`;
 let artMap: string | null = null;
 let source: "scene" | "static" | null = null;
+/** The host has no scene for this map (it failed to load): its picture stays. */
+let failed: string | null = null;
+const listeners = new Set<() => void>();
+
+/** The map the host has on screen at home, and the one it is still making ready. */
+export function backdropStatus(): { shown: string | null; loading: string | null } {
+  if (state.map || requested === null) return { shown: null, loading: null };
+  if (source) return { shown: requested, loading: null };
+  return failed === requested ? { shown: null, loading: null } : { shown: null, loading: requested };
+}
+
+export function onBackdropChange(fn: () => void): () => void {
+  listeners.add(fn);
+  return () => listeners.delete(fn);
+}
+
+function report(): void {
+  for (const listener of listeners) listener();
+}
+
 let layer: HTMLElement | null = null;
 
 declare global {
@@ -97,6 +117,11 @@ export function requestBackdrop(map: string | null, replay?: { runId: string; by
         ? replay
         : null;
   else if (map !== requested) requestedReplay = null;
+  if (map !== requested) {
+    // The host drops the old scene as it starts on the next: the new map's picture stands in until then.
+    failed = null;
+    if (!state.map) setSource(null);
+  }
   requested = map;
   if (!state.map && !state.loading && sent !== key(map)) {
     sent = key(map);
@@ -108,6 +133,7 @@ export function requestBackdrop(map: string | null, replay?: { runId: string; by
     );
   }
   paintArt();
+  report();
 }
 
 /** Host state changed (a map loaded or unloaded): the art follows the map in view. */
@@ -130,6 +156,7 @@ export function installMenuBackdrop(): void {
       setSource("scene");
       document.body.classList.remove("attract-cut");
       live(true);
+      report();
     } else if (src === "cut") {
       if (source === "scene" && !matchMedia("(prefers-reduced-motion: reduce)").matches)
         document.body.classList.add("attract-cut");
@@ -137,7 +164,9 @@ export function installMenuBackdrop(): void {
       setSource(null);
       document.body.classList.remove("attract-cut");
       artMap = null;
+      failed = target ?? null;
       paintArt();
+      report();
     } else if (src.length <= MAX_PNG && /^data:image\/png;base64,[A-Za-z0-9+/]+=*$/.test(src)) {
       const image = new Image();
       image.className = "native-backdrop-still";
@@ -150,6 +179,7 @@ export function installMenuBackdrop(): void {
         root().append(image);
         setSource("static");
         live(true);
+        report();
       };
       image.src = src;
     }

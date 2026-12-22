@@ -33,8 +33,6 @@ const NEARBY_LIGHTS =
 const NO_SLIDE =
   "It stops a practice landing outside the simulation. The desktop client's practice mode has no such stop yet.";
 const BOUNCE = "Bounced light. The desktop client's Enhanced and Cinematic looks don't draw it yet.";
-const MENU_MAPS =
-  "The maps behind the website's menu. The desktop client shows its own choice of maps there and can't change it yet.";
 const CLOUDS = "Volumetric clouds. The desktop client's Enhanced and Cinematic looks don't draw them yet.";
 
 /**
@@ -287,7 +285,7 @@ const ROWS: Record<string, Gate> = {
   "graphics/Display/Aspect ratio": needs("graphicsAspect"),
   "graphics/Display/Fit": needs("graphicsAspect", "graphicsAspectFit"),
   "graphics/Sharpness/Sharp pixels": needs("graphicsPixelated"),
-  "graphics/Menus/Main menu maps": excluded(MENU_MAPS),
+  "graphics/Menus/Main menu maps": menuOnly,
   "graphics/Menus/Menu background": needs("graphicsMenuBackground"),
   "graphics/Menus/Loadout previews": excluded(
     "The desktop client draws Loadout previews in the game and redraws them only when something changes.",
