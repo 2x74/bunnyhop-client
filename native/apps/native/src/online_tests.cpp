@@ -135,6 +135,7 @@ int main() {
     requests = 0;
     load();
     check(requests == 2, "cached objects should only fetch current detail and manifest");
+    check(std::filesystem::hard_link_count(first.content_root / "materials/test.vmt") > 1, "a map file is kept twice");
     std::filesystem::remove(cache / "index" / "bhop_test.json");  // Older client cache migration.
     offline = true;
     requests = 0;
