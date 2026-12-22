@@ -194,6 +194,14 @@ int run(const native::Options &opt) {
     native::Input input;
     input.set_sensitivity(opt.sensitivity);
     native::SdlSession sdl;
+    const auto assets = native::resource("native-assets", BUNNYHOP_NATIVE_ASSET_ROOT);
+    const auto menu_path = opt.menu_html == BUNNYHOP_MENU_HTML ? native::resource("menu.html", opt.menu_html)
+                                                               : native::data_location::from_utf8(opt.menu_html);
+    const auto manifest_path = native::resource("native-manifest.json", BUNNYHOP_NATIVE_MANIFEST);
+    // Hashes 150 MB, which fits beside opening the window.
+    auto checked_identity = std::async(std::launch::async, [&] {
+        return native::load_release_identity(manifest_path, menu_path, assets);
+    });
     auto window_and_gl = native::create_window_and_gl(opt);
     auto &window = window_and_gl.window;
     native::Gl gl;
@@ -204,10 +212,6 @@ int run(const native::Options &opt) {
         const auto *name = gl.GetString(GL_RENDERER);
         return name ? std::string(reinterpret_cast<const char *>(name)) : std::string();
     }();
-    const auto assets = native::resource("native-assets", BUNNYHOP_NATIVE_ASSET_ROOT);
-    const auto menu_path = opt.menu_html == BUNNYHOP_MENU_HTML ? native::resource("menu.html", opt.menu_html)
-                                                               : native::data_location::from_utf8(opt.menu_html);
-    const auto manifest_path = native::resource("native-manifest.json", BUNNYHOP_NATIVE_MANIFEST);
     native::NativeHud hud(gl, assets);
     native::HudLayoutEditor hud_editor;
     native::HudDemoState hud_demo;
@@ -236,7 +240,7 @@ int run(const native::Options &opt) {
     std::optional<data_location::Choice> data_choice;
     std::string data_notice, last_data_state;
     const auto startup_data = native::initialize_data_directory(cache);
-    const auto identity = native::load_release_identity(manifest_path, menu_path, assets);
+    const auto identity = checked_identity.get();
     const auto *gl_version = gl.GetString(GL_VERSION);
     native::log::open(
             cache,

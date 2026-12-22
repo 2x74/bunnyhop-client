@@ -162,7 +162,15 @@ DataPaths resolve_data_folder(const Options &opt, SDL_Window *window, DataMovePr
 std::string read_text(const std::filesystem::path &path) {
     std::ifstream file(path, std::ios::binary);
     if (!file) throw std::runtime_error("Cannot open " + native::data_location::utf8(path));
-    return {std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>()};
+    std::error_code unknown_size;
+    const auto size = std::filesystem::file_size(path, unknown_size);
+    std::string text(unknown_size ? 0 : size_t(size), '\0');
+    file.read(text.data(), std::streamsize(text.size()));
+    text.resize(size_t(file.gcount()));
+    // Whatever is left when the size was unknown or the file is growing.
+    file.clear();
+    text.append(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());
+    return text;
 }
 
 std::string file_hash(const std::filesystem::path &path, const std::string &mode) {
