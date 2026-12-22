@@ -17,6 +17,8 @@ export interface ExitGameDeps {
   uploading: () => boolean;
   /** The one question; true to exit. */
   confirm: () => Promise<boolean>;
+  /** Said while a run's upload gets its moment. */
+  waiting?: () => void;
   /** Tells the host to quit. */
   quit: () => void;
   waitMs?: number;
@@ -28,6 +30,7 @@ export async function exitGame(deps: ExitGameDeps, ask: boolean): Promise<boolea
   if (ask && deps.runInProgress() && !(await deps.confirm())) return false;
   const sleep = deps.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
   const waitMs = deps.waitMs ?? EXIT_UPLOAD_WAIT_MS;
+  if (deps.uploading()) deps.waiting?.();
   for (let waited = 0; deps.uploading() && waited < waitMs; waited += UPLOAD_POLL_MS) await sleep(UPLOAD_POLL_MS);
   deps.quit();
   return true;

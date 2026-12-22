@@ -22,17 +22,18 @@ export const UI_CUES = [
  * The host has the website's Old sound set (Settings → Audio → Game sounds): what that set plays for a cue it has no
  * file for.
  */
-function sendCue(id: string, gain: number, rate: number): void {
+export function hostCue(id: string, gain: number, rate: number): { id: string; gain: number; rate: number } {
   const standIn = STAND_INS.old[id as SfxId];
-  const cue = standIn?.id ?? id;
   const level = gain * (standIn?.gain ?? 1);
   const pitch = rate * (standIn?.rate ?? 1);
-  send({
-    type: "audioCue",
-    id: cue,
+  return {
+    id: standIn?.id ?? id,
     gain: Math.max(0, Math.min(1, level)),
     rate: Math.max(0.25, Math.min(4, pitch)),
-  });
+  };
+}
+function sendCue(id: string, gain: number, rate: number): void {
+  send({ type: "audioCue", ...hostCue(id, gain, rate) });
 }
 let installed = false,
   lastHover: Element | null = null,

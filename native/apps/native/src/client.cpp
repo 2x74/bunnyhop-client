@@ -461,6 +461,7 @@ int run(const native::Options &opt) {
     native::AskAgain spectate_again;
     native::WatchedHud watched_hud;
     native::AutoRestart auto_restart;
+    native::LaterCard later_card;
     native::RacePicker race_picker;
     native::StartPoints start_points;
     native::KeptCheckpoints kept_checkpoints;
@@ -1890,6 +1891,12 @@ int run(const native::Options &opt) {
                 if (input_timeline.released_until_keyup(code, down, repeat)) return;
                 // In a room with voice the push to talk key talks, even where it shares a key (X: teleport).
                 if (room_bridge.voice().key(code, down, repeat)) return;
+                // On a finish: Enter goes to the next map, and the item a run unlocked has a key of its own.
+                if (down && !repeat && prefs.hud && !viewer.active && !hud_editor.active())
+                    if (const auto press = hud.result.press(code, double(SDL_GetTicksNS()) / 1e9)) {
+                        if (menu && menu_ready) menu->evaluate_js(native::result_press_script(*press));
+                        return;
+                    }
                 std::string command_bind;
                 if (down && !repeat) {
                     const auto binds = preferences.find("cmdBinds");
@@ -3558,6 +3565,11 @@ int run(const native::Options &opt) {
                             || message.value("track", ~0u) != active_track)
                             continue;
                         hud.extras.leaderboard(message.value("place", 0u), message.value("topPercent", 0.));
+                    } else if (type == "runEarned" || type == "runStanding" || type == "runNext" || type == "runWorn") {
+                        const double seconds = double(SDL_GetTicksNS()) / 1e9;
+                        hud.result.earned_message(type, message, seconds, prefs.hud && !viewer.active);
+                    } else if (type == "runLater") {
+                        later_card.set(message);
                     } else if (type == "runService") {
                         updater.service_status(
                                 message.value("generation", uint64_t(-1)), message.value("status", std::string())
@@ -4436,6 +4448,27 @@ int run(const native::Options &opt) {
                     audio.play("countdown_tick");
                 else
                     act("restart", false, true);
+            }
+        }
+        // The result stays up until the next attempt; what the run earned lands on it one after another.
+        {
+            const double seconds = double(SDL_GetTicksNS()) / 1e9;
+            const bool menu_shown = menu && menu->visible();
+            const auto play_cue = [&](std::string_view id, float gain, float rate) {
+                audio.play(std::string(id), gain, rate);
+            };
+            if (hud.result.visible(seconds) && (!core || run_state.status != 2 || room.spectator_target))
+                hud.result.reset();
+            hud.result.earned.tick(seconds, menu_shown, menu_reduced_motion, play_cue);
+            if (const auto left = hud.result.earned.take_left(); left && menu && menu_ready)
+                menu->evaluate_js(native::earned_left_script(*left));
+            const bool run_going = core && run_state.status == 1;
+            if (later_card.take(seconds, core && !run_going && !menu_shown && !viewer.active && prefs.hud)) {
+                hud.toasts.push(
+                        later_card.text.view(), seconds, 5, native::ToastTone::unlock, later_card.title.view()
+                );
+                play_cue(later_card.cue.id.view(), later_card.cue.gain, later_card.cue.rate);
+                if (menu && menu_ready) menu->evaluate_js("window.bunnyhopNativeMenu?.onLaterTold?.()");
             }
         }
         int width = 0, height = 0;

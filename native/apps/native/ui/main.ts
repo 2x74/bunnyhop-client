@@ -12,10 +12,23 @@ import "../../web/src/style.css";
 import "./native.css";
 import { paintLoading } from "./loading-panel";
 import { api } from "../../web/src/api";
-import { accountChanged, setReplayIntro } from "../../web/src/ui/account-state";
+import {
+  accountChanged,
+  myProfile,
+  onMyProfile,
+  refreshMyProfile,
+  setReplayIntro,
+} from "../../web/src/ui/account-state";
+import { noteStanding } from "../../web/src/overall";
+import { equipNow } from "../../web/src/equip-now";
+import { noteVerifiedRun } from "../../web/src/ui/share";
+import { lastKnownMe } from "../../web/src/api";
+import { NativeRunEarned } from "./run-earned";
+import { finishOf, NativeNextMap } from "./next-map";
+import { TUTORIAL_MAP } from "./tutorial-entry";
 import { localName } from "../../web/src/ui/account";
 import { h } from "../../web/src/ui/dom";
-import { fetchMapIndex, mapBrowser, closeMapPanel, mapTier } from "../../web/src/ui/maps";
+import { fetchMapIndex, mapBrowser, closeMapPanel, mapTier, onlineMaps } from "../../web/src/ui/maps";
 import { MapZoneWarning } from "./map-zone-warning";
 import { onNavigate } from "../../web/src/ui/nav";
 import { recapPath } from "../../web/src/recap";
@@ -92,7 +105,7 @@ import { gainLogs } from "../../web/src/ssj";
 import { pauseScreen } from "./pause-menu";
 import { NativeRunGuard } from "./run-guard-native";
 import { SoloTier } from "./solo-tier";
-import { setGameInfo } from "../../web/src/feedback/state";
+import { noteSubmittedRun, setGameInfo } from "../../web/src/feedback/state";
 import { latestMouseDiagnostics } from "./mouse-diagnostics";
 import { installMenuBackdrop, requestBackdrop, syncBackdrop } from "./menu-backdrop";
 import {
@@ -903,6 +916,7 @@ function receive(value: unknown): void {
   applyChatFeatures(value);
   if (applied) applySemanticPalette(state.settings.colorBlind);
   // A newly picked map is up: the next Esc in game is the pause menu, not the browser it was picked from.
+  if (applied && state.map && state.map !== mapBefore) nextMap.opened(state.style);
   if (applied && state.map && state.map !== mapBefore && !state.playback.active && LEAVE_FOR_GAME.has(screen)) {
     backStack = [];
     screen = "home";
@@ -977,6 +991,7 @@ function exitFromMenu(ask: boolean): void {
       uploading: () => uploadingStatus(runServiceStatus),
       confirm: () =>
         confirmDialog({ title: "Exit the game?", body: "The run you're on won't be saved.", confirm: "Exit game" }),
+      waiting: () => notice("Sending your run first."),
       quit: () => send({ type: "quit" }),
     },
     ask,
@@ -1111,6 +1126,40 @@ const gauntlet = new NativeGauntlet({
     };
   },
 });
+const gameBinds = () => ({ binds: state.settings.binds, cmdBinds: state.settings.cmdBinds });
+// The overall place and rank title before a run: every fresh own profile says them (web online.ts).
+onMyProfile(noteStanding);
+/** The rows of a verified run on the finish card. */
+const runEarned = new NativeRunEarned({
+  send,
+  profile: myProfile,
+  forget: () => {
+    refreshMyProfile();
+    forgetBoards();
+  },
+  account: () => lastKnownMe()?.id ?? null,
+  binds: gameBinds,
+  keyLabel,
+  equip: equipNow,
+});
+/** Enter on the finish card. */
+const nextMap = new NativeNextMap({
+  send,
+  index: fetchMapIndex,
+  online: (style) => onlineMaps(style),
+  kind: (run) => ({
+    practice: state.practice.active || run.map === TUTORIAL_MAP,
+    multiplayer: !!roomService.view.id,
+    racing: currentRace(run) !== null,
+    gauntlet: !!gauntlet.id,
+    queued: false,
+  }),
+  bound: (code) => {
+    const { binds, cmdBinds } = gameBinds();
+    return !!cmdBinds[code] || Object.values(binds).some((keys) => keys.includes(code));
+  },
+  open: (map) => selectMap(map),
+});
 const runService = new NativeRunService({
   api,
   dpi: profileDpi,
@@ -1131,6 +1180,19 @@ const runService = new NativeRunService({
   }),
   dailyLine: (result, run) => nativeDaily.result(result, run),
   holdGauntlet: (attempt, generation) => gauntlet.holds(attempt, generation),
+  verified: (generation, result, run) => {
+    void runEarned.verified(generation, result);
+    noteSubmittedRun(result.id);
+    if (!run) return;
+    noteVerifiedRun({
+      runId: result.id,
+      map: run.map,
+      style: run.style,
+      track: run.track,
+      time: result.time ?? finishSummary?.seconds ?? 0,
+      rank: result.pb ? (result.rank ?? null) : null,
+    });
+  },
   savedRunUploaded: (map) => send({ type: "hudToast", text: `Your saved run on ${map} was uploaded.`, ms: 5000 }),
   uploads: nativeUploadStore,
   version: () => api.version(),
@@ -1143,6 +1205,7 @@ const runService = new NativeRunService({
     if (message.status === "verified") refreshAccount();
   },
 });
+window.addEventListener("online", () => setTimeout(() => runService.online(), 1500 + Math.random() * 3000));
 // Replay headers carry the display name the web stamps on its own (account.ts's local name, "player" when signed out
 // or a guest without one). Sent at start, on account changes and whenever a rename lands, never repeated otherwise.
 let sentPlayerName: string | null = null;
@@ -1185,6 +1248,8 @@ window.bunnyhopNativeMenu = {
   onGainLog: (value) => nativeGainLogs.own(value),
   onRunEvent: (value) => {
     void runService.receive(value);
+    const run = finishOf(value);
+    if (run) void nextMap.finished(run);
   },
   open: (next, focus) => {
     if (next === "intro") {
@@ -1220,6 +1285,10 @@ window.bunnyhopNativeMenu = {
   settle,
   onLeaveMap: teardownMap,
   onReplayTimeline: applyReplayTimeline,
+  onEarnedLeft: (value) => runEarned.onLeft(value),
+  onLaterTold: () => runEarned.onTold(),
+  onResultEquip: (id) => void runEarned.onEquip(id),
+  onResultNext: () => nextMap.go(),
   onCopyStartResult: (value) => chatService.copyStart.receive(value),
   onCopyStartPlayer: (slot) => {
     void chatService.copyStart.player(slot);

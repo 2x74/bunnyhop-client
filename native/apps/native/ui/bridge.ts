@@ -215,6 +215,9 @@ export type MenuMessage =
   | import("./hud-leaderboard").HudLeaderboardMessage
   /** Avatar editor pictures (avatar-host.ts). */
   | import("./avatar-host").AvatarHostMessage
+  /** What the finish card in the game shows of a verified run (run-earned.ts), and the way on from it (next-map.ts). */
+  | import("./run-earned").EarnedMessage
+  | import("./next-map").NextMapMessage
   | RunServiceStatus;
 
 export const PRACTICE_ACTIONS = [
@@ -730,6 +733,11 @@ declare global {
       onRoomPractice?: (value: unknown) => void;
       /** The watched replay's speed graph and markers (replay-host.ts), once per replay. */
       onReplayTimeline?: (value: unknown) => void;
+      /** The finish card: rows that never had their turn, the later card shown, and its two keys (run-earned.ts, next-map.ts). */
+      onEarnedLeft?: (value: unknown) => void;
+      onLaterTold?: () => void;
+      onResultEquip?: (id: unknown) => void;
+      onResultNext?: () => void;
       /** The host's answer to Practice from here (replay-practice.ts). */
       onCopyStartResult?: (value: unknown) => void;
       onCopyStartPlayer?: (slot: number | null) => void;

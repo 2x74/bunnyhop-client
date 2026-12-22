@@ -151,14 +151,17 @@ drops pending uploads; the BHR stays on disk.
 The native host reads ghost keys, progress delta and finish milliseconds from the simulation. Account data stays
 in the menu, which forwards what the HUD shows:
 
-- `runService`: `generation`, `status`, `rank` and the verdict fields. A verified result forwards `xp`, `level` and
-  `achievements`, or `rewards: [{title, detail}]` for named unlocks (at most 12; titles up to 95 bytes, details up
-  to 127).
+- `runService`: `generation`, `status`, `rank` and the verdict fields.
+- `runEarned`, then `runStanding`: the points, XP and rows of a verified run on the finish card, as finished lines,
+  colours and sounds (`src/hud_earned.hpp` lists the fields). The host answers `onEarnedLeft({generation, ids})` with
+  the rows a restart took away; `runLater` is the one card that tells them once the player stands still.
+- `runNext`: the finish card's "Go again" and next map. Enter calls `onResultNext()`; the key of an unlocked item calls
+  `onResultEquip(id)`, answered with `runWorn`.
 - `hudLeaderboard`: `{type: "hudLeaderboard", generation, map, style, track, place, topPercent}` once the board
   entry is fetched. `place` is the board rank, `topPercent` is optional in (0, 100], and `place: 0` clears it.
   Replies for another run, map, style or track are ignored.
 
-The menu sends these from `ui/run-rewards.ts` and `ui/hud-leaderboard.ts`. Neither affects recording or
+The menu sends these from `ui/run-earned.ts`, `ui/next-map.ts` and `ui/hud-leaderboard.ts`. Neither affects recording or
 verification.
 
 The HUD layout editor runs in the host, over the game (`src/hud_editor.cpp`): F2 or Settings → HUD → Edit layout
