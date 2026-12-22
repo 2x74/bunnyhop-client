@@ -37,7 +37,9 @@ int main(int argc, char **argv) {
             );
             models.first_person_robe_visibility(job.value("firstPersonRobe", true));
             models.cosmetics(
-                    job.value("outfit", "outfit-cream"), job.value("loadout", "2;knife-carrot;fin-garden;glove-knit")
+                    job.value("outfit", "outfit-cream"),
+                    job.value("loadout", "2;knife-carrot;fin-garden;glove-knit"),
+                    job.value("continuation", "")
             );
             gl.ColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
             gl.DepthMask(GL_TRUE);

@@ -31,7 +31,7 @@ inline void sample_triangle(const std::array<double, 9> &p, std::vector<float> &
 
 // An exported mesh as the client keeps it: interleaved vertices and the triangles' indices.
 struct MeshView {
-    std::span<const float> vertices;
+    std::vector<float> vertices;
     size_t stride = 26;
     std::vector<uint32_t> indices;
 
@@ -120,6 +120,27 @@ inline std::vector<float> hand_points(
         if (std::hypot(sampled[i], sampled[i + 1]) < reach && sampled[i + 2] > lowest && sampled[i + 2] < highest)
             kept.insert(kept.end(), sampled.begin() + long(i), sampled.begin() + long(i + 3));
     return kept;
+}
+
+// The gap over the thumb, which lies across the grip under the guard: closed by a sheet of points standing on it, up
+// past the knot, so a charm slides down its front instead of staying there as on a shelf (anchors.ts measure).
+struct ThumbShelf {
+    std::array<V3, 3> joints{};
+    double top = 0;
+};
+
+inline void shelf_points(const ThumbShelf &shelf, std::vector<float> &out) {
+    constexpr double shelf_step = .11;
+    for (size_t segment = 0; segment + 1 < shelf.joints.size(); segment++) {
+        const auto &a = shelf.joints[segment], &b = shelf.joints[segment + 1];
+        const double length = chain_detail::length(b[0] - a[0], b[1] - a[1], b[2] - a[2]);
+        const int columns = int(std::ceil(length / shelf_step));
+        for (int i = 0; i <= columns; i++) {
+            const double x = a[0] + (b[0] - a[0]) * i / columns, y = a[1] + (b[1] - a[1]) * i / columns;
+            for (double z = a[2] + (b[2] - a[2]) * i / columns; z < shelf.top; z += shelf_step)
+                out.insert(out.end(), {float(x), float(y), float(z)});
+        }
+    }
 }
 
 }  // namespace native_charm

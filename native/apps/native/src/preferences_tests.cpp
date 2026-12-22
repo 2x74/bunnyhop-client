@@ -2,6 +2,7 @@
 #include "input_binds.hpp"
 #include "settings.hpp"
 #include <cassert>
+#include <cmath>
 #include <iostream>
 #include <set>
 
@@ -53,6 +54,32 @@ void preference_changes() {
     assert(native::patch_settings(original, settings) == settings);
 }
 
+// A style without a sensitivity of its own follows Sensitivity; one with its own keeps it, at any m_yaw.
+void style_sensitivity() {
+    const auto original = native::default_settings();
+    assert(original.at("styleSensWonly") == 0 && original.at("styleSensHsw") == 0);
+    auto settings = native::patch_settings(original, {{"sensitivity", 1.5}, {"styleSensWonly", 3.25}});
+    auto prefs = native::Preferences::from_settings(settings);
+    assert(prefs.sensitivity_in("autohop") == 1.5 && prefs.sensitivity_in("wonly") == 3.25);
+    settings = native::patch_settings(settings, {{"sensitivity", 2.5}});
+    prefs = native::Preferences::from_settings(settings);
+    assert(prefs.sensitivity_in("autohop") == 2.5 && prefs.sensitivity_in("wonly") == 3.25);
+    // The box's range at a custom m_yaw, as the website clamps it.
+    prefs = native::Preferences::from_settings(
+            native::patch_settings(settings, {{"mYaw", .044}, {"styleSensWonly", 80}, {"styleSensHsw", .001}})
+    );
+    assert(std::abs(prefs.sensitivity_in("wonly") - 50) < 1e-9 && prefs.sensitivity_in("hsw") == .01);
+    prefs = native::Preferences::from_settings(native::patch_settings(settings, {{"styleSensWonly", 0}}));
+    assert(prefs.sensitivity_in("wonly") == 2.5);
+    bool rejected = false;
+    try {
+        native::patch_settings(original, {{"styleSensWonly", 101}});
+    } catch (const std::runtime_error &) {
+        rejected = true;
+    }
+    assert(rejected);
+}
+
 void bind_changes() {
     native::BindTable table;
     const nlohmann::json binds = {
@@ -87,6 +114,7 @@ void bind_changes() {
 
 int main() {
     preference_changes();
+    style_sensitivity();
     bind_changes();
     std::cout << "Typed settings snapshots, bind reloads, shared keys and wheel binds passed\n";
 }

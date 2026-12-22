@@ -151,3 +151,36 @@ export function turnLevel(S: Float32Array, r: Rig, sub: number[], bone: number, 
     S.set(TMP, i * 12);
   }
 }
+
+/** A bone's posed joint (model space) from its skinning matrix, into out. */
+export function jointOf(S: Float32Array, r: Rig, i: number, out: Float64Array): Float64Array {
+  const B = r.bind, o = i * 12, x = B[o + 3], y = B[o + 7], z = B[o + 11];
+  for (let k = 0; k < 3; k++) out[k] = S[o + k * 4] * x + S[o + k * 4 + 1] * y + S[o + k * 4 + 2] * z + S[o + k * 4 + 3];
+  return out;
+}
+
+const PJ = new Float64Array(3), CJ = new Float64Array(3);
+/**
+ * Turns the bones `sub` about `bone`'s posed joint so the way to `child`'s joint goes `f` (0..1) of the way round to the
+ * direction (tx, ty, tz), by at most `max` degrees (hop-shape.ts, cheer.ts: limbs that open or point).
+ */
+export function turnToward(S: Float32Array, r: Rig, sub: number[], bone: number, child: number, tx: number, ty: number, tz: number, f: number, max = 180): void {
+  if (f <= 0) return;
+  jointOf(S, r, bone, PJ), jointOf(S, r, child, CJ);
+  const dx = CJ[0] - PJ[0], dy = CJ[1] - PJ[1], dz = CJ[2] - PJ[2];
+  const ld = Math.hypot(dx, dy, dz), lt = Math.hypot(tx, ty, tz);
+  if (ld < 1e-6 || lt < 1e-6) return;
+  let kx = dy * tz - dz * ty, ky = dz * tx - dx * tz, kz = dx * ty - dy * tx;
+  const sn = Math.hypot(kx, ky, kz);
+  if (sn < 1e-6 * ld * lt) return;
+  (kx /= sn), (ky /= sn), (kz /= sn);
+  const a = Math.min(Math.atan2(sn, dx * tx + dy * ty + dz * tz) * f, max * D2R), c = Math.cos(a), s = Math.sin(a), t = 1 - c;
+  M[0] = t * kx * kx + c, M[1] = t * kx * ky - s * kz, M[2] = t * kx * kz + s * ky;
+  M[4] = t * kx * ky + s * kz, M[5] = t * ky * ky + c, M[6] = t * ky * kz - s * kx;
+  M[8] = t * kx * kz - s * ky, M[9] = t * ky * kz + s * kx, M[10] = t * kz * kz + c;
+  for (let k = 0; k < 3; k++) M[k * 4 + 3] = PJ[k] - (M[k * 4] * PJ[0] + M[k * 4 + 1] * PJ[1] + M[k * 4 + 2] * PJ[2]);
+  for (const i of sub) {
+    concat(M, 0, S, i * 12, TMP, 0);
+    S.set(TMP, i * 12);
+  }
+}

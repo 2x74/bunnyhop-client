@@ -14,10 +14,12 @@
 #include "menu_tour.hpp"
 #include "menu_pb.hpp"
 #include "backbuffer_png.hpp"
+#include "process_memory.hpp"
 #include <atomic>
 #include <chrono>
 #include <future>
 #include <list>
+#include <utility>
 
 namespace native {
 struct BackdropMap {
@@ -25,29 +27,34 @@ struct BackdropMap {
     std::vector<native::tour::Shot> shots;
 };
 
-// A new map context and its camera plan (main thread). Gameplay settings are
-// applied only so bh_reset can place doors, trains and other brush entities.
-inline BackdropMap load_backdrop_map(const std::filesystem::path &bsp, const std::filesystem::path &content) {
+// A new map context whose map loads on the core's worker; call plan_backdrop_map once that is done (main thread).
+inline BackdropMap begin_backdrop_map(const std::filesystem::path &bsp, const std::filesystem::path &content) {
     BackdropMap out;
     // Also bound cached/local BSPs before the core allocates/parses them.
     if (std::filesystem::file_size(bsp) > (32u << 20)) throw std::runtime_error("Backdrop BSP exceeds 32 MiB");
     out.core.reset(bh_create());
     if (!out.core) throw std::runtime_error("Could not create backdrop map context");
-    if (!bh_load_map(
+    if (!bh_load_map_begin(
                 out.core.get(),
                 native::data_location::utf8(bsp).c_str(),
                 content.empty() ? nullptr : native::data_location::utf8(content).c_str()
         ))
         throw std::runtime_error(std::string("Backdrop map: ") + bh_last_error(out.core.get()));
+    return out;
+}
+
+// The loaded map's camera plan. Gameplay settings are applied only so bh_reset can place doors, trains and other brush
+// entities.
+inline void plan_backdrop_map(BackdropMap &map) {
+    BhContext *core = map.core.get();
     BhSettings settings{};
     bh_default_settings(&settings);
-    if (bh_set_settings(out.core.get(), &settings)) bh_reset(out.core.get());
+    if (bh_set_settings(core, &settings)) bh_reset(core);
     size_t bytes = 0;
-    const char *raw = bh_entities_json(out.core.get(), &bytes);
+    const char *raw = bh_entities_json(core, &bytes);
     const auto entities =
             raw && bytes ? nlohmann::json::parse(raw, raw + bytes, nullptr, false) : nlohmann::json::array();
-    BhContext *core = out.core.get();
-    out.shots = native::tour::shots(
+    map.shots = native::tour::shots(
             native::tour::anchors(entities),
             [core](const native::tour::Vec &from, const native::tour::Vec &dir, double max) {
                 const float start[3] = {float(from[0]), float(from[1]), float(from[2])};
@@ -60,7 +67,6 @@ inline BackdropMap load_backdrop_map(const std::filesystem::path &bsp, const std
                                : max;
             }
     );
-    return out;
 }
 
 // The bound read framebuffer's pixels, rows bottom-up as GL reads them. Read before SwapWindow.
@@ -129,12 +135,12 @@ public:
     // A gameplay download is starting: stop competing for the cache. A scene
     // already on screen stays until the game map actually loads.
     bool cancel_loading() {
-        if (!job && !pending) return false;
+        if (!job && !pending && !next_map) return false;
         if (job) {
             job->cancel = true;
             retired.push_back(std::move(job));
         }
-        pending.reset();
+        stop_building();
         status_ = Status::idle;
         interrupted = std::move(wanted);
         interrupted_replay = std::move(wanted_replay);
@@ -164,7 +170,7 @@ public:
         renderer.reset();
         map_.reset();
         director.reset();
-        pending.reset();
+        stop_building();
         status_ = Status::idle;
         error_.clear();
         replay_error.clear();
@@ -175,7 +181,7 @@ public:
         seconds = 0;
     }
 
-    // Once per frame. A finished download is loaded and given a native::Renderer only
+    // Once per frame. A finished download is loaded and given a native::Renderer, over several frames, only
     // when `may_build` (no gameplay download is writing the shared cache).
     void poll(bool may_build) {
         retired.remove_if([](const std::shared_ptr<Job> &j) {
@@ -190,32 +196,22 @@ public:
             }
             job.reset();
         }
-        if (pending && may_build) {
-            try {
-                auto loaded = std::make_unique<BackdropMap>(load_backdrop_map(pending->bsp, pending->content_root));
-                auto next = std::make_unique<native::Renderer>(gl, loaded->core.get(), assets);
-                next->set_viewmodel_visible(false);
-                next->set_fov(native::tour::renderer_fov());
-                director = std::make_unique<native::tour::Director>(loaded->shots);
-                next->graphics_settings(settings_);
-                renderer = std::move(next);
-                map_ = std::move(loaded);
-                if (!wanted_replay.empty()) {
-                    try {
-                        auto pb = std::make_unique<native::backdrop::PbPlayback>();
-                        pb->load(map_->core.get(), wanted_replay);
-                        replay = std::move(pb);
-                        renderer->reset_presentation();
-                    } catch (const std::exception &e) {
-                        fallback_tour(e.what());
-                    }
-                }
-                status_ = Status::ready;
-            } catch (const std::exception &e) {
-                status_ = Status::failed;
-                error_ = e.what();
+        if (!may_build || (!pending && !next_map)) return;
+        try {
+            if (pending) {
+                const auto download = std::exchange(pending, nullptr);
+                next_map = std::make_unique<BackdropMap>(begin_backdrop_map(download->bsp, download->content_root));
+            } else if (!next_renderer) {
+                if (!map_loaded()) return;
+                plan_backdrop_map(*next_map);
+                next_renderer = std::make_unique<native::Renderer>(gl, next_map->core.get(), assets, true);
+            } else if (next_renderer->poll_loading(build_budget)) {
+                show_built();
             }
-            pending.reset();
+        } catch (const std::exception &e) {
+            stop_building();
+            status_ = Status::failed;
+            error_ = e.what();
         }
     }
 
@@ -294,6 +290,11 @@ public:
 
     Status status() const { return status_; }
 
+    // draw() has something to show.
+    bool drawable() const {
+        return status_ == Status::ready && graphics_.background != native::GraphicsSettings::Background::off;
+    }
+
     const std::string &map() const { return wanted; }
 
     const std::string &error() const { return error_; }
@@ -319,6 +320,44 @@ public:
     }
 
 private:
+    // The menu waits this long per frame at most while the scene is put together.
+    static constexpr auto build_budget = std::chrono::milliseconds(8);
+
+    bool map_loaded() const {
+        const int loaded = bh_load_map_poll(next_map->core.get());
+        if (loaded < 0) throw std::runtime_error(std::string("Backdrop map: ") + bh_last_error(next_map->core.get()));
+        return loaded > 0;
+    }
+
+    void stop_building() {
+        pending.reset();
+        next_renderer.reset();
+        next_map.reset();
+    }
+
+    void show_built() {
+        next_renderer->set_viewmodel_visible(false);
+        next_renderer->set_fov(native::tour::renderer_fov());
+        next_renderer->graphics_settings(settings_);
+        director = std::make_unique<native::tour::Director>(next_map->shots);
+        renderer = std::move(next_renderer);
+        map_ = std::move(next_map);
+        if (!wanted_replay.empty()) start_replay();
+        status_ = Status::ready;
+        release_unused_memory();
+    }
+
+    void start_replay() {
+        try {
+            auto pb = std::make_unique<native::backdrop::PbPlayback>();
+            pb->load(map_->core.get(), wanted_replay);
+            replay = std::move(pb);
+            renderer->reset_presentation();
+        } catch (const std::exception &e) {
+            fallback_tour(e.what());
+        }
+    }
+
     void fallback_tour(const std::string &failure) {
         replay_error = failure;
         replay.reset();
@@ -345,6 +384,9 @@ private:
     // Cancelled loads finish on their own; their futures are dropped once ready.
     std::list<std::shared_ptr<Job>> retired;
     std::unique_ptr<native::DownloadedMap> pending;
+    // Being put together over several frames; the renderer uses the map's core, so it goes first.
+    std::unique_ptr<BackdropMap> next_map;
+    std::unique_ptr<native::Renderer> next_renderer;
     std::unique_ptr<BackdropMap> map_;
     std::unique_ptr<native::Renderer> renderer;
     std::unique_ptr<native::tour::Director> director;

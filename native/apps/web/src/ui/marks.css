@@ -33,8 +33,8 @@ a.nm-live:hover, a.nm-live:focus-visible { background: #ff5753; text-decoration:
    - glow: one soft shadow, tight enough to stay inside the name's box (names clip their overflow for the ellipsis).
    - paint: the two colours run through the letters (background-clip; no halo, a shadow behind clipped text muddies).
    - sparkle ("Shine"): the name's own colour with a bright white shine that crosses it in ~1 s, then rests.
-   Doubled classes so the name elements' own `background: none` (board buttons) can't undo them. CSS only, so long
-   boards cost nothing per frame. Under prefers-reduced-motion nothing moves: Shine is the plain colour (its shine
+   Doubled classes so the name elements' own `background: none` (board buttons) can't undo them. Between sweeps nothing
+   animates (ui/shine.ts), so resting names cost nothing per frame. Under prefers-reduced-motion nothing moves: Shine is the plain colour (its shine
    rests off the name). A stored "shimmer" reads as paint (creators.ts nameEffectOf). */
 .nm-fx { --nm-c2: color-mix(in oklab, var(--nm-c) 45%, #ffffff); }
 .nm-fx.nm-fx-glow { text-shadow: 0 0 4px color-mix(in oklab, var(--nm-c) 45%, transparent); }
@@ -53,11 +53,12 @@ a.nm-live:hover, a.nm-live:focus-visible { background: #ff5753; text-decoration:
     linear-gradient(var(--nm-c), var(--nm-c));
   -webkit-background-clip: text;
   background-clip: text;
-  animation: nm-sweep 3.4s linear infinite;
+  /* One sweep; ui/shine.ts sets the next one going, every 3.4 s (forwards: it finds the finished one by that). */
+  animation: nm-sweep 1.02s linear forwards;
 }
 @keyframes nm-sweep {
-  0% { background-position: 120% 0, 0 0; }
-  30%, 100% { background-position: -20% 0, 0 0; }
+  from { background-position: 120% 0, 0 0; }
+  to { background-position: -20% 0, 0 0; }
 }
 @media (prefers-reduced-motion: reduce) {
   .nm-fx.nm-fx-sparkle { animation: none; }
@@ -75,16 +76,19 @@ body.potato .nm-fx.nm-fx-sparkle { animation: none; }
 .nm-gifter.animated { position:relative; }
 .nm-gifter.animated::after { content:""; position:absolute; inset:0; pointer-events:none;
   -webkit-mask:url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2024%2024%22%3E%3Cpath%20fill-rule%3D%22evenodd%22%20d%3D%22M12%208C8.8%208%204.5%207.4%204.5%204.4c0-4.1%205.4-4.5%207.5.2%202.1-4.7%207.5-4.3%207.5-.2%200%203-4.3%203.6-7.5%203.6ZM10.3%205.9C9.1%203.4%206.5%203.3%206.5%204.4c0%20.7%201.4%201.3%203.8%201.5Zm3.4%200c2.4-.2%203.8-.8%203.8-1.5%200-1.1-2.6-1-3.8%201.5Z%22%2F%3E%3Cpath%20d%3D%22M3%207h8v5H3zm10%200h8v5h-8zM4%2014h7v7H5a1%201%200%200%201-1-1zm9%200h7v6a1%201%200%200%201-1%201h-6z%22%2F%3E%3C%2Fsvg%3E") center/contain no-repeat; mask:url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2024%2024%22%3E%3Cpath%20fill-rule%3D%22evenodd%22%20d%3D%22M12%208C8.8%208%204.5%207.4%204.5%204.4c0-4.1%205.4-4.5%207.5.2%202.1-4.7%207.5-4.3%207.5-.2%200%203-4.3%203.6-7.5%203.6ZM10.3%205.9C9.1%203.4%206.5%203.3%206.5%204.4c0%20.7%201.4%201.3%203.8%201.5Zm3.4%200c2.4-.2%203.8-.8%203.8-1.5%200-1.1-2.6-1-3.8%201.5Z%22%2F%3E%3Cpath%20d%3D%22M3%207h8v5H3zm10%200h8v5h-8zM4%2014h7v7H5a1%201%200%200%201-1-1zm9%200h7v6a1%201%200%200%201-1%201h-6z%22%2F%3E%3C%2Fsvg%3E") center/contain no-repeat; }
-.nm-gifter.gifter-gold.animated::after { background:linear-gradient(115deg, transparent 38%, rgba(255,248,214,.95) 50%, transparent 62%) 100% 0/300% 100% no-repeat; animation:gift-glint 3.2s ease-in-out infinite; }
+.nm-gifter.gifter-gold.animated::after { background:linear-gradient(115deg, transparent 38%, rgba(255,248,214,.95) 50%, transparent 62%) 100% 0/300% 100% no-repeat; animation:gift-glint 1.12s ease-in-out forwards; }
 .nm-gifter.gifter-prism.animated::after { background:linear-gradient(90deg, var(--gift-a), var(--gift-b), var(--gift-c), var(--gift-a)) 0 0/200% 100%; animation:gift-flow 4s linear infinite; }
-@keyframes gift-glint { 0% {background-position:100% 0} 35%,100% {background-position:0 0} }
+@keyframes gift-glint { from {background-position:100% 0} to {background-position:0 0} } /* every 3.4 s: ui/shine.ts */
 @keyframes gift-flow { from {background-position:100% 0} to {background-position:0 0} }
 /* Special badges (creators.ts SPECIAL_BADGES): an icon like the gift; gold ones get Gold Gifter's glint, cut to the
    badge's own shape (--mask, set by ui/marks.ts). */
 .nm-special { display:inline-flex; width:.95em; height:.95em; flex-shrink:0; position:relative; }
 .nm-special svg { width:100%; height:100%; overflow:visible; }
 .nm-special.gold::after { content:""; position:absolute; inset:0; pointer-events:none; -webkit-mask:var(--mask) center/contain no-repeat; mask:var(--mask) center/contain no-repeat;
-  background:linear-gradient(115deg, transparent 38%, rgba(255,248,214,.95) 50%, transparent 62%) 100% 0/300% 100% no-repeat; animation:gift-glint 3.2s ease-in-out infinite; }
+  background:linear-gradient(115deg, transparent 38%, rgba(255,248,214,.95) 50%, transparent 62%) 100% 0/300% 100% no-repeat; animation:gift-glint 1.12s ease-in-out forwards; }
 @media (prefers-reduced-motion:reduce) { .nm-special.gold::after { display:none } }
 @media (prefers-reduced-motion:reduce) { .nm-gifter.animated::after {animation:none} .nm-gifter.gifter-gold.animated::after {display:none} }
-
+/* The home page: names keep their colours, gradients and badges, but nothing sweeps over them (their shine was about a
+   fifth of what the page cost to show). Pointing at a name or a gold badge plays it once (ui/shine.ts doesn't repeat
+   it here), and Prism's colours flow while you point. Every other page as above. */
+.home .nm-fx.nm-fx-sparkle:not(:hover), .home .nm-gifter.animated:not(:hover)::after, .home .nm-special.gold:not(:hover)::after { animation:none; }

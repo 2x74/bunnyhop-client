@@ -65,6 +65,12 @@ const TIES: Readonly<Record<string, { guard: TieSpec; pommel?: TieSpec; guardOff
   bayonet: { guard: { how: "neck" }, clamp: { cord: [60, 200] } },
   candycane: { guard: { how: "neck" }, clamp: { cord: [50, 120], size: [80, 130] } },
   sprouts: { guard: { how: "neck" }, clamp: { cord: [70, 180], size: [90, 140] } },
+  // The tools (v0.1.0): no guard to tie to on the spoon and the hammer, so round the handle, clear of the glove; the
+  // snips' bolt is right over the finger, so their butt.
+  spoon: { guard: { how: "neck", role: 1, z: 4, turn: 0 }, pommelOff: true, clamp: { cord: [100, 180], size: [80, 120] } },
+  hammer: { guard: { how: "neck", role: 1, z: 4.3, turn: 40 }, pommelOff: true, clamp: { cord: [100, 120], size: [80, 110] } },
+  snips: { guard: { how: "neck" }, guardOff: true, pommelClamp: { cord: [70, 200] } },
+  brush: { guard: { how: "neck" }, clamp: { cord: [80, 200], size: [80, 120] } },
 };
 const DEFAULT_TIE: TieSpec = { how: "neck" };
 

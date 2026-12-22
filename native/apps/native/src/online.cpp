@@ -292,10 +292,21 @@ bool file_matches(const std::filesystem::path &path, const std::string &sha, siz
     const auto size = std::filesystem::file_size(path, error);
     if (error || size > max_size) return false;
     std::ifstream stream(path, std::ios::binary);
-    Bytes bytes((std::istreambuf_iterator<char>(stream)), std::istreambuf_iterator<char>());
-    const bool matches = bytes.size() == size && hash(bytes) == sha;
+    Bytes bytes(size_t(size), 0);
+    stream.read(reinterpret_cast<char *>(bytes.data()), std::streamsize(size));
+    const bool matches = uint64_t(stream.gcount()) == size && hash(bytes) == sha;
     if (matches && download_stats) download_stats->cached();
     return matches;
+}
+
+// The object under the name the game loads it by. A link rather than a copy, so that a map isn't kept on disk twice;
+// file systems without links get the copy.
+void place(const std::filesystem::path &object, const std::filesystem::path &destination) {
+    std::filesystem::create_directories(destination.parent_path());
+    std::error_code error;
+    std::filesystem::remove(destination, error);
+    std::filesystem::create_hard_link(object, destination, error);
+    if (error) std::filesystem::copy_file(object, destination, std::filesystem::copy_options::overwrite_existing);
 }
 
 void report_cached(const LoadProgressCallback &progress, uint64_t size, bool offline) {
@@ -556,8 +567,7 @@ struct MapTransfer {
                 }
                 if (std::filesystem::file_size(*source) != object.size)
                     throw std::runtime_error("Content size mismatch");
-                std::filesystem::create_directories(destination.parent_path());
-                std::filesystem::copy_file(*source, destination, std::filesystem::copy_options::overwrite_existing);
+                place(*source, destination);
             } catch (const std::exception &error) {
                 throw std::runtime_error("Map content " + path + ": " + error.what());
             }
@@ -650,8 +660,7 @@ struct MapTransfer {
         }
         const auto route = "/api/bsp/" + sha + ".bsp";
         const auto object = asset(cache, sha, route, limits.bsp, cancel, transfer_progress(), offline, fetch);
-        std::filesystem::create_directories(directory);
-        std::filesystem::copy_file(object, bsp, std::filesystem::copy_options::overwrite_existing);
+        place(object, bsp);
         return bsp;
     }
 
@@ -740,8 +749,7 @@ void download_classic_sounds(
         const auto object = asset(cache, sha, "/content/" + sha, size, nullptr, {}, false, fetch);
         if (std::filesystem::file_size(object) != size) throw std::runtime_error("Optional sound size mismatch");
         const auto dest = cache / "classic" / name;
-        std::filesystem::create_directories(dest.parent_path());
-        std::filesystem::copy_file(object, dest, std::filesystem::copy_options::overwrite_existing);
+        place(object, dest);
     }
 }
 

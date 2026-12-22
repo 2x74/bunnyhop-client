@@ -20,7 +20,7 @@
 
 import { supporterGiftWave } from "./gift";
 import { UnlockPress } from "./unlock-press";
-import { SFX, SFX_IDS, type SfxId } from "./catalog";
+import { inSets, SFX, SFX_IDS, soundDef, STAND_INS, type SfxId, type SoundSet } from "./catalog";
 import { assetUrl, manifest, otherFormat, preferredFormat, sfxPath, type AudioFormat } from "./assets";
 import { mergeDuck, type DuckState } from "./wr-music";
 
@@ -39,6 +39,8 @@ interface Voice {
   gain: GainNode;
   panner: PannerNode | null;
   id: string;
+  /** The gain it started at (soften). */
+  level: number;
   started: number;
   ends: number;
 }
@@ -103,6 +105,12 @@ export class AudioEngine {
   private songSrc: AudioBufferSourceNode | null = null;
   /** Shipped sounds: id -> decoded variants. */
   private bank = new Map<string, AudioBuffer[]>();
+  /** The sounds that differ between the sets (Settings → Audio → Game sounds), each set loaded when first used. */
+  private setBanks: Record<SoundSet, Map<string, AudioBuffer[]>> = { new: new Map(), old: new Map() };
+  private setLoads: Partial<Record<SoundSet, Promise<void>>> = {};
+  private wantedSet: SoundSet = "new";
+  /** The set that plays. */
+  sounds: SoundSet = "new";
   /** Replacements (Classic CS:S sounds): id -> variants. */
   private override = new Map<string, AudioBuffer[]>();
   private pools = {} as Record<"sfx" | "ui" | "ambience", Voice[]>;
@@ -130,6 +138,7 @@ export class AudioEngine {
   /** Starts fetching + decoding every shipped SFX, creates the context and arms the first-gesture unlock. Call once. */
   init(): void {
     if (!LiveCtx) return;
+    this.sounds = this.wantedSet;
     this.loaded = this.loadBank();
     // Every event that counts as a user activation somewhere (Safari wants click / touchend; Chrome takes
     // pointerdown / keydown). Capture phase on window: nothing a screen does (stopPropagation) can swallow it. The
@@ -205,7 +214,7 @@ export class AudioEngine {
       for (let i = 0; i < POOL[b]; i++) {
         const gain = ctx.createGain();
         gain.connect(this.buses[b]);
-        this.pools[b].push({ src: null, gain, panner: null, id: "", started: 0, ends: 0 });
+        this.pools[b].push({ src: null, gain, panner: null, id: "", level: 0, started: 0, ends: 0 });
       }
     }
     for (let i = 0; i < SPATIAL_POOL; i++) {
@@ -218,25 +227,35 @@ export class AudioEngine {
       panner.rolloffFactor = 1.3;
       panner.connect(gain);
       gain.connect(this.buses.sfx);
-      this.spatial.push({ src: null, gain, panner, id: "", started: 0, ends: 0 });
+      this.spatial.push({ src: null, gain, panner, id: "", level: 0, started: 0, ends: 0 });
     }
     this.applyLevels(0);
   }
 
-  private async loadBank(): Promise<void> {
+  /**
+   * One job per file, the set's sounds (jump first) before the rest. A sound plays as soon as its first variant is in;
+   * the variants keep their order whatever order they arrive in (replay exports pick them by number).
+   */
+  private jobs(bank: Map<string, AudioBuffer[]>, ids: readonly string[], felt = false): (() => Promise<void>)[] {
     const jobs: (() => Promise<void>)[] = [];
-    for (const id of SFX_IDS) {
-      const e = manifest.sfx[id];
-      if (!e?.variants) continue;
-      jobs.push(async () => {
-        const out: AudioBuffer[] = [];
-        for (let v = 0; v < e.variants; v++) {
-          const b = await loadAsset(sfxPath(id, v));
-          if (b) out.push(b);
-        }
-        if (out.length) this.bank.set(id, out);
-      });
+    const from: Record<string, { variants: number }> = (felt ? manifest.felt : manifest.sfx) ?? {};
+    for (const id of ids) {
+      const got: (AudioBuffer | null)[] = [];
+      for (let v = 0; v < (from[id]?.variants ?? 0); v++)
+        jobs.push(async () => {
+          const b = await loadAsset(sfxPath(id, v, felt));
+          got[v] = b;
+          if (b) bank.set(id, got.filter((x): x is AudioBuffer => !!x));
+        });
     }
+    return jobs;
+  }
+
+  private setJobs(set: SoundSet): (() => Promise<void>)[] {
+    return set === "new" ? this.jobs(this.setBanks.new, Object.keys(manifest.felt ?? {}), true) : this.jobs(this.setBanks.old, SFX_IDS.filter(inSets));
+  }
+
+  private async load(jobs: (() => Promise<void>)[]): Promise<void> {
     let next = 0;
     const worker = async () => {
       while (next < jobs.length) await jobs[next++]();
@@ -244,14 +263,37 @@ export class AudioEngine {
     await Promise.all(Array.from({ length: 6 }, worker));
   }
 
+  private loadBank(): Promise<void> {
+    const all = this.load([...this.setJobs(this.sounds), ...this.jobs(this.bank, SFX_IDS.filter((id) => !inSets(id)))]);
+    this.setLoads[this.sounds] = all;
+    return all;
+  }
+
+  /** The New or the Old sounds. A change fetches the other set and swaps it in once it's all there. */
+  useSounds(set: SoundSet): void {
+    if (set === this.wantedSet) return;
+    this.wantedSet = set;
+    if (!this.setLoads[this.sounds]) return; // before init(): it loads the one wanted
+    const swap = (this.setLoads[set] ??= this.load(this.setJobs(set))).then(() => {
+      if (!this.setBanks[set].size) {
+        // Nothing arrived (offline): the sounds in use stay, and the next change of settings tries again.
+        delete this.setLoads[set];
+        if (this.wantedSet === set) this.wantedSet = this.sounds;
+        return;
+      }
+      if (this.wantedSet === set) this.sounds = set;
+    });
+    this.loaded = Promise.all([this.loaded, swap]).then(() => undefined);
+  }
+
   /** Variants used for `id` right now (Classic CS:S replacements first). */
   buffers(id: string): AudioBuffer[] | null {
-    return this.override.get(id) ?? this.bank.get(id) ?? null;
+    return this.override.get(id) ?? this.shipped(id);
   }
 
   /** Shipped variants only. */
   shipped(id: string): AudioBuffer[] | null {
-    return this.bank.get(id) ?? null;
+    return this.setBanks[this.sounds].get(id) ?? this.bank.get(id) ?? null;
   }
 
   setOverride(id: string, buffers: AudioBuffer[] | null): void {
@@ -390,16 +432,34 @@ export class AudioEngine {
     src.start(now);
     v.src = src;
     v.id = id;
+    v.level = gain;
     v.started = now;
     v.ends = now + buf.duration / rate + 0.02;
   }
 
   /** True if `id` may start now (debounce gap); records the start. */
   private gate(id: SfxId, now: number): boolean {
-    const gap = SFX[id].gap ?? 0;
+    const gap = soundDef(id, this.sounds).gap ?? 0;
     if (gap > 0 && now - (this.lastStart[id] ?? -1) < gap) return false;
     this.lastStart[id] = now;
     return true;
+  }
+
+  /**
+   * Turns down the `id` that just started, to `to` of its level: the landing as a chained jump goes off over it. A few
+   * milliseconds of fade, so it doesn't click. `spatial`: among the positional voices.
+   */
+  soften(id: SfxId, to: number, spatial = false): void {
+    const ctx = this.ctx;
+    if (!ctx || ctx.state !== "running") return;
+    const now = ctx.currentTime;
+    const pool = spatial ? this.spatial : this.pools.sfx;
+    let v: Voice | null = null;
+    for (let i = 0; i < pool.length; i++) {
+      const p = pool[i];
+      if (p.id === id && p.ends > now && now - p.started < 0.08 && (!v || p.started > v.started)) v = p;
+    }
+    v?.gain.gain.setTargetAtTime(v.level * to, now, 0.004);
   }
 
   /** Stop only announcer voices when a higher-priority cue replaces one. */
@@ -421,9 +481,11 @@ export class AudioEngine {
       buffer.copyToChannel(supporterGiftWave(ctx.sampleRate), 0);
       this.bank.set(id, [buffer]);
     }
+    const other = STAND_INS[this.sounds][id];
+    if (other) return this.play(other.id, gain * other.gain, rate * other.rate);
     const bufs = this.buffers(id);
     if (!bufs) return;
-    const def = SFX[id];
+    const def = soundDef(id, this.sounds);
     const now = ctx.currentTime;
     if (!this.gate(id, now)) return;
     const pool = this.pools[def.bus === "music" || def.bus === "map" ? "ui" : def.bus];
@@ -439,7 +501,7 @@ export class AudioEngine {
     if (!ctx || ctx.state !== "running" || gain <= 0) return;
     const bufs = this.buffers(id);
     if (!bufs) return;
-    const def = SFX[id];
+    const def = soundDef(id, this.sounds);
     const now = ctx.currentTime;
     const v = this.voice(this.spatial, id, def.max + 2, now);
     const p = v.panner!;

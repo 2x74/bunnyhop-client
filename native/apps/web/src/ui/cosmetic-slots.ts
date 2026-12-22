@@ -1,5 +1,5 @@
 // Where each cosmetic is picked (v0.0.9): every in-game look is in the Loadout (knife, finish, hilt, gloves, colourway, hat,
-// back, ghost, trail, trail shape, hop effect), the profile card's own parts are edited on the card itself (background, frame, title, badges, links).
+// back, accessory, ghost, trail, trail shape, hop effect), the profile card's own parts are edited on the card itself (background, frame, title, badges, links).
 // DOM-free and three-free: the profile, the Loadout, the unlock notes and apps/api/test/cosmetic-slots.test.ts share it.
 
 import { MEDAL_ITEM, CAPE_ITEM, LENGTH_HATS, MASK_HAT, ROBE_ITEM, ROLE_SETS, supporterItem, type CosmeticDef, type CosmeticSlot } from "../progression";
@@ -7,7 +7,7 @@ import { isWig } from "../loadout";
 import { charmPlaces } from "../viewmodel/charms/places";
 
 /** Loadout categories, in the order the Loadout lists them. */
-export type LoadoutCategory = "knife" | "finish" | "hilt" | "charm" | "glove" | "camo" | "outfit" | "hat" | "back" | "ghost" | "trail" | "shape" | "hop";
+export type LoadoutCategory = "knife" | "finish" | "hilt" | "charm" | "glove" | "camo" | "outfit" | "hat" | "back" | "worn" | "ghost" | "trail" | "shape" | "hop";
 /**
  * What a category dresses, which is how the Loadout's list is spaced: your hands (first person), your bunny, and what
  * a run leaves behind (the ghost, its trail, the hop effect). A new slot (pets) joins the group it belongs to.
@@ -32,6 +32,8 @@ export const LOADOUT_CATEGORIES: readonly { slot: LoadoutCategory; label: string
   { slot: "outfit", label: "Colourway", group: "bunny" },
   { slot: "hat", label: "Hat", group: "bunny", none: "No hat" },
   { slot: "back", label: "Back", group: "bunny", none: "Nothing" },
+  // What is neither headwear nor on the back (v0.1.0): one at a time, like every other slot.
+  { slot: "worn", label: "Accessory", group: "bunny", none: "Nothing" },
   { slot: "ghost", label: "Ghost", group: "run", kind: "Ghost colour" },
   { slot: "trail", label: "Trail", group: "run" },
   { slot: "shape", label: "Trail shape", group: "run" },
@@ -53,7 +55,16 @@ export const isLoadoutCategory = (s: unknown): s is LoadoutCategory => LOADOUT_C
  */
 export type StageKind = "hands" | "guns" | "bunny" | "ghost";
 export function stageKind(slot: LoadoutCategory): StageKind {
-  return slot === "camo" ? "guns" : slot === "outfit" || slot === "hat" || slot === "back" ? "bunny" : slot === "ghost" || slot === "trail" || slot === "shape" || slot === "hop" ? "ghost" : "hands";
+  return slot === "camo" ? "guns" : slot === "outfit" || slot === "hat" || slot === "back" || slot === "worn" ? "bunny" : slot === "ghost" || slot === "trail" || slot === "shape" || slot === "hop" ? "ghost" : "hands";
+}
+
+/** Which side of the bunny shows an accessory: the tail is behind, the rest is seen from the front. */
+export const wearSeen = (id: string | null | undefined): "front" | "back" => (id === "wear-cottontail" ? "back" : "front");
+/** Why an accessory that is on doesn't show with the rest of the look (player/bunny/wear.ts wearHidden), or null. */
+export function wearCovered(c: { worn?: string | null; back?: string | null; outfit?: string | null }): string | null {
+  if (c.worn === "wear-cottontail" && c.back === ROBE_ITEM) return "The Robe covers the Cottontail";
+  if (c.worn === "wear-odd-sock" && c.outfit === "outfit-tek") return "The Odd Sock doesn't fit over Tek's ears";
+  return null;
 }
 
 /** The Loadout's option rows (loadout-view.ts), under the slot's grid. */
@@ -106,12 +117,12 @@ export const EMPTYABLE: ReadonlySet<CosmeticSlot> = new Set<CosmeticSlot>([...LO
 export const noneLabel = (slot: CosmeticSlot): string => LOADOUT_CATEGORIES.find((c) => c.slot === slot)?.none ?? "No hat";
 
 /** The card's editable parts, in order. */
-export type CardPart = "background" | "frame" | "effects" | "avatar" | "flag" | "name" | "title" | "badges" | "links";
+export type CardPart = "background" | "frame" | "effects" | "avatar" | "flag" | "name" | "title" | "runs" | "badges" | "links" | "page";
 /**
  * How Edit card's list is spaced (v0.0.43: a list down the left like the Loadout's): the card itself, who is on it,
  * and what it shows off.
  */
-export type CardPartGroup = "card" | "you" | "shown";
+export type CardPartGroup = "card" | "you" | "shown" | "page";
 export const CARD_PARTS: readonly { part: CardPart; label: string; group: CardPartGroup }[] = [
   { part: "background", label: "Background", group: "card" },
   { part: "frame", label: "Frame", group: "card" },
@@ -125,12 +136,16 @@ export const CARD_PARTS: readonly { part: CardPart; label: string; group: CardPa
   { part: "flag", label: "Flag", group: "you" },
   { part: "name", label: "Name", group: "you" },
   { part: "title", label: "Title", group: "you" },
+  /** The three runs on the card (ui/card-arrange.ts, POST /me/featured). */
+  { part: "runs", label: "Runs", group: "shown" },
   { part: "badges", label: "Badges", group: "shown" },
   { part: "links", label: "Links", group: "shown" },
+  /** Not the card but the page under it: status, favourite map, section order (profile-page.ts, POST /me/page). */
+  { part: "page", label: "Page", group: "page" },
 ];
 export const isCardPart = (s: unknown): s is CardPart => CARD_PARTS.some((c) => c.part === s);
 
-export type ProfileTab = "overview" | "loadout" | "runs" | "compare";
+export type ProfileTab = "overview" | "loadout" | "achievements" | "runs" | "compare" | "stats";
 
 /**
  * Where a request to open the profile lands. Tabs are the ones above (Compare on someone else's profile only); "card" (a new card item) and v0.0.8's
@@ -143,7 +158,7 @@ export function profileTarget(tab: string | null | undefined, slot: string | nul
   if (isLoadoutCategory(s) && (tab === "loadout" || tab === "customise" || tab === "card" || !tab)) return { tab: "loadout", slot: s, edit: null };
   if (tab === "customise" || tab === "card" || (isCardPart(s) && (!tab || tab === "overview"))) return { tab: "overview", slot: null, edit: isCardPart(s) ? s : "background" };
   if (tab === "collection") return { tab: "loadout", slot: isLoadoutCategory(s) ? s : null, edit: null };
-  if (tab === "overview" || tab === "loadout" || tab === "runs" || tab === "compare") return { tab, slot: null, edit: null };
+  if (tab === "overview" || tab === "loadout" || tab === "achievements" || tab === "runs" || tab === "compare" || tab === "stats") return { tab, slot: null, edit: null };
   return { tab: "overview", slot: null, edit: null };
 }
 

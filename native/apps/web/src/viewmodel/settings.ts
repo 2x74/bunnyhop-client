@@ -4,7 +4,9 @@
 // (ui/controls.ts peek, the same as every setting you can see in the world).
 
 import { registerSettingsSection } from "../ui/settings-registry";
-import { DEFAULT_PREFS, horizontalFovAt, keyLabel, prefs, type Action, type Prefs, type ViewmodelHand } from "../ui/settings";
+import { horizontalFovAt, keyLabel, prefs, type Action, type Prefs, type ViewmodelHand } from "../ui/settings";
+import { RESETS } from "../ui/settings-resets";
+import { whenGone } from "../ui/controls";
 import { VIEWMODEL_BOB, VIEWMODEL_POS, VIEWMODEL_POS_V2 } from "./defaults";
 import { getLoadout, onLoadout } from "../player/cosmetics";
 import { h } from "../ui/dom";
@@ -17,14 +19,6 @@ const key = (a: Action) => {
   const c = P().binds[a]?.[0];
   return c ? keyLabel(c) : "unbound";
 };
-
-/** The carrot's keys as keycaps. */
-function keycaps(ui: { keycap: (t: string) => HTMLElement }, keys: string[]): HTMLElement {
-  const s = document.createElement("span");
-  s.className = "keycaps";
-  s.append(...keys.map((k) => ui.keycap(k)));
-  return s;
-}
 
 /**
  * Position presets (viewmodel_fov + viewmodel_offset_x / _y / _z). Our offsets are Source units like CS:GO's (the rig
@@ -57,7 +51,7 @@ function loadoutRow(ui: { row: (label: string, el: HTMLElement, o?: { desc?: str
     items.replaceChildren(h("span", null, `${s.knife} · ${s.finish}`), h("small", null, `${s.glove} gloves`));
   };
   paint();
-  const off = onLoadout(() => (items.isConnected ? paint() : off()));
+  whenGone(items, onLoadout(paint));
   return ui.row("Equipped", h("div.vm-loadout", null, items, ui.button("Loadout", () => openLoadout("knife"))), {
     desc: "Your knife, finish and gloves show in first person, on your bunny, in replays and ghosts, and to other players. Every knife is free; finishes and gloves unlock by playing. Change them in the Loadout.",
     keywords: "knife finish skin gloves sunset nebula frost karambit karrotbit butterfly bunnyfly loadout cosmetic inspect",
@@ -75,16 +69,12 @@ registerSettingsSection(
     }, (Object.entries(PRESETS) as [PresetId, (typeof PRESETS)[PresetId]][]).map(([id, p]) => [id, p.label]), {
       desc: `Default: your gloves, cuffs and a bit of sleeve in view, the weapon low on the right (FOV ${VIEWMODEL_POS.fov}, offsets ${VIEWMODEL_POS.x} / ${VIEWMODEL_POS.y} / ${VIEWMODEL_POS.z}). CS:S: smaller and lower, about CS:S's knife on screen (the default before v0.0.29: FOV ${VIEWMODEL_POS_V2.fov}, ${VIEWMODEL_POS_V2.x} / ${VIEWMODEL_POS_V2.y} / ${VIEWMODEL_POS_V2.z}). CS:GO default: FOV 60, 1 / 1 / -1. Minimal: FOV 68, hands out wide, back and down.`,
       keywords: "viewmodel_presetpos default classic css cs:s csgo cs:go minimal",
+      own: false,
     }) as HTMLElement & { repaint?: () => void };
     /** Slider setter that also re-highlights the matching preset (or none: custom). */
     const live = <K extends "fov" | "x" | "y" | "z">(k: K) => (v: number) => (set(k)(v), preset.repaint?.());
     const offset = (axis: "x" | "y" | "z", label: string, min: number, max: number, desc: string, keywords: string) =>
       ui.range(label, () => P().viewmodel[axis], live(axis), { min, max, step: 0.1, peek: true, desc, keywords: `viewmodel_offset_${axis} offset position ${keywords}` });
-    const swing = ui.row("Swing", keycaps(ui, [key("attack"), key("attack2"), key("inspect")]), {
-      desc: () =>
-        `${key("attack")} slashes (alternating sides, like the CS:S knife), ${key("attack2")} stabs, ${key("inspect")} inspects (tap it again during an inspect for the next trick, hold it to keep a spin going). Purely cosmetic: swings never touch your movement or your run (a mouse button bound to jump stays a jump), but replays, ghosts and other players show them. Rebind in Keys.`,
-      keywords: "slash stab inspect attack mouse1 mouse2 swing knife",
-    });
     return {
       columns: [
         [
@@ -110,13 +100,30 @@ registerSettingsSection(
               ["left", "Left"],
             ], { desc: "cl_righthand: which hand holds the carrot.", keywords: "cl_righthand left handed right hand" }),
             preset,
+            ui.range("Bob", () => P().viewmodel.bob, set("bob"), {
+              min: 0,
+              max: 1.5,
+              step: 0.05,
+              scale: 100,
+              unit: "%",
+              desc: `Walk bob (cl_bob style, on the ground only), landing dip and breathing. 0 = perfectly still, 100% = CS:S, default ${Math.round(VIEWMODEL_BOB * 100)}%.`,
+              keywords: "cl_bob bobbing",
+            }),
+            ui.range("Sway", () => P().viewmodel.sway, set("sway"), {
+              min: 0,
+              max: 1.5,
+              step: 0.05,
+              scale: 100,
+              unit: "%",
+              desc: "Lag behind mouse movement (CS:S viewmodel lag) and the tilt when strafing. 0 = locked to the view.",
+              keywords: "lag tilt cl_viewmodel",
+            }),
           ),
         ],
         [
           ui.group(
             "Loadout",
             loadoutRow(ui),
-            swing,
             ui.segmented<"tricks" | "quiet">("Inspect", () => P().viewmodel.inspect, set("inspect"), [
               ["tricks", "Tricks"],
               ["quiet", "Quiet"],
@@ -124,6 +131,8 @@ registerSettingsSection(
               desc: () => `Tricks: ${key("inspect")} starts your knife's own tricks. Quiet: a short, calm look along the blade first; press ${key("inspect")} again during it for the tricks. Only you see the quiet look: other players and replays see the tricks.`,
               keywords: "inspect quiet calm blade check tricks flourish",
             }),
+            ui.toggle("First-person glow", () => P().firstPersonGlow, (v) => prefs.update((p) => (p.firstPersonGlow = v)), { desc: "Your own supporter glow on your hands and knife.", keywords: "supporter glow first person viewmodel hands knife" }),
+            ui.toggle("Robe sleeves in first person", () => P().firstPersonRobe, (v) => prefs.update((p) => (p.firstPersonRobe = v)), { desc: "Your Robe’s sleeves on your arms while you wear it.", keywords: "robe sleeves first person viewmodel hands arms haori back cosmetic" }),
           ),
         ],
       ],
@@ -140,24 +149,6 @@ registerSettingsSection(
         ),
         ui.group(
           "Movement feel",
-          ui.range("Bob", () => P().viewmodel.bob, set("bob"), {
-            min: 0,
-            max: 1.5,
-            step: 0.05,
-            scale: 100,
-            unit: "%",
-            desc: `Walk bob (cl_bob style, on the ground only), landing dip and breathing. 0 = perfectly still, 100% = CS:S, default ${Math.round(VIEWMODEL_BOB * 100)}%.`,
-            keywords: "cl_bob bobbing",
-          }),
-          ui.range("Sway", () => P().viewmodel.sway, set("sway"), {
-            min: 0,
-            max: 1.5,
-            step: 0.05,
-            scale: 100,
-            unit: "%",
-            desc: "Lag behind mouse movement (CS:S viewmodel lag) and the tilt when strafing. 0 = locked to the view.",
-            keywords: "lag tilt cl_viewmodel",
-          }),
           ui.toggle("Hard landing settle", () => P().viewmodel.landSettle, set("landSettle"), {
             desc: "After a really hard fall your view dips a little and comes straight back (at most 1.8 units, gone in about a third of a second). Bhop landings never trigger it. Only the picture moves: your aim, view angles and movement are untouched. Off by default.",
             keywords: "landing camera dip fall impact shake settle",
@@ -179,6 +170,6 @@ registerSettingsSection(
     blurb: "",
     icon: "viewmodel",
     order: 65,
-    reset: () => prefs.update((p) => (p.viewmodel = JSON.parse(JSON.stringify(DEFAULT_PREFS.viewmodel)))),
+    reset: () => prefs.update(RESETS.viewmodel),
   },
 );

@@ -47,6 +47,8 @@ export interface MapContentStatus {
   /** Not downloaded because the player chose to play without textures. */
   skipped: number;
   bytes: number;
+  /** Prop models without collision because the server couldn't be reached for theirs (collisionLost): 0 when whole. */
+  collisionLost: number;
   /** Static props rendered (instances), models built, models whose files were unavailable. */
   props: { instances: number; models: number; missingModels: number };
   ms: number;
@@ -64,7 +66,11 @@ export async function sha256Hex(bytes: Uint8Array): Promise<string> {
   return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("");
 }
 
+/** Map builds whose manifest couldn't be asked for (no answer, 5xx), unlike one the server says it doesn't have (404). */
+const manifestLost = new Set<string>();
+
 async function fetchManifest(mapSha: string, signal?: AbortSignal): Promise<ContentManifest | null> {
+  manifestLost.delete(mapSha);
   const bases = [CONTENT_BASE];
   // Dev with an API configured but not seeded with content: fall back to the local content-cache.
   if (env.DEV && CONTENT_BASE) bases.push("");
@@ -81,10 +87,25 @@ async function fetchManifest(mapSha: string, signal?: AbortSignal): Promise<Cont
       if (isManifest(m) && m.mapSha256 === mapSha) return Object.assign(m, { base });
     } catch (e) {
       /* offline / no content server / timed out after retries */
-      if ((e as Error)?.message !== "HTTP 404" && (e as Error)?.message !== "not a manifest") console.warn(`content: manifest unavailable (${(e as Error)?.message ?? e})`);
+      if (gone(e) || (e as Error)?.message === "not a manifest") continue;
+      manifestLost.add(mapSha);
+      console.warn(`content: manifest unavailable (${(e as Error)?.message ?? e})`);
     }
   }
   return null;
+}
+
+/** The server answered that it doesn't have the file: asking again gives the same answer. */
+const gone = (e: unknown): boolean => (e as { status?: number | null })?.status === 404;
+
+/**
+ * How many of the map's props have no collision only because a download failed: `missing` prop models without one, with
+ * the manifest unreachable or `failed` of its collision files not delivered. The verifier has them, so a run through
+ * such a prop is refused, or the player falls through it. A model nobody hosts counts for nothing: it is missing on the
+ * server too.
+ */
+export function collisionLost(missing: number, o: { manifest: "ok" | "none" | "lost"; failed: number }): number {
+  return o.manifest === "lost" || (o.manifest === "ok" && o.failed > 0) ? missing : 0;
 }
 
 /** Hosted content download progress (main.ts shows it on the loading screen). */
@@ -160,6 +181,8 @@ export interface ContentPrefetch {
   manifest: Promise<ContentManifest | null>;
   /** The files started so far, by content sha. */
   files: Map<string, Promise<Uint8Array>>;
+  /** Every file that arrived, by content sha, once all have been tried. */
+  all?: Promise<Map<string, Uint8Array>>;
   /** No more files start; `drop` also abandons the ones in flight. */
   stop(drop: boolean): void;
 }
@@ -181,16 +204,25 @@ export function prefetchMapContent(mapSha: string, skip: boolean): ContentPrefet
       if (drop) ctl.abort();
     },
   };
-  void p.manifest.then(async (m) => {
-    if (!m || stopped) return;
+  p.all = p.manifest.then(async (m) => {
+    const arrived = new Map<string, Uint8Array>();
+    if (!m || stopped) return arrived;
     await pool(contentQueue(m, skip), 12, async ([path, f]) => {
       if (stopped || p.files.has(f.sha256)) return;
       const got = fetchContentFile(manifestBase(m), path, f, ctl.signal, () => {});
       p.files.set(f.sha256, got);
-      await got.catch(() => {});
+      await got.then((b) => arrived.set(f.sha256, b), () => {});
     });
+    return arrived;
   });
   return p;
+}
+
+/** What a map's manifest offers besides its own files (player models, sounds), for whoever needs them later. */
+export function adoptContentGroups(core: Core, manifest: ContentManifest | null): void {
+  if (manifest?.optional?.player) setPlayerContent({ group: manifest.optional.player, base: (manifest as ContentManifest & { base?: string }).base ?? CONTENT_BASE });
+  setMapSoundContent(core, manifest?.optional?.mapSounds ? { group: manifest.optional.mapSounds, base: (manifest as ContentManifest & { base?: string }).base ?? CONTENT_BASE } : null);
+  if (manifest?.optional?.sounds) setSoundContent({ group: manifest.optional.sounds, base: (manifest as ContentManifest & { base?: string }).base ?? CONTENT_BASE });
 }
 
 /** `p`, or a rejection once `signal` aborts first. */
@@ -204,6 +236,15 @@ function unlessAborted<T>(p: Promise<T>, signal: AbortSignal | undefined): Promi
   });
 }
 
+/** What prepareMapContent found out, for buildWorld. */
+export interface PreparedContent {
+  sky: string | null;
+  extra: string[];
+  propMaterials: string[];
+  /** The props' light, when it's been worked out already (core.propsLighting gives it once). */
+  propLight?: Float32Array | null;
+}
+
 /**
  * Loads hosted stock content for the loaded map and resolves its materials (+ skybox faces).
  * Also builds the static prop mesh (core.propsMesh()). Returns the extra material names core
@@ -214,7 +255,7 @@ function unlessAborted<T>(p: Promise<T>, signal: AbortSignal | undefined): Promi
 export async function prepareMapContent(
   core: Core,
   opts: PrepareContentOptions = {},
-): Promise<{ sky: string | null; extra: string[]; propMaterials: string[] }> {
+): Promise<PreparedContent> {
   if (!core.hasContentApi()) {
     opts.early?.stop(true);
     return { sky: null, extra: [], propMaterials: [] };
@@ -242,11 +283,11 @@ export async function prepareMapContent(
   // Map-specific material overrides (maps/<map>.json `materialOverrides`): they win over the pakfile, and apply even
   // when textures are skipped (the replacement is then missing: the plain fallback, never the covered art).
   if (manifest?.materialOverrides) core.contentMaterialOverrides(manifest.materialOverrides);
-  if (manifest?.optional?.player) setPlayerContent({ group: manifest.optional.player, base: (manifest as ContentManifest & { base?: string }).base ?? CONTENT_BASE });
-  setMapSoundContent(core, manifest?.optional?.mapSounds ? { group: manifest.optional.mapSounds, base: (manifest as ContentManifest & { base?: string }).base ?? CONTENT_BASE } : null);
-  if (manifest?.optional?.sounds) setSoundContent({ group: manifest.optional.sounds, base: (manifest as ContentManifest & { base?: string }).base ?? CONTENT_BASE });
+  adoptContentGroups(core, manifest);
   let loaded = 0;
   let failed = 0;
+  /** Collision files that didn't arrive though the server should have them. */
+  let physicsFailed = 0;
   let skipped = 0;
   let bytes = 0;
   if (manifest) {
@@ -281,6 +322,7 @@ export async function prepareMapContent(
         if (opts.signal?.aborted && !isPhysics) skipped++;
         else {
           failed++;
+          if (isPhysics && !gone(e)) physicsFailed++;
           progress.failed++;
           console.warn(`content: ${path} unavailable (${(e as Error).message})`);
         }
@@ -307,6 +349,8 @@ export async function prepareMapContent(
     if (missing.length) console.warn(`content: no content manifest for this map: ${missing.length} prop model(s) have no collision, replays that touch them will desync: ${missing.slice(0, 5).join(", ")}`);
   }
 
+  const lost = collisionLost(core.physicsMissing().length, { manifest: manifest ? "ok" : mapSha && manifestLost.has(mapSha) ? "lost" : "none", failed: physicsFailed });
+
   // Static props: models come from the pakfile or hosted content; their materials resolve after the sky.
   let propMaterials: string[] = [];
   let props = { instances: 0, models: 0, missingModels: 0 };
@@ -332,6 +376,7 @@ export async function prepareMapContent(
     failed,
     skipped,
     bytes,
+    collisionLost: lost,
     props,
     ms: Math.round(performance.now() - t0),
   };

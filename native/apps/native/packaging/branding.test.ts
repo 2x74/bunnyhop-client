@@ -35,7 +35,7 @@ test("standalone native subtree contains the pinned official PNG, ICO and ICNS",
     expect([image.readUInt32BE(16), image.readUInt32BE(20)]).toEqual([width, height]);
     sizes.push(width);
   }
-  expect(sizes).toEqual([16, 32, 48, 64, 128, 256]);
+  expect(sizes).toEqual([16, 24, 32, 48, 64, 128, 256]);
   const icns = readFileSync(join(ICON_SOURCE, "icon.icns"));
   expect(icns.toString("ascii", 0, 4)).toBe("icns");
   expect(icns.readUInt32BE(4)).toBe(icns.length);

@@ -16,6 +16,10 @@ const matrix = (position: THREE.Vector3, angles: THREE.Vector3) => new THREE.Mat
 export function authoredLocalLights(entities: readonly Record<string,string>[]) {
   const lights: AuthoredLocalLight[] = [];
   const updates: ((transforms: Map<number,BrushTransform>, states?: Map<number,boolean>, time?: number) => void)[] = [];
+  // The first entity of each name (a map with thousands of lights and entities: no search through all of them per light).
+  const named = new Map<string, number>();
+  entities.forEach((e, i) => { if (e.targetname && !named.has(e.targetname)) named.set(e.targetname, i); });
+  const find = (name: string | undefined): number => (name ? named.get(name) : undefined) ?? -1;
   entities.forEach((entity, id) => {
     const sourceClass = entity.classname?.toLowerCase(); if (!sourceClass || !["light","light_spot","light_dynamic"].includes(sourceClass)) return;
     const origin = vector(entity.origin); if (!origin) return;
@@ -34,13 +38,13 @@ export function authoredLocalLights(entities: readonly Record<string,string>[]) 
     const outerAngle = THREE.MathUtils.clamp(outer || 45,2,85), innerAngle=THREE.MathUtils.clamp(number(entity._inner_cone,outerAngle*.7),0,outerAngle-.01);
     const light: AuthoredLocalLight = { id,sourceClass,kind,position:world(origin),direction:world(sourceDirection).normalize(),color,intensity,range,innerCos:Math.cos(innerAngle*Math.PI/180),outerCos:Math.cos(outerAngle*Math.PI/180),enabled:dynamic || !(flags&1),worldEnabled:!dynamic || !(flags&1),modelsEnabled:!dynamic || !(flags&2) };
     light.bakedStyle = !dynamic && (number(entity.style,number(entity.defaultstyle,0)) > 0 || !!entity.pattern);
-    const target = entities.find(e => e.targetname && e.targetname === entity.target);
+    const target: Record<string,string> | undefined = entities[find(entity.target)];
     const authoredTarget = vector(target?.origin);
     const baselineDirection = authoredTarget && authoredTarget.distanceToSquared(origin)>1e-5 ? authoredTarget.clone().sub(origin).normalize() : sourceDirection.clone();
     // Lazy spawn metadata for optional render-only delta lighting. No snapshot allocations while unused.
     light.getBaseline = () => ({ id,sourceClass,kind,position:world(origin),direction:world(baselineDirection).normalize(),color:new THREE.Color().setRGB((raw[0]??255)/255,(raw[1]??255)/255,(raw[2]??255)/255,THREE.SRGBColorSpace),intensity:dynamic?0:intensity,range,innerCos:light.innerCos,outerCos:light.outerCos,enabled:!dynamic && !(flags&1),worldEnabled:!dynamic || !(flags&1),modelsEnabled:!dynamic || !(flags&2),bakedStyle:light.bakedStyle });
     lights.push(light);
-    const parentIndex = entities.findIndex(e => e.targetname && e.targetname === entity.parentname?.split(",")[0]);
+    const parentIndex = find(entity.parentname?.split(",")[0]);
     const parent = entities[parentIndex], parentModel = parent?.model?.startsWith("*") ? Number(parent.model.slice(1)) : parent?.classname?.startsWith("prop_") ? PROP_TRANSFORM_KEY+parentIndex : null;
     const parentInverse = parent ? matrix(vector(parent.origin)??new THREE.Vector3(),vector(parent.angles)??new THREE.Vector3()).invert() : null;
     const pattern=(entity.pattern ?? DEFAULT_PATTERNS[number(entity.style,number(entity.defaultstyle,0))] ?? "m").toLowerCase().replace(/[^a-z]/g,"") || "m";

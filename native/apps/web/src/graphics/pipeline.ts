@@ -130,6 +130,7 @@ export class GraphicsPipeline {
       this.sourceWater = world ? new WaterCapture(scene) : null;
       this.sourceWorld = world;
       hdr.reset();
+      this.gammaBlend?.reset();
       this.sourceTime = timeSeconds;
     }
     return hdr;
@@ -172,6 +173,18 @@ export class GraphicsPipeline {
     if (this.wantsComposer() || presetConfig(this.options).preset !== "source" || !scene.children.some((o) => o.userData.lightmapHdr !== undefined)) return;
     const hdr = this.sourceFor(scene, NaN);
     if (hdr.active(scene)) hdr.compilePasses();
+  }
+
+  /**
+   * compilePasses for a scene that gets its turn later, while another is drawn (the menu's next map, attract-stage.ts):
+   * the water captures and exposure stay the drawn world's. With the pass see-through surfaces need after the composite.
+   */
+  compileNext(scene: THREE.Scene): void {
+    if (this.wantsComposer() || presetConfig(this.options).preset !== "source") return;
+    const hdr = (this.sourceHdr ??= new SourceHdr(this.renderer));
+    if (!hdr.active(scene)) return;
+    hdr.compilePasses();
+    (this.gammaBlend ??= new GammaBlend(this.renderer)).compile();
   }
 
   /**

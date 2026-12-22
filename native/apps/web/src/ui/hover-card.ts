@@ -1,6 +1,7 @@
 // The player hover card (v0.0.37): rest the pointer on a player's name or picture on a leaderboard or the ranks (about
 // a third of a second), or move keyboard focus onto the name, and a small player card shows: their card frame and
-// background, name and marks, title and level, overall rank, and their top 3 records with the points each gives. Players
+// background, name and marks, title, level and whether you follow each other, overall rank, and their top 3 records with the map's
+// picture, the points each gives and your own time there. Players
 // whose hardest clear is T7+ get the card's peak layers (ui/card.ts peakLayers), same as the profile card.
 //
 // Never while mouse look holds the pointer (pointer lock): it hides the moment the lock is taken. Chat and the friends
@@ -31,6 +32,10 @@ import { enterHoverFx, followPointer, tiltLight } from "./hover-fx";
 import { hoverFxOf } from "../supporter-looks";
 import { nameColorHex } from "../creators";
 import { SUPPORTER_FX } from "./card-fx";
+import { verifiedPBs } from "../pb";
+import { statusName } from "../profile-page";
+import { relationTo } from "../social/relation";
+import { runArt } from "./run-art";
 import { h } from "./dom";
 import { liveMark, nameAttrs, nameMarks } from "./marks";
 import { liveOf } from "../live";
@@ -115,8 +120,14 @@ export function hoverCardBody(p: Who, v: PlayerCardView): HTMLElement {
   const bg = (v.cosmetics.background ?? "bg-night").replace(/^bg-/, "");
   // The peak's layers plus a supporter's border and effect (ui/card-fx.ts), as on the profile card.
   const peak = cardLayers(peakOf(p.special), { cardBorder: v.cardBorder, cardEffect: v.cardEffect, nameColor: p.nameColor });
-  const title = cosmetic(v.cosmetics.title)?.name ?? v.rank.group.name;
   const r = v.rank;
+  // (Not a title that is the rank's own word: that one leads the line below.)
+  const picked = cosmetic(v.cosmetics.title)?.name ?? null;
+  const title = picked === r.group.name ? null : picked;
+  const mine = p.id === lastKnownMe()?.id;
+  const rel = mine ? null : relationTo(p.id);
+  // Your own time on a map they are shown with (this device's list of your verified times; no request).
+  const yours = new Map(mine ? [] : verifiedPBs().map((pb) => [`${pb.map}:${pb.style}:${pb.track ?? 0}`, pb.time]));
   // A supporter's hover effect (ui/hover-fx.ts) draws in their colour too.
   const fx = hoverFxOf(v.hoverFx);
   const sx = fx && !peak.style.includes("--sx") ? `--sx:${nameColorHex(p.nameColor) ?? SUPPORTER_FX}` : "";
@@ -141,7 +152,7 @@ export function hoverCardBody(p: Who, v: PlayerCardView): HTMLElement {
           "div.hc-who",
           null,
           h("div.hc-nameline", null, h("b.hc-name", nameAttrs(p), p.name), nameMarks(p), liveMark(liveOf(p.id))),
-          h("div.hc-line", null, h("span.hc-title", null, title), h("span.hc-level", null, "Level ", h("b", null, String(v.level.level)))),
+          h("div.hc-line", null, title ? h("span.hc-title", null, title) : null, h("span.hc-level", null, "Level ", h("b", null, String(v.level.level))), rel ? h("span.hc-rel", null, rel) : null),
         ),
       ),
       h(
@@ -152,20 +163,21 @@ export function hoverCardBody(p: Who, v: PlayerCardView): HTMLElement {
         r.rank ? h("span", null, `#${r.rank} · ${topPercent(r.rank, r.ranked)}`) : r.points > 0 ? null : h("span", null, "no points yet"),
         h("span.hc-pts", null, `${fmtPoints(r.points)} pts`),
       ),
+      statusName(v.status) ? h("p.hc-status", null, statusName(v.status)) : null,
       v.top.length
         ? h(
             "ol.hc-top",
             { "aria-label": "Top records by points" },
-            ...v.top.map((t) =>
-              h(
+            ...v.top.map((t) => {
+              const own = yours.get(`${t.map}:${t.style}:${t.track}`);
+              return h(
                 `li.t${t.tier ?? "x"}`,
                 null,
-                h("span.hc-tier", null, tierLabel(t.tier)),
-                h("span.hc-map", null, t.map),
-                h("span.hc-time", null, formatTime(t.time)),
-                h("span.hc-rp", null, t.points ? fmtPoints(t.points) : "", t.points ? h("small", null, " pts") : null),
-              ),
-            ),
+                runArt(t.map),
+                h("span.hc-map", null, h("b", null, t.map), h("small", null, h("span.hc-tier", null, tierLabel(t.tier)), t.points ? `${fmtPoints(t.points)} pts` : "")),
+                h("span.hc-time", null, h("b", null, formatTime(t.time)), own ? h("small", null, `You ${formatTime(own)}`) : t.rank ? h("small", null, t.rank === 1 ? "WR" : `#${t.rank}`) : null),
+              );
+            }),
           )
         : h("p.hc-empty", null, "No ranked runs yet"),
       mapBg && mapSrc ? wrLine(mapBg, "hc-wrline") : null,
@@ -315,6 +327,20 @@ function bind(): void {
   addEventListener("pointerdown", () => pending() && hideHoverCard(), true);
   addEventListener("focusin", () => typing() && pending() && hideHoverCard(), true);
   addEventListener("scroll", hideHoverCard, { capture: true, passive: true });
+  // The player's menu (social/player-menu.ts). Shift, a modifier or a selection: the browser's own.
+  document.addEventListener("contextmenu", (e) => {
+    const el = targetOf(e.target) as HTMLElement | null;
+    if (!el || e.defaultPrevented || e.shiftKey || document.pointerLockElement || !api.available()) return;
+    const p = who.get(el)!;
+    if (p.id === lastKnownMe()?.id) return;
+    e.preventDefault();
+    hideHoverCard();
+    // The menu key says 0,0 (or the caret): under the name then.
+    const keys = e.button !== 2 && !e.clientX && !e.clientY;
+    const r = el.getBoundingClientRect();
+    const at = keys ? { x: r.left, y: r.bottom } : { x: e.clientX, y: e.clientY };
+    void import("../social/player-menu").then((m) => m.openPlayerMenu(el, p, at, keys));
+  });
   addEventListener("resize", hideHoverCard, { passive: true });
   addEventListener("blur", hideHoverCard);
   // Mouse look took the pointer (or gave it back): never a card under a locked pointer.

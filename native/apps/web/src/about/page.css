@@ -1,0 +1,79 @@
+/* The plain pages: /how-to-bhop, /bhop-maps-for-beginners, and page.html, which the Worker fills for the map pages on a
+   phone and the tier pages (apps/api/src/seo/pages.ts writes the .seo-* markup). On top of about.css. */
+
+.guide .g-hero { max-width: 58rem; padding: 2.5rem 0 1.5rem; }
+.guide .g-hero h1 { margin-bottom: 0.9rem; }
+.guide .g-hero .lede { max-width: 44rem; margin-bottom: 1.5rem; }
+.g-text { max-width: 46rem; }
+.g-text section { margin: 0 0 3rem; }
+.g-text p, .g-text li { color: var(--cream-2); }
+.g-text b { color: var(--cream); font-weight: 650; }
+.g-text ul, .g-text ol { padding-left: 1.4rem; margin: 0 0 1rem; }
+.g-text li { margin: 0 0 0.5rem; }
+.g-text li::marker { color: var(--amber); font-weight: 700; }
+.path { margin: 0 0 1rem; max-width: 54rem; }
+.path svg { display: block; width: 100%; height: auto; }
+.path figcaption { color: var(--cream-3); font-size: 0.92rem; }
+
+/* The beginners' list: a picture and what to know, in order. */
+.m-list { list-style: none; counter-reset: m; margin: 1rem 0 3rem; padding: 0; display: grid; gap: 2.2rem; }
+.m-list > li { counter-increment: m; display: grid; grid-template-columns: minmax(0, 25rem) minmax(0, 1fr); gap: 1.8rem; align-items: center; }
+.m-pic img { display: block; width: 100%; height: auto; border-radius: 10px; background: var(--ink-2); }
+.m-list h3 { font-size: 1.3rem; font-weight: 750; margin: 0 0 0.2rem; line-height: 1.2; overflow-wrap: anywhere; }
+.m-list h3 a { color: var(--cream); }
+.m-list h3::before { content: counter(m) ". "; color: var(--cream-3); }
+.m-list p { margin: 0 0 0.7rem; color: var(--cream-2); max-width: 36rem; }
+.m-list .m-facts { color: var(--cream-3); font-size: 0.95rem; }
+.g-text + .m-list { counter-reset: m 10; }
+
+/* The Worker's pages. Their own nav line is the header's here. */
+.seo-page { max-width: 60rem; }
+.seo-page .seo-nav { display: none; }
+.seo-page h1 { font-size: clamp(1.9rem, 6vw, 3.2rem); margin-bottom: 1rem; overflow-wrap: anywhere; }
+.seo-page h2 { margin: 2.2rem 0 0.8rem; font-size: 1.4rem; }
+.seo-page p { color: var(--cream-2); max-width: 46rem; margin: 0 0 0.8rem; }
+.seo-page small { color: var(--cream-3); font-size: 0.88em; }
+.seo-crumbs { font-size: 0.95rem; margin-bottom: 1rem !important; }
+.seo-hero { display: block; width: 100%; height: auto; border-radius: 10px; background: var(--ink-2); margin: 0 0 1.2rem; }
+.seo-ctas { display: flex; flex-wrap: wrap; align-items: center; gap: 0.8rem 1.4rem; margin: 1.4rem 0 0.8rem !important; }
+.seo-cta, .seo-watch { display: inline-block; padding: 0.7rem 1.3rem; border-radius: 0.4rem; font-weight: 700; text-decoration: none !important; }
+.seo-cta { background: var(--press); color: var(--press-ink); }
+.seo-cta:hover { background: var(--press-hi); color: var(--press-ink); }
+.seo-watch { background: rgba(239, 233, 221, 0.16); color: var(--cream); }
+.seo-watch:hover { background: rgba(239, 233, 221, 0.24); color: var(--cream); }
+.seo-needs { display: none; }
+/* A phone can't play: watching comes first, and the page says why. */
+@media (pointer: coarse) {
+  @media not all and (any-pointer: fine) {
+    .seo-needs { display: block; }
+    .seo-watch { order: -1; background: var(--press); color: var(--press-ink); }
+    .seo-watch:hover { background: var(--press-hi); color: var(--press-ink); }
+    .seo-watch ~ .seo-cta, .seo-ctas:has(.seo-watch) .seo-cta { background: rgba(239, 233, 221, 0.16); color: var(--cream); }
+  }
+}
+.seo-board { padding-left: 2rem; margin: 0 0 1rem; }
+.seo-board li { padding: 0.35rem 0; color: var(--cream-3); }
+.seo-board li a:first-child { color: var(--cream); font-weight: 650; }
+.seo-board b { color: var(--cream); font-variant-numeric: tabular-nums; margin: 0 0.5rem; }
+.seo-board svg { vertical-align: -0.1em; }
+.seo-maps { list-style: none; padding: 0; margin: 0 0 1rem; columns: 17rem; column-gap: 2rem; }
+.seo-maps li { break-inside: avoid; padding: 0.3rem 0; overflow-wrap: anywhere; }
+.seo-maps a { color: var(--cream); }
+.seo-maps small { display: block; }
+.seo-tiers { display: flex; flex-wrap: wrap; gap: 0.2rem 1.1rem; font-weight: 650; }
+.seo-tiers a { color: var(--cream-2); }
+.seo-tiers b { color: var(--amber); }
+.seo-cards { list-style: none; padding: 0; margin: 1.2rem 0 2rem; display: grid; grid-template-columns: repeat(auto-fill, minmax(min(16rem, 100%), 1fr)); gap: 1.4rem; }
+.seo-cards a { color: var(--cream); font-weight: 650; overflow-wrap: anywhere; }
+.seo-cards img { display: block; width: 100%; height: auto; border-radius: 8px; background: var(--ink-2); margin: 0 0 0.45rem; }
+.seo-cards small { display: block; }
+
+/* On a phone the four links stay on one line, and the drawing's words stay readable. */
+@media (max-width: 34rem) {
+  .top nav { gap: 1rem; font-size: 0.95rem; }
+  .path text { font-size: 34px; }
+}
+@media (max-width: 56rem) {
+  .m-list > li { grid-template-columns: minmax(0, 1fr); gap: 0.9rem; }
+  .guide .g-hero { padding-top: 1rem; }
+}

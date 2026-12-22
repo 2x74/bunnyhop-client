@@ -19,7 +19,7 @@ import { clamp, dot, norm, ring, smoothstep, type Paint } from "../../player/bun
 import type { V3 } from "../../player/bunny/rig";
 import type { VmAction } from "../procedural";
 import { edgeWeight, fixed, type KnifeCtx } from "./ctx";
-import { handFrame, holdKnife, SLIM_THUMB, straightHold } from "./hold";
+import { handFrame, holdKnife, straightHold } from "./hold";
 import { KMAT, PART, type HoldSpec, type KMat, type KnifeDef, type KnifeState } from "./types";
 
 export const X: V3 = [1, 0, 0], Y: V3 = [0, 1, 0];
@@ -228,7 +228,7 @@ export function plate(k: KnifeCtx, zs: number[], rx: number[], ry: number[], cy:
 }
 
 /** The bayonets' hold: the straight hammer grip (edge toward the knuckles), slim thumb over the index. */
-export const bayonetHold = (o: V3): HoldSpec => straightHold(o, undefined, SLIM_THUMB);
+export const bayonetHold = (o: V3): HoldSpec => straightHold(o);
 
 // ---------------------------------------------------------------------------------------------
 // Motion helpers for the knives' pose() (draw / slash / stab flourishes on top of the base action)

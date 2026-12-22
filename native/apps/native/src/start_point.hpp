@@ -173,6 +173,8 @@ struct StartPoints {
         };
     }
 
+    bool has(const std::string &map, uint32_t track) const { return points.contains(key(map, track)); }
+
     bool clear(const std::string &map, uint32_t track) { return points.erase(key(map, track)) != 0; }
 
     bool clear_practice(const std::string &map) {

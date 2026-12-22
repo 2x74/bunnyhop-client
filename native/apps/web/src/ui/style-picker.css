@@ -1,0 +1,9 @@
+/* Words to pick from (ui/style-picker.ts, ui/maps.ts): plain text, an accent line under the one that's on. A word with
+   ▾ opens a menu of more. */
+.pick-words { display: flex; align-items: center; flex-wrap: wrap; gap: 0.1rem var(--sp-1); min-width: 0; margin-left: -0.6rem; }
+.pick-word { position: relative; flex: none; padding: 0.35rem 0.6rem; border: 0; border-radius: var(--radius-sm); background: none; color: var(--dim); font-size: var(--fs-md); font-weight: 620; white-space: nowrap; cursor: pointer; transition: color var(--t-fast); }
+.pick-word:hover, .pick-word.on, .pick-word.menu-on, .pick-word.style-pick { color: var(--text); }
+.pick-word::before { content: ""; position: absolute; left: 0.6rem; right: 0.6rem; bottom: 0; height: 2px; background: var(--accent); transform: scaleX(0); transition: transform var(--t-med) var(--ease); }
+.pick-word.on::before { transform: none; }
+.pick-word:focus-visible { outline: none; box-shadow: var(--ring); }
+.pick-word[aria-haspopup]::after { content: ""; display: inline-block; margin-left: 0.4em; vertical-align: 0.16em; border: 0.27em solid transparent; border-top-color: currentColor; border-bottom: 0; }

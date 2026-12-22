@@ -34,12 +34,13 @@ import { oniMask } from "./oni-mask";
 import { ponytail, ponytailDown, spaceBuns, spaceBunsDown } from "./wigs";
 import { long, longDown, spiky, spikyDown } from "./hair-styles";
 import { kitsuneMask, kitsuneMaskFace } from "./kitsune-mask";
+import { dashBand, mapleLeaf, mapleLeafBune } from "./set-items";
 import { isWig } from "../../loadout";
 import { MASK_HAT } from "../../progression";
 import type { BunnyLook } from "./look";
 import { JAW_ITEMS, onJaw } from "./hat-fit";
 import { rig, type V3 } from "./rig";
-import { AURORA_C, HALO_C, HALO_N, ORBIT_C, ORBIT_R, PROPELLER_C, orbitAngle } from "../hat-fx";
+import { AURORA_C, AURORA_TILT, HALO_C, HALO_N, ORBIT_C, ORBIT_R, PROPELLER_C, orbitAngle } from "../hat-fx";
 import type { CosmeticLoadout } from "../../loadout";
 
 const fixed = (color: number): Paint => ({ code: 0, color });
@@ -314,7 +315,7 @@ const tones = (light: number, mid: number, dark: number) => [light, mid, dark, d
  */
 function cut(b: Builder, c: V3, sides: number, r: number, below: number, above: number, table: number, paint: (row: number, k: number) => Paint, W: Wt, twist = 0): void {
   const X: V3 = [1, 0, 0], Y: V3 = [0, 1, 0];
-  const S = 1.45; // gem size (third-person distance)
+  const S = 2.05; // gem size (third-person distance)
   [r, below, above, table] = [r * S, below * S, above * S, table * S];
   const at = (z: number): V3 => [c[0], c[1], c[2] + z];
   const rows = [ring(at(-below), X, Y, 0, 0, sides, 2, twist), ring(at(0), X, Y, r, r, sides, 2, twist), ring(at(above), X, Y, table, table, sides, 2, twist)];
@@ -353,7 +354,7 @@ const ORBIT_GEMS: { cut: (b: Builder, c: V3, W: Wt) => void }[] = (() => {
 function gemOrbit(): THREE.BufferGeometry {
   const W = headWeight();
   const b = new Builder();
-  // Four gems in a ring above the ear tips (hat-fx.ts ORBIT_C / ORBIT_R): the ring turns, each gem spins
+  // Four gems in a ring round the ears (hat-fx.ts ORBIT_C / ORBIT_R): the ring turns, each gem spins
   // on its own axis and bobs, and one at a time pops and catches a shine. Built at rest; the shader moves them.
   ORBIT_GEMS.forEach((g, i) => {
     const a = orbitAngle(i);
@@ -368,7 +369,7 @@ function halo(): THREE.BufferGeometry {
   const W = headWeight();
   const b = new Builder();
   // A faceted ring (a hexagonal section, flat-shaded: pale mint top bevels, aqua sides, a dark teal underside)
-  // floating above the ear tips, tipped back a little toward the third-person camera; three amethyst segments are inset
+  // floating just over the ear tips, tipped back toward the third-person camera; three amethyst segments are inset
   // in it. A short arc of light goes round it every few seconds (hat-fx.ts).
   const [, u, v] = frame(HALO_N, [1, 0, 0]);
   // (v0.0.41: R 3.4 -> 5 and a thicker section, 0.92 x 0.64 -> 1.2 x 0.9: from 300 units at 1080p the old ring was
@@ -424,7 +425,8 @@ function circlet(): THREE.BufferGeometry {
   const ang = (th: number) => Math.abs(Math.atan2(Math.sin(th), Math.cos(th)));
   const crest = (th: number) => Math.max(0, 1 - ang(th) / 0.62);
   const back = (th: number) => Math.max(0, 1 - (Math.PI - ang(th)) / 0.42);
-  const tall = (th: number) => 0.42 + 0.6 * front(th) + 2.0 * crest(th) + 0.75 * back(th);
+  // (v0.1.0: 0.42 -> 0.95 round the sides and a taller chevron: it was a line from anywhere but close in front.)
+  const tall = (th: number) => 0.95 + 0.35 * front(th) + 1.9 * crest(th) + 1.15 * back(th);
   // Rows across the band, bottom to top: [height fraction, standoff]; the line is the strip between rows 3 and 4.
   const prof: [number, number][] = [[0, 0.05], [0, 0.42], [0.3, 0.5], [0.44, 0.56], [0.54, 0.56], [0.72, 0.5], [1, 0.4], [1, 0.02]];
   const rows: V3[][] = prof.map(([f, o]) =>
@@ -432,7 +434,8 @@ function circlet(): THREE.BufferGeometry {
       const th = (j / K) * Math.PI * 2;
       const zb = foot(th), h = tall(th);
       // Lean the plate in a little less than the dome does, so it stands up like a visor.
-      return pt(th, zb + f * h, zb + f * h * 0.55, o + 0.15 * front(th) * f);
+      // (No higher than the hood's shoulder: past its top the crest hooked forward.)
+      return pt(th, zb + f * h, zb + Math.min(f * h * 0.55, 0.95), o + 0.1 * front(th) * f);
     }),
   );
   const DARK = 0x231b52, MID = 0x342a78, LIGHT = 0x4d3fa6, RIM = 0x8f72ff;
@@ -463,7 +466,7 @@ function circlet(): THREE.BufferGeometry {
 /** A gold coin standing on edge at c, its faces toward `t` (flat-shaded rim, a raised face disc each side). */
 function coin(b: Builder, c: V3, t: V3, W: Wt): void {
   const [, u, v] = frame(t, [0, 0, 1]);
-  const R = 1.35, H = 0.2, N = 18;
+  const R = 1.95, H = 0.27, N = 20;
   const at = (h: number): V3 => add(c, scale(t, h));
   const GOLD = 0xffcf4a, RIM = 0xc9921f, FACE = 0xffe08a, EDGE = 0xa8761a;
   const rows = [ring(at(-H), u, v, 0, 0, N), ring(at(-H), u, v, R, R, N), ring(at(H), u, v, R, R, N), ring(at(H), u, v, 0, 0, N)];
@@ -472,7 +475,7 @@ function coin(b: Builder, c: V3, t: V3, W: Wt): void {
     const f = [ring(at(sgn * H), u, v, R * 0.66, R * 0.66, N), ring(at(sgn * (H + 0.09)), u, v, R * 0.6, R * 0.6, N), ring(at(sgn * (H + 0.09)), u, v, 0, 0, N)];
     b.surface(f, { paint: (i) => fx(FX.orbit, i === 0 ? RIM : FACE), weight: () => W, flat: true, out: (i, k) => (i === 2 ? scale(t, sgn) : sub(f[i][k], at(0))) });
     // A small bar across each face (a stamped mark), our own and plain.
-    const m = [ring(add(at(sgn * (H + 0.09)), scale(v, 0.38)), u, t, 0.12, 0.06, 6), ring(add(at(sgn * (H + 0.09)), scale(v, -0.38)), u, t, 0.12, 0.06, 6)];
+    const m = [ring(add(at(sgn * (H + 0.09)), scale(v, 0.55)), u, t, 0.17, 0.08, 6), ring(add(at(sgn * (H + 0.09)), scale(v, -0.55)), u, t, 0.17, 0.08, 6)];
     b.surface(m, { paint: () => fx(FX.orbit, RIM), weight: () => W, capStart: fx(FX.orbit, RIM), capEnd: fx(FX.orbit, RIM) });
   }
 }
@@ -550,15 +553,15 @@ function dealerVisor(): THREE.BufferGeometry {
 function auroraRibbon(): THREE.BufferGeometry {
   const W = headWeight();
   const b = new Builder();
-  // A ribbon of light floating above the ears: a wavy band (it rises and dips three times round), green at its foot
+  // A ribbon of light floating round the ears: a wavy band (it rises and dips three times round), green at its foot
   // into teal and violet at its top, self-lit with a swell flowing round it (hat-fx.ts code 11).
   // (v0.0.41: a curtain, not a strip: R 3.6 -> 4.8, H 1.35 -> 3.8, deeper waves. The strip read as a squiggle.)
-  const R = 4.8, N = 60, H = 3.8;
+  const R = 7.1, N = 72, H = 3.1;
   const rows: V3[][] = [0, 0.33, 0.66, 1].map((f) =>
     Array.from({ length: N }, (_, j) => {
       const a = (j / N) * Math.PI * 2;
       const r = R + 0.45 * Math.sin(a * 2 + 0.6);
-      return add(AURORA_C, [Math.cos(a) * r, Math.sin(a) * r, 0.6 * Math.sin(a * 3) + (f - 0.5) * H * (0.8 + 0.2 * Math.cos(a * 3))]);
+      return add(AURORA_C, [Math.cos(a) * r, Math.sin(a) * r, 0.6 * Math.sin(a * 3) + (f - 0.5) * H * (0.8 + 0.2 * Math.cos(a * 3)) - AURORA_TILT * Math.sin(a) * r]);
     }),
   );
   const COL = [0x3ff0a0, 0x2fd6c8, 0x8a6bff];
@@ -664,16 +667,22 @@ function propellerCap(): THREE.BufferGeometry {
   for (const k of [0, 32]) b.surface([bill.map(row => row[k]), underside.map(row => row[k])], {
     closed: false, paint: () => fixed(BLUE), weight: () => W, out: () => [k === 0 ? -1 : 1, 0, 0],
   });
-  blob([0, PROPELLER_C[1], 76.35], [0.65, 0.65, 0.35], fixed(RED));
-  b.surface([ring([0, PROPELLER_C[1], 76.35], [1, 0, 0], [0, 1, 0], 0.19, 0.19, 12), ring(PROPELLER_C, [1, 0, 0], [0, 1, 0], 0.19, 0.19, 12)], {
+  // (v0.1.0: the rotor is half as wide again and its blades thicker, on a stouter spindle further forward: it was two
+  // slivers that vanished past a few steps away.)
+  const PY = PROPELLER_C[1], FOOT = dome(0, PY)[2];
+  blob([0, PY, FOOT + 0.1], [0.8, 0.8, 0.42], fixed(RED));
+  b.surface([ring([0, PY, FOOT], [1, 0, 0], [0, 1, 0], 0.26, 0.26, 12), ring(PROPELLER_C, [1, 0, 0], [0, 1, 0], 0.26, 0.26, 12)], {
     paint: () => fixed(0xffe6a0), weight: () => W, capEnd: fixed(YELLOW),
   });
-  for (const [z, color] of [[76.05, RED], [76.7, 0x7657cd], [77.35, YELLOW]]) {
-    blob([0, PROPELLER_C[1], z], [0.3, 0.3, 0.34], fixed(color));
+  for (const [f, color] of [[0.42, 0x7657cd], [0.78, YELLOW]]) blob([0, PY, FOOT + (PROPELLER_C[2] - FOOT) * f], [0.42, 0.42, 0.4], fixed(color));
+  // Accent -1 rotates position and normal in the shared hat shader, before head skinning. A blade each way, one of each
+  // colour, twisted like a rotor's.
+  for (const side of [-1, 1]) {
+    const c = add(PROPELLER_C, [side * 2.35, 0, 0]), tw = 0.32 * side, u: V3 = [0, Math.cos(tw), Math.sin(tw)], n: V3 = [0, -Math.sin(tw), Math.cos(tw)];
+    const rows = b.ellipsoidRows([0, 0, 0], [1, 1, 1], [0, 0, 1], [1, 0, 0], 18, 8).map((row) => row.map(([x, y, z]): V3 => add(c, add([x * 2.35, 0, 0], add(scale(u, y * (0.62 + 0.3 * x * side)), scale(n, z * 0.17))))));
+    b.surface(rows, { paint: () => ({ code: -1, color: side > 0 ? BLUE : RED }), weight: () => W });
   }
-  // Accent -1 rotates position and normal in the shared hat shader, before head skinning.
-  for (const side of [-1, 1]) blob(add(PROPELLER_C, [side * 1.5, 0, 0]), [1.55, 0.52, 0.12], { code: -1, color: BLUE });
-  blob(add(PROPELLER_C, [0, 0, 0.1]), [0.35, 0.35, 0.28], fixed(BLUE));
+  blob(add(PROPELLER_C, [0, 0, 0.12]), [0.52, 0.52, 0.4], fixed(YELLOW));
   const g = b.geometry();
   g.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, 0, 70), 60);
   return g;
@@ -803,7 +812,8 @@ function maxwell(): THREE.BufferGeometry {
 function wreath(): THREE.BufferGeometry {
   const W = headWeight();
   const b = new Builder();
-  const SILVER = 0xeef2f9, SILVER2 = 0xb9c2d4, SHADE = 0x7f899e, STEM = 0x6b7489;
+  // (v0.1.0: metal, hat-detail.ts, a little darker than it was: flat near-white leaves were lost on a pale hood.)
+  const SILVER = 0xd3dae6, SILVER2 = 0xa3adc0, SHADE = 0x6f788c, STEM = 0x596176;
   // Where the Circlet sits: high at the front, low at the nape; the branches stop short of the face opening. a: 90 deg = the back, 270 = the face.
   const Z = (a: number) => 72.9 - 0.85 * Math.sin(a);
   /** On the hood (HOOD_C / HOOD_R) at the wreath's height, a little proud of it. */
@@ -863,7 +873,7 @@ function wreath(): THREE.BufferGeometry {
 }
 
 /**
- * Starfish (Tidepool, Supporter, v0.0.38): a coral starfish clinging to the front corner of the hood like a hair clip,
+ * Starfish (Tidepool, Supporter, v0.0.38): a coral starfish clinging to the side of the hood like a hair clip,
  * five plump arms curving with the hood, a paler bumpy line down each. Static.
  */
 function starfish(): THREE.BufferGeometry {
@@ -877,7 +887,8 @@ function starfish(): THREE.BufferGeometry {
     return [(HOOD_R[0] * f + out) * Math.cos(a), HOOD_C[1] + (HOOD_R[1] * f + out) * Math.sin(a), z];
   };
   const normalAt = (p: V3): V3 => norm([p[0] / HOOD_R[0] ** 2, (p[1] - HOOD_C[1]) / HOOD_R[1] ** 2, (p[2] - HOOD_C[2]) / HOOD_R[2] ** 2]);
-  const A0 = rad(212), Z0 = 75.3;
+  // (v0.1.0: on the side, below the right ear. On the front corner, 212 at 75.3, the ears hid it from the chase camera.)
+  const A0 = rad(168), Z0 = 71.6;
   const centre = on(A0, Z0, 0.25);
   const n0 = normalAt(centre);
   // Tangent frame at the centre: e1 round the hood, e2 up it.
@@ -997,6 +1008,10 @@ const BUILD: Record<string, () => THREE.BufferGeometry> = {
   "hat-dealer-visor": dealerVisor,
   "hat-lucky-coins": luckyCoins,
   "hat-aurora": auroraRibbon,
+  // v0.1.0 (set-items.ts).
+  "hat-dash": dashBand,
+  "hat-maple": mapleLeaf,
+  "hat-maple@bune": mapleLeafBune,
 };
 
 const cache = new Map<string, THREE.BufferGeometry>();
@@ -1046,7 +1061,7 @@ export function headwear(l: CosmeticLoadout | null | undefined, look: BunnyLook 
 /**
  * The geometry key of a hat on a look: a wig on the standard bunny is the hood-down build ("<id>@down"), an item on its
  * lower face (hat-fit.ts JAW_ITEMS) the one carried onto its jaw ("<id>@jaw"); the Kitsune Mask worn over the face
- * (`l.maskOn`) is its "@face" build on every look, and pushed up on Bun-E its "@bune" one (behind the ear cup).
+ * (`l.maskOn`) is its "@face" build on every look, and pushed up on Bun-E its "@bune" one (behind the ear cup), as Stowaway is.
  */
 export const headwearKey = (hat: string, look: BunnyLook, l?: { maskOn?: boolean } | null): string =>
-  hat === MASK_HAT ? (l?.maskOn ? `${hat}@face` : look === "bune" ? `${hat}@bune` : hat) : look !== "bunny" ? hat : isWig(hat) ? `${hat}@down` : JAW_ITEMS.includes(hat) ? `${hat}${JAW}` : hat;
+  hat === MASK_HAT ? (l?.maskOn ? `${hat}@face` : look === "bune" ? `${hat}@bune` : hat) : look === "bune" && hat === "hat-maple" ? `${hat}@bune` : look !== "bunny" ? hat : isWig(hat) ? `${hat}@down` : JAW_ITEMS.includes(hat) ? `${hat}${JAW}` : hat;

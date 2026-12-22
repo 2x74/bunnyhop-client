@@ -1,0 +1,9 @@
+/* The site's font, Onest (tools/ui-font/build.sh; licence at /fonts/Onest-OFL.txt), for the game, the About pages and the
+   admin panel. index.html preloads the file. ui/fonts.ts holds the same stack for text drawn on a canvas.
+   - One line box whatever the font: ascent + descent = 1.21 em with the capitals in the middle of it.
+   - "Onest Fallback" is Arial stretched to Onest's width (one face for text, one for bold) with that same line box, for
+     the moment before the file is in: nothing moves when it lands. Without Arial the system font stands in. */
+@font-face { font-family: "bunnyhop wordmark"; src: url("../assets/fonts/wordmark.woff2") format("woff2"); font-weight: 100 1000; } /* the logo's letters (tools/brand/wordmark.py); small enough to be inside this file */
+@font-face { font-family: "Onest"; src: url("../assets/fonts/onest.woff2") format("woff2"); font-weight: 400 900; font-display: swap; ascent-override: 96%; descent-override: 25%; line-gap-override: 0%; }
+@font-face { font-family: "Onest Fallback"; src: local("Arial"), local("ArialMT"), local("Liberation Sans"); font-weight: 100 549; size-adjust: 106%; ascent-override: 90.6%; descent-override: 23.6%; line-gap-override: 0%; }
+@font-face { font-family: "Onest Fallback"; src: local("Arial Bold"), local("Arial-BoldMT"), local("Liberation Sans Bold"); font-weight: 550 1000; size-adjust: 100.7%; ascent-override: 95.3%; descent-override: 24.8%; line-gap-override: 0%; }

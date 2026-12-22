@@ -19,7 +19,7 @@ import { KnifeHold } from "../knives/hold";
 import type { KnifeDef } from "../knives/types";
 import { clampFingers, readFingers, type JointReading } from "../fingers";
 import { viewmodelGeometry } from "../mesh";
-import { PROC_DURATION, VmProcedural, type VmAction } from "../procedural";
+import { baseAction, PROC_DURATION, VmProcedural, type VmAction } from "../procedural";
 import { vmRig, type VmRig } from "../rig";
 import { VmInspect } from "./runtime";
 import { inspectSetFor } from "./index";
@@ -236,8 +236,8 @@ class Pipe {
   }
   pose(action: VmAction, t: number): Float32Array {
     const W = this.W;
-    if (this.o.base) this.o.base(action, t, W);
-    else this.proc.pose(action, t, W);
+    if (this.o.base) this.o.base(baseAction(action, this.knife), t, W);
+    else this.proc.pose(baseAction(action, this.knife), t, W);
     this.hold?.apply(W, action, t, this.o.base ? "cs" : "procedural");
     this.insp.apply(W);
     this.hold?.solve(W);
@@ -255,6 +255,13 @@ function scenarios(o: AuditOptions): [string, Driver][] {
     out.push([a, (p, f, dt) => {
       for (let t = 0; t <= dur[a] + 1e-9; t += dt) f(a, t, t);
     }]);
+  // What the hand does with the knife now and then at rest (habits.ts, the Bunnyfly's fan).
+  out.push(["habits", (p, f, dt) => {
+    const st = p.hold!.state;
+    st.play = 1;
+    for (let t = 0; t <= 24; t += dt * 2) (st.rest = t), f("idle", 0, t);
+    st.rest = st.play = 0;
+  }]);
   // Each trick of the chain played straight (seeked; the combo's own clock).
   out.push(["tricks", (p, f, dt) => {
     p.insp.current.clips.forEach((c, i) => {
@@ -404,8 +411,8 @@ export interface GripDigit {
   grip: [number, number, number];
   /** Deepest the digit goes into any part of the knife (guard, blade, handle; < 0 = sunk in). */
   sink: number;
-  /** Thumb: gap from its two distal segments to the index finger (a hammer grip's thumb rests on it, not the knife). */
-  onIndex?: number;
+  /** Thumb: gap from its two distal segments to the index and middle fingers (a hammer grip's thumb rests on them, not the knife). */
+  onFingers?: number;
 }
 
 export interface GripReport {
@@ -493,8 +500,8 @@ export function gripReport(knife: KnifeDef | null, glove: GloveStyleId = "knit",
     let g = Infinity;
     // (The thumb's distal segments: its metacarpal's base and the index's sit side by side in the palm. Palm sides
     // touch, so no thumb guard / wrap skin: that's on the thumb's back.)
-    for (const t of segs) if (t.digit === "thumb" && t.name !== "thumb1") for (const i of segs) if (i.digit === "index") g = Math.min(g, segSeg(t.a, t.b, i.a, i.b) - t.r - i.r - 2 * skin.finger);
-    digits.thumb.onIndex = g;
+    for (const t of segs) if (t.digit === "thumb" && t.name !== "thumb1") for (const i of segs) if (i.digit === "index" || i.digit === "middle") g = Math.min(g, segSeg(t.a, t.b, i.a, i.b) - t.r - i.r - 2 * skin.finger);
+    digits.thumb.onFingers = g;
   }
   const hand = r.bone("Right_Hand"), kb = r.bone("Knife_Handle");
   const dt = 1 / (o.rate ?? 60);

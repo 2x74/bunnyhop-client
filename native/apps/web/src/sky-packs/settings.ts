@@ -5,6 +5,7 @@
 // Nothing downloads until a player picks a sky; the converters (from-hdr.ts, from-image.ts) load only for such a sky.
 import { openClientSkiesFolder } from "../client-bridge";
 import { composerPreset } from "../graphics/presets";
+import { whenGone } from "../ui/controls";
 import type * as Controls from "../ui/controls";
 import { h } from "../ui/dom";
 import { icon } from "../ui/icons";
@@ -227,6 +228,7 @@ function useFolderSky(id: string, name: string): void {
 function statusNode(): HTMLElement {
   const n = h("div.set-note.sky-status", { role: "status" }, h("span.sky-status-text"), h("button.link-btn", { type: "button", onclick: () => controller?.abort() }, "Cancel"));
   statusNodes.add(n);
+  whenGone(n, () => statusNodes.delete(n));
   queueMicrotask(paint);
   return n;
 }
@@ -280,15 +282,15 @@ export function skyGroup(ui: Ui, ctx: Ctx): HTMLElement {
     "Sky",
     picker,
     statusNode(),
-    ui.range("Sky rotation", () => g().skyRotation, (v) => up((x) => (x.skyRotation = v)), { min: -180, max: 180, step: 1, unit: "°", when: isPack, desc: "Turns the sky pack around you. Its sun turns with it when Sky lighting is on.", keywords: "sky rotate turn yaw" }),
-    ui.range("Sky brightness", () => g().skyExposure, (v) => up((x) => (x.skyExposure = v)), { min: -4, max: 4, step: 0.1, when: isPack, desc: "Brighter or darker sky pack, in stops: +1 doubles it, 0 is as it was photographed.", keywords: "sky exposure brightness stops" }),
+    ui.range("Sky rotation", () => g().skyRotation, (v) => up((x) => (x.skyRotation = v)), { min: -180, max: 180, step: 1, unit: "°", when: isPack, needs: "a sky pack", desc: "Turns the sky pack around you. Its sun turns with it when Sky lighting is on.", keywords: "sky rotate turn yaw" }),
+    ui.range("Sky brightness", () => g().skyExposure, (v) => up((x) => (x.skyExposure = v)), { min: -4, max: 4, step: 0.1, when: isPack, needs: "a sky pack", desc: "Brighter or darker sky pack, in stops: +1 doubles it, 0 is as it was photographed.", keywords: "sky exposure brightness stops" }),
     ui.toggle("Sky lighting", () => g().lightingSource === "pack", (v) => up((x) => {
       x.lightingSource = v ? "pack" : "map";
       if (v) {
         x.dynamicShadows = true;
         if (x.lightingProfile === "map" && !x.ambienceShowcase) x.lightingProfile = "balanced";
       }
-    }), { when: isPack, desc: "Light the map with the sky pack's sun and ambient colour (turns on sun shadows). Off keeps the map's own lights. A sky without a sun leaves the map's lights alone.", keywords: "sky lighting sun ambient light source" }),
+    }), { when: isPack, needs: "a sky pack", desc: "Light the map with the sky pack's sun and ambient colour (turns on sun shadows). Off keeps the map's own lights. A sky without a sun leaves the map's lights alone.", keywords: "sky lighting sun ambient light source" }),
     h("div.set-aside", null, h("a.link-btn", { href: SKIES_GUIDE_URL, target: "_blank", rel: "noopener" }, "How skies work", icon("chevronRight"))),
   );
 }

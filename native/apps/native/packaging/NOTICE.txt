@@ -21,4 +21,6 @@ Full license: licenses/Announcer-CC-BY-4.0.txt.
 
 Supporter name fonts, cut down to the letters names use and renamed bh-name-…, ship inside the menu and as HUD letter atlases (native-assets/name-fonts.json): Space Grotesk, Fredoka, Pixelify Sans, JetBrains Mono, Playfair Display, Orbitron, Russo One, Pacifico and Barlow Condensed under the SIL Open Font License 1.1, and Permanent Marker under the Apache License 2.0. Their notices are in licenses/name-fonts/.
 
+Menu font: Onest (Copyright 2021 The Onest Project Authors, https://github.com/googlefonts/onest), under the SIL Open Font License 1.1. Its notice is in licenses/Onest-OFL.txt.
+
 Unicode 17 grapheme data: Copyright © 1991-2026 Unicode, Inc. Generated from the Unicode Character Database under Unicode License V3. The complete copyright and permission notice is included in licenses/Unicode.txt.

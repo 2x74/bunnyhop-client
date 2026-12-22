@@ -23,11 +23,15 @@ export interface RestartNames {
  *   (-> "hub") filtered by starttp (filter_activator_name, negated, "asdf"); the hub's trigger_multiple *229 does
  *   `!activator AddOutput targetname asdf`. Without the fix every restart, a saved start point included, is sent to the
  *   hub on its first tick.
- * (bhop_crash_egypt `resettargetname_main player` and bhop_drop `forcetargetnamereset` aren't modelled.)
+ * - bhop_drop: the first gap needs trigger_push *67 (600 u/s), filtered by name "activator_boost"; the start hall's fail
+ *   teleport names a player who fell that, a restart didn't, so the first jump after every R fell short.
+ * (bhop_crash_egypt `resettargetname_main player` and bhop_drop's bonus name `activator_boost3` aren't modelled: we have
+ * no zones on drop's bonus.)
  */
 const MAP_FIXES: Record<string, { main?: Partial<RestartNames>; bonus?: Partial<RestartNames> }> = {
   bhop_japan: { main: { classname: "beginner" } },
   bhop_shutdown: { main: { targetname: "asdf" } },
+  bhop_drop: { main: { targetname: "activator_boost" } },
 };
 
 /** Names a restart onto `track` gives on `map`, or null for the defaults. */

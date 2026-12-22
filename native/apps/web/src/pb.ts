@@ -35,6 +35,9 @@ export interface ServerPB extends PersonalBest {
   runId: string;
   mapSha256: string;
   zonesHash: string;
+  /** Its place and the players on the board when it was last scored (null: a map that gives no points; absent: an older API). */
+  rank?: number | null;
+  players?: number | null;
 }
 
 let account: string | null = null;
@@ -94,6 +97,32 @@ export function getPB(map: string, style: string, track = 0): PersonalBest | nul
   const remote = server.get(pbKey(map, style, track));
   const r = remote && compatible(remote) ? remote : null;
   return l && (!r || pbMs(l) < pbMs(r)) ? l : r ?? l;
+}
+
+/** The place your best time holds, when it's the account's: a time only this device has isn't on a board yet. */
+export function placeOf(map: string, style: string, track = 0): { rank: number; players: number | null } | null {
+  const pb = getPB(map, style, track) as ServerPB | null;
+  return pb?.runId && pb.rank ? { rank: pb.rank, players: pb.players ?? null } : null;
+}
+
+/** Your verified times, one per board, newest first (the challenge dialog picks from them). */
+export const verifiedPBs = (): ServerPB[] => [...server.values()].filter((pb) => compatible(pb)).sort((a, b) => b.date - a.date);
+
+/** Every map you've finished on its main track, in any style (the account's times and this device's). */
+export function clearedMaps(): Set<string> {
+  const out = new Set<string>();
+  const add = (map: string, style: string, track: number) => {
+    if (!track && !out.has(map) && getPB(map, style)) out.add(map);
+  };
+  for (const pb of server.values()) add(pb.map, pb.style, pb.track ?? 0);
+  try {
+    // "bunnyhop:pb:<map>:<style>[:b<track>][:owner:<id>]"
+    for (let i = 0; i < localStorage.length; i++) {
+      const m = /^bunnyhop:pb:([^:]+):([^:]+)(?::(b\d+))?(?::owner:.*)?$/.exec(localStorage.key(i) ?? "");
+      if (m && !m[3]) add(m[1], m[2], 0);
+    }
+  } catch { /* storage blocked: the account's times */ }
+  return out;
 }
 
 export function setPB(pb: PersonalBest): void {

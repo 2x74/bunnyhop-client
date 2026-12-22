@@ -9,7 +9,7 @@
 }
 .ri-label > .ib-badge { position: absolute; right: 0.7rem; top: 50%; transform: translateY(-50%); margin: 0; }
 
-dialog.ib-dialog { width: min(38rem, 94vw); }
+dialog.ib-dialog { width: min(42rem, 94vw); }
 .ib-head { display: flex; align-items: center; gap: 0.35rem; min-width: 0; }
 .ib-head h2 { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .ib-back { background: none; border: 0; color: var(--dim); font-size: 1.6rem; line-height: 1; padding: 0 0.35rem 0.1rem; border-radius: var(--radius-sm); cursor: pointer; }

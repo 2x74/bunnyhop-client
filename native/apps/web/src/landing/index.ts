@@ -1,4 +1,4 @@
-// Landing spot: while you're in the air, where you'd land if you made no further input (Settings → HUD → Advanced →
+// Landing spot: while you're in the air, where you'd land if you made no further input (Settings → Practice →
 // Landing spot, !landing). Off by default. A routing aid like StrafesNET's: the ballistic path from where you are, swept
 // with your hull through the map by the core (crates/core/src/game/landing.rs Game::predict_landing), a read-only
 // query that never steps or changes the simulation. Like the trigger overlays it is drawn for you only and never part
@@ -123,7 +123,7 @@ registerChatCommand({
   name: "landing",
   aliases: ["landingspot", "showlanding"],
   help: "show where you'll land",
-  about: "marks where you'd land with no more input while you're in the air (again to hide it). Settings → HUD → Advanced has Practice only and the arc.",
+  about: "marks where you'd land with no more input while you're in the air (again to hide it). Settings → Practice has Practice only and the path.",
   group: "more",
   where: "both",
   run: (ctx) => {

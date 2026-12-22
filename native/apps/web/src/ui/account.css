@@ -13,8 +13,16 @@ dialog[open].acct-dialog { animation: acct-in 0.16s ease-out; }
 .acct-head { display: flex; align-items: center; justify-content: space-between; padding: 0.9rem 1.2rem 0.4rem; position: sticky; top: 0; background: var(--panel-solid); z-index: 1; }
 .acct-head h2 { margin: 0; font-size: 1.2rem; }
 .acct-close { background: none; border: 0; color: var(--dim); font-size: 1.5rem; line-height: 1; cursor: pointer; padding: 0.2rem 0.4rem; border-radius: var(--radius-sm); }
+.acct-close:focus-visible { outline: none; box-shadow: var(--ring); }
 .acct-close:hover { color: var(--text); background: var(--raise-2); }
 .acct-body { padding: 0.2rem 1.2rem 1.2rem; display: flex; flex-direction: column; gap: 0.4rem; }
+/* A phone: the whole width, the height of what's visible (browser bars and all). */
+@media (max-width: 34rem) {
+  dialog.acct-dialog { width: calc(100vw - 1rem); max-height: calc(100dvh - 1rem); }
+  .acct-head { padding: 0.8rem 0.9rem 0.4rem; }
+  .acct-body { padding: 0.2rem 0.9rem 1rem; }
+  .acct-close { padding: 0.45rem 0.55rem; }
+}
 /* Your name plate: the in-game name tag (a dot in your colourway, the name in its colour, your marks), edited in place. */
 .acct-who { display: flex; align-items: flex-start; gap: 0.9rem; padding: 0.7rem 0 0.9rem; }
 .acct-who > .avatar { flex: none; width: 3rem; height: 3rem; font-size: 1.25rem; margin-top: 0.1rem; }

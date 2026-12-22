@@ -7,7 +7,7 @@
 // has a bind, unbound by default (Settings → Keys → Show / hide keys overlay), like Aimperion's metronome key.
 
 import { prefs, keyLabel, type HiddenKeeps, type Prefs } from "./settings";
-import { row, segmented, toggle } from "./controls";
+import { row, segmented, toggle, type RowValue } from "./controls";
 import { h } from "./dom";
 import { placeStyle, type HudElId } from "../hud/layout";
 import "./quick-toggles.css";
@@ -41,18 +41,18 @@ const QUICK: Quick[] = [
   element("timer", "Timer", "Run time.", "clock time"),
   element("split", "Split vs PB", "Live +/- against your PB ghost.", "splits delta compare"),
   element("stats", "Jumps · strafes · sync", "Jumps, strafes and sync of the current run.", "stats sync strafes jumps"),
-  element("strafeTrainer", "Strafe trainer", "Mouse turn pace for manual A/D styles. Aim for 100%; !st toggles it. Move and resize in Edit layout.", "strafetrainer training coach turn pace gain"),
+  element("strafeTrainer", "Strafe trainer", "Mouse turn pace for manual A/D styles. Aim for 100%; !st toggles it. Its look is in Trainer & stats.", "strafetrainer training coach turn pace gain"),
   element("sync", "Sync bar", "Strafe sync of the current jump.", "strafe sync meter"),
   element("fps", "FPS counter", "Frames per second.", "frames framerate"),
   element("chat", "Chat", "Multiplayer chat (rooms only).", "messages multiplayer"),
   // JHUD (ssj/jhud.ts): gain, sync and JSS per jump. Players ask for them without knowing it exists; here it's a piece of
-  // the screen they can click on. Its full row is Settings → HUD → JHUD (and !jhud).
+  // the screen they can click on. Its full row is Settings → Trainer & stats → JHUD (and !jhud).
   { ...element("jhud", "JHUD", "Speed, gain and sync of every jump near the crosshair.", "jhud jump hud gain sync jss"), mirror: true },
   {
     label: "Name tags",
     get: () => P().ghost.tag || P().tags.players,
     set: (v) => up((p) => ((p.ghost.tag = v), (p.tags.players = v))),
-    desc: "Names above other players (rooms) and ghosts. Ghost → Name tags switches them separately.",
+    desc: "Names above other players (rooms) and ghosts. Ghosts & players switches them separately.",
     keywords: "name names tag tags nametag nametags label labels players",
     mirror: true,
   },
@@ -60,7 +60,7 @@ const QUICK: Quick[] = [
     label: "Ghosts",
     get: () => P().showGhost,
     set: (v) => up((p) => (p.showGhost = v)),
-    desc: "Race ghosts (your PB, the world record, a replay you loaded). Ghost has which ones and how they look.",
+    desc: "Race ghosts (your PB, the world record, a replay you loaded). Ghosts & players has which ones and how they look.",
     keywords: "ghost ghosts race replay",
     mirror: true,
   },
@@ -100,10 +100,10 @@ export function hideUiSwitch(): HTMLElement {
 
 /** What a hidden UI keeps, in game and in replays (Settings → HUD). */
 export function hideUiKeeps(): HTMLElement {
-  return segmented<HiddenKeeps>("Hidden UI keeps", () => P().hud.hiddenKeeps, (v) => up((p) => (p.hud.hiddenKeeps = v)), [
+  return segmented<HiddenKeeps>("Keep on screen", () => P().hud.hiddenKeeps, (v) => up((p) => (p.hud.hiddenKeeps = v)), [
     ["speedKeys", "Speed and keys"],
     ["nothing", "Nothing"],
-  ], { keywords: "hide ui hud speed keys overlay speedometer clip record keep" });
+  ], { desc: "What stays on screen while Hide UI is on.", keywords: "hidden ui keeps hide ui hud speed keys overlay speedometer clip record keep" });
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -201,7 +201,11 @@ export function hudMiniature(): HTMLElement {
     keywords: `hud show hide on screen ${list.map((x) => `${x.q.label} ${x.q.keywords}`).join(" ")}`,
   });
   r.classList.add("mn-row", "is-syncable");
-  (r as HTMLElement & { sync?: () => void }).sync = paint;
+  Object.assign(r, {
+    sync: paint,
+    // (Its pieces are many settings: listed as changed when one is, put back one by one.)
+    value: { changed: () => list.some((pc) => !pc.q.mirror && pc.q.get() !== prefs.atDefaults(pc.q.get)) } satisfies RowValue,
+  });
   return r;
 }
 

@@ -7,6 +7,7 @@
 // along the blade toward the tip (the grip sits around the origin, in the fist), y across the blade's width, x through
 // its thickness (the flat faces look along ±x). The finish shaders' side projection is (z, y).
 
+import type { Habit } from "../habits";
 import type { V3 } from "../../player/bunny/rig";
 import type { Rarity } from "../../progression";
 import type { VmAction } from "../procedural";
@@ -49,6 +50,11 @@ export interface Curl {
   c: V3;
   /** Spread (deg) of the whole finger about the palm normal at its root; + toward the index side. */
   spread?: number;
+  /**
+   * Thumb: how far it turns about its own first segment (deg), which is what lets a real thumb face the fingers: its two
+   * distal joints then close across the fist onto the index finger, where without it they only close toward the palm.
+   */
+  oppose?: number;
 }
 
 /** First-person hold: where the knife sits in the right fist and how the fingers wrap it (bind space, hand-relative). */
@@ -119,6 +125,25 @@ export interface KnifeState {
    * over its pin bolt. Reset every frame.
    */
   thumb: [number, number, number];
+  /** 0..1: the thumb swings off the grip toward the wrist's side, clear of whatever lies across it. Reset every frame. */
+  thumbOff: number;
+  /** 0..1 per finger (index .. little), on top of `loosen`: how far it lets go by itself. Reset every frame. */
+  fingers: [number, number, number, number];
+  /** The left arm's offset forward / left / up (units, view space), for a draw of its own (KnifeDef.ownDraw). Reset every frame. */
+  left: [number, number, number];
+  /**
+   * The idle's own play (a knife that is fiddled with now and then): seconds since the hand came to rest, and how much
+   * of that play shows (0..1: Bob amount, reduced motion, and out within a blink when a swing or an inspect starts).
+   * Set by the viewmodel; 0 everywhere else.
+   */
+  rest: number;
+  play: number;
+  /**
+   * A draw of its own (KnifeDef.ownDraw) cut short by a swing: how far into it the hand still is (s) and how much of its
+   * arm still shows (1 -> 0 under the swing's start). Set by the viewmodel; 0 everywhere else.
+   */
+  drawT: number;
+  drawW: number;
   /**
    * The viewmodel's clock (s) for idle motion (idleSway): set by its owner before the hold poses, never the wall clock,
    * so a replay or an export shows the same idle every time (the viewer resets it on a seek).
@@ -185,6 +210,10 @@ export interface KnifeDef {
    * pose changes (the Karrotbit's reverse grip) are tuned per source.
    */
   pose?(action: VmAction, t: number, s: KnifeState, src: "cs" | "procedural"): void;
+  /** Its draw is all its own pose(): over the resting arm instead of v_knife_t's draw (whose fist turns away). */
+  ownDraw?: boolean;
+  /** What the hand does with it now and then at rest (viewmodel/habits.ts); default: a regrip, a look. */
+  habits?: readonly Habit[];
   /** Spin pivots for inspects, knife-local: e.g. karrotbit "ring" (centre + hole axis), cleaver "hole". */
   pivots?: Record<string, { p: V3; axis: V3 }>;
   /**

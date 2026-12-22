@@ -1,5 +1,5 @@
 // Jump stats in the game (the !ssj of bhop servers): the live tracker session.ts feeds every tick, the chat line, the
-// !ssj command and its panel, and the settings rows the panel shares with Settings → HUD → Jump stats.
+// !ssj command and its panel, and the settings rows the panel shares with Settings → Trainer & stats → Jump stats.
 // The formulas are in stats.ts (DOM-free, tested); the HUD element in view.ts; sources in research/SSJ.md.
 //
 //   session.ts   ssj.feed(cmd, state, events, { inStart, time }) after every tick, ssj.reset(state) on restarts
@@ -17,6 +17,7 @@ import { resumePlay } from "../play-lock";
 import type { TickCmd } from "../timer";
 import { check, color, group, range, segmented, toggle } from "../ui/controls";
 import { h } from "../ui/dom";
+import { icon } from "../ui/icons";
 import { prefs, type Prefs } from "../ui/settings";
 import "../ui/settings.css";
 import { DEFAULT_JHUD, HIDE_ABOVE_MAX, JHUD_BANDS, JHUD_SPEED_JUMPS, jhudSpeedLines, speedThresholds, JhudTracker, type JhudBand, type JhudReport } from "./jhud";
@@ -116,7 +117,7 @@ export function ssjChat(r: SsjReport): void {
 }
 
 // ---------------------------------------------------------------------------------------------
-// Settings rows (Settings → HUD → Jump stats, and the !ssj panel)
+// Settings rows (Settings → Trainer & stats → Jump stats, and the !ssj panel)
 
 const FIELD_LABELS: Record<SsjField, [string, string]> = {
   speed: ["Speed", "Horizontal speed at take-off."],
@@ -136,23 +137,25 @@ const MODES: [SsjMode, string][] = [
 ];
 
 /** The Jump stats rows: chat, HUD element, which jumps, which fields. */
-export function ssjRows(): HTMLElement[] {
+export const ssjRows = (): HTMLElement[] => [...ssjMainRows(), ...gainLogRows()];
+
+export function ssjMainRows(): HTMLElement[] {
   return [
-    toggle("Chat", () => P().chat, (v) => up((p) => (p.hud.ssj.chat = v)), {
+    toggle("In chat", () => P().chat, (v) => up((p) => (p.hud.ssj.chat = v)), {
       hint: "!ssj",
       desc: "A line in chat for each jump picked below. The console gets every one either way, to read back later.",
       keywords: "ssj jump stats speed sixth jump gain sync strafes efficiency chat",
     }),
-    toggle("HUD", () => prefs.get().hud.layout.jumpStats.on, (v) => up((p) => (p.hud.layout.jumpStats.on = v)), {
+    toggle("On the HUD", () => prefs.get().hud.layout.jumpStats.on, (v) => up((p) => (p.hud.layout.jumpStats.on = v)), {
       desc: "The same numbers on the HUD. Edit layout moves it.",
       keywords: "ssj jump stats hud element show hide",
     }),
-    range("Only gain from", () => P().minGain, (v) => up((p) => (p.hud.ssj.minGain = Math.round(v))), {
+    range("Least gain to show", () => P().minGain, (v) => up((p) => (p.hud.ssj.minGain = Math.round(v))), {
       min: 0, max: 100, step: 5, unit: "%",
       desc: "Chat only shows jumps with at least this gain. 0 shows every jump. !ssj 80 sets it from chat.",
-      keywords: "ssj gain filter minimum threshold only good jumps bash 80 90 chat log",
+      keywords: "only gain from ssj gain filter minimum threshold only good jumps bash 80 90 chat log",
     }),
-    segmented<SsjMode>("Jumps", () => P().mode, (v) => up((p) => (p.hud.ssj.mode = v)), MODES, {
+    segmented<SsjMode>("Which jumps", () => P().mode, (v) => up((p) => (p.hud.ssj.mode = v)), MODES, {
       desc: "The jump count starts over once you stand still. Hops in the start zone count. 6th jump and Every 6th add up the jumps since the last report.",
       keywords: "ssj mode sixth every repeat usage",
     }),
@@ -163,6 +166,12 @@ export function ssjRows(): HTMLElement[] {
         check(FIELD_LABELS[f][0], () => P().fields[f], (v) => up((p) => (p.hud.ssj.fields[f] = v)), { desc: FIELD_LABELS[f][1], keywords: `ssj jump stats ${f}` }),
       ),
     ),
+  ];
+}
+
+/** Gain logs: their own group behind Advanced, the end of the !ssj panel. */
+export function gainLogRows(): HTMLElement[] {
+  return [
     toggle("Gain logs in servers", () => prefs.get().hud.logs.others, (v) => up((p) => (p.hud.logs.others = v)), {
       hint: "!logs",
       desc: "Every 6 jumps, a line in chat when someone in the server, you included, gets 85% gain or more over those jumps. Normal style only, and jumps turned with turn binds don't count. Each player's game works the numbers out.",
@@ -182,12 +191,14 @@ export function ssjRows(): HTMLElement[] {
 }
 
 // ---------------------------------------------------------------------------------------------
-// JHUD settings rows (Settings → HUD → JHUD, and the !jhud panel)
+// JHUD settings rows (Settings → Trainer & stats, and the !jhud panel)
 
 const J = () => prefs.get().hud.jhud;
 const BAND_LABELS: Record<JhudBand, string> = { reallyBad: "Under 60%", bad: "60-70%", meh: "70-80%", good: "80-90%", reallyGood: "90% and up" };
 
-export function jhudRows(): HTMLElement[] {
+export const jhudRows = (): HTMLElement[] => [...jhudMainRows(), ...jhudLookRows()];
+
+export function jhudMainRows(): HTMLElement[] {
   return [
     toggle("JHUD", () => prefs.get().hud.layout.jhud.on, (v) => up((p) => (p.hud.layout.jhud.on = v)), {
       hint: "!jhud",
@@ -201,6 +212,12 @@ export function jhudRows(): HTMLElement[] {
       check("JSS", () => J().jss, (v) => up((p) => (p.hud.jhud.jss = v)), { desc: "How fast you turned against the turn that gains the most at your speed. 100% is ideal.", keywords: "jhud jss strafe speed turn" }),
       check("Strafe analyzer", () => J().analyzer, (v) => up((p) => (p.hud.jhud.analyzer = v)), { desc: "An arrow by the gain: down when you turned too fast, up when too slow.", keywords: "jhud analyzer arrow fast slow" }),
     ),
+  ];
+}
+
+/** JHUD's colours and limits: behind Advanced in Settings. */
+export function jhudLookRows(): HTMLElement[] {
+  return [
     range("Speed colours until jump", () => J().speedColors, (v) => up((p) => (p.hud.jhud.speedColors = v)), {
       min: 1,
       max: 16,
@@ -251,7 +268,7 @@ function openPanel(title: string, rows: HTMLElement[]): void {
   });
   const done = h("button.btn.btn-sm.primary", { type: "button", onclick: () => ((viaClick = true), d.close()) }, "Done");
   d.append(
-    h("header.acct-head", null, h("h2", null, title), h("button.acct-close", { type: "button", "aria-label": "Close", onclick: () => ((viaClick = true), d.close()) }, "×")),
+    h("header.acct-head", null, h("h2", null, title), h("button.acct-close", { type: "button", "aria-label": "Close", onclick: () => ((viaClick = true), d.close()) }, icon("close"))),
     h("div.acct-body.quick-set", null, group(null, ...rows), h("div.acct-actions", null, done)),
   );
   document.body.append(d);

@@ -39,8 +39,16 @@ export async function share(d: ShareData): Promise<string | null> {
 }
 
 /** The last run of this session the server verified (hud.ts); the pause menu offers to share it. */
-let lastVerified: string | null = null;
-export const noteVerifiedRun = (runId: string) => void (lastVerified = runId || null);
+export interface LastRun {
+  runId: string;
+  map: string;
+  style: string;
+  track: number;
+  time: number;
+  rank: number | null;
+}
+let lastVerified: LastRun | null = null;
+export const noteVerifiedRun = (run: LastRun) => void (lastVerified = run.runId ? run : null);
 export const lastVerifiedRun = () => lastVerified;
 
 /** share() + the result: a copied link is a whisper ("Copied") out of the control that did it; anything else a notice. */

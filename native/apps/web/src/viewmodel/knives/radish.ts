@@ -85,8 +85,9 @@ export const radish: KnifeDef = withHilt({
   blurb: "A forward-bent radish chopper with the white flesh on its edge.",
   build,
   pivots: { guard: { p: [0, 0, 1.46], axis: [1, 0, 0] }, balance: { p: [0, -0.5, 4.2], axis: [1, 0, 0] } },
-  tp: { o: [3.16, -1.24, 1.34], z: [0.53, 0.1, -0.84], y: [1, 0, 0], s: 1.6 },
+  tp: { o: [4, -1.4, 0], z: [0.53, 0.1, -0.84], y: [1, 0, 0], s: 1.6 },
   hold: straightHold([0, 0, 0.14]),
+  habits: ["heft", "regrip"],
   pose(action, t, s) {
     const k = reducedMotion() ? 0.4 : 1;
     if (action === "idle") return idleSway(s, 1);

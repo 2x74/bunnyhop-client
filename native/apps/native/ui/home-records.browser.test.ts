@@ -72,7 +72,7 @@ async function open(answer: () => Promise<Answer> = async () => ({ records: RECO
     const request = route.request(),
       url = new URL(request.url());
     if (url.pathname === "/native-records-test") return route.fulfill({ contentType: "text/html", body: html });
-    if (url.pathname === "/index.json") {
+    if (url.pathname === "/index-list.json") {
       await indexGate;
       return route.fulfill({ json: INDEX });
     }
@@ -138,7 +138,9 @@ test("recent WRs use native replay/profile routes, player bunnies and map-name t
     expect(fixture.requests[0].cookie).toContain("bh_session=records-fixture");
     // Without a Daily Challenge the top of the right side is the maps to try.
     expect(await page.locator(".home-right > .home-top > :first-child").getAttribute("class")).toBe("home-grid");
-    expect(await page.locator(".home-right > :last-child").getAttribute("class")).toBe("home-records");
+    expect(
+      await page.locator(".home-right > *").evaluateAll((all) => all.map((el) => el.className.split(" ").at(-1))),
+    ).toEqual(["home-top", "home-live", "home-records", "lost-home"]);
     const first = page.locator(".home-rec").first();
     expect(await first.locator(".home-rec-map b").textContent()).toBe("bhop_eazy");
     expect(await first.locator(".home-rec-time").innerText()).toContain("Normal");
@@ -249,7 +251,7 @@ test("empty and failed records keep the shared home states, and errors can retry
   try {
     await page.getByText("No new world records lately", { exact: true }).waitFor();
     expect(await page.locator(".home-records").isVisible()).toBe(true);
-    expect(await page.locator(".home-recs").getAttribute("aria-busy")).toBeNull();
+    expect(await page.locator(".home-records .home-recs").getAttribute("aria-busy")).toBeNull();
     mode = "error";
     await page.evaluate(() => {
       (window as unknown as FixtureWindow).recordsNow += 60_000;

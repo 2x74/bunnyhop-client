@@ -3,6 +3,7 @@
 // even on a fast tap. Idle UI stays still; every bit of motion here answers an action or a change in the data, and
 // prefers-reduced-motion shows the end state (admin.css).
 
+import { drawnMark } from "../brand/mark";
 import { glyph } from "./glyphs";
 
 const reduced = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -243,17 +244,13 @@ export function installPress(): void {
 }
 
 // ---------------------------------------------------------------------------------------------
-// The hop arc: the logo's three rising hops drawn as a dotted trail, dot by dot, then the white landing dot pops. The
-// panel's one recurring mark: the loader while a view loads (it repeats until the view arrives) and the calm Queue
-// (once, when the last item clears). Transform / stroke-dashoffset only; reduced motion shows the finished arc.
-
-const ARC = "M8 47 Q14.5 33 21 47 Q29 25 37 47 Q46.5 15 56 47";
-let arcSeq = 0;
+// The mark drawing itself, arch by arch, then the white ball. The panel's one recurring piece: the loader while a view
+// loads (it repeats until the view arrives) and the calm Queue (once, when the last item clears). Reduced motion shows
+// the finished mark.
 
 export function hopArc(o: { loop?: boolean; size?: number; cls?: string } = {}): SVGSVGElement {
-  const id = `arc-m${++arcSeq}`;
   const wrap = document.createElement("span");
-  wrap.innerHTML = `<svg class="hop-arc${o.loop ? " loop" : ""}${o.cls ? ` ${o.cls}` : ""}" viewBox="0 0 64 56" width="${o.size ?? 64}" height="${Math.round((o.size ?? 64) * 0.875)}" aria-hidden="true"><defs><mask id="${id}" maskUnits="userSpaceOnUse"><path class="arc-reveal" d="${ARC}" pathLength="100" fill="none" stroke="#fff" stroke-width="9" stroke-linecap="round"/></mask></defs><path class="arc-trail" d="${ARC}" pathLength="100" fill="none" mask="url(#${id})"/><circle class="arc-dot" cx="56" cy="47" r="4.5"/></svg>`;
+  wrap.innerHTML = drawnMark(o.size ?? 64, `${o.loop ? "loop " : ""}${o.cls ?? ""}`.trim());
   return wrap.firstElementChild as SVGSVGElement;
 }
 

@@ -2,6 +2,7 @@
 import type { RoomRaceView } from "./protocol";
 import type { StyleId } from "../styles";
 import type { RunBoard } from "./presence";
+import type { RoomStatus } from "./room";
 
 /** 1st, 2nd, 3rd, 4th, ... 11th, 12th, 13th, 21st: places as the room's chat lines say them (apps/api rooms/room-race.ts). */
 export const ordinal = (n: number) => `${n}${n % 100 >= 11 && n % 100 <= 13 ? "th" : ({ 1: "st", 2: "nd", 3: "rd" } as Record<number, string>)[n % 10] ?? "th"}`;
@@ -100,3 +101,9 @@ export class RoomRaceClient {
     // Zero on a local clock never releases movement; wait for the server's live message.
   }
 }
+
+/**
+ * A countdown holds you on the start, except once the room is gone for good: no message can end it then, and only
+ * leaving the map got you moving again. A connection that is coming back still holds (the race goes on without it).
+ */
+export const heldByRace = (frozen: boolean, status: RoomStatus): boolean => frozen && status !== "closed";

@@ -13,7 +13,7 @@ import { Builder } from "../../player/bunny/builder";
 import { colourway, paletteOf } from "../../player/bunny/palettes";
 import { playerUniforms, solidMaterial, type PlayerUniforms } from "../../player/materials";
 import { concat, invert34 } from "../../player/bunny/rig";
-import { lookOf, setFinishUniforms, setHiltUniforms, type FinishSpec } from "../finishes/shader";
+import { lookOf, setFinishShape, setFinishUniforms, setHiltUniforms, type FinishSpec } from "../finishes/shader";
 import type { HiltSkin } from "../../loadout";
 import { vmRig } from "../rig";
 import { KnifeCtx } from "./ctx";
@@ -175,6 +175,7 @@ export class KnifeShowcase {
   setKnife(k: KnifeDef): void {
     if (k === this.knife) return;
     this.knife = k;
+    setFinishShape(this.uniforms, k.cosmeticId);
     this.cur = build(k);
     this.mesh.geometry = this.cur.geo;
     this.mesh.position.copy(this.cur.center).multiplyScalar(-1);

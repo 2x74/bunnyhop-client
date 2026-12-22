@@ -65,10 +65,10 @@ select.ob-game:focus, input.ob-num:focus { outline: none; border-bottom-color: v
 .ob-go { gap: var(--sp-5); }
 .ob-links { display: flex; align-items: baseline; gap: var(--sp-5); }
 .ob-choice { display: flex; flex-wrap: wrap; gap: var(--sp-3); }
-.ob-big { font-size: clamp(1.6rem, 2.6vw, 2.2rem); padding: 0.45em 1.4em 0.5em calc(1.4em + var(--lean) * 0.6); }
-.ob-big.ob-no { border: 0; background: rgba(255, 255, 255, 0.1); color: #fff; font-weight: 750; clip-path: polygon(var(--lean) 0, 100% 0, 100% 100%, 0 100%); }
-.ob-big.ob-no:hover { background: rgba(255, 255, 255, 0.16); }
-.ob-big.ob-no:focus-visible { clip-path: none; box-shadow: var(--ring); }
+.ob-big { font-size: clamp(1.6rem, 2.6vw, 2.2rem); padding: 0.48em 1.4em; }
+.ob-big.ob-no { border: 0; background: var(--press-2); color: var(--cream); font-weight: 700; }
+.ob-big.ob-no:hover { background: var(--press-2-hi); color: #fff; }
+.ob-big.ob-no:focus-visible { box-shadow: var(--ring); }
 .ob-go .ob-h { margin-bottom: 0; }
 dialog.ob-dialog.launching .ob-side { opacity: 0; transition: opacity 120ms linear; }
 .ob-fade { position: absolute; inset: 0; background: var(--ink-0); opacity: 0; pointer-events: none; }

@@ -6,6 +6,7 @@
 // Hold (first person): reverse-grip-ish like CS. The index finger goes through the ring, the handle runs across the
 // fist toward the pinky and the blade curls out under it. pivots.ring is the spin pivot (index finger) for its inspect.
 
+import { phase } from "../habits";
 import { add, cross, norm, ring, scale, sub } from "../../player/bunny/builder";
 import type { V3 } from "../../player/bunny/rig";
 import { ACCENT, edgeWeight, fixed, LEAF, LEAF_DARK, withHilt, type KnifeCtx } from "./ctx";
@@ -263,6 +264,7 @@ export const karrotbit: KnifeDef = withHilt({
       return tweak(m, HOLD_O, HOLD_A);
     },
   },
+  habits: [],
   pose(action, t, s) {
     // CS-style karambit idle: index through the ring on top of the fist, the blade out of the bottom of it, hanging
     // down and hooking forward and in, away from the camera (inspects/karrotbit.ts ends each trick on the old "show
@@ -273,6 +275,14 @@ export const karrotbit: KnifeDef = withHilt({
     s.arm.o[0] = p(0), s.arm.o[1] = p(1), s.arm.o[2] = p(2);
     s.arm.a[0] = p(3), s.arm.a[1] = p(4), s.arm.a[2] = p(5);
     s.wrist[0] = p(6), s.wrist[1] = p(7), s.wrist[2] = p(8);
+    // Its habit: the fingers let go and it rocks on the ring, out and back, and once more, less.
+    const q = s.play > 0 && action === "idle" ? phase(s.rest, 11, 4.5, 1.3) : -1;
+    if (q >= 0) {
+      const open = s.play * rise(q, 0, 0.2) * (1 - rise(q, 0.72, 1));
+      s.local = localXf(L, RING_AXIS, s.play * 24 * Math.sin(Math.PI * 2 * q) * Math.sin(Math.PI * q) * (1 - 0.35 * q), RING_C, [0, 0, 0]);
+      s.loosen = 0.6 * open;
+      s.arm.o[2] -= 0.35 * open;
+    }
     if (action === "idle") return idleSway(s, 0.8 * (1 - w));
     if (action === "draw") {
       // The karambit draw: the hand comes up with the fingers open and the knife turns once round the index finger

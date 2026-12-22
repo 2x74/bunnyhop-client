@@ -10,12 +10,12 @@
 //                                                               (USP: on / off over the core's 3.08 s; shots then
 //                                                               silenced); &silenced=1 starts with it on
 //   ?mode=world&cells=glock,usp,fiveseven,m3,xm1014,p90,ak47,awp  dropped models (turntable)
-//   ?mode=tp&gun=glock                                          the bunny holding it (third person)
+//   ?mode=tp&cells=ak47/side@run,ak47/front@hop                 the bunny holding it (third person; see thirdPerson)
 //   ?mode=side&camos=camo-woodland,camo-paws&guns=glock,p90,ak47,awp  gun camos (camo.ts): the guns alone from the side,
 //                                                               one row of guns per camo ("none" = no camo); &yaw=20
 //   &camo=camo-woodland (every first-person cell) · &camos=a,b,... (per first-person cell) · &crop=x,y,w,h (first person:
 //   that part of the screen, fractions) · &bench=1 (side / first person: frame time per camo, window.__gunlab.bench)
-//   &cols=3 · &labels=0 · &cross=1 (crosshair) · &glove=sport · &outfit=outfit-...
+//   &cols=3 · &labels=0 · &cross=1 (crosshair) · &glove=sport · &outfit=outfit-... · &back=robe id (&tied=1)
 // window.__gunlab: { vm, seek(cell, clip, t), fire(), ... } for scripted captures (tools/viewmodel/gun-shots.ts).
 
 import * as THREE from "three";
@@ -35,6 +35,8 @@ import { gunModelGeometry } from "./meshes";
 import { playerUniforms } from "../../player/materials";
 import { NO_LOOK } from "../finishes/shader";
 import { CAMO_STYLE, camoStyle } from "../../camo";
+import type { PlayerPose } from "../../player/pose";
+import type { ContentGroup } from "../../content/manifest";
 
 const q = new URLSearchParams(location.search);
 const canvas = document.getElementById("c") as HTMLCanvasElement;
@@ -44,7 +46,7 @@ const labels = document.getElementById("labels")!;
 const info = document.getElementById("info")!;
 const mode = q.get("mode") ?? "fp";
 const showLabels = q.get("labels") !== "0";
-const loadout = { ...DEFAULT_LOADOUT, glove: q.get("glove") ? `glove-${q.get("glove")}` : DEFAULT_LOADOUT.glove, ...(q.get("camo") ? { camo: q.get("camo")! } : {}) };
+const loadout = { ...DEFAULT_LOADOUT, glove: q.get("glove") ? `glove-${q.get("glove")}` : DEFAULT_LOADOUT.glove, ...(q.get("camo") ? { camo: q.get("camo")! } : {}), ...(q.get("back") ? { back: q.get("back")! } : {}), ...(q.get("tied") === "1" ? { robeTied: true as const } : {}) };
 const cellCamos = q.get("camos")?.split(",") ?? null;
 const crop = q.get("crop")?.split(",").map(Number) ?? null;
 
@@ -196,6 +198,20 @@ function applyTuning(): void {
     if (lo) g.left.o = [lo[0], lo[1], lo[2]];
     if (lf) g.left.fwd = [lf[0], lf[1], lf[2]];
     if (lu) g.left.up = [lu[0], lu[1], lu[2]];
+    // &pl_<place>=ox,oy,oz,upx,upy,upz,fx,fy,fz: a reload target (mag, rack, port, tail, bolt).
+    for (const pn of ["mag", "rack", "port", "tail", "bolt"] as const) {
+      const v = n(`pl_${pn}`);
+      if (v && g.places[pn]) g.places[pn] = { o: [v[0], v[1], v[2]], up: [v[3], v[4], v[5]], fwd: [v[6], v[7], v[8]] };
+    }
+    // &lth=c1,c2,c3,spread[,1]: the support thumb (last 1: closed onto the gun by the solver).
+    const th = n("lth");
+    if (th) {
+      g.left.thumb = { c: [th[0], th[1], th[2]], spread: th[3] };
+      g.left.wrap = g.left.wrap.filter((f) => f !== "Thumb");
+      if (th[4]) g.left.wrap.push("Thumb");
+    }
+    const we = n("work");
+    if (we) g.workElbow = [we[0], we[1], we[2]];
   }
   clearGunHolds();
 }
@@ -495,36 +511,85 @@ function sideModels(): void {
 // ---------------------------------------------------------------------------------------------
 // Third person: the bunny holding the gun.
 
+/** How the bunny moves in a third-person cell (Source units, seconds): what other players and ghosts are seen doing. */
+const HOP = (2 * 301.993) / 800;
+function tpPose(state: string, t: number): PlayerPose {
+  const run = (speed: number, side = 0) => ({ position: [speed * t, side * t, 0], velocity: [speed, side, 0], yaw: 0, pitch: 0, crouched: false, grounded: true });
+  if (state === "run") return { ...run(250), forwardmove: 450 };
+  if (state === "side") return { ...run(0, 250), sidemove: -450 };
+  if (state === "duck") return { ...run(0), crouched: true };
+  if (state === "up") return { ...run(0), pitch: -40 };
+  if (state === "down") return { ...run(0), pitch: 40 };
+  if (state === "jump" || state === "hop") {
+    // hop: bhops at 400 u/s with an air strafe per jump (the view turns with it).
+    const u = t % HOP, n = Math.floor(t / HOP), v = state === "hop" ? 400 : 0, s = Math.PI / HOP;
+    const yaw = state === "hop" ? 18 * Math.cos(t * s) : 0;
+    const grounded = u < 1 / 66;
+    return { position: [v * t, 0, grounded ? 0 : 301.993 * u - 400 * u * u], velocity: [v, 0, 301.993 - 800 * u], yaw, pitch: 4, crouched: false, grounded, sidemove: state === "hop" ? (n % 2 ? -450 : 450) : 0, jumped: u < 1 / 66 && t > 0 };
+  }
+  return run(0);
+}
+
+// &cells=ak47/side@run,ak47/front@hop,...   gun / view @ state; views front side back q (three-quarter) arms (close on the
+//                                           gun); states idle run side jump hop duck up down
+// &t=1.2 seconds of it before the still; &anim=1 plays on; &content=<manifest>.json: the CS:S animations from the dev
+// content cache (else the procedural ones). window.__gunlab.step(dt) steps every cell (captures).
 async function thirdPerson(): Promise<void> {
   const { PlayerModel } = await import("../../player/model");
-  const def = gunById(q.get("gun")) ?? GUNS[0];
-  const views = (q.get("cells") ?? "front,side,back").split(",");
-  cols = Number(q.get("cols") ?? views.length);
-  cells = views.map((v) => {
+  if (q.get("content")) {
+    const { setPlayerContent } = await import("../../content/player");
+    const { loadAnimRig } = await import("../../player/studio/loader");
+    const m = (await (await fetch(`/content-manifests/${q.get("content")}`)).json()) as { optional?: { player?: ContentGroup } };
+    if (m.optional?.player) setPlayerContent({ group: m.optional.player, base: "" });
+    await loadAnimRig();
+  }
+  const specs = (q.get("cells") ?? "front,side,back").split(",").map((c) => {
+    const [a, state = "idle"] = c.split("@"), [g, v] = a.includes("/") ? a.split("/") : [q.get("gun") ?? "glock", a];
+    return { def: gunById(g) ?? GUNS[0], view: v, state };
+  });
+  cols = Number(q.get("cols") ?? specs.length);
+  const steps: ((dt: number, extra?: Partial<PlayerPose>) => void)[] = [];
+  const models: InstanceType<typeof PlayerModel>[] = [];
+  const anim = q.get("anim") === "1";
+  cells = specs.map(({ def, view: v, state }) => {
     const scene = new THREE.Scene();
-    scene.background = new THREE.Color(0x2a3140);
-    const m = new PlayerModel({ style: "solid", model: "bunny", loadout });
+    scene.background = new THREE.Color(0x4a5468);
+    const floor = new THREE.GridHelper(4096, 128, 0x5b667c, 0x55607a);
+    scene.add(floor);
+    const m = new PlayerModel({ style: q.get("ghost") === "1" ? "ghost" : "solid", model: "bunny", loadout, outfit: q.get("outfit") ?? undefined });
+    models.push(m);
     m.setGun(def.id);
     m.setGunSilencer(q.get("silenced") === "1");
     scene.add(m.root);
-    m.setState({ position: [0, 0, 0], yaw: -90, pitch: 0, crouched: false, grounded: true });
-    m.snap();
-    const cam = new THREE.PerspectiveCamera(30, 1, 1, 1000);
-    const yaw = v === "side" ? -Math.PI / 2 : v === "back" ? Math.PI : v === "hand" ? -Math.PI * 0.35 : 0;
-    const close = v === "hand";
+    let t = 0, first = true;
+    const step = (dt: number, extra?: Partial<PlayerPose>) => {
+      t += first ? 0 : dt;
+      m.setState({ ...tpPose(state, t), ...extra });
+      if (first) (m.snap(), (first = false));
+      m.update(dt);
+    };
+    step(1 / 60);
+    for (let k = Number(q.get("t") ?? 1.2); k > 0; k -= 1 / 60) step(1 / 60);
+    steps.push(step);
+    const cam = new THREE.PerspectiveCamera(24, 1, 1, 4000);
+    // The model faces +x (three.js x): front looks back along it, side sees its right (gun) side.
+    const yaw = { front: Math.PI / 2, side: 0, left: Math.PI, back: -Math.PI / 2, q: Math.PI * 0.2, arms: Math.PI * 0.12, armsl: Math.PI * 0.85, armsf: Math.PI / 2 }[v] ?? 0;
+    const close = v.startsWith("arms");
     return {
-      label: `<b>${def.name}</b> · ${v}`,
+      label: `<b>${def.name}</b> · ${v} · ${state}`,
       draw: (_x, _y, w, h, dt) => {
-        m.update(dt);
-        const d = close ? 55 : 150;
-        cam.position.set(Math.sin(yaw) * d, close ? 40 : 50, Math.cos(yaw) * d);
-        cam.lookAt(0, close ? 30 : 36, 0);
+        if (anim) step(dt);
+        const d = close ? 115 : 235, p = m.root.position, y = p.y, duck = state === "duck" ? -14 : 0;
+        const x = p.x + (close ? 16 : 10);
+        cam.position.set(x + Math.sin(yaw) * d, y + (close ? 58 : 50) + duck, p.z + Math.cos(yaw) * d);
+        cam.lookAt(x, y + (close ? 52 : 40) + duck, p.z);
         cam.aspect = w / h;
         cam.updateProjectionMatrix();
         renderer.render(scene, cam);
       },
     } satisfies Cell;
   });
+  Object.assign(window, { __gunlab: { models, step: (dt: number, extra?: Partial<PlayerPose>) => steps.forEach((s) => s(dt, extra)) } });
   layout();
 }
 

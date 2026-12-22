@@ -93,7 +93,7 @@ const LAYOUT: MarkLayout = "brush";
  * where the cord is tied behind it (th round the hood). On Bun-E the side of the helmet is the ear cup's (supporter.ts:
  * to y 2.5 behind the middle, z 66.6 to 73), so the mask sits behind it, on the back quarter of the helmet.
  */
-const SIDE = { dir: norm([0.92, 0.28, 0.36] as V3), off: 1.05, up: norm([0.05, 0.3, 1] as V3), tip: 0.42, size: 0.82, knot: 2.25 };
+const SIDE = { dir: norm([0.87, 0.52, 0.27] as V3), off: 1.05, up: norm([0.05, 0.3, 1] as V3), tip: 0.34, size: 1.02, knot: 1.85 };
 const SIDE_BUNE: typeof SIDE = { ...SIDE, dir: norm([0.5, 0.82, 0.34] as V3), knot: 2.95 };
 
 type Place = (p: V3) => V3;
@@ -129,7 +129,9 @@ function mask(b: Builder, W: Wt, X: Place, layout: MarkLayout): void {
   const perim: [number, number][] = [...grid[0], ...grid.slice(1, R).map((row) => row[K]), ...[...grid[R]].reverse(), ...grid.slice(1, R).reverse().map((row) => row[0])];
   const outer = perim.map(([lon, lat]) => at(lon, lat, 0.01)), inner = perim.map(([lon, lat]) => at(lon, lat, -0.42));
   b.surface([inner, outer], { closed: true, paint: () => fixed(SHADE), weight: () => W, out: (_i, k) => sub(outer[k], centre) });
-  b.tube([...outer, outer[0]], 0.085, 6, [0, 0, 1], () => fixed(SHADE), () => W, false);
+  // (Pushed up it lies on a hood that is pale on most colourways: there the lip is painted red, as thick as a brush line,
+  // so the face keeps its outline.)
+  b.tube([...outer, outer[0]], X === ID ? 0.085 : 0.15, 6, [0, 0, 1], () => (X === ID ? fixed(SHADE) : MARK), () => W, false);
 
   /** A flat painted stroke lying on the mask along [lon, lat] points: `w(t)` half wide, pointed at both ends. */
   const stroke = (pts: [number, number][], w: (t: number) => number, paint: Paint, lift = 0.03, n = 14) => {
@@ -192,8 +194,8 @@ function onHood(th: number, z: number, off: number): V3 {
 
 /** One small knot at `p` and a short end hanging from it; `back`: the way that points away from the head there. */
 function tie(b: Builder, W: Wt, p: V3, back: V3): void {
-  b.surface(b.ellipsoidRows(p, [0.2, 0.2, 0.17], back, [0, 0, 1], 8, 4), { paint: () => MARK, weight: () => W, closed: true });
-  b.tube([p, add(p, add(scale(back, 0.22), [0, 0, -0.7])), add(p, add(scale(back, 0.3), [0, 0, -1.5]))], (i) => 0.08 - 0.012 * i, 6, back, () => MARK, () => W);
+  b.surface(b.ellipsoidRows(p, [0.36, 0.36, 0.3], back, [0, 0, 1], 8, 4), { paint: () => MARK, weight: () => W, closed: true });
+  b.tube([p, add(p, add(scale(back, 0.22), [0, 0, -0.7])), add(p, add(scale(back, 0.3), [0, 0, -1.5]))], (i) => 0.15 - 0.02 * i, 6, back, () => MARK, () => W);
 }
 
 function done(b: Builder, face: number): THREE.BufferGeometry {
@@ -215,7 +217,7 @@ export function kitsuneMask(layout: MarkLayout = LAYOUT, bune = false): THREE.Bu
   // The cord: round the hood under the ears, high over the brow and low at the nape, through the mask's place.
   const z = (th: number) => 72.25 + 1.75 * (0.5 + 0.5 * Math.cos(th));
   const N = 72;
-  b.tube(Array.from({ length: N + 1 }, (_, k) => onHood((k / N) * Math.PI * 2, z((k / N) * Math.PI * 2), 0.14)), 0.075, 6, [0, 0, 1], () => MARK, () => W, false);
+  b.tube(Array.from({ length: N + 1 }, (_, k) => onHood((k / N) * Math.PI * 2, z((k / N) * Math.PI * 2), 0.14)), 0.15, 6, [0, 0, 1], () => MARK, () => W, false);
   // Tied behind the mask.
   const th = at.knot;
   tie(b, W, onHood(th, z(th), 0.26), norm([Math.sin(th), -Math.cos(th), 0]));
@@ -233,7 +235,7 @@ export function kitsuneMaskFace(layout: MarkLayout = LAYOUT): THREE.BufferGeomet
   for (const s of [-1, 1]) {
     const rim = rimPoint(s * 1.75);
     const path: V3[] = [facePoint(s * 1.04, 0.0, 0.4), [rim[0] * 0.98, rim[1] - 0.25, rim[2] + 0.1], ...Array.from({ length: 22 }, (_, k) => onHood(s * (TH0 + ((Math.PI - TH0) * k) / 21), zc + 0.5 * (1 - k / 21), 0.14))];
-    b.tube(path, 0.075, 6, [0, 0, 1], () => MARK, () => W, false);
+    b.tube(path, 0.15, 6, [0, 0, 1], () => MARK, () => W, false);
   }
   tie(b, W, onHood(Math.PI, zc, 0.28), [0, 1, 0]);
   return done(b, face);

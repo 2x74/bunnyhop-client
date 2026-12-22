@@ -50,7 +50,6 @@ export type ChatAction =
         | "clearStart"
         | "weapon"
         | "scores"
-        | "hidePlayers"
         | "openRoom"
         | "jumpStats"
         | "showTriggers"
@@ -63,7 +62,6 @@ export type ChatAction =
       track?: number;
       weapon?: string;
       weaponId?: number;
-      hidden?: boolean;
     }
   /** Features the host lists in `capabilities` (chat-features.ts). `on` absent: toggle. */
   | {
@@ -117,7 +115,6 @@ export function ssjCommand(arg: string): SsjCommand {
 
 let registered = false;
 export class NativeChatService {
-  private hidden = false;
   private accountEpoch = 0;
   private stages = new NativeStages();
   readonly copyStart: NativeCopyStart;
@@ -257,10 +254,11 @@ export class NativeChatService {
       type: "chatLine",
       kind: "local",
       text: (opts?.label ? opts.label + ": " : "") + text,
-      ms: opts?.long ? 30000 : 12000,
+      ...(opts?.long ? { ms: 30000 } : {}),
     });
   }
   suggest(value: unknown): void {
+    this.room.chatOpened();
     const query = this.suggestions.take(value);
     if (query)
       emit({ type: "chatSuggestions", ...query, items: suggestChat(query.input, this.room.view.id ? "room" : "solo") });
@@ -366,8 +364,7 @@ export class NativeChatService {
               this.room.command({ t: "spec", target: p.slot });
             },
             hidePlayers: (toggle) => {
-              this.hidden = toggle ? !this.hidden : false;
-              emit({ type: "chatAction", action: "hidePlayers", hidden: this.hidden });
+              prefs.update((p) => (p.showPlayers = toggle ? !p.showPlayers : true));
             },
             toggleScores: () => emit({ type: "chatAction", action: "scores" }),
             openNominateMenu: () => this.openRoom(),

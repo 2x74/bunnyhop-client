@@ -14,6 +14,7 @@ import { LIVE_DESIGNS } from "../../web/src/viewmodel/hilts/live/index";
 import "../../web/src/viewmodel/charms/knife";
 import { charmFit, charmPlaces, type CharmHang } from "../../web/src/viewmodel/charms/anchors";
 import { charmClamp } from "../../web/src/viewmodel/charms/places";
+import { guardBesideHand, thumbShelf } from "./charm-shelf";
 import { BOTTOM_RISE, TOP_DROP, mount, mountKey, type MountSpec } from "../../web/src/viewmodel/charms/hardware";
 import {
   CB,
@@ -44,7 +45,12 @@ function placesOf(knife: string) {
     const high = charmClamp(knife, pommel, CHARM_LENGTH.max, CHARM_SIZE.max);
     return { cord: [low.cord, high.cord], size: [low.size, high.size] };
   };
-  return { ...charmPlaces(knife), clampGuard: range(false), clampPommel: range(true) };
+  return {
+    ...charmPlaces(knife),
+    guardBesideHand: guardBesideHand(knife),
+    clampGuard: range(false),
+    clampPommel: range(true),
+  };
 }
 
 export function writeCharms(geometry: Geometry) {
@@ -91,18 +97,22 @@ export function writeCharms(geometry: Geometry) {
   const hangs: string[] = [],
     hangIndex = new Map<string, number>(),
     holds: string[] = [],
-    holdIndex = new Map<string, number>();
-  const fits: Record<string, [number, number, number]> = {};
+    holdIndex = new Map<string, number>(),
+    shelves: string[] = [],
+    shelfIndex = new Map<string, number>();
+  const fits: Record<string, [number, number, number, number]> = {};
   const hilts = ["", ...LIVE_DESIGNS.map((d) => d.id)];
   for (const knife of KNIVES)
     for (const hilt of hilts)
       for (const glove of GLOVE_STYLE_IDS) {
         const fit = charmFit(knife, hilt || null, glove);
+        const shelf = thumbShelf(knife, glove);
         const joints = fit.joints.map((j) => ({ bone: rig.bone(j.bone), p: j.p }));
         fits[`${knife.id}|${hilt}|${glove}`] = [
           unique(hangs, hangIndex, hangOf(fit.guard)),
           fit.pommel ? unique(hangs, hangIndex, hangOf(fit.pommel)) : -1,
           unique(holds, holdIndex, joints),
+          shelf ? unique(shelves, shelfIndex, shelf) : -1,
         ];
       }
   const charms: Record<string, unknown> = {};
@@ -133,6 +143,7 @@ export function writeCharms(geometry: Geometry) {
     charms,
     hangs: hangs.map((h) => JSON.parse(h)),
     holds: holds.map((h) => JSON.parse(h)),
+    shelves: shelves.map((s) => JSON.parse(s)),
     fits,
   };
 }

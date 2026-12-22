@@ -3,7 +3,7 @@
 // PNG written to the Downloads folder.
 import { avatarCosmetics, type AvatarSpec } from "../../web/src/avatar/spec";
 import { BACKDROPS } from "../../web/src/avatar/spec";
-import { loadoutFor, packLoadout } from "../../web/src/loadout";
+import { loadoutFor, packLoadout, packLoadoutExt } from "../../web/src/loadout";
 import { cosmetic } from "../../web/src/progression";
 import { send } from "./bridge";
 
@@ -19,6 +19,8 @@ export type AvatarBackdrop =
 export interface AvatarRenderSpec {
   outfit: string;
   loadout: string;
+  /** What packLoadout doesn't carry: the charm and the accessory (loadout.ts packLoadoutExt). */
+  continuation: string;
   pose: string;
   knife: string;
   gun: string;
@@ -103,10 +105,12 @@ export function closeAvatarRenderer(): void {
 }
 
 export function renderSpec(spec: AvatarSpec): AvatarRenderSpec {
+  // avatarCosmetics carries whatever the spec's look includes (a wig's hair too, where the web code has it).
+  const loadout = loadoutFor(avatarCosmetics(spec));
   return {
     outfit: spec.outfit,
-    // avatarCosmetics carries whatever the spec's look includes (a wig's hair too, where the web code has it).
-    loadout: packLoadout(loadoutFor(avatarCosmetics(spec))),
+    loadout: packLoadout(loadout),
+    continuation: packLoadoutExt(loadout),
     pose: spec.pose,
     knife: spec.knife,
     gun: spec.gun,

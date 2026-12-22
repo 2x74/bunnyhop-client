@@ -3,6 +3,7 @@
 #include "hidden_gl_context.hpp"
 #include "preview_readback.hpp"
 #include "base64.hpp"
+#include <algorithm>
 #include <condition_variable>
 #include <mutex>
 
@@ -10,6 +11,7 @@
 // the game context never waits for their shaders, draws, readbacks or image encoding.
 class LoadoutPreviewService {
     static constexpr size_t max_requests = 64, max_cached_thumbnails = 512, max_cached_bytes = 16 * 1024 * 1024;
+    static constexpr std::chrono::milliseconds transfer_poll_interval{2};
 
     struct Request {
         unsigned id = 0;
@@ -141,7 +143,13 @@ class LoadoutPreviewService {
                     next = std::move(state->requests.front());
                     state->requests.pop_front();
                 } else {
-                    state->changed.wait_for(lock, std::chrono::milliseconds(2));
+                    // Only a picture on its way back from the GPU has to be asked about; everything else notifies.
+                    const bool polling =
+                            std::ranges::any_of(slots, [](const auto &slot) { return slot->transfer.pending(); });
+                    if (polling)
+                        state->changed.wait_for(lock, transfer_poll_interval);
+                    else
+                        state->changed.wait(lock);
                     continue;
                 }
             }

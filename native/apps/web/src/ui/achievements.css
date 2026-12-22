@@ -1,0 +1,49 @@
+/* Achievements on the player page (ui/achievements.ts): rows and hairlines, like the page's other sections. */
+.ach-lines { display: grid; grid-template-columns: minmax(0, 1fr); }
+.ach-line { min-width: 0; border-bottom: 1px solid var(--ink-3); }
+.ach-line:not(details), .ach-line > summary { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: var(--sp-3); min-height: 3.1rem; padding: 0.35rem 1.4rem 0.35rem 0.3rem; box-sizing: border-box; }
+/* A line with steps opens: the arrow at its end says so. */
+.ach-line > summary { position: relative; list-style: none; cursor: pointer; transition: background var(--t-step); }
+.ach-line > summary::-webkit-details-marker { display: none; }
+.ach-line > summary::after { content: ""; position: absolute; right: 0.45rem; top: 50%; width: 0.36rem; height: 0.36rem; margin-top: -0.3rem; border: solid var(--cream-3); border-width: 0 1.5px 1.5px 0; transform: rotate(45deg); }
+.ach-line[open] > summary::after { margin-top: -0.1rem; transform: rotate(225deg); }
+.ach-line > summary:hover { background: var(--ink-2); }
+.ach-line > summary:focus-visible { outline: none; box-shadow: var(--ring); }
+.ach-line .tk { width: 2.15rem; height: 2.15rem; }
+.ach .tk.got { box-shadow: inset 0 0 0 2px var(--ring); }
+.ach-text { display: flex; flex-direction: column; min-width: 0; line-height: 1.3; }
+/* The name and the share of players who have it: the share gives way under the name on a narrow row. */
+.ach-name { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 0.6rem; min-width: 0; }
+.ach .ach-share { position: relative; font-size: var(--fs-xs); font-weight: 450; color: var(--cream-3); font-variant-numeric: tabular-nums; white-space: nowrap; }
+/* The count behind it, for a pointer on the share and for the keyboard's focus on the row. The opened row has it in words. */
+.ach-share[data-tip]::after { content: attr(data-tip); position: absolute; z-index: 5; left: -0.5rem; top: calc(100% + 0.25rem); width: max-content; max-width: min(30rem, 70vw); text-wrap: balance; padding: 0.4rem 0.6rem; border-radius: var(--r-1); background: var(--ink-4); color: var(--cream); font-size: var(--fs-xs); line-height: 1.35; white-space: normal; box-shadow: 0 4px 14px rgba(0, 0, 0, 0.4); opacity: 0; visibility: hidden; transition: opacity var(--t-step); pointer-events: none; }
+.ach-steps .ach-share[data-tip]::after { left: auto; right: 0; }
+@media (hover: hover) { :is(.ach-line:not([open]) > summary, .ach-steps) .ach-share[data-tip]:hover::after { opacity: 1; visibility: visible; transition-delay: 0.15s; } }
+.ach-line:not([open]) > summary:focus-visible .ach-share[data-tip]::after { opacity: 1; visibility: visible; }
+.ach-text b { font-size: 0.9rem; font-weight: 650; color: var(--cream-2); }
+.ach-line.got .ach-text b { color: var(--cream); }
+.ach-text small, .ach-steps small { font-size: var(--fs-xs); color: var(--cream-3); }
+.ach-prog { display: flex; flex-direction: column; align-items: flex-end; gap: 0.3rem; font-size: var(--fs-xs); color: var(--cream-2); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.ach-bar { display: block; width: 5.5rem; height: 3px; border-radius: 3px; background: var(--ink-4); overflow: hidden; }
+.ach-bar::after { content: ""; display: block; width: calc(var(--f) * 100%); height: 100%; border-radius: inherit; background: var(--cream-2); }
+
+/* The steps of a line, opened. */
+.ach-steps { list-style: none; margin: 0; padding: 0 1.4rem 0.6rem 3.2rem; }
+.ach-steps li { display: grid; grid-template-columns: auto minmax(0, auto) minmax(0, 1fr) auto; align-items: center; gap: var(--sp-2); min-height: 1.9rem; }
+.ach-count { margin: 0; padding: 0 1.4rem 0.6rem 3.2rem; font-size: var(--fs-xs); color: var(--cream-2); }
+.ach-steps .tk-sm { width: 1.35rem; height: 1.35rem; }
+.ach-steps b { font-size: var(--fs-sm); font-weight: 600; color: var(--cream-3); }
+.ach-steps li.got b { color: var(--cream); }
+.ach-steps .ach-n { font-variant-numeric: tabular-nums; color: var(--cream-2); }
+
+/* How many you have, and the order of the list. */
+.ach-top { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-3); min-height: 2.1rem; font-size: var(--fs-sm); color: var(--cream-2); font-variant-numeric: tabular-nums; }
+.ach-body { display: grid; gap: 1.8rem 2.6rem; align-content: start; align-items: start; grid-template-columns: minmax(0, 1fr); }
+@container (min-width: 58rem) {
+  .ach-body { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .ach-near, .ach-rarest { grid-column: 1 / -1; }
+}
+@container (max-width: 30rem) {
+  .ach-bar { width: 4rem; }
+}
+@media (prefers-reduced-motion: reduce) { .ach-line > summary { transition: none; } }

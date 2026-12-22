@@ -412,7 +412,7 @@ export const PHYSICS_V16 = 16;
 /** RNGFix parity: uphill / downhill inclines, edge bugs, trigger jumping and telehops as on RNGFix servers. */
 export const PHYSICS_V17 = 17;
 /** The physics version new runs are played and recorded with. */
-export const PHYSICS_VERSION = 31;
+export const PHYSICS_VERSION = 32;
 /** Climbable surface properties used by bhop_synthetic_fix. */
 export const PHYSICS_V18 = 18;
 /** Scoped entity makers and known velocity-script equivalents. */
@@ -440,6 +440,8 @@ export const PHYSICS_V29 = 29;
 export const PHYSICS_V30 = 30;
 /** Per-map (research/PHYSICS-31.md): trigger_teleport targets resolve to a point destination first (bhop_edge_re, bhop_cluster_fix, bhop_peachrace, bhop_boxes_snowy, bhop_doms), the player's AddOutput gravity reads like atof (bhop_floccidrift), trigger_proximity (bhop_eosin's door). Everything else plays as v30. */
 export const PHYSICS_V31 = 31;
+/** Per-map (research/PHYSICS-32.md): a filter with an empty name matches an unnamed player, as in CS:S, on bhop_pym (its start no longer sends everyone back) and bhop_kotodama2 (its bonus booster works). Every other map plays as v31. */
+export const PHYSICS_V32 = 32;
 /** Versions this code knows (the wasm build must support them too, see Core.setSettings). */
 export const isPhysicsVersion = (v: unknown): v is number => Number.isInteger(v) && (v as number) >= PHYSICS_V1 && (v as number) <= PHYSICS_VERSION;
 
@@ -629,6 +631,24 @@ export class Core {
     else if (source instanceof Response || source instanceof Promise) instance = (await wasmLoaders.instantiateStreaming(source, {})).instance;
     else instance = (await wasmLoaders.instantiate(source, {})).instance;
     return new Core(instance.exports as unknown as Exports);
+  }
+
+  /** All of this core's memory (a view: gone with the next call that makes it grow). See copyOf. */
+  image(): Uint8Array {
+    return new Uint8Array(this.x.memory.buffer);
+  }
+
+  /**
+   * A core in the state of another one of the same `module`, from that one's memory (`image()`, `bytes` long; `fill`
+   * writes it). The memory is all there is to a core at rest: the module imports nothing, and its only other changing
+   * value is the stack pointer, back where it started between calls (core-copy.test.ts).
+   */
+  static async copyOf(module: WebAssembly.Module, bytes: number, fill: (into: Uint8Array) => Promise<void>): Promise<Core> {
+    const core = await Core.create(module);
+    const more = bytes - core.x.memory.buffer.byteLength;
+    if (more > 0) core.x.memory.grow(Math.ceil(more / 65536));
+    await fill(core.image());
+    return core;
   }
 
   private str(ptr: number, len: number): string {

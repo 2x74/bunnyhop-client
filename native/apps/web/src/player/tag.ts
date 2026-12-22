@@ -1,7 +1,7 @@
 // Floating name tag: "● WR · name  0:12.345" with an optional live delta line (+0.231 behind / -0.120 ahead).
 // A canvas sprite, redrawn only when its text changes; drawn on top (no depth test, so walls never cut it in half).
 // Whether it shows at all is TagSight's call: by default only while its player / ghost is in line of sight (CS:S
-// mp_playerid style: no names through walls), fading with distance. Settings -> Ghost -> "Names through walls".
+// mp_playerid style: no names through walls), fading with distance. Settings -> Ghosts & players -> "Names through walls".
 
 import * as THREE from "three";
 import { palette } from "../palette";
@@ -29,17 +29,18 @@ import {
 import { nameFontFamily, nameFontOf, nameStyleShown, type NameFontId, type NameStyle } from "../supporter-looks";
 import "../ui/name-fonts.css";
 import { fitScale } from "../ui/name-fit";
+import { UI_FONT, uiFontLoaded, uiFontReady } from "../ui/fonts";
 
 const W = 512;
 const H = 112;
-const FONT = '600 30px Inter, ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif';
+const FONT = `600 30px ${UI_FONT}`;
 const MONO = '600 28px ui-monospace, "SF Mono", Menlo, Consolas, monospace';
-const LIVE_FONT = '800 18px Inter, ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif';
+const LIVE_FONT = `800 18px ${UI_FONT}`;
 const LIVE_RED = "#e8433f";
 
 /**
  * A supporter's name font on the tag (supporter-looks.ts, ui/name-fonts.css): the canvas only draws a face that has
- * loaded, so the first ask starts the load and the tag draws in Inter until it lands; the tag's key carries "ready", so
+ * loaded, so the first ask starts the load and the tag draws in the default font until it lands; the tag's key carries "ready", so
  * the next set() after that redraws it once in the font. Same size-adjust as the page, so the pill fits the same.
  */
 const fontReady = new Set<string>();
@@ -48,8 +49,8 @@ const fontAsked = new Set<string>();
 function tagFont(id: NameFontId | null, style: NameStyle | null = null): string | null {
   if (!id && !style) return null;
   const cut = `${style?.includes("i") ? "italic " : ""}${style?.includes("b") ? 950 : 600}`;
-  if (!id) return `${cut} 30px Inter, ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif`;
-  const css = `${cut} 30px "${nameFontFamily(id)}", Inter, ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif`;
+  if (!id) return `${cut} 30px ${UI_FONT}`;
+  const css = `${cut} 30px "${nameFontFamily(id)}", ${UI_FONT}`;
   const key = `${id}|${cut}`;
   if (fontReady.has(key)) return css;
   if (!fontAsked.has(key) && typeof document !== "undefined" && document.fonts) {
@@ -127,7 +128,9 @@ export class NameTag {
     // Special badges draw from their SVG as an image: redraw once each has loaded.
     const loading = equipped.filter((id) => SPECIAL_BADGES[id] && !specialImage(id)).join(",");
     const nameFont = tagFont(nameFontOf(marks?.nameFont), nameStyleShown(nameFontOf(marks?.nameFont), marks?.nameStyle));
-    const key = `${nameFont ?? ""}|${clock}|${loading}|${equipped.join(",")}|${marks?.gifterColors?.join(",") ?? ""}|${marks?.gifterAnimated ?? ""}|${name}|${time}|${delta}|${ahead}|${marks?.staff ?? ""}${marks?.verified ? 1 : 0}${marks?.creator ?? ""}${marks?.booster ? 1 : 0}${marks?.supporter ? 1 : 0}|${marks?.nameColor ?? ""}|${marks?.nameEffect ?? ""}|${marks?.nameColor2 ?? ""}|${marks?.nameStyle ?? ""}|${live ? 1 : 0}|${talking ? 1 : 0}`;
+    // Onest itself may still be on its way: the tag draws in the fallback and once more when it lands.
+    if (!uiFontReady()) void uiFontLoaded();
+    const key = `${uiFontReady() ? 1 : 0}|${nameFont ?? ""}|${clock}|${loading}|${equipped.join(",")}|${marks?.gifterColors?.join(",") ?? ""}|${marks?.gifterAnimated ?? ""}|${name}|${time}|${delta}|${ahead}|${marks?.staff ?? ""}${marks?.verified ? 1 : 0}${marks?.creator ?? ""}${marks?.booster ? 1 : 0}${marks?.supporter ? 1 : 0}|${marks?.nameColor ?? ""}|${marks?.nameEffect ?? ""}|${marks?.nameColor2 ?? ""}|${marks?.nameStyle ?? ""}|${live ? 1 : 0}|${talking ? 1 : 0}`;
     if (key === this.key) return;
     this.key = key;
     const g = this.g;

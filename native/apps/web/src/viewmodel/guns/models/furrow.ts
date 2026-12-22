@@ -9,7 +9,7 @@
 
 import { PART } from "../../knives/types";
 import type { KnifeCtx } from "../../knives/ctx";
-import { ball, box, groove, guard, lathe, pins, plate, rod, slab, trigger, type P2 } from "../shapes";
+import { ball, boneOf, box, groove, guard, lathe, pins, plate, rod, slab, trigger, tubeAlong, type P2 } from "../shapes";
 import { gunPaint as fixed } from "../material";
 import { coat } from "../camo-zones";
 import type { V3 } from "../../../player/bunny/rig";
@@ -72,21 +72,25 @@ function build(k: KnifeCtx): void {
   const b0 = BACK0;
   // The grip: thin at the top (the firing index runs along it to the trigger), full depth below the guard where the
   // other three fingers wrap it (a palm swell), as two slabs (a notched outline doesn't cap as one).
-  slab(k, [along(b0, 0, -0.05), along(b0, -0.05, 0.35), [0.1, -0.45], [-0.08, -0.98], along(b0, 0.8, -0.05)], -0.6, 0.6, { paint: WOOD, part: PART.grip, round: 0.18, bevel: 0.14 });
-  slab(k, [along(b0, 0.7, -0.05), [-0.12, -0.92], along(b0, 0.85, GRIP_DEPTH), along(b0, GRIP_LEN, GRIP_DEPTH - 0.1), along(b0, GRIP_LEN, 0.05), along(b0, 1.5, -0.05)], -0.6, 0.6, { paint: WOOD, part: PART.grip, round: 0.25, bevel: 0.15 });
+  slab(k, [along(b0, 0, -0.05), along(b0, -0.05, 0.35), [0.1, -0.45], [-0.08, -0.98], along(b0, 0.8, -0.05)], -0.6, 0.6, { paint: WOOD, part: PART.grip, round: 0.04, bevel: 0.14, edge: false });
+  slab(k, [along(b0, 0.7, -0.05), [-0.12, -0.92], along(b0, 0.85, GRIP_DEPTH), along(b0, GRIP_LEN, GRIP_DEPTH - 0.1), along(b0, GRIP_LEN, 0.05), along(b0, 1.5, -0.05)], -0.6, 0.6, { paint: WOOD, part: PART.grip, round: [0.02, 0.02, 0.25, 0.25, 0.25, 0.25], bevel: 0.15 });
   if (fp) for (const y of [-1, 1]) slab(k, [along(b0, 1.3, 0.3), along(b0, 1.3, GRIP_DEPTH - 0.4), along(b0, GRIP_LEN - 0.3, GRIP_DEPTH - 0.4), along(b0, GRIP_LEN - 0.3, 0.3)], y > 0 ? 0.58 : -0.62, y > 0 ? 0.62 : -0.58, { paint: WOOD_DARK, part: PART.grip, round: 0.15, bevel: 0.02 });
   // The stock: a slim wrist behind the receiver, a gentle comb, a rounded heel and toe, the belly sweeping down to the
   // butt (v0.0.37 polish: it was a straight-sided box).
   slab(k, STOCK, -0.58, 0.58, { paint: WOOD, round: [0.3, 0.7, 1.2, 0.5, 0.3, 0.6, 1.2, 0.3], bevel: 0.17 });
   slab(k, [[-8.72, 1.0], [-9.02, 0.95], [-9.08, -1.5], [-8.62, -1.78]], -0.6, 0.6, { paint: RECV_DARK, round: 0.16, bevel: 0.08 });
-  // --- The carrot magazine (Mag bone): two slabs along its curve, darker ridges, a point at the bottom.
-  slab(k, [magAt(0, -0.62), magAt(0, 0.62), magAt(2.3, 0.62), magAt(2.3, -0.62)], -0.42, 0.42, { paint: CARROT, bone: "Mag", round: 0.2, bevel: 0.12 });
-  slab(k, [magAt(2.2, -0.62), magAt(2.2, 0.62), magAt(3.5, 0.75), magAt(4.45, 0.3), magAt(4.5, 0.05), magAt(3.6, -0.35)], -0.4, 0.4, { paint: CARROT, bone: "Mag", round: 0.25, bevel: 0.12 });
-  if (fp) for (const t of [0.9, 1.9, 2.9, 3.7]) {
-    const w = t > 3 ? 0.5 : 0.66;
-    slab(k, [magAt(t - 0.05, -w), magAt(t - 0.05, w), magAt(t + 0.05, w), magAt(t + 0.05, -w)], -0.45, 0.45, { paint: CARROT_DARK, bone: "Mag", round: 0, bevel: 0.02 });
+  // --- The carrot magazine (Mag bone): one round root curving a little forward to its tip, creased all the way down
+  // (it was two flat slabs with loose plates for ridges).
+  const rings: [number, number, boolean][] = [];
+  for (const [t, r] of CARROT_R) {
+    if (fp && r > 0.25 && t > 0.3) rings.push([t - 0.09, r, false], [t, r * 0.9, true], [t + 0.09, r, false]);
+    else rings.push([t, r, false]);
   }
+  tubeAlong(k, rings.map(([t]) => { const p = magAt(t, 0.02 * t * t); return [p[0], 0, p[1]] as V3; }), (i) => [rings[i][1] * 1.12, rings[i][1]], fp ? 12 : 7, [MAG_N[0], 0, MAG_N[1]], (i) => (rings[i][2] || rings[i + 1]?.[2] ? CARROT_DARK : CARROT), { bone: boneOf("Mag") });
 }
+
+/** The carrot's radius at its creases, down its axis from the receiver. */
+const CARROT_R: [number, number][] = [[-0.25, 0.5], [0.75, 0.53], [1.35, 0.5], [2.15, 0.45], [2.7, 0.39], [3.4, 0.3], [4.0, 0.21], [4.5, 0.12], [4.75, 0.03]];
 
 const magPoint = (t: number): V3 => [MAG0[0] + MAG_AX[0] * t, 0, MAG0[2] + MAG_AX[2] * t];
 
@@ -125,13 +129,15 @@ export const furrow: GunDef = {
     middle: { c: [64, 84, 64] },
     ring: { c: [68, 86, 64] },
     pinky: { c: [72, 86, 64] },
-    thumb: { c: [14, 40, 40], spread: -6 },
-    wrap: ["Index", "Middle", "Ring", "Pinky", "Thumb"],
+    // Along the near side of the fore-end, resting on it (tools/viewmodel/gun-thumb-fit.ts): it stood up beside it.
+    thumb: { c: [20, 0, 18], spread: -30 },
+    wrap: ["Index", "Middle", "Ring", "Pinky"],
     seat: -0.2,
   },
   places: {
     mag: { o: magPoint(3.0), up: [-MAG_AX[0], 0, -MAG_AX[2]], fwd: [MAG_N[0], 0, MAG_N[1]] },
-    rack: { o: [4.6, 2.0, 1.15], up: [0, 0, 1], fwd: [1, 0, 0] },
+    // (Knuckles 45 deg across: the forearm comes from the lower left, not from the lens.)
+    rack: { o: [4.6, 2.0, 1.15], up: [0, 0, 1], fwd: [0.707, -0.707, 0] },
   },
   frame: { o: [16, -6.2, -6.0], a: [-1, 4, -4] },
   trigger: TRIGGER,

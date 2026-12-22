@@ -31,6 +31,8 @@ import { finishUniforms, FRAGMENT_IS_BLADE, FRAGMENT_PARS, GLOVE_FRAGMENT_ALBEDO
 
 export interface PlayerUniforms extends FinishUniforms, PlayerLookUniforms, DepthFogUniforms, GarmentPatternUniforms {
   [name: string]: THREE.IUniform;
+  /** First-person garment only. 0 hoodie, 1 Bun-E shell, 2 Relay sample. */
+  uSleeve: THREE.IUniform<number>;
   uAccent: THREE.IUniform<THREE.Color>;
   uGhost: THREE.IUniform<THREE.Color>;
   /** Ghost fresnel rim glow: uGhost unless the ghost cosmetic has a second colour (PlayerModel keeps it in step). */
@@ -112,6 +114,7 @@ export interface PlayerUniforms extends FinishUniforms, PlayerLookUniforms, Dept
 export function playerUniforms(): PlayerUniforms {
   return {
     uFabric: { value: 0 },
+    uSleeve: { value: 0 },
     uHeadwearScale: { value: new THREE.Vector3(1, 1, 1) },
     uHeadwearOffset: { value: new THREE.Vector3() },
     uHeadwearFaceScale: { value: new THREE.Vector3(1, 1, 1) },
@@ -204,7 +207,12 @@ ${ROBE_FX_VERTEX_SKINNED}
   #include <project_vertex>
   vFabricPos = position;
   vHw = headwear; // hat material (player/hat-detail.ts)
-  vFabricMask = accent > 2.5 && accent < 10.5 ? 1.0 : 0.0;
+  #ifdef VM_DETAIL
+    // Plush flecks stay on the garment, even with palette-coloured knit gloves.
+    vFabricMask = finishUV.z >= 7.5 ? 1.0 : 0.0;
+  #else
+    vFabricMask = accent > 2.5 && accent < 10.5 ? 1.0 : 0.0;
+  #endif
   vWorldPos = (modelMatrix * vec4(transformed, 1.0)).xyz;
   vNormalW = normalize(mat3(modelMatrix) * objectNormal);
   // accent: 0 = partColor, 1 = style accent, 2 = accent + glow, 3 + k = palette slot k (k < 8), 12..15 hat crystal

@@ -1,4 +1,5 @@
 #include "menu_webview.hpp"
+#include "menu_reload.hpp"
 #include <SDL3/SDL.h>
 #import <AppKit/AppKit.h>
 #import <WebKit/WebKit.h>
@@ -52,6 +53,7 @@ struct MenuState {
 @property (nonatomic, copy) void (^authComplete)(void);
 @property (nonatomic, copy) void (^authCancel)(void);
 @property (nonatomic, copy) void (^loadFailed)(NSString *error);
+@property (nonatomic, copy) void (^processDied)(void);
 @end
 
 @implementation BHNativeMenuDelegate
@@ -126,7 +128,7 @@ struct MenuState {
     if (error.code != NSURLErrorCancelled && self.loadFailed) self.loadFailed(error.localizedDescription);
 }
 - (void)webViewWebContentProcessDidTerminate:(WKWebView *)webView {
-    if (self.loadFailed) self.loadFailed(@"WebKit menu process terminated");
+    if (webView == self.menu && self.processDied) self.processDied();
 }
 @end
 
@@ -138,6 +140,8 @@ struct MenuWebView::Impl {
     WKWebView *auth = nil;
     NSView *auth_container = nil;
     BHNativeMenuDelegate *delegate = nil;
+    NSString *document = nil;
+    MenuReloads reloads;
     std::shared_ptr<MenuState> state = std::make_shared<MenuState>();
     bool shown = false, backdrop = false;
 
@@ -176,7 +180,6 @@ struct MenuWebView::Impl {
         // timers or suspend it.
         if (@available(macOS 14.0, *)) config.preferences.inactiveSchedulingPolicy = WKInactiveSchedulingPolicyNone;
         delegate = [BHNativeMenuDelegate new];
-        delegate.initialNavigation = YES;
         const auto shared = state;
         delegate.messageSink = ^(id body) {
             shared->push(body);
@@ -184,6 +187,15 @@ struct MenuWebView::Impl {
         delegate.loadFailed = ^(NSString *error) {
             shared->error = utf8(error);
             shared->push(@{@"type" : @"menuError", @"error" : error ?: @"WebKit load failed"});
+        };
+        delegate.processDied = ^{
+            if (!reloads.allow(std::chrono::steady_clock::now())) {
+                shared->error = "WebKit menu process terminated";
+                shared->push(@{@"type" : @"menuError", @"error" : text(shared->error)});
+                return;
+            }
+            shared->push(@{@"type" : @"menuReloading"});
+            load();
         };
         delegate.openAuth = ^(NSURL *url) {
             open_auth(url);
@@ -235,9 +247,13 @@ struct MenuWebView::Impl {
                                             range:NSMakeRange(doctype.location, source.length - doctype.location)];
         }
         const NSUInteger at = insertion.location == NSNotFound ? 0 : NSMaxRange(insertion);
-        NSString *restricted = [NSString
+        document = [NSString
                 stringWithFormat:@"%@%@%@", [source substringToIndex:at], policy, [source substringFromIndex:at]];
-        [menu loadHTMLString:restricted baseURL:[NSURL URLWithString:@"https://bunnyhop.lol/"]];
+        load();
+    }
+    void load() {
+        delegate.initialNavigation = YES;
+        [menu loadHTMLString:document baseURL:[NSURL URLWithString:@"https://bunnyhop.lol/"]];
     }
     ~Impl() {
         delegate.openAuth = nil;
@@ -245,6 +261,7 @@ struct MenuWebView::Impl {
         delegate.authCancel = nil;
         delegate.messageSink = nil;
         delegate.loadFailed = nil;
+        delegate.processDied = nil;
         close_auth(false, false);
         [menu.configuration.userContentController removeScriptMessageHandlerForName:@"bunnyhop"];
         menu.navigationDelegate = nil;
@@ -319,6 +336,14 @@ bool MenuWebView::available() const {
 }
 bool MenuWebView::supports_backdrop() const {
     return available() && impl_->backdrop;
+}
+
+bool MenuWebView::covers_window() const {
+    return false;
+}
+
+bool MenuWebView::own_window() const {
+    return false;
 }
 const std::string &MenuWebView::error() const {
     return impl_->state->error;

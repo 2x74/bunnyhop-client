@@ -286,6 +286,14 @@ export class Builder {
     // Uniform positive scaling preserves normals and bone weights.
   }
 
+  /** Moves what was emitted from `firstVertex` on: `at` for the points, `dir` (a turn, no scale) for the normals. */
+  moveSection(firstVertex: number, at: (p: V3) => V3, dir: (n: V3) => V3): void {
+    for (let i = firstVertex * 3; i < this.P.length; i += 3) {
+      const p = at([this.P[i], this.P[i + 1], this.P[i + 2]]), n = dir([this.N[i], this.N[i + 1], this.N[i + 2]]);
+      for (let k = 0; k < 3; k++) (this.P[i + k] = p[k]), (this.N[i + k] = n[k]);
+    }
+  }
+
   get vertexCount(): number {
     return this.P.length / 3;
   }
@@ -296,7 +304,11 @@ export class Builder {
     g.setAttribute("normal", new THREE.Float32BufferAttribute(this.N, 3));
     g.setAttribute("partColor", new THREE.Float32BufferAttribute(this.C, 3));
     g.setAttribute("accent", new THREE.Float32BufferAttribute(this.A, 1));
-    g.setAttribute("skinIndex", new THREE.Uint16BufferAttribute(this.SI, 4));
+    // Floats, not integers: ANGLE on D3D11 (every Windows browser) links a vertex shader for float attributes and compiles
+    // it again, inside the first draw and on the GPU's one thread, when an attribute is an integer read as a float. The
+    // 0.3-10 s freezes players had when a ghost, bunny or knife first showed fit that. Bone numbers are
+    // small, so a float holds them exactly. (test/skin-attributes.test.ts keeps every skinned geometry this way.)
+    g.setAttribute("skinIndex", new THREE.Float32BufferAttribute(this.SI, 4));
     g.setAttribute("skinWeight", new THREE.Float32BufferAttribute(this.SW, 4));
     if (this.hasF) g.setAttribute("finishUV", new THREE.Float32BufferAttribute(this.F, 4));
     if (this.Z) g.setAttribute("gunCamo", new THREE.Float32BufferAttribute(this.Z, 3));

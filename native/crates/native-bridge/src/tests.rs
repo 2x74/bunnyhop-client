@@ -12,6 +12,8 @@ mod v30;
 mod segmented;
 #[path = "practice_segmented_tests.rs"]
 mod practice_segmented;
+#[path = "record_resume_tests.rs"]
+mod record_resume;
 
 #[path = "map_audio_tests.rs"]
 mod map_audio;
@@ -1279,6 +1281,11 @@ fn practice_checkpoints_restore_the_native_timer_style_and_world() {
             1
         );
         assert_eq!(fraction, 1.0);
+        for z in [-300.0, -10.0, 40.0] {
+            let (from, to) = ([1.0f32, 2.0, 100.0], [1.0f32, 2.0, z]);
+            assert_eq!(bh_trace_camera(c, from.as_ptr(), to.as_ptr(), 0.0, &mut fraction), 1);
+            assert_eq!(bh_trace_line_shared(c, from.as_ptr(), to.as_ptr()), fraction);
+        }
         bh_destroy(c);
     }
 }

@@ -10,6 +10,8 @@ import { surfaces } from "./surfaces";
 export interface SoundSink {
   /** A sound at Source position (x, y, z); non-positional sinks ignore the position. */
   play(id: SfxId, gain: number, rate: number, x: number, y: number, z: number): void;
+  /** Turns down the `id` that just started, to `to` of its level. */
+  soften?(id: SfxId, to: number): void;
 }
 
 export { EVENT_JUMPED, EVENT_LANDED, EVENT_TELEPORTED };
@@ -18,6 +20,18 @@ const clamp = (v: number, a: number, b: number) => (v < a ? a : v > b ? b : v);
 
 /** Fall speeds (u/s): a flat bhop lands at ~300; above HARD_FALL is a real drop. */
 const HARD_FALL = 560;
+
+/**
+ * A chained hop: the jump goes off with the landing, or within this many seconds of it. The core reports the landing on
+ * one tick and the jump on the next (10 ms) at the earliest, and frame callers (other players) up to a frame later.
+ */
+const CHAIN = 0.025;
+/**
+ * The jump and the landing of a chained hop, against 0.8 for a jump from standing and 1 for a landing that stays. The
+ * jump is the one players time by, so it gives up less: lower than this and the landing covers it (at 0.55 a quarter of it).
+ */
+const CHAIN_JUMP = 0.7;
+const CHAIN_LAND = 0.7;
 
 export class MoveSounds {
   /** CS:S behaviour (Classic CS:S sounds): jumps and landings play the surface's footstep, like the engine does. */
@@ -34,6 +48,10 @@ export class MoveSounds {
   private swimTimer = 0;
   private boostCool = 0;
   private inWater = false;
+  /** Seconds since the last soft landing. */
+  private sinceLand = 1;
+  /** The footstep under that landing (a surface, or -1): held until no chained jump can follow, dropped if one does. */
+  private heldStep = -1;
 
   constructor(private sink: SoundSink) {}
 
@@ -43,6 +61,8 @@ export class MoveSounds {
     this.stepTimer = 0.15;
     this.swimTimer = 0;
     this.boostCool = 0;
+    this.sinceLand = 1;
+    this.heldStep = -1;
   }
 
   private surfaceAt(x: number, y: number, z: number): number {
@@ -91,9 +111,14 @@ export class MoveSounds {
       this.wasGrounded = grounded;
       this.inWater = inWater;
       this.stepTimer = 0.2;
+      this.sinceLand = 1;
+      this.heldStep = -1;
       return;
     }
     this.boostCool -= dt;
+    // The update right after a landing always counts, however slow the frames are.
+    const chained = jumped && !landed && this.sinceLand + dt <= Math.max(CHAIN, dt * 1.01);
+    this.sinceLand += dt;
     // Water.
     if (inWater && !this.inWater) snd.play("water_enter", clamp(0.35 + Math.max(0, -this.pvz) / 800, 0.35, 1) * g0, 1, x, y, z);
     else if (!inWater && this.inWater && !(depth > 0)) snd.play("water_exit", 0.7 * g0, 1, x, y, z);
@@ -109,15 +134,27 @@ export class MoveSounds {
         snd.play("land_hard", clamp(0.55 + (fall - HARD_FALL) / 900, 0.55, 1) * g0, 1, x, y, z);
         this.step(surf, 0.5, x, y, z);
       } else {
-        // Chained bhop (land + jump on the same tick) stays light.
-        snd.play("land_soft", clamp(0.22 + fall / 700, 0.2, 0.75) * (jumped ? 0.7 : 1) * g0, 1, x, y, z);
-        if (!jumped) this.step(surf, 0.25, x, y, z);
+        // The landing starts now, whatever comes next: a jump on this update or the next ones turns it down.
+        snd.play("land_soft", clamp(0.22 + fall / 700, 0.2, 0.75) * (jumped ? CHAIN_LAND : 1) * g0, 1, x, y, z);
+        this.sinceLand = 0;
+        this.heldStep = jumped ? -1 : surf;
       }
       this.stepTimer = 0.28;
     }
     if (jumped && !swimming) {
       if (this.classic) { if (!landed) this.step(this.surfaceAt(x, y, z), 0.3, x, y, z); }
-      else snd.play("jump", (landed ? 0.55 : 0.8) * g0, 1, x, y, z);
+      else {
+        if (chained) {
+          snd.soften?.("land_soft", CHAIN_LAND);
+          this.heldStep = -1;
+        }
+        snd.play("jump", (landed || chained ? CHAIN_JUMP : 0.8) * g0, 1, x, y, z);
+      }
+    }
+    // No chained jump can come any more: the landing's footstep.
+    if (this.heldStep >= 0 && this.sinceLand > 0 && this.sinceLand + dt > CHAIN) {
+      this.step(this.heldStep, 0.25, x, y, z);
+      this.heldStep = -1;
     }
     // Boosters / push triggers: a velocity change in one update that movement can't produce (air acceleration adds
     // at most ~30 u/s per tick; jumps are excluded).

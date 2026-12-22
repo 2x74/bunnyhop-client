@@ -114,8 +114,9 @@ export const seeddrill: GunDef = {
     middle: { c: [76, 95, 72] },
     ring: { c: [84, 100, 76] },
     pinky: { c: [88, 100, 76] },
-    thumb: { c: [14, 40, 40], spread: -6 },
-    wrap: ["Index", "Middle", "Ring", "Pinky", "Thumb"],
+    // Along the near side of the fore-end, resting on it (tools/viewmodel/gun-thumb-fit.ts): it stood up beside it.
+    thumb: { c: [0, 50, 18], spread: -20 },
+    wrap: ["Index", "Middle", "Ring", "Pinky"],
     seat: -0.02,
   },
   places: {

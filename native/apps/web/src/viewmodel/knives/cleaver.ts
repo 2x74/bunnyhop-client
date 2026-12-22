@@ -167,11 +167,12 @@ export const cleaver: KnifeDef = withHilt({
   // cut through the blade stay the cleaver's.
   hilt: { ferrule: "guard", handle: { role: "grip", alt: [CARROT_DARK] } },
   pivots: { hole: { p: HOLE_C, axis: [1, 0, 0] } },
-  tp: { o: [3.16, -1.24, 1.34], z: [0.53, 0.1, -0.84], y: [1, 0, 0], s: 1.6 },
+  tp: { o: [4, -1.4, 0], z: [0.53, 0.1, -0.84], y: [1, 0, 0], s: 1.6 },
   hold: straightHold([0, 0, 0.2]),
   // A heavy chopper, not a slicer: the same action timing as every knife, but the wrist cocks further back in the
   // wind-up, the arm drops through the cut behind the weight (the broad face turned toward you, not the edge), and the
   // recovery sags and lifts back late, as if the slab had to be hauled up again. Stab: a short downward chop.
+  habits: ["heft", "look"],
  pose(action, t, s) {
     const k = reducedMotion() ? 0.4 : 1;
     // Idle: the slab's weight in a slow sway. Draw: it comes up heavy, the wrist sagging under it, then hauled level

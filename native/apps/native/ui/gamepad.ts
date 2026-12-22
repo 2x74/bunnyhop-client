@@ -36,6 +36,7 @@ function activate(action: MenuAction): void {
   const root =
     document.querySelector('.sm-menu[role="menu"]') ??
     document.querySelector("dialog[open]") ??
+    document.querySelector(".native-load-failed") ??
     document.getElementById("menu") ??
     document.body;
   const controls = () =>

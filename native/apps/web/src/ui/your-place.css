@@ -1,0 +1,34 @@
+/* Section heading: a title, what goes with it in quiet text, a link at the right end. */
+.sec-head { display: flex; align-items: baseline; gap: var(--sp-3); min-width: 0; margin-bottom: 0.2rem; }
+.sec-head :is(h3, h4) { flex: none; margin: 0; font-size: var(--fs-md); font-weight: 700; color: var(--text); }
+.sec-sub { min-width: 0; font-size: var(--fs-sm); color: var(--dim); font-variant-numeric: tabular-nums; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sec-note { margin: var(--sp-2) 0 0; font-size: var(--fs-sm); color: var(--dim); line-height: 1.45; }
+.more-link { flex: none; margin-left: auto; display: inline-flex; align-items: center; gap: 0.15rem; padding: 0; font-size: var(--fs-sm); font-weight: 600; color: var(--dim); }
+.more-link:hover { color: var(--text); text-decoration: none; }
+.more-link .icon { transition: transform var(--t-fast) var(--ease); }
+.more-link:hover .icon { transform: translateX(2px); }
+
+/* A short list of players (ui/player-row.ts): hairlines between rows, no strips. */
+.pr-table { table-layout: fixed; margin: 0; border-spacing: 0; font-size: var(--fs-sm); }
+.pr-table td { height: var(--pr-row, 2.15rem); padding: 0 0.5rem; background: none; border-top: 1px solid var(--line); }
+.pr-table tr > td:first-child, .pr-table tr > td:last-child { border-radius: 0; }
+.pr-table tr.rb-row:hover td { background: var(--raise); }
+.rb-table.pr-table td.rb-rank { box-sizing: border-box; width: 2.9rem; padding: 0 0.3rem 0 0.4rem; font-weight: 600; }
+.pr-table .rb-av { width: 1.35rem; height: 1.35rem; }
+.pr-table .pr-time, .pr-table tr.rb-skel td:last-child { box-sizing: border-box; width: 6.3rem; }
+.pr-table .pr-time { font-size: var(--fs-md); font-weight: 700; }
+.pr-table .pr-gap { box-sizing: border-box; width: 4.7rem; color: var(--faint); }
+.pr-table .rb-acts { box-sizing: border-box; width: 3.9rem; }
+.pr-table .rb-acts:has(.link-btn + .link-btn) { width: 6.8rem; }
+.pr-table .rb-acts .link-btn { color: var(--dim); }
+.pr-table tr.me td, .pr-table tr.me:hover td { background: var(--you-row); }
+.pr-table tr.me td:first-child { box-shadow: inset 3px 0 0 var(--accent); }
+.pr-table tr.me .rb-name { color: var(--text); }
+.pr-table .pr-between td { height: 1.6rem; padding-left: 0.6rem; font-size: var(--fs-xs); color: var(--faint); }
+/* On a phone the names need the room: Watch is on the full leaderboard. */
+.mbd-board, .your-place { container: place / inline-size; }
+@container place (max-width: 24rem) {
+  .rb-table.pr-table .rb-acts { display: none; }
+  .pr-table .pr-time { width: 5.4rem; }
+  .pr-table .pr-gap { width: 4.1rem; padding-left: 0; }
+}

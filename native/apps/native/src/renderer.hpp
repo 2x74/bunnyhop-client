@@ -447,7 +447,7 @@ class Renderer {
     ActorVolumes actorVolumes;
     std::optional<native_render::Actor> replayActor, compareActor;
     bool reducedMotion = false;
-    std::string outfit, packedLoadout;
+    std::string outfit, packedLoadout, loadoutContinuation;
     GLuint refractColor = 0, refractDepth = 0;
     int refractWidth = 0, refractHeight = 0, waterQuality = 1;
     bool hasWaterMaterials = false, waterBeneathFaces = false;
@@ -503,7 +503,11 @@ class Renderer {
     std::vector<BhMaterialLook> materialLooks;
     NativeMapEffects mapEffects;
     std::unique_ptr<NativePresentation> presentation;
+    // Made when the first player or ghost is expected: most maps are played alone, and closing its GL contexts waits
+    // for the driver's shader compiler.
     std::unique_ptr<ActorWarmup> actorWarmup;
+    bool actorWarmupTried = false;
+    std::filesystem::path modelAssets;
     std::unique_ptr<NativeViewmodel> viewmodel;
     bool viewmodelVisible = true, floorWeaponsVisible = true;
     std::optional<uint32_t> viewmodelWeapon;
@@ -2083,6 +2087,8 @@ public:
 
     const std::string &ghost_loadout(unsigned slot) const { return ghostPaths.at(slot).loadout; }
 
+    const std::string &ghost_continuation(unsigned slot) const { return ghostPaths.at(slot).continuation; }
+
     void decorate_ghost(native_render::Actor &actor, unsigned slot) const {
         if (slot >= ghostPaths.size()) return;
         actor.ghost_slot = int(slot);
@@ -2090,7 +2096,10 @@ public:
         actor.near_fade = ghostOptions.near_fade;
         // As on the website: your PB ghost follows your loadout unless its replay carries one; other ghosts hold the
         // default carrot.
-        if (actor.source == native_render::GhostSource::pb && actor.loadout.empty()) actor.loadout = packedLoadout;
+        if (actor.source == native_render::GhostSource::pb && actor.loadout.empty()) {
+            actor.loadout = packedLoadout;
+            actor.charm = loadoutContinuation;
+        }
         actor.tint = actor.source == native_render::GhostSource::pb ? ghostRouteColor
                                                                     : native_render::ghost_source_color(actor.source);
     }
@@ -2280,8 +2289,10 @@ public:
         }
     }
 
-    bool poll_loading() {
-        constexpr auto frame_budget = std::chrono::milliseconds(2);
+    // One frame's worth of loading steps. Behind a game that is being played, only the default.
+    static constexpr std::chrono::steady_clock::duration small_loading_budget = std::chrono::milliseconds(2);
+
+    bool poll_loading(std::chrono::steady_clock::duration frame_budget = small_loading_budget) {
         const auto start = std::chrono::steady_clock::now();
         do {
             if (loading.step()) return true;
@@ -3035,13 +3046,9 @@ public:
             viewmodel->prepare_graphics();
         else
             viewmodel = std::make_unique<NativeViewmodel>(gl, assetRoot);
+        modelAssets = assetRoot;
         viewmodel->set_inspect_style(inspectQuiet);
         viewmodel->prepare_room_fallback();
-        try {
-            actorWarmup = std::make_unique<ActorWarmup>(assetRoot);
-        } catch (const std::exception &error) {
-            std::cerr << "Player warm-up context: " << error.what() << '\n';
-        }
         co_yield "resource";
         gl.Enable(GL_DEPTH_TEST);
         gl.DepthFunc(GL_LEQUAL);
@@ -3279,14 +3286,15 @@ public:
         if (viewmodel) viewmodel->inspect_held(value);
     }
 
-    // The first-person look: an outfit, a packed loadout and the charm with its options (loadout.ts packLoadoutExt,
-    // which the packed loadout never carries; empty for none). Yours, a spectated player's or a replay's runner's.
+    // The first-person look: an outfit, a packed loadout and its continuation (loadout.ts packLoadoutExt: the charm and
+    // what else the bunny wears, which the packed loadout never carries; empty for none).
+    // Yours, a spectated player's or a replay's runner's.
     void set_cosmetics(const std::string &value, const std::string &loadout, const std::string &charm) {
         outfit = value;
         packedLoadout = loadout;
+        loadoutContinuation = charm;
         if (!viewmodel) return;
-        viewmodel->cosmetics(value, loadout);
-        viewmodel->charm_loadout(charm);
+        viewmodel->cosmetics(value, loadout, charm);
     }
 
     void set_replay_actor(const BhSnapshot *snapshot, float yaw, float pitch, float opacity = .45f) {
@@ -3309,6 +3317,7 @@ public:
         actor.frame.weapon = 1;
         actor.outfit = outfit;
         actor.loadout = packedLoadout;
+        actor.charm = loadoutContinuation;
         decorate_ghost(actor, 0);
         replayActor = actor;
     }
@@ -3345,6 +3354,17 @@ public:
             viewmodel->draw_actor(actor, projection, eye, seconds);
     }
 
+    // Players or ghosts are about to join: gets their warm-up ready now rather than in the frame that first shows one.
+    void expect_room_actors() {
+        if (actorWarmupTried || !viewmodel) return;
+        actorWarmupTried = true;
+        try {
+            actorWarmup = std::make_unique<ActorWarmup>(modelAssets);
+        } catch (const std::exception &error) {
+            std::cerr << "Player warm-up context: " << error.what() << '\n';
+        }
+    }
+
     bool room_actors_ready() const {
         return !actorWarmup || std::all_of(roomActors.begin(), roomActors.end(), [&](const auto &actor) {
             return actorWarmup->ready(actor);
@@ -3354,6 +3374,10 @@ public:
     void set_room_actors(const std::vector<native_render::Actor> &actors) {
         roomActors = actors;
         if (roomActors.size() > 64) roomActors.resize(64);
+        const auto other = [](const auto &actor) {
+            return actor.id != native_render::own_actor_id;
+        };
+        if (std::any_of(roomActors.begin(), roomActors.end(), other)) expect_room_actors();
         for (const auto &actor : roomActors)
             queue_remote_shot(actor);
     }

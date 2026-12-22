@@ -10,6 +10,7 @@
 #include "menu_room_state.hpp"
 #include "start_point.hpp"
 #include "graphics_settings.hpp"
+#include "idle_redraw.hpp"
 #ifdef NDEBUG
 #undef NDEBUG
 #endif
@@ -130,6 +131,66 @@ void test_game_cap_uses_precise_sleep_only_while_playing() {
     // Unfocused, it idles like any other background frame.
     pacer.frame(true, false, false, false, false, false, true, false, .001, delay, precise_delay);
     assert(ordinary == 10000000 && precise == 0);
+}
+
+void test_the_loop_slows_down_behind_the_menu_and_in_the_background() {
+    native::GraphicsMenuPacer pacer;
+    pacer.limit = 240;
+    pacer.background = true;
+    const auto slept = [&](bool captured, bool menu_visible) {
+        uint64_t total = 0;
+        const auto delay = [&](uint64_t ns) {
+            total += ns;
+        };
+        pacer.frame(true, false, captured, false, false, captured, false, menu_visible, 0, delay, delay);
+        return total;
+    };
+    assert(slept(false, true) == 50'000'000);
+    // GTK paints the menu's own window from this loop.
+    pacer.menu_in_own_window = true;
+    assert(slept(false, true) < 5'000'000);
+    pacer.limit = 0;
+    assert(slept(false, true) == 10'000'000);
+    pacer.menu_in_own_window = false;
+    pacer.background = false;
+    assert(slept(false, true) == 16'000'000);
+    assert(slept(false, false) == 10'000'000);
+    // Behind the loading screen only; a map prepared while playing leaves the game's frames alone.
+    pacer.preparing_map = true;
+    pacer.game_limit = 0;
+    assert(slept(false, true) == 1'000'000 && slept(true, false) == 0);
+}
+
+void test_an_idle_window_keeps_its_picture() {
+    constexpr uint64_t second = 1'000'000'000;
+    native::IdleRedraw redraw;
+    native::IdleRedraw::View view{.width = 640, .height = 480};
+    uint64_t now = second;
+    const auto due = [&] {
+        return redraw.due(view, now += 10 * ms);
+    };
+    assert(due() && due());
+    // A menu over all of it: nothing to see, except once a second and when something reads the frame.
+    view.covered = true;
+    assert(!due() && !due());
+    view.wanted = true;
+    assert(due());
+    view.wanted = false;
+    assert(!due());
+    now += second;
+    assert(due() && !due());
+    // Uncovered, the next frame is drawn even if nothing moves.
+    view.covered = false;
+    view.moving = false;
+    assert(due() && !due());
+    redraw.exposed();
+    assert(due() && !due());
+    view.width = 800;
+    assert(due() && !due());
+    view.moving = true;
+    assert(due() && due());
+    view.on_screen = false;
+    assert(!due());
 }
 
 void test_gl_errors_are_checked_once_per_interval() {
@@ -367,6 +428,8 @@ void test_settings_replace_has_no_missing_destination() {
 int main() {
     test_frame_phases_and_stalls();
     test_game_cap_uses_precise_sleep_only_while_playing();
+    test_the_loop_slows_down_behind_the_menu_and_in_the_background();
+    test_an_idle_window_keeps_its_picture();
     test_gl_errors_are_checked_once_per_interval();
     test_input_window_counts();
     test_disabled_diagnostics_record_nothing();

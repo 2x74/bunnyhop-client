@@ -10,6 +10,13 @@
 
 namespace native_vm {
 
+// Where the frames of a clip come from: the asset bundle (ModelData), which unpacks a clip when it is first used.
+struct PoseSource {
+    virtual ~PoseSource() = default;
+    // The run of floats that starts at `offset`: a clip's frames or its joint angles. Valid as long as the source.
+    virtual const float *poses(size_t offset) const = 0;
+};
+
 struct PoseClip {
     std::string name;
     double duration = 0;
@@ -39,7 +46,7 @@ struct PoseEntry {
 
 // The pose `t` seconds into `clip` (wrapping when `loop`) into `out`, sized to the entry's bones.
 inline void sample_clip(
-        std::span<const float> data,
+        const PoseSource &source,
         const PoseEntry &entry,
         const PoseClip &clip,
         double t,
@@ -54,7 +61,8 @@ inline void sample_clip(
     const float f = float(frame - double(a));
     const size_t size = entry.bones * 12;
     out.resize(size);
-    const float *from = data.data() + clip.offset + a * size, *to = data.data() + clip.offset + b * size;
+    const float *frames = source.poses(clip.offset);
+    const float *from = frames + a * size, *to = frames + b * size;
     for (size_t i = 0; i < size; i++)
         out[i] = from[i] + (to[i] - from[i]) * f;
 }

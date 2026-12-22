@@ -73,7 +73,7 @@ const EARNED: Record<string, string> = {
   [EARLY_HOPPER]: "Played before v0.0.8",
   [SUPPORTER]: "Supported bunnyhop.lol",
 };
-const PAST: Record<string, string> = { Clear: "Cleared", Hold: "Held", Get: "Got", Reach: "Reached", Link: "Linked", Join: "Joined", Boost: "Boosted", Finish: "Finished", Win: "Won" };
+const PAST: Record<string, string> = { Clear: "Cleared", Hold: "Held", Get: "Got", Reach: "Reached", Link: "Linked", Join: "Joined", Boost: "Boosted", Finish: "Finished", Win: "Won", Take: "Took", Report: "Reported", Send: "Sent" };
 
 /** The goal as done: "Cleared a T3 map", "Held 5 WRs at once", "Set a world record". */
 export function pastGoal(a: AchievementDef): string {

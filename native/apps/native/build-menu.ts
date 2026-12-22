@@ -48,24 +48,31 @@ for (const output of result.outputs) {
 if (scripts.length !== 1) throw new Error(`Expected one inline menu script; got ${scripts.length}`);
 // Bun preserves CSS url() references. Embed the existing country flag SVGs too,
 // rather than asking WKWebView to load a local directory or a network stylesheet.
+const flagsRoot = resolve(dirname(Bun.resolveSync("flag-icons/package.json", root)), "css");
+/** Plain text: a third smaller than base64, and it compresses in the download. */
+const svgImage = async (file: string): Promise<string> => {
+  const svg = await Bun.file(file).text();
+  const escaped = (char: string) => `%${char.charCodeAt(0).toString(16).padStart(2, "0")}`;
+  return `data:image/svg+xml,${svg.trim().replace(/[%#"()\\\r\n\t]/g, escaped)}`;
+};
 for (let index = 0; index < styles.length; index++) {
+  // The square flags (`fis`) are drawn nowhere in the menu, and there are as many of them as of the wide ones.
+  styles[index] = styles[index].replace(/\.fi-[\w-]+\.fis\s*\{[^}]*\}/g, "");
   const urls = [
     ...new Set([...styles[index].matchAll(/url\(["']?(\.\.\/flags\/[\w/.-]+\.svg)["']?\)/g)].map((match) => match[1])),
   ];
-  const images = await Promise.all(
-    urls.map(
-      async (path) =>
-        [
-          path,
-          `data:image/svg+xml;base64,${Buffer.from(await Bun.file(resolve(dirname(Bun.resolveSync("flag-icons/package.json", root)), "css", path)).arrayBuffer()).toString("base64")}`,
-        ] as const,
-    ),
+  const images = new Map(
+    await Promise.all(urls.map(async (path) => [path, await svgImage(resolve(flagsRoot, path))] as const)),
   );
-  for (const [path, data] of images) styles[index] = styles[index].replaceAll(path, data);
-  // Supporter name fonts (web ui/name-fonts.css): about 180 KB of WOFF2, embedded like the flags.
+  styles[index] = styles[index].replace(
+    /url\(["']?(\.\.\/flags\/[\w/.-]+\.svg)["']?\)/g,
+    (_, path: string) => `url("${images.get(path)}")`,
+  );
+  // Supporter name fonts (web ui/name-fonts.css), the menu font and the wordmark (web ui/fonts.css), embedded like the
+  // flags.
   const fonts = [
     ...new Set(
-      [...styles[index].matchAll(/url\(["']?(\.\.\/assets\/name-fonts\/[\w-]+\.woff2)["']?\)/g)].map(
+      [...styles[index].matchAll(/url\(["']?(\.\.\/assets\/(?:name-)?fonts\/[\w-]+\.woff2)["']?\)/g)].map(
         (match) => match[1],
       ),
     ),
@@ -74,9 +81,13 @@ for (let index = 0; index < styles.length; index++) {
     const bytes = await Bun.file(resolve(root, "apps/web/src/ui", path)).arrayBuffer();
     styles[index] = styles[index].replaceAll(path, `data:font/woff2;base64,${Buffer.from(bytes).toString("base64")}`);
   }
+  // The mark behind the profile card (web ui/profile.css).
+  const mark = await svgImage(resolve(root, "apps/web/src/brand/mark-white.svg"));
+  styles[index] = styles[index].replace(/url\(["']?\.\.\/brand\/mark-white\.svg["']?\)/g, `url("${mark}")`);
   for (const match of styles[index].matchAll(/url\(([^)]*)\)/g)) {
     const url = match[1].trim().replace(/^["']|["']$/g, "");
-    if (!/^(?:data:|#|https:)/.test(url)) throw new Error(`Menu stylesheet contains an external asset: ${url}`);
+    // (`%23` is the `#` of a reference inside an SVG that is itself a data URL.)
+    if (!/^(?:data:|#|%23|https:)/.test(url)) throw new Error(`Menu stylesheet contains an external asset: ${url}`);
   }
 }
 // The shared screens write the address bar (/ranks, /gauntlets) for the website's sake. The native menu has no address

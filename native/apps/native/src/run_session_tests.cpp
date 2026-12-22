@@ -1,4 +1,5 @@
 #include "run_session.hpp"
+#include "base64.hpp"
 #include "practice_controller.hpp"
 #include "practice_segmented.hpp"
 #include "ghost_slots.hpp"
@@ -381,6 +382,149 @@ void checkpoint_cap(const std::filesystem::path &root) {
     practice.clear(core.get());
 }
 
+// The fixture's course: idle in the start zone, forward to the finish, back for another go.
+struct Course {
+    std::unique_ptr<BhContext, decltype(&bh_destroy)> core{bh_create(), bh_destroy};
+    BhRunState run{};
+
+    Course(const std::filesystem::path &root, const char *style) {
+        const auto map = native::data_location::utf8(root / "fixture.bsp");
+        assert(core && bh_load_map(core.get(), map.c_str(), native::data_location::utf8(root).c_str()));
+        BhRunOptions options{};
+        bh_default_run_options(&options);
+        const BhZone zones[] = {
+                {0, 0, 0, {-100, -100, -10000}, {100, 100, 1000}}, {1, 0, 0, {150, -100, -10000}, {1000, 100, 1000}}
+        };
+        assert(bh_run_configure(core.get(), &options, zones, 2));
+        assert(bh_style_set(core.get(), style));
+        assert(bh_reset(core.get()));
+        assert(bh_set_position(core.get(), 10, 20, 65, 0));
+    }
+
+    void step(float forward) {
+        BhCmd command{};
+        command.forward = forward;
+        command.buttons = forward > 0 ? native::forward : forward < 0 ? native::back : 0;
+        BhState state{};
+        assert(bh_step(core.get(), &command, &state));
+        assert(bh_run_state(core.get(), &run));
+    }
+
+    void go_until(float forward, uint32_t status) {
+        for (unsigned tick = 0; tick < 6000; ++tick) {
+            step(forward);
+            if (run.status == status) return;
+        }
+        assert(!"the timer never got there");
+    }
+
+    nlohmann::json header(const std::string &replay) {
+        size_t size = 0;
+        const char *text = bh_replay_header(core.get(), replay.c_str(), &size);
+        assert(text);
+        return nlohmann::json::parse(text, text + size);
+    }
+};
+
+// Back into the start zone after a finish, without a restart: the next finish is a replay and an event of its own,
+// with its own time. Input marked in between is in its header.
+void second_run(const std::filesystem::path &root, const char *style) {
+    Course course(root, style);
+    native::RunRecorder recorder;
+    recorder.begin(course.core.get(), root, "second", "bunnyhop-native/test", style, "player", {}, "");
+    course.go_until(450, 2);
+    assert(!recorder.started_over(course.run));
+    recorder.finish();
+    const auto first_path = recorder.path;
+    const auto first = recorder.write(course.core.get());
+    recorder.carry_on(course.core.get());
+    const auto first_run = course.run;
+    course.step(450);
+    // Still standing at the finish: that run is over, and only once.
+    assert(recorder.ended && !recorder.started_over(course.run) && !recorder.unrecorded(course.run));
+    assert(course.run.recording);
+    assert(recorder.input.mark_timed(course.core.get(), true));
+    course.go_until(-450, 0);
+    assert(recorder.started_over(course.run));
+    recorder.next_attempt();
+    assert(!recorder.ended && !recorder.started_over(course.run));
+    assert(recorder.path != first_path);
+    for (unsigned tick = 0; tick < 200; ++tick)
+        course.step(0);
+    course.go_until(450, 2);
+    recorder.finish();
+    const auto second = recorder.write(course.core.get());
+    assert(second != first && read(native::data_location::from_utf8(first_path)) == first);
+    const auto info = course.header(recorder.path);
+    assert(info.at("startTick") == course.run.start_tick && info.at("endTick") == course.run.end_tick);
+    assert(info.at("totalTicks") == course.run.total_commands && info.at("style") == style);
+    assert(info.at("startTick") > first_run.end_tick);
+    assert(info.value("timedInput", false));
+    assert(!course.header(first_path).value("timedInput", false));
+}
+
+// A recording that didn't go on past the finish: the next run is never taken for the first one's replay, and the
+// player can be told while it's on.
+void second_run_unrecorded(const std::filesystem::path &root) {
+    Course course(root, "autohop");
+    native::RunRecorder recorder;
+    recorder.begin(course.core.get(), root, "unrecorded", "bunnyhop-native/test", "autohop", "player", {}, "");
+    course.go_until(450, 2);
+    recorder.finish();
+    recorder.write(course.core.get());
+    course.go_until(-450, 0);
+    recorder.carry_on(course.core.get());
+    assert(!recorder.started_over(course.run) && recorder.ended);
+    course.go_until(450, 1);
+    assert(recorder.unrecorded(course.run) && !recorder.started_over(course.run) && recorder.ended);
+    course.go_until(450, 2);
+    assert(recorder.ended);
+}
+
+// A replay file that can't be written (a full disk, a folder that is gone) is only missing here: its bytes still go
+// up, and the event names no file to send it again from.
+void unsaved_replay_still_uploads(const std::filesystem::path &root) {
+    Course course(root, "autohop");
+    native::RunRecorder recorder;
+    recorder.begin(course.core.get(), root, "unsaved", "bunnyhop-native/test", "autohop", "player", {}, "");
+    course.go_until(450, 2);
+    recorder.finish();
+    const auto path = recorder.path;
+    recorder.path = native::data_location::utf8(root / "no-such-folder" / "run.bhr");
+    const auto unsaved = recorder.write(course.core.get());
+    assert(!recorder.saved && !unsaved.empty());
+    const auto event = recorder.finish_event(0, 1.0, unsaved);
+    assert(event.at("replayBase64") == native::base64(unsaved));
+    assert(event.at("unsaved") == true && !event.contains("replayId"));
+    recorder.path = path;
+    assert(recorder.write(course.core.get()) == unsaved && recorder.saved);
+    assert(recorder.finish_event(0, 1.0, unsaved).contains("replayId"));
+}
+
+// Null binds or Release W turned on after a finish: marked while the recording goes on, and nothing to do (never an
+// error) once it doesn't.
+void input_marks_after_a_finish(const std::filesystem::path &root) {
+    Course course(root, "autohop");
+    native::RunRecorder recorder;
+    recorder.begin(course.core.get(), root, "marks", "bunnyhop-native/test", "autohop", "player", {}, "");
+    native::InputMarks marks;
+    course.go_until(450, 2);
+    recorder.finish();
+    recorder.write(course.core.get());
+    marks.null_binds = true;
+    // The core refuses a mark with no recording open. That closed the game.
+    assert(!native::RecordingInput(recorder.input).mark(course.core.get(), marks));
+    assert(bh_run_state(course.core.get(), &course.run) && !course.run.recording);
+    recorder.mark_input(course.core.get(), course.run, marks);
+    recorder.carry_on(course.core.get());
+    assert(bh_run_state(course.core.get(), &course.run) && course.run.recording);
+    marks.w_release = true;
+    recorder.mark_input(course.core.get(), course.run, marks);
+    BhRecordOptionsV29 options{};
+    assert(bh_record_options_read_v29(course.core.get(), &options));
+    assert(options.null_binds && options.w_release && !options.timed_input);
+}
+
 int main() {
     invalidation();
     const auto root =
@@ -404,4 +548,9 @@ int main() {
     practice_to_segmented(root, true, true);
     normal_checkpoint_in_segmented(root);
     checkpoint_cap(root);
+    second_run(root, "autohop");
+    second_run(root, "segmented");
+    second_run_unrecorded(root);
+    input_marks_after_a_finish(root);
+    unsaved_replay_still_uploads(root);
 }

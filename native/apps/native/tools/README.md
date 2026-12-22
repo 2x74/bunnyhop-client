@@ -67,7 +67,7 @@ behavior nor real Wayland/X11 driver performance. Use the
 [Linux tester handoff](../packaging/README.md#linux-tester-handoff) for those
 separate checks.
 
-## Physics v31 probes
+## Physics probes
 
 `v31-probes.ts` replays the three physics 31 scenarios of `crates/core/tests/physics_v31.rs` (bhop_edge_re's stage 2
 fail teleport, bhop_floccidrift's booster, bhop_eosin's proximity door) through the pinned verifier and the native
@@ -81,3 +81,10 @@ bun apps/native/tools/v31-probes.ts --edge-re bhop_edge_re.bsp --floccidrift bho
 `--cluster-fix`, `--doms`, `--grid-tf2`, `--oldhoppers2` and `--enlightened` (each a BSP path) add the maps the server
 refuses below physics 31: each is played from its spawn at physics 31 (running and jumping in a slow circle) and
 native must match the verifier tick for tick.
+
+`v32-probes.ts` does the same for physics 32 (`crates/core/tests/physics_v32.rs`): bhop_pym's start and stage 4 gates and
+bhop_kotodama2's bonus booster, at physics 31 and 32, plus bhop_pym from its spawn at 32:
+
+```sh
+bun apps/native/tools/v32-probes.ts --pym bhop_pym.bsp --kotodama2 bhop_kotodama2.bsp
+```

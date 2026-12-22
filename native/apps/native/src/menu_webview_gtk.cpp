@@ -1,4 +1,5 @@
 #include "menu_webview.hpp"
+#include "menu_reload.hpp"
 #include "menu_gl_context.hpp"
 #include <SDL3/SDL.h>
 #include <gtk/gtk.h>
@@ -139,7 +140,9 @@ struct MenuWebView::Impl {
     GCancellable *pending = nullptr;
     std::shared_ptr<MenuState> state = std::make_shared<MenuState>();
     bool shown = false, initial_navigation = true;
-    guint auth_complete_idle = 0;
+    guint auth_complete_idle = 0, reload_idle = 0;
+    std::string document;
+    MenuReloads reloads;
 
     Impl(SDL_Window *sdl, const std::string &html) {
         if (!sdl) {
@@ -231,15 +234,21 @@ if (window === top && location.origin === 'https://bunnyhop.lol') {
         gtk_container_add(GTK_CONTAINER(window), GTK_WIDGET(menu));
         g_signal_connect(window, "delete-event", G_CALLBACK(delete_menu), this);
         connect_view(menu);
-        const auto source = restricted_html(html);
-        webkit_web_view_load_html(menu, source.c_str(), "https://bunnyhop.lol/");
+        document = restricted_html(html);
+        load();
         // Do not show, activate or take focus here. Hidden --frames runs must
         // remain hidden and the host explicitly controls the menu lifecycle.
+    }
+
+    void load() {
+        initial_navigation = true;
+        webkit_web_view_load_html(menu, document.c_str(), "https://bunnyhop.lol/");
     }
 
     ~Impl() {
         const GtkGlScope release;
         if (pending) g_cancellable_cancel(pending);
+        if (reload_idle) g_source_remove(reload_idle);
         close_auth(false, false);
         if (manager) {
             g_signal_handlers_disconnect_by_data(manager, this);
@@ -382,8 +391,24 @@ if (window === top && location.origin === 'https://bunnyhop.lol') {
         return FALSE;
     }
 
-    static void terminated(WebKitWebView *, WebKitWebProcessTerminationReason, gpointer data) {
-        static_cast<Impl *>(data)->state->fail("WebKitGTK menu process terminated");
+    static void terminated(WebKitWebView *view, WebKitWebProcessTerminationReason, gpointer data) {
+        auto &self = *static_cast<Impl *>(data);
+        if (view != self.menu || self.reload_idle) return;
+        if (!self.reloads.allow(std::chrono::steady_clock::now())) {
+            self.state->fail("WebKitGTK menu process terminated");
+            return;
+        }
+        self.state->push("{\"type\":\"menuReloading\"}");
+        // Load after WebKit's termination signal has returned.
+        self.reload_idle = g_idle_add(
+                [](gpointer pointer) -> gboolean {
+                    auto &owner = *static_cast<Impl *>(pointer);
+                    owner.reload_idle = 0;
+                    owner.load();
+                    return G_SOURCE_REMOVE;
+                },
+                &self
+        );
     }
 
     static gboolean permission(WebKitWebView *, WebKitPermissionRequest *request, gpointer) {
@@ -455,6 +480,14 @@ bool MenuWebView::available() const {
 
 bool MenuWebView::supports_backdrop() const {
     return false;
+}
+
+bool MenuWebView::covers_window() const {
+    return false;
+}
+
+bool MenuWebView::own_window() const {
+    return true;
 }
 
 const std::string &MenuWebView::error() const {

@@ -1,0 +1,70 @@
+// "How to play it": every style with its rule, how to play it (style-guide.ts) and your time on this map. Opened from the
+// style list in the pause menu; the picked style can be read about first and changed to after.
+
+import { getPB } from "../pb";
+import { styleGuide } from "../style-guide";
+import { STYLE_DEFS, STYLE_LINES, styleDef, type StyleId } from "../styles";
+import { formatTime } from "../timer";
+import { h } from "./dom";
+import { openBoardDialog } from "./leaderboard";
+import { keyLabel, prefs } from "./settings";
+import "./style-guide.css";
+
+export interface StyleGuideOptions {
+  map: string;
+  track?: number;
+  /** The style being played. */
+  style: StyleId;
+  /** The style shown first (default: the one being played). */
+  show?: StyleId;
+  /** Changes to a style (the dialog closes first). */
+  onPlay?: ((id: StyleId) => void) | null;
+}
+
+export function openStyleGuide(o: StyleGuideOptions): void {
+  openBoardDialog({
+    title: "How to play each style",
+    subtitle: "",
+    label: "How to play each style",
+    cls: ".sg-dialog",
+    body: (close) => {
+      const key = (a: "cpSave" | "cpTeleport") => {
+        const c = prefs.get().binds[a]?.[0];
+        return c ? keyLabel(c) : null;
+      };
+      let shown = o.show ?? o.style;
+      const text = h("div.sg-text", { "aria-live": "polite" });
+      const list = h("div.sg-list", { role: "tablist", "aria-label": "Styles", "aria-orientation": "vertical" });
+      const names = STYLE_DEFS.map((d) => h("button.sg-name", { type: "button", role: "tab", "data-style": d.id, onclick: () => show(d.id) }, d.name));
+      list.append(...names);
+      function show(id: StyleId, focus = false): void {
+        shown = id;
+        for (const b of names) {
+          const on = b.dataset.style === id;
+          b.classList.toggle("on", on);
+          b.setAttribute("aria-selected", String(on));
+          b.tabIndex = on ? 0 : -1;
+          if (on && focus) b.focus();
+        }
+        const pb = getPB(o.map, id, o.track ?? 0);
+        text.replaceChildren(
+          h("h3", null, styleDef(id)!.name),
+          h("p.sg-rule", null, STYLE_LINES[id]),
+          h("p", null, styleGuide(id, key)),
+          pb ? h("p.sg-rule", null, `Your time on ${o.map} is ${formatTime(pb.time)}.`) : "",
+          o.onPlay && id !== o.style ? h("button.btn", { type: "button", onclick: () => (close(), o.onPlay!(id)) }, `Play ${styleDef(id)!.name}`) : "",
+        );
+      }
+      list.addEventListener("keydown", (e) => {
+        const step = e.key === "ArrowDown" ? 1 : e.key === "ArrowUp" ? -1 : 0;
+        if (!step) return;
+        e.preventDefault();
+        const i = STYLE_DEFS.findIndex((d) => d.id === shown) + step;
+        if (STYLE_DEFS[i]) show(STYLE_DEFS[i].id, true);
+      });
+      show(shown);
+      requestAnimationFrame(() => names.find((b) => b.dataset.style === shown)?.focus({ preventScroll: true }));
+      return h("div.sg", null, list, text);
+    },
+  });
+}

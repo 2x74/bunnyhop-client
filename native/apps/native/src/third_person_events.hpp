@@ -74,6 +74,7 @@ inline Actor prerolled_actor(const Actor &model, const native::PrerollFrame &fra
     actor.id = model.id;
     actor.outfit = model.outfit;
     actor.loadout = model.loadout;
+    actor.charm = model.charm;
     actor.opacity = model.opacity;
     actor.emptyHand = model.emptyHand;
     actor.playerGlow = model.playerGlow;

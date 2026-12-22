@@ -199,9 +199,9 @@ export function lathe(k: KnifeCtx, xr: [number, number][], o: ShapeOpts & { c?: 
 
 /**
  * A tube along a gun-local polyline (KnifeCtx.tube / loop with the gun material in finishUV.w): rings ⟂ the path,
- * capped ends unless `closed` (a loop, the path wraps).
+ * capped ends unless `closed` (a loop, the path wraps). `r` may give each ring's radii (along `ref`, across it).
  */
-export function tubeAlong(k: KnifeCtx, path: V3[], r: number, sides: number, ref: V3, paint: (i: number) => Paint, o: { bone?: string; part?: PartId; closed?: boolean; caps?: boolean } = {}): void {
+export function tubeAlong(k: KnifeCtx, path: V3[], r: number | ((i: number) => [number, number]), sides: number, ref: V3, paint: (i: number) => Paint, o: { bone?: string; part?: PartId; closed?: boolean; caps?: boolean } = {}): void {
   const n = path.length;
   const pts = o.closed ? [...path, path[0]] : path;
   const rows = pts.map((p, i) => {
@@ -209,7 +209,8 @@ export function tubeAlong(k: KnifeCtx, path: V3[], r: number, sides: number, ref
     let u = sub(ref, scale(d, dot(ref, d)));
     if (len(u) < 1e-4) u = sub([0, 0, 1], scale(d, d[2]));
     u = norm(u);
-    return ring(p, u, cross(d, u), r, r, sides);
+    const [a, b] = typeof r === "number" ? [r, r] : r(i % n);
+    return ring(p, u, cross(d, u), a, b, sides);
   });
   const w = matW(matOf(paint(0)));
   const caps = !o.closed && (o.caps ?? true);

@@ -6,6 +6,7 @@
 #include "first_person_weapons.hpp"
 #include "model_light.hpp"
 #include "back_slot.hpp"
+#include "worn.hpp"
 #include "hop_layer.hpp"
 #include "live_hilt_layer.hpp"
 #include "first_person_charm.hpp"
@@ -61,6 +62,8 @@ class NativeViewmodel {
         std::array<float, 24> palette{};
         std::array<float, 15> gloveColors{};
         // The colourway's pattern on the hoodie (web fabric.ts setGarmentPattern): kind 0 is none.
+        // A broad blade's half widths at the guard and the tip (0: the carrot's taper), for finish patterns.
+        std::array<float, 2> finishHalf{};
         std::array<float, 4> patternKind{0, 1, 1, 0}, patternShape{};
         std::array<float, 6> patternColors{};
         std::array<float, 3> accent{}, hairColor{};
@@ -75,13 +78,17 @@ class NativeViewmodel {
         float sprungLength = 1, hairRests = 0;
         HeadwearFit fit;
         native_back::Worn back;
+        // What else it wears (worn.hpp), or null; its id, which the first-person cuffs follow; and the hoodie's small
+        // print while the Life Ring frames it.
+        const native_worn::Item *wornItem = nullptr;
+        std::string worn, smallPrint;
         // The hop effect (packed field 12, "hop-*[:trail]") and the trail colours it takes (linear).
         const std::vector<native_hop::Part> *hop = nullptr;
         std::string hopTrail;
     };
 
     struct CachedLook {
-        std::string outfit, packed;
+        std::string outfit, packed, continuation;
         Look look;
         bool used = false;
     };
@@ -115,7 +122,6 @@ class NativeViewmodel {
     std::unordered_map<std::string, Mesh> meshes;
     std::vector<std::string> weapons;
     std::shared_ptr<const native_vm::ModelData> modelData;
-    const std::vector<float> &data;
     const nlohmann::json &metadata;
     std::vector<float> pose;
     std::unordered_set<int> borrowedPrograms;
@@ -130,14 +136,15 @@ class NativeViewmodel {
     std::optional<native_render::Glow> localGlow;
     bool showGlow = true, firstPersonGlow = true;
     Look equipped;
-    std::string previewLoadout;
+    std::string previewLoadout, previewContinuation;
     std::array<float, 3> ghostColor{1, .54f, .047f}, ghostRim{1, .54f, .047f};
 
     struct ActorParts {
-        std::string id, outfit, loadout;
+        std::string id, outfit, loadout, continuation;
         uint32_t weapon = 0;
         bool silenced = false, emptyHand = false, used = false;
-        std::array<std::string, 6> names;
+        // Body, small print, hat, back item, worn item, weapon, silencer.
+        std::array<std::string, 7> names;
         size_t count = 0;
     };
 
@@ -153,8 +160,8 @@ class NativeViewmodel {
             }
         }
         if (parts && parts->outfit == actor.outfit && parts->loadout == actor.loadout
-            && parts->weapon == actor.frame.weapon && parts->silenced == actor.silenced
-            && parts->emptyHand == actor.emptyHand) {
+            && parts->continuation == actor.charm && parts->weapon == actor.frame.weapon
+            && parts->silenced == actor.silenced && parts->emptyHand == actor.emptyHand) {
             return {parts->names.data(), parts->count};
         }
         if (!parts) parts = &actorParts[nextActorParts++ % actorParts.size()];
@@ -162,15 +169,19 @@ class NativeViewmodel {
         parts->id = actor.id;
         parts->outfit = actor.outfit;
         parts->loadout = actor.loadout;
+        parts->continuation = actor.charm;
         parts->weapon = actor.frame.weapon;
         parts->silenced = actor.silenced;
         parts->emptyHand = actor.emptyHand;
         parts->count = 0;
         const auto &body = look.bodyLook;
         parts->names[parts->count++] = "body:" + body + ":" + (body == "bunny" ? look.body : "classic") + ":"
-                                       + look.glove + (look.hoodDown ? ":down" : "");
+                                       + look.glove + (look.hoodDown ? ":down" : "")
+                                       + (look.smallPrint.empty() ? "" : ":bare");
+        if (!look.smallPrint.empty()) parts->names[parts->count++] = look.smallPrint;
         if (!look.hatMesh.empty()) parts->names[parts->count++] = look.hatMesh;
         if (!look.back.mesh.empty()) parts->names[parts->count++] = look.back.mesh;
+        if (look.wornItem) parts->names[parts->count++] = look.wornItem->mesh;
         const auto &gun = weapons[std::min(size_t(actor.frame.weapon), weapons.size() - 1)];
         if (actor.emptyHand) return {parts->names.data(), parts->count};
         parts->names[parts->count++] = gun.empty() || gun == "knife" ? "tpknife:" + look.knife : "tpgun:" + gun;
@@ -201,6 +212,14 @@ class NativeViewmodel {
         std::array<float, 4> robe_left{}, robe_right{};
     };
 
+    // The hanging parts of what a player wears (web model.ts wearLayer).
+    struct WornState {
+        const native_worn::Item *item = nullptr;
+        native_worn::Motion motion;
+    };
+
+    native_worn::Catalog wornCatalog;
+
     struct ActorAction {
         native_tp::Combo gesture;
         double last = -1;
@@ -213,6 +232,7 @@ class NativeViewmodel {
         native_render::PonytailMotion ponytail;
         native_render::HairMotion hair;
         BackState back;
+        WornState worn;
     };
 
     std::unordered_map<std::string, ActorAction> actorActions;
@@ -370,6 +390,12 @@ class NativeViewmodel {
 
     // Packed loadout fields 13 and 14 (loadout.ts packLoadout): the back item and its options. An item this build
     // doesn't have is not drawn.
+    void read_finish_shape(Look &out) const {
+        const auto &shapes = metadata.at("finishShapes");
+        const auto found = shapes.find(out.knife);
+        if (found != shapes.end()) out.finishHalf = found->get<std::array<float, 2>>();
+    }
+
     void read_back(const std::vector<std::string> &fields, Look &out) const {
         constexpr size_t back_field = 13, options_field = 14;
         if (fields.size() <= back_field || fields[0] != "2") return;
@@ -398,6 +424,25 @@ class NativeViewmodel {
         read_back_rig(*rig, back);
         if (out.hat == "hat-ponytail") back.ponytail_rest = native_back::ponytail_rest(id, out.bodyLook == "bunny");
         read_back_tones(out);
+    }
+
+    // What else the bunny wears, from the loadout's continuation. Not drawn where something covers it (wear.ts
+    // wearHidden: those fits aren't exported).
+    void read_worn(const std::string &continuation, Look &out) const {
+        const auto id = native_worn::worn_id(continuation);
+        if (id.empty()) return;
+        out.worn = id;
+        out.wornItem = wornCatalog.find(native_worn::fit_key(id, out.bodyLook, out.body, out.hoodDown, out.back.id));
+    }
+
+    // The Life Ring frames the hoodie's mark, printed small in its hole (prebuild-parts.ts printOf). A body without the
+    // mark has no such print.
+    void read_small_print(Look &out) const {
+        if (out.back.id != "back-buoy") return;
+        const std::string place = out.hoodDown ? "down" : out.hat == "hat-ponytail" ? "tail" : "up";
+        const std::string build = out.bodyLook == "bunny" ? out.body : "classic";
+        const auto name = "print:" + out.bodyLook + ":" + build + ":" + place;
+        if (meshes.count(name)) out.smallPrint = name;
     }
 
     static void read_back_rig(const nlohmann::json &rig, native_back::Worn &back) {
@@ -440,13 +485,17 @@ class NativeViewmodel {
         out.hopTrail = colon == std::string::npos ? hopRecipes->default_trail : "trail-" + field.substr(colon + 1);
     }
 
-    const Look &look(const std::string &outfit, const std::string &packed) {
+    // `packed` and `continuation`: a loadout's two texts (loadout.ts packLoadout, packLoadoutExt).
+    const Look &look(const std::string &outfit, const std::string &packed, const std::string &continuation) {
         for (const auto &cached : lookCache) {
-            if (cached.used && cached.outfit == outfit && cached.packed == packed) return cached.look;
+            if (cached.used && cached.outfit == outfit && cached.packed == packed
+                && cached.continuation == continuation)
+                return cached.look;
         }
         auto &cached = lookCache[nextLook++ % lookCache.size()];
         cached.outfit = outfit;
         cached.packed = packed;
+        cached.continuation = continuation;
         cached.used = true;
         Look out;
         if (metadata.at("outfits").contains(outfit)) out.outfit = outfit;
@@ -515,7 +564,10 @@ class NativeViewmodel {
         for (size_t slot = 0; slot < 5; ++slot)
             linearColor(glove.at(gloveSlots[slot]), out.gloveColors.data() + slot * 3);
         fit_headwear(out);
+        read_finish_shape(out);
         read_back(f, out);
+        read_worn(continuation, out);
+        read_small_print(out);
         read_hop(f, out);
         cached.look = std::move(out);
         return cached.look;
@@ -577,9 +629,11 @@ class NativeViewmodel {
         p.accent = at("uAccent");
         p.glove = at("uGlove");
         p.finTime = at("uFinTime");
+        p.finHalf = at("uFinHalf");
         p.cosTier = at("uCosTier");
         p.playerLook = at("uPlayerLook");
         p.fabric = at("uFabric");
+        p.sleeve = at("uSleeve");
         p.headwearScale = at("uHeadwearScale");
         p.headwearOffset = at("uHeadwearOffset");
         p.headwearFaceScale = at("uHeadwearFaceScale");
@@ -724,6 +778,11 @@ class NativeViewmodel {
         return false;
     }
 
+    void upload_piece(GLenum target, size_t offset, size_t floats) {
+        const auto piece = modelData->mesh(offset);
+        gl.BufferData(target, GLsizeiptr(floats * sizeof(float)), piece.data(), GL_STATIC_DRAW);
+    }
+
     void upload_mesh(const std::string &name) {
         auto at = meshes.find(name);
         if (at == meshes.end()) return;
@@ -734,24 +793,20 @@ class NativeViewmodel {
         if (!m.vbo) {
             gl.GenBuffers(1, &m.vbo);
             gl.BindBuffer(GL_ARRAY_BUFFER, m.vbo);
-            gl.BufferData(
-                    GL_ARRAY_BUFFER, m.vertices * vertex_floats * sizeof(float), data.data() + m.offset, GL_STATIC_DRAW
-            );
+            upload_piece(GL_ARRAY_BUFFER, m.offset, m.vertices * vertex_floats);
             gl.GenBuffers(1, &m.glowVbo);
             gl.BindBuffer(GL_ARRAY_BUFFER, m.glowVbo);
-            gl.BufferData(GL_ARRAY_BUFFER, m.vertices * 3 * sizeof(float), data.data() + m.glowOffset, GL_STATIC_DRAW);
+            upload_piece(GL_ARRAY_BUFFER, m.glowOffset, m.vertices * 3);
             for (size_t e = 0; e < extra_attributes.size(); ++e) {
                 if (m.extraOffsets[e] == no_extra) continue;
                 gl.GenBuffers(1, &m.extraVbos[e]);
                 gl.BindBuffer(GL_ARRAY_BUFFER, m.extraVbos[e]);
-                gl.BufferData(
-                        GL_ARRAY_BUFFER, m.vertices * 4 * sizeof(float), data.data() + m.extraOffsets[e], GL_STATIC_DRAW
-                );
+                upload_piece(GL_ARRAY_BUFFER, m.extraOffsets[e], m.vertices * 4);
             }
             if (m.indices) {
                 gl.GenBuffers(1, &m.ebo);
                 gl.BindBuffer(GL_ELEMENT_ARRAY_BUFFER, m.ebo);
-                gl.BufferData(GL_ELEMENT_ARRAY_BUFFER, m.indices * 4, data.data() + m.indexOffset, GL_STATIC_DRAW);
+                upload_piece(GL_ELEMENT_ARRAY_BUFFER, m.indexOffset, m.indices);
             }
         }
         {
@@ -834,8 +889,9 @@ class NativeViewmodel {
         const size_t a = size_t(frame), b = std::min(a + 1, c.frames - 1);
         const float f = float(frame - a);
         pose.resize(entry.bones * 12);
+        const float *frames = modelData->poses(c.offset);
         for (size_t i = 0; i < pose.size(); i++) {
-            const float x = data[c.offset + a * pose.size() + i], y = data[c.offset + b * pose.size() + i];
+            const float x = frames[a * pose.size() + i], y = frames[b * pose.size() + i];
             pose[i] = x + (y - x) * f;
         }
         native_render::turn_spinner(pose, spinner, spinDegrees);
@@ -907,6 +963,9 @@ class NativeViewmodel {
         input.pitch = actor.frame.pitch;
         input.dt = dt;
         input.snap = pulses.snapped;
+        input.still = cosmeticsTier == 0;
+        input.grounded = actor.frame.flags & 2;
+        input.vertical_speed = actor.frame.velocity[2];
         const bool arms_free = acting
                                && (acting->gesture.arms[0].turn || acting->gesture.arms[0].reach
                                    || acting->gesture.arms[1].turn || acting->gesture.arms[1].reach);
@@ -973,6 +1032,7 @@ class NativeViewmodel {
         advance_back(state.back, actor, look.back, dt, pulses.snapped || fresh, feetYaw);
         hop_update(actor, look, seconds, pulses.snapped);
         gun_layer(actor, pulses, dt, feetYaw, acting);
+        worn_layer(state.worn, actor, look, seconds, dt, pulses.snapped || fresh, feetYaw);
         bones->upload(pose.data(), pose.size());
         if (actorActions.size() > 256) {
             for (auto &[id, hop] : actorHops)
@@ -1127,6 +1187,40 @@ class NativeViewmodel {
         state.robe_right = native_back::sleeve_uniform(state.sleeves, 1);
     }
 
+    // Appends the worn item's hanging bones to `pose`, after the pose is final: the body's bones, the gun's two, then
+    // theirs.
+    void worn_layer(
+            WornState &state,
+            const native_render::Actor &actor,
+            const Look &look,
+            double seconds,
+            double dt,
+            bool snap,
+            float feetYaw
+    ) {
+        if (state.item != look.wornItem) {
+            state.item = look.wornItem;
+            state.motion.reset();
+        }
+        const size_t rig_floats = actorNames.size() * native_worn::floats_per_bone;
+        if (!state.item || pose.size() != wornCatalog.first_bone * native_worn::floats_per_bone) return;
+        const auto &v = actor.frame.velocity;
+        native_worn::MotionInput input;
+        input.dt = dt;
+        input.snap = snap;
+        input.still = cosmeticsTier == 0;
+        input.grounded = actor.frame.flags & 2;
+        input.yaw = feetYaw;
+        input.velocity = {v[0], v[1], v[2]};
+        input.seconds = seconds;
+        input.motion = motionScale;
+        state.motion.update(state.item->bones, std::span<const float>(pose).first(rig_floats), input);
+        const auto &skin = state.motion.skin;
+        pose.insert(
+                pose.end(), skin.begin(), skin.begin() + long(state.item->bones.size() * native_worn::floats_per_bone)
+        );
+    }
+
     void back_motion_uniforms(const PlayerProgram &p, const BackState *state) {
         static const BackState rest;
         const auto &shown = state ? *state : rest;
@@ -1172,7 +1266,6 @@ class NativeViewmodel {
         gl.Uniform1f(p.finTime, float(std::fmod(seconds, 3600.)));
         gl.Uniform1f(p.cosTier, float(cosmeticsTier));
         gl.Uniform1f(p.playerLook, float(playerLookTier));
-        gl.Uniform1f(p.fabric, 0);
         // The scene reflections of the Enhanced and Cinematic looks have no native equivalent: metals keep the studio.
         gl.Uniform1f(p.finEnvOn, 0);
         gl.Uniform1f(p.cosEnvOn, 0);
@@ -1208,11 +1301,25 @@ class NativeViewmodel {
         gl.Uniform3fv(p.mapLight, 1, light.data());
     }
 
-    void bind_look(const PlayerProgram &p, const Look &look) {
+    // The hoodie's sleeves in first person (outfit.ts): 1 Bun-E's shell, 2 the Relay's knit on the cuffs.
+    static float sleeve_kind(const Look &look) {
+        if (look.bodyLook == "bune") return 1;
+        return look.worn == "wear-relay" ? 2 : 0;
+    }
+
+    void bind_look(const PlayerProgram &p, const Look &look, bool first_person) {
+        // A print fits the sleeve: the first-person one is narrower than the bunny's own (outfit.ts).
+        constexpr float narrow_sleeve = 1.7f / 2.9f;
+        auto pattern = look.patternKind;
+        if (first_person && pattern[0] > 0) pattern[1] *= narrow_sleeve;
+        gl.Uniform1f(p.fabric, look.bodyLook == "plush" ? 1.f : 0.f);
+        gl.Uniform1f(p.sleeve, first_person ? sleeve_kind(look) : 0);
+        // The website spreads the pattern over a broad blade in the hand only.
+        gl.Uniform2f(p.finHalf, first_person ? look.finishHalf[0] : 0, first_person ? look.finishHalf[1] : 0);
         gl.Uniform3fv(p.palette, 8, look.palette.data());
         gl.Uniform3fv(p.accent, 1, look.accent.data());
         gl.Uniform3fv(p.glove, 5, look.gloveColors.data());
-        gl.Uniform4fv(p.garmentPattern, 1, look.patternKind.data());
+        gl.Uniform4fv(p.garmentPattern, 1, pattern.data());
         gl.Uniform4fv(p.garmentPatternShape, 1, look.patternShape.data());
         gl.Uniform3fv(p.garmentPatternColors, 2, look.patternColors.data());
         gl.Uniform3fv(p.hiltA, 3, look.hiltA.data());
@@ -1272,7 +1379,7 @@ class NativeViewmodel {
         gl.Uniform1f(p.mirror, options.mirror);
         gl.Uniform1f(p.opacity, options.opacity);
         bind_shared(p, seconds);
-        bind_look(p, look);
+        bind_look(p, look, options.detail);
         bind_glow(p, options.glow, options.opacity);
         return p;
     }
@@ -1288,7 +1395,6 @@ public:
     )
         : gl(g)
         , modelData(native_vm::ModelData::load(assetRoot))
-        , data(modelData->vertices)
         , metadata(modelData->metadata) {
         hopAssetRoot = assetRoot;
         if (std::filesystem::exists(assetRoot / "hop-fx.json"))
@@ -1304,6 +1410,7 @@ public:
             tpInspects = raw.at("knives");
         }
         weapons = metadata.at("weapons").get<std::vector<std::string>>();
+        wornCatalog.load(metadata.at("worn"));
         spinner = native_render::parse_knife_spinner(metadata);
         if (metadata.contains("actorRig")) {
             const auto &rig = metadata["actorRig"];
@@ -1329,11 +1436,12 @@ public:
                 for (size_t e = 0; e < extra_attributes.size(); ++e)
                     if (raw["extras"].contains(extra_attributes[e])) {
                         m.extraOffsets[e] = raw["extras"][extra_attributes[e]].get<size_t>() / 4;
-                        if (m.extraOffsets[e] + m.vertices * 4 > data.size())
+                        if (!modelData->holds(m.extraOffsets[e], m.vertices * 4))
                             throw std::runtime_error("Invalid native mesh range");
                     }
-            if (m.glowOffset + m.vertices * 3 > data.size() || !m.vertices || m.vertices > 4000000
-                || m.offset + m.vertices * vertex_floats > data.size() || m.indexOffset + m.indices > data.size())
+            if (!m.vertices || m.vertices > 4000000 || !modelData->holds(m.glowOffset, m.vertices * 3)
+                || !modelData->holds(m.offset, m.vertices * vertex_floats)
+                || (m.indices && !modelData->holds(m.indexOffset, m.indices)))
                 throw std::runtime_error("Invalid native mesh range");
             meshes.emplace(name, m);
         }
@@ -1345,14 +1453,14 @@ public:
             for (const auto &c : raw.at("clips")) {
                 Clip t{c.at("name"), c.at("duration"), c.at("frames"), size_t(c.at("offset")) / 4};
                 if (!t.frames || t.frames > 1024 || !std::isfinite(t.duration) || t.duration < 0
-                    || t.offset + t.frames * e.bones * 12 > data.size())
+                    || !modelData->holds(t.offset, t.frames * e.bones * 12))
                     throw std::runtime_error("Invalid native pose range");
                 const auto joints = c.value("jointBones", std::vector<int>{});
                 if (joints.size() > t.joint_bones.size()) throw std::runtime_error("Invalid knife joint count");
                 t.joint_count = joints.size();
                 std::copy(joints.begin(), joints.end(), t.joint_bones.begin());
                 t.angle_offset = c.value("angleOffset", size_t(0)) / 4;
-                if (t.angle_offset + t.frames * t.joint_count > data.size())
+                if (t.joint_count && !modelData->holds(t.angle_offset, t.frames * t.joint_count))
                     throw std::runtime_error("Invalid knife angle range");
                 e.clips.push_back(t);
             }
@@ -1362,7 +1470,7 @@ public:
         previewKnifeRig = native_vm::KnifeRig::from_json(metadata.at("knifeRig"));
         previewKnifeBones = std::set<int>(previewKnifeRig.knife.begin(), previewKnifeRig.knife.end());
         firstPerson = std::make_unique<native_vm::FirstPersonWeapons>(
-                native_vm::FirstPersonConfig::from_metadata(metadata), data
+                native_vm::FirstPersonConfig::from_metadata(metadata), *modelData
         );
         shaders = std::make_unique<native_render::PlayerShaderSources>(assetRoot);
         if (!cpu_only) prepare_graphics(mode);
@@ -1399,7 +1507,7 @@ public:
         gl.BindTexture(GL_TEXTURE_2D, bones->current());
         pose.reserve(256 * 12);
         basePose.reserve(256 * 12);
-        equipped = look("outfit-cream", "");
+        equipped = look("outfit-cream", "", "");
         if (mode == GraphicsMode::full) program(equipped, PlayerMaterial::solid);
         std::cout << "Native models: " << meshes.size() << " original meshes, " << entries.size()
                   << " pose sets, GPU skinning/cosmetics\n";
@@ -1448,7 +1556,7 @@ public:
 
     // The worker spends one frame budget on a link/reflection or a mesh, then warms the actual draw separately.
     bool warm_actor_step(const native_render::Actor &actor) {
-        const auto &appearance = look(actor.outfit, actor.loadout);
+        const auto &appearance = look(actor.outfit, actor.loadout, actor.charm);
         const auto material = ghost_source_of(actor) == native_render::GhostSource::none ? PlayerMaterial::solid
                                                                                          : PlayerMaterial::ghost;
         if (!warm_program(appearance, material)) return false;
@@ -1463,7 +1571,7 @@ public:
     }
 
     ActorGraphics export_actor_graphics(const native_render::Actor &actor) {
-        const auto &appearance = look(actor.outfit, actor.loadout);
+        const auto &appearance = look(actor.outfit, actor.loadout, actor.charm);
         const auto material = ghost_source_of(actor) == native_render::GhostSource::none ? PlayerMaterial::solid
                                                                                          : PlayerMaterial::ghost;
         const int key = program_spec(appearance, material, false).key();
@@ -1592,14 +1700,13 @@ public:
         firstPersonGlow = firstPerson;
     }
 
-    void cosmetics(const std::string &outfit, const std::string &packed) {
-        equipped = look(outfit, packed);
+    // An outfit and a loadout: its packed text and its continuation (loadout.ts packLoadoutExt: the charm and its
+    // options, and what else the bunny wears; empty for none).
+    void cosmetics(const std::string &outfit, const std::string &packed, const std::string &continuation) {
+        equipped = look(outfit, packed, continuation);
         previewLoadout = packed;
-    }
-
-    // The charm and its options (loadout.ts packLoadoutExt text); empty for none.
-    void charm_loadout(const std::string &text) {
-        if (firstPersonCharm) firstPersonCharm->set_options(text);
+        previewContinuation = continuation;
+        if (firstPersonCharm) firstPersonCharm->set_options(continuation);
     }
 
     void set_sway(float value) {
@@ -1678,6 +1785,7 @@ public:
             actor.frame.velocity[0] = previewSpeed;
             actor.outfit = equipped.outfit;
             actor.loadout = previewLoadout;
+            actor.charm = previewContinuation;
             actor.frame.flags = 2;
             actor.frame.weapon = weapon;
             actor.inspect = previewAction == "inspect" && seconds == 0 ? 1 : 0;
@@ -1732,7 +1840,9 @@ public:
             draw_knife_sample(width, height, kind == "hilt", seconds);
         } else if (kind == "gunside") {
             draw_gun_side(width, height, weapon, seconds);
-        } else if (kind == "bunny" || kind == "ghost" || kind == "hop") {
+        } else if (const auto *close = kind == "worn" ? native_worn::close_up(equipped.worn) : nullptr) {
+            draw_worn_sample(width, height, *close, seconds);
+        } else if (kind == "worn" || kind == "bunny" || kind == "ghost" || kind == "hop") {
             native_render::Actor actor;
             actor.id = "menu-preview";
             // The Hop effect tab: the bunny hops on the spot with its effect.
@@ -1745,6 +1855,7 @@ public:
             actor.playerGlow = localGlow;
             actor.outfit = equipped.outfit;
             actor.loadout = previewLoadout;
+            actor.charm = previewContinuation;
             actor.frame.flags = 2;
             actor.frame.weapon = 1;
             actor.frame.view_offset_z = 64;
@@ -1793,6 +1904,31 @@ public:
             projection[column * 4] *= zoom;
             projection[column * 4 + 1] *= zoom;
         }
+    }
+
+    // One accessory, close on where it is worn.
+    void draw_worn_sample(int width, int height, const native_worn::CloseUp &close, double seconds) {
+        native_render::Actor actor;
+        actor.id = "menu-worn";
+        actor.opacity = 1;
+        actor.outfit = equipped.outfit;
+        actor.loadout = previewLoadout;
+        actor.charm = previewContinuation;
+        actor.frame.flags = 2;
+        actor.frame.weapon = 1;
+        actor.frame.view_offset_z = 64;
+        actor.frame.yaw = close.yaw_degrees + previewYaw;
+        constexpr float view_pitch_degrees = 6.9f, half_view_degrees = 11, fill = .95f;
+        const float turn = actor.frame.yaw * float(native::radians), down = view_pitch_degrees * float(native::radians);
+        const float distance = close.radius / fill / float(std::tan(half_view_degrees * native::radians));
+        const float eye[3] = {
+                std::cos(turn) * close.forward,
+                std::sin(turn) * close.forward - std::cos(down) * distance,
+                close.height + std::sin(down) * distance
+        };
+        auto projection = native::camera_matrix(eye, 90, view_pitch_degrees, float(width) / height);
+        narrow_preview_lens(projection);
+        draw_actor(actor, projection, eye, seconds);
     }
 
     void draw_knife_sample(int width, int height, bool hilt, double seconds) {
@@ -1866,6 +2002,7 @@ public:
         actor.opacity = 1;
         actor.outfit = equipped.outfit;
         actor.loadout = previewLoadout;
+        actor.charm = previewContinuation;
         actor.frame.weapon = 1;
         actor.frame.view_offset_z = 64;
         actor.frame.flags = (stage.value("crouched", false) ? 1u : 0u) | (stage.value("grounded", true) ? 2u : 0u);
@@ -1907,7 +2044,7 @@ public:
         BhTransform t{};
         std::copy(weapon.position, weapon.position + 3, t.origin);
         std::copy(weapon.angles, weapon.angles + 3, t.angles);
-        const auto &plain = look("outfit-cream", "");
+        const auto &plain = look("outfit-cream", "", "");
         BindOptions options;
         options.material = PlayerMaterial::world_gun;
         options.poseTexture = identityBonesTexture;
@@ -2018,22 +2155,22 @@ public:
 
     // Avatar pictures (avatar_stage.hpp): what a posed actor is made of, for framing it.
     std::span<const std::string> actor_parts(const native_render::Actor &actor) {
-        return parts_for(actor, look(actor.outfit, actor.loadout));
+        return parts_for(actor, look(actor.outfit, actor.loadout, actor.charm));
     }
 
     static constexpr size_t mesh_vertex_floats = vertex_floats;
 
     // A mesh's vertices, `mesh_vertex_floats` each: position, normal, colour, then four bone ids first. Empty when
     // absent.
-    std::span<const float> mesh_vertices(const std::string &name) const {
+    std::vector<float> mesh_vertices(const std::string &name) const {
         const auto at = meshes.find(name);
         if (at == meshes.end()) return {};
-        return {data.data() + at->second.offset, at->second.vertices * vertex_floats};
+        return modelData->mesh(at->second.offset);
     }
 
     // The website's per-body hat fit (fit_headwear), so framing matches how the headwear is drawn.
     const HeadwearFit &actor_hat_fit(const native_render::Actor &actor) {
-        return look(actor.outfit, actor.loadout).fit;
+        return look(actor.outfit, actor.loadout, actor.charm).fit;
     }
 
     const std::vector<float> &actor_pose() const { return pose; }
@@ -2119,7 +2256,7 @@ public:
         for (float v : actor.frame.velocity)
             if (!std::isfinite(v)) return not_posed;
         if (!std::isfinite(actor.frame.yaw) || !std::isfinite(actor.frame.pitch)) return not_posed;
-        const auto &l = look(actor.outfit, actor.loadout);
+        const auto &l = look(actor.outfit, actor.loadout, actor.charm);
         const auto &frame = actor.frame;
         const auto known = actorActions.find(actor.id);
         const bool posed_this_frame = known != actorActions.end() && known->second.last == seconds;
@@ -2157,6 +2294,8 @@ public:
                 input.water = int(actor.waterLevel);
                 input.sidemove = actor.sidemove;
                 input.jumped = actor.jumped;
+                input.knife_in_hand = !actor.emptyHand && !holds_gun(actor);
+                input.arms_busy = known != actorActions.end() && known->second.gesture.active();
                 state.hood(l.hoodDown, l.bodyLook == "bunny");
                 state.set_seed(actor_seed(actor, l));
                 state.motion = motionScale;
@@ -2179,7 +2318,7 @@ public:
             float squash = 0,
             float spin = 0
     ) {
-        const auto &l = look(actor.outfit, actor.loadout);
+        const auto &l = look(actor.outfit, actor.loadout, actor.charm);
         BhTransform t{};
         const auto origin = actor_origin(actor);
         std::copy(origin.begin(), origin.end(), t.origin);
@@ -2496,8 +2635,8 @@ private:
     // The knife's idle at rest (its first frame: the website's rest pose for a charm's fit), or none.
     std::span<const float> rest_skins(const Entry &entry) const {
         const Clip *idle = clip(entry, "idle");
-        if (!idle || idle->offset + entry.bones * 12 > data.size()) return {};
-        return {data.data() + idle->offset, entry.bones * 12};
+        if (!idle) return {};
+        return {modelData->poses(idle->offset), entry.bones * 12};
     }
 
     std::optional<native_charm::MeshView> charm_mesh_view(const std::string &name) const {
@@ -2505,10 +2644,10 @@ private:
         if (found == meshes.end()) return std::nullopt;
         const auto &m = found->second;
         native_charm::MeshView view;
-        view.vertices = {data.data() + m.offset, m.vertices * vertex_floats};
+        view.vertices = modelData->mesh(m.offset);
         view.stride = vertex_floats;
         view.indices.resize(m.indices);
-        std::memcpy(view.indices.data(), data.data() + m.indexOffset, m.indices * 4);
+        if (m.indices) std::memcpy(view.indices.data(), modelData->mesh(m.indexOffset).data(), m.indices * 4);
         return view;
     }
 

@@ -6,8 +6,8 @@
 // --practice plays the native side in Normal with practice saves and practice teleports that follow their paths, and
 // writes it as a Segmented run (!submitseg): it must be the same bytes as the website's Segmented replay and verify.
 //
-// --commit is the website commit the WASM was built from (default: the v0.0.30 release). Its unpatched source decodes
-// and verifies the replays; this checkout's vendored copy plays the website side of each session.
+// --commit is the website commit (or its tree) the WASM was built from (default: the v0.0.30 release). Its unpatched
+// source decodes and verifies the replays; this checkout's vendored copy plays the website side of each session.
 import { readFileSync, writeFileSync, mkdirSync } from "node:fs";
 import { resolve, join } from "node:path";
 import { gunzipSync } from "node:zlib";

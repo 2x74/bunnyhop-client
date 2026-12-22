@@ -546,6 +546,42 @@ describe("native ranked account ownership", () => {
     expect(uploads).toHaveLength(0);
     expect(statuses.at(-1)?.message).toContain("Account changed");
   });
+  test("a failed account check isn't an account change: the attempt carries on once it's confirmed again", async () => {
+    const f = accountFixture();
+    await reset(f.service);
+    await f.service.receive(beat(1, 0));
+    f.setAccount(null);
+    await f.service.receive(beat(1, 400));
+    expect(f.bodies).toHaveLength(1);
+    f.setAccount("alice");
+    await f.service.receive(beat(1, 800));
+    await f.service.receive(finish(1));
+    expect(f.uploads).toHaveLength(1);
+    expect(f.uploads[0].beats).toEqual(["alice-0", "alice-800"]);
+    expect(f.statuses.some((status) => status.status === "kept")).toBe(false);
+  });
+  test("a failed check hides no account change", async () => {
+    const f = accountFixture();
+    await reset(f.service);
+    await f.service.receive(beat(1, 0));
+    f.setAccount(null);
+    await reset(f.service, 2);
+    f.setAccount("bob");
+    await f.service.receive(finish(2));
+    expect(f.uploads).toHaveLength(0);
+    expect(f.statuses.at(-1)).toMatchObject({ generation: 2, status: "kept" });
+    expect(f.statuses.at(-1)?.message).toContain("Account changed");
+  });
+  test("a finish after an account change says why it isn't sent", async () => {
+    const f = accountFixture();
+    await reset(f.service);
+    await f.service.receive(beat(1, 0));
+    f.setAccount("bob");
+    await Bun.sleep(0);
+    const told = f.statuses.length;
+    await f.service.receive(finish(1));
+    expect(f.statuses.slice(told).map((status) => status.status)).toEqual(["kept"]);
+  });
   test("unconfirmed account never sends beats or uploads", async () => {
     const f = accountFixture();
     f.setAccount(null);
@@ -943,6 +979,23 @@ describe("a build the server may not list", () => {
     expect(f.uploads).toHaveLength(0);
     await f.wake();
     expect(f.uploads).toHaveLength(1);
+  });
+  test("a run whose replay couldn't be saved waits in memory, and nothing says it was", async () => {
+    const f = waitingFixture([allowed]);
+    const accept = f.api.submitRun;
+    let failures = 1;
+    f.api.submitRun = async (bytes, options) => {
+      if (failures-- > 0) throw new Error("offline");
+      return accept(bytes, options);
+    };
+    // Not a gauntlet candidate, which is held for its attempt.
+    await f.service.receive({ ...segmentedFinish(1), replayId: undefined, unsaved: true });
+    expect(f.statuses.at(-1)?.message).toBe(
+      "The replay could not reach the server. Leave the game open and the run uploads once that works.",
+    );
+    await f.wake();
+    expect(f.uploads).toHaveLength(1);
+    expect(f.statuses.at(-1)?.status).toBe("verified");
   });
   test("it stops after its retries and says so", async () => {
     const f = waitingFixture([unlisted]);

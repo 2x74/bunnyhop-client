@@ -401,7 +401,7 @@ function buildGeometry(d: StudioData, skin: number, body: number, matIndex: Map<
     const s = 0.5 + 0.5 * Math.max(0, v[o + 3] * PROP_LIGHT.x + v[o + 4] * PROP_LIGHT.y + v[o + 5] * PROP_LIGHT.z);
     colors[i * 3] = colors[i * 3 + 1] = colors[i * 3 + 2] = shade[i] = s;
   }
-  geo.setAttribute("skinIndex", new THREE.Uint16BufferAttribute(idx, 4));
+  geo.setAttribute("skinIndex", new THREE.Float32BufferAttribute(idx, 4)); // floats: player/bunny/builder.ts geometry()
   geo.setAttribute("skinWeight", new THREE.Float32BufferAttribute(w, 4));
   geo.setAttribute("color", new THREE.BufferAttribute(colors, 3));
   geo.setAttribute("fullbrightShade", new THREE.BufferAttribute(shade, 1));

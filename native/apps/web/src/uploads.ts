@@ -11,8 +11,9 @@
 //   rate_limited the player's submissions claim more run time than the last hour had (runs.ts enforceRunTimeGuard).
 // The last two only mean "not yet": the run waits, with nothing used up, until the server can take it (holds), or until
 // KEEP_MS has passed. A session is what guest_limit waits for, and online.ts retryStoredUploads sends nothing until it
-// has one. network and interrupted get MAX_SEND_ATTEMPTS sends (a resend is safe: the server dedups a player's uploads
-// by hash), too_large one. All of it runs on the next load and on a timer in this one, and only for the account that
+// has one. network and interrupted get MAX_SEND_ATTEMPTS sends close together, then one every SLOW_RETRY_MS up to
+// MAX_SLOW_ATTEMPTS: the first six are gone after an hour without a connection, and the run is fine (a resend is safe:
+// the server dedups a player's uploads by hash). too_large gets one. All of it runs on the next load and on a timer in this one, and only for the account that
 // recorded the run. A run refused for having no session belonged to nobody: it goes to whoever this browser is later.
 //
 // Before v0.0.10 nothing was recorded. One legacy path covers those runs: a stored local PB replay (pb.ts) over the old
@@ -40,12 +41,14 @@ export interface StoredUpload {
   beats?: string[];
   /** Preserve the attempt when a disconnected upload is retried. */
   gauntlet?: string | null;
+  /** The Daily it was played for, sent again with the retry. */
+  daily?: string | null;
   mouse?: import("./mouse-settings").MouseSettings | null;
   /** Account (user id) that played it; retried only for that account. */
   account: string | null;
   state: "uploading" | "failed";
   failure?: UploadFailure;
-  /** The automatic retries have been used. */
+  /** The quick automatic retries have been used. */
   retried: boolean;
   /** Sends counted against MAX_SEND_ATTEMPTS. Absent: none. */
   attempts?: number;
@@ -62,6 +65,9 @@ export const INTERRUPTED_AFTER_MS = 2 * 60_000;
 export const KEEP_MS = 30 * 24 * 3600_000;
 /** Sends of a run that failed for the connection or a closed tab. Each may be a blip, so one failure can't end it. */
 export const MAX_SEND_ATTEMPTS = 6;
+/** After those, a run whose sends all failed goes again this long after the last one, until it has had this many. */
+export const SLOW_RETRY_MS = 3600_000;
+export const MAX_SLOW_ATTEMPTS = 30;
 /** How often a page with waiting runs looks again: doubling from the first, up to the last. */
 export const HOLD_FIRST_MS = 2 * 60_000;
 export const HOLD_MAX_MS = 60 * 60_000;
@@ -106,13 +112,23 @@ export function effectiveFailure(u: StoredUpload, now: number): UploadFailure | 
   return now - u.at > INTERRUPTED_AFTER_MS ? "interrupted" : null;
 }
 
+/**
+ * An upload an earlier page may still have in flight (cut off by a map change, Leave or a reload): when it counts as
+ * interrupted, so somebody looks again then. null: not that, or not `account`'s.
+ */
+export function interruptedAt(u: StoredUpload, account: string | null, now: number): number | null {
+  if (u.state !== "uploading" || effectiveFailure(u, now) || !(u.account === null || u.account === account)) return null;
+  return u.at + INTERRUPTED_AFTER_MS + 1;
+}
+
 /** The record is due another send now: it failed, its retries aren't used up, and it's this account's run. */
 export function shouldRetry(u: StoredUpload, account: string | null, now: number): boolean {
   const failure = effectiveFailure(u, now);
   if (!failure || !(u.account === null || u.account === account)) return false;
   if (holds(failure)) return true;
   if (failure === "too_large") return !u.retried;
-  return (u.attempts ?? 0) < MAX_SEND_ATTEMPTS;
+  const sent = u.attempts ?? 0;
+  return sent < MAX_SEND_ATTEMPTS || (sent < MAX_SLOW_ATTEMPTS && now - u.at >= SLOW_RETRY_MS);
 }
 
 /** The record as it should be stored before a send, so that a crash or a closed tab mid-send can't earn another one. */
@@ -127,6 +143,9 @@ export function spendAttempt(u: StoredUpload, now: number): StoredUpload {
 export function expired(u: StoredUpload, now: number): boolean {
   return (u.retried || holds(u.failure)) && now - u.at > KEEP_MS;
 }
+
+/** How long an upload may go without an answer before it counts as failed (and is sent again later): 10 KB/s at worst. */
+export const uploadLimitMs = (bytes: number): number => 60_000 + bytes / 10;
 
 /** The wait before a page looks at its waiting runs for the `round`-th time, spread so a shared network's tabs don't line up. */
 export function holdDelayMs(round: number, spread: number = Math.random()): number {

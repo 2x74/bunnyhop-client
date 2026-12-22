@@ -4,7 +4,7 @@
 
 import { appHref } from "../platform/navigation";
 import "./dock.css";
-import { api, ApiError, type ApiPlayer, type Dm, type Friend, type FriendsView, type FriendWhere, type Note, type NoteFilter } from "../api";
+import { api, ApiError, type ApiPlayer, type Contact, type Dm, type Friend, type FriendsView, type FriendWhere, type LostRecord, type Note, type NoteFilter, type RecentWr } from "../api";
 import { closeMenus, withMenu } from "./menu";
 import { liveSearch, type LiveSearch } from "./search";
 import { h } from "../ui/dom";
@@ -17,11 +17,14 @@ import { hoverCardFor } from "../ui/hover-card";
 import { navigate } from "../ui/nav";
 import { roomActions, roomUrl } from "../net/presence";
 import { spectateHow } from "./spectate";
-import { requestRace } from "../player/race";
+import { raceRun, requestRace } from "../player/race";
 import { openReplayViewer } from "../viewer/request";
 import { formatTime } from "../timer";
 import { landIn, nudge, toast, whisper } from "../notify";
 import { landFailed, landFollow } from "./land";
+import { openSendRun } from "./send-run";
+import { lostSeen } from "./lost-records";
+import { DEFAULT_STYLE, styleLabel } from "../styles";
 import {
   cardText,
   followBusy,
@@ -43,8 +46,10 @@ import {
   playingMap,
   refreshFriends,
   setAppearOffline,
+  setContact,
   setDockOpener,
   setFollow,
+  setMute,
   setOpenConversation,
   unreadMessages,
   unreadNotes,
@@ -52,6 +57,11 @@ import {
 
 /** Screens the dock shows on (menu.ts sets body[data-screen]). */
 const SCREENS = new Set(["home", "pause", "servers"]);
+
+/** Shows or hides the dock for the screen on show (set by initDock). */
+let sync = (): void => {};
+/** The screen the open panel was opened on: Message on a player's page brings the dock there until it's closed. */
+let openedOn: string | undefined;
 
 type View = { k: "friends" } | { k: "chat"; id: string } | { k: "bell" };
 
@@ -158,6 +168,9 @@ export function friendActs(f: Friend): { main: Act | null; more: Act[]; watch: A
   return { main, more, watch };
 }
 
+/** Opens the panel on your messages with `id` (a friend's profile). */
+export const openFriendChat = (id: string): void => void show({ k: "chat", id });
+
 function watchAct(f: Friend): Act | null {
   const room = roomActions();
   const how = spectateHow(f.where, !!room?.canWatch(f.id));
@@ -183,6 +196,8 @@ function friendRow(f: Friend): HTMLElement {
     h("button.fd-more-btn", { type: "button", "aria-label": `More for ${f.name}`, title: "More" }, h("span.fd-dots", { html: DOTS })),
     () => [
       ...friendActs(f).more.map((a) => ({ label: a.label, run: a.run })),
+      { label: "Challenge", run: () => openSendRun({ to: f }) },
+      { label: f.muted ? "Unmute" : "Mute", title: f.muted ? undefined : "No badges or notices from them. They aren't told.", run: () => void setMute(f, !f.muted) },
       { label: "Unfollow", run: () => void setFollow(f.id, false, { who: f }) },
     ],
     { align: "right", label: f.name },
@@ -190,7 +205,7 @@ function friendRow(f: Friend): HTMLElement {
   return h(
     `li.fd-row.fr${f.where ? ".on" : ""}`,
     { "data-id": f.id },
-    profileLink(f, [h("span.fd-avw", null, avatar(f), h("i.fd-dot", { "aria-hidden": "true" })), h("span.fd-txt", null, name(f), h("small", null, whereText(f.where, f.lastSeen)))]),
+    profileLink(f, [h("span.fd-avw", null, avatar(f), h("i.fd-dot", { "aria-hidden": "true" })), h("span.fd-txt", null, name(f), h("small", null, f.muted ? `${whereText(f.where, f.lastSeen)} (muted)` : whereText(f.where, f.lastSeen)))]),
     main ? actBtn(main, main.label === "Join" ? ".go" : "") : null,
     watch
       ? h(
@@ -329,6 +344,59 @@ function followBack(v: FriendsView): HTMLElement | null {
   );
 }
 
+const CONTACT: [Contact, string, string?][] = [
+  ["everyone", "Everyone"],
+  ["friends", "Friends"],
+  ["nobody", "Nobody", "Messages off too"],
+];
+/** Who may challenge you. */
+const contactPick = (now: Contact): HTMLElement =>
+  h(
+    "span.fd-contact",
+    null,
+    "Challenges from ",
+    withMenu(
+      h("button.link-btn", { type: "button" }, CONTACT.find((c) => c[0] === now)![1]),
+      () => CONTACT.map(([id, label, hint]) => ({ label, hint, checked: id === now, run: () => void setContact(id).catch(fail) })),
+      { align: "right", label: "Challenges from" },
+    ),
+  );
+
+/**
+ * World records the people you follow set lately. From the home screen's list (GET /records/wrs: one saved list for
+ * everyone, no database read), so it's only as long as that is; the bell has the ones that passed your own times.
+ */
+let records: { at: number; list: RecentWr[] } = { at: 0, list: [] };
+function friendRecords(v: FriendsView): HTMLElement | null {
+  if (Date.now() - records.at > 2 * MIN) {
+    records.at = Date.now();
+    void api.recentWrs(20).then((r) => {
+      records.list = r.records;
+      if (view?.k === "friends") renderList();
+    }, () => {});
+  }
+  const ids = new Set([...v.friends, ...v.following].filter((p) => !p.muted).map((p) => p.id));
+  const list = records.list.filter((r) => ids.has(r.player.id)).slice(0, 3);
+  if (!list.length) return null;
+  return h(
+    "section.fd-sec",
+    null,
+    h("h4", null, "New records"),
+    h(
+      "ul.fd-list",
+      null,
+      ...list.map((r) =>
+        h(
+          "li.fd-row.fd-rec",
+          null,
+          h("button.fd-main", { type: "button", title: `Open ${r.map}`, onclick: () => (close(), navigate({ screen: "maps", focus: r.map })) }, h("span.fd-avw", null, avatar(r.player)), h("span.fd-txt", null, h("span.fd-name", null, h("b", nameAttrs(r.player), r.player.name)), h("small", null, `${r.map} in ${formatTime(r.time)}, ${ago(Date.parse(r.date))}`))),
+          actBtn({ label: "Watch", run: () => (close(), openReplayViewer({ runId: r.runId })) }),
+        ),
+      ),
+    ),
+  );
+}
+
 function friendsBody(): HTMLElement[] {
   const v = friendsView();
   if (!v) {
@@ -354,8 +422,8 @@ function friendsBody(): HTMLElement[] {
   hide.onchange = () => void setAppearOffline(hide.checked).catch((e) => ((hide.checked = !hide.checked), fail(e)));
   return [
     finder(),
-    h("div.fd-scroll", null, followBack(v), list, oneWay),
-    h("label.fd-hide", null, hide, h("span", null, "Appear offline")),
+    h("div.fd-scroll", null, followBack(v), list, friendRecords(v), oneWay),
+    h("div.fd-foot", null, h("label.fd-hide", null, hide, h("span", null, "Appear offline")), v.contact ? contactPick(v.contact) : null),
   ];
 }
 
@@ -468,13 +536,31 @@ function noteAction(n: Note): HTMLElement | null {
   return null;
 }
 
+/** A world record somebody took from you, and still has. */
+function lostLine(l: LostRecord): HTMLElement {
+  const board = l.style === DEFAULT_STYLE ? l.map : `${l.map} (${styleLabel(l.style)})`;
+  return h(
+    "li.fd-note.fd-lost",
+    { "data-id": l.player.id },
+    profileLink(l.player, [h("span.fd-avw", null, avatar(l.player, 24)), h("span.fd-txt", null, h("span", null, h("b", nameAttrs(l.player), l.player.name), ` took your WR on ${board} by ${formatTime(l.yours - l.run.time)}`), h("small", null, ago(l.at)))]),
+    h("button.btn.btn-sm", { type: "button", onclick: () => (close(), raceRun({ runId: l.run.id, map: l.map, style: l.style, track: 0, time: l.run.time, name: l.player.name })) }, "Race"),
+    h("button.btn.btn-sm", { type: "button", onclick: () => (close(), openReplayViewer({ runId: l.run.id })) }, "Watch"),
+  );
+}
+
 function bellBody(): HTMLElement[] {
   const list = h("ul.fd-list.fd-notes", null, h("li.fd-empty", null, "Loading"));
-  void api.notes(filter).then(
-    (r) => {
+  // Records: the world records you lost lead the list, and a "beat your PB" note about one of them isn't said twice.
+  const lost = filter === "records" ? api.losses().catch(() => null) : null;
+  void Promise.all([api.notes(filter), lost]).then(
+    ([r, l]) => {
+      const gone = l?.losses ?? [];
+      if (gone.length) lostSeen(true);
+      const notes = gone.length ? r.notes.filter((n) => !(n.kind === "beat" && n.data?.record && gone.some((x) => x.map === n.data!.map && x.player.id === n.actor.id))) : r.notes;
       list.replaceChildren(
-        ...(r.notes.length
-          ? r.notes.map((n) =>
+        ...gone.map(lostLine),
+        ...(notes.length || gone.length
+          ? notes.map((n) =>
               h(
                 `li.fd-note${n.read ? "" : ".new"}`,
                 { "data-id": n.actor.id },
@@ -537,6 +623,9 @@ function renderList(): void {
 function show(v: View): void {
   const opening = !view;
   view = v;
+  openedOn = document.body.dataset.screen;
+  // (In game with no menu up it stays set for the next menu, as before.)
+  if (document.body.classList.contains("menu-open")) sync();
   setOpenConversation(v.k === "chat" ? v.id : null);
   if (v.k !== "chat") {
     offDm?.();
@@ -558,6 +647,7 @@ function close(): void {
   offDm?.();
   offDm = null;
   render();
+  sync();
   back?.focus({ preventScroll: true });
 }
 
@@ -646,9 +736,9 @@ export function initDock(): void {
   // A press anywhere else closes the open panel (ui/dismiss.ts); the bar's own buttons toggle it themselves.
   dismissOutside(panel, () => close(), { also: [bar], active: () => !!view && !root!.hidden });
   document.body.append(root);
-  const sync = () => {
+  sync = () => {
     // Not over the replay viewer, which opens from a menu that stays "open" underneath it.
-    const on = document.body.classList.contains("menu-open") && !document.body.classList.contains("viewer-open") && SCREENS.has(document.body.dataset.screen ?? "");
+    const on = document.body.classList.contains("menu-open") && !document.body.classList.contains("viewer-open") && (SCREENS.has(document.body.dataset.screen ?? "") || (!!view && openedOn === document.body.dataset.screen));
     root!.hidden = !on;
     if (on) staff.refresh();
     if (!on && view) close();
@@ -670,7 +760,7 @@ export function initDock(): void {
   // Live redraws: the list (not a conversation or the bell, which keep their place).
   onFriends(() => (view?.k === "friends" ? renderList() : paintBar()));
   onNote(() => (view?.k === "bell" ? render() : paintBar()));
-  setDockOpener({ friends: (id) => show(id ? { k: "chat", id } : { k: "friends" }), bell: () => show({ k: "bell" }) });
+  setDockOpener({ friends: (id) => show(id ? { k: "chat", id } : { k: "friends" }), bell: (tab) => (tab && (filter = tab), show({ k: "bell" })) });
   // A menu opened: catch up (the socket keeps it current; this covers a missed reconnect).
   let last = 0;
   new MutationObserver(() => {

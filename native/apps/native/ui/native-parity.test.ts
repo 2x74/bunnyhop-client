@@ -96,7 +96,7 @@ async function open(width = 1280, height = 720, writes: Record<string, unknown> 
     const url = new URL(r.request().url()),
       method = r.request().method();
     if (url.pathname === "/native-parity-unit") return r.fulfill({ status: 200, contentType: "text/html", body: html });
-    if (url.pathname === "/index.json") return r.fulfill({ json: INDEX });
+    if (url.pathname === "/index-list.json") return r.fulfill({ json: INDEX });
     if (url.hostname === "bunnyhop.lol" && url.pathname.startsWith("/api/")) {
       if (method !== "GET") writesSeen.push(`${method} ${url.pathname}`);
       const body = api(url, method, writes);
@@ -272,13 +272,13 @@ test("settings: HUD scale 50–175 %, practice binds with Teleport keeps speed, 
       "Teleport to checkpoint",
       "Previous checkpoint",
       "Next checkpoint",
-      "Teleport keeps speed",
     ]);
     expect(await practice.locator('.bind[data-action="noclip"][data-slot="0"]').textContent()).toBe("Z");
     await practice.scrollIntoViewIfNeeded();
     await shot(page, "settings-practice-keys-1280x720.png");
     from = await count(page);
-    await practice.getByRole("switch", { name: "Teleport keeps speed" }).click();
+    await page.locator('.set-rail-item[data-sec="practice"]').click();
+    await page.getByRole("switch", { name: "Teleport keeps speed" }).click();
     expect(await settingsSent(from)).toEqual([{ type: "settings", patch: { practiceKeepVelocity: false } }]);
     await page.getByLabel("Search settings").fill("next track");
     await shot(page, "settings-ost-1280x720.png");
@@ -387,7 +387,7 @@ test("gauntlets are native screens: hub, page, Start locks the host and loads th
           }),
         ID,
       );
-      await page.getByRole("tab", { name: "Style" }).click();
+      await page.getByRole("tab", { name: "This map" }).click();
       const before = await count(page);
       await page.locator('.style-row[data-style="sideways"]').click();
       expect(await sent(page, before)).toEqual([]);
@@ -454,23 +454,24 @@ test("pause tabs as on the web: Replays, On screen, Help; Main track on a bonus"
         replay,
       );
       expect(await page.locator(".pp-tab").allInnerTexts()).toEqual([
+        "This map",
         "Leaderboard",
-        "Style",
         "Replays",
         "On screen",
         "Help",
       ]);
       await page.getByRole("tab", { name: "Replays" }).click();
-      expect(await page.locator(".pp-replays .action-card b").allInnerTexts()).toEqual([
-        "Watch PB replay",
-        "Watch last run",
-        "Export last run",
-        "Load replay file",
-      ]);
-      expect(await page.locator(".action-card", { hasText: "Watch PB replay" }).isDisabled()).toBe(true); // no PB here
+      const row = (name: string) => page.locator(`.pp-replays .list-row[data-item="${name}"]`);
+      expect(
+        await page
+          .locator(".pp-replays .list-row")
+          .evaluateAll((all) => all.map((el) => (el as HTMLElement).dataset.item)),
+      ).toEqual(["watch-pb-replay", "watch-last-run", "export-last-run", "load-replay-file", "all-replays"]);
+      expect(await row("watch-pb-replay").isDisabled()).toBe(true); // no PB here
+      expect(await row("watch-pb-replay").innerText()).toContain("No PB on this track yet.");
       let from = await count(page);
-      await page.locator(".action-card", { hasText: "Watch last run" }).click();
-      await page.locator(".action-card", { hasText: "Export last run" }).click();
+      await row("watch-last-run").click();
+      await row("export-last-run").click();
       expect(await sent(page, from)).toEqual([
         { type: "replay", action: "play", id: "r1" },
         { type: "replay", action: "export", id: "r1" },
@@ -483,14 +484,18 @@ test("pause tabs as on the web: Replays, On screen, Help; Main track on a bonus"
       expect(await page.getByRole("checkbox", { name: "Strafe trainer" }).isChecked()).toBe(false);
       await shot(page, `pause-on-screen-${width}x${height}.png`);
       await page.getByRole("tab", { name: "Help" }).click();
-      expect(await page.locator(".pp-help-group h3").allInnerTexts()).toEqual(["Run", "Practice", "Screen"]);
-      expect(
-        await page
-          .locator(".pp-help-group", { hasText: "Practice" })
-          .locator("tr", { hasText: "Noclip" })
-          .locator("kbd")
-          .textContent(),
-      ).toBe("Z");
+      expect(await page.locator(".pp-help-group h3").allInnerTexts()).toEqual([
+        "Run",
+        "Practice",
+        "Style",
+        "Guns",
+        "More",
+      ]);
+      // Chat works in solo here: the commands are listed, without the ones only the website has.
+      const help = await page.locator(".pp-help").innerText();
+      expect(help).toContain("!cp");
+      expect(help).not.toContain("!noslide");
+      expect(await page.locator("tr", { hasText: "!noclip" }).locator("kbd").textContent()).toBe("Z");
       await shot(page, `pause-help-${width}x${height}.png`);
       await page.locator(".pp-screen-foot .link-btn", { hasText: "Every key" }).click();
       expect(await page.locator("body").getAttribute("data-screen")).toBe("settings");
@@ -500,7 +505,7 @@ test("pause tabs as on the web: Replays, On screen, Help; Main track on a bonus"
       await page.evaluate(() => window.bunnyhopNativeMenu.onState({ track: 1 }));
       from = await count(page);
       await page.locator(".rail-item", { hasText: "Main track" }).click();
-      expect(await sent(page, from)).toEqual([{ type: "selectMap", id: "bhop_eazy", style: "autohop", track: 0 }]);
+      expect(await sent(page, from)).toEqual([{ type: "chatAction", action: "restart", track: 0 }, { type: "resume" }]);
       expect(errors).toEqual([]);
     } finally {
       await browser.close();
@@ -528,7 +533,7 @@ test("watching a gauntlet attempt refuses a split on an earlier map build, with 
         },
       }),
     );
-    await page.route("**/index.json", (r) =>
+    await page.route("**/index-list.json", (r) =>
       r.fulfill({ json: { maps: [{ name: "bhop_a", title: "A", tier: 1, size: 1, sha256: "a".repeat(64) }] } }),
     );
     const from = await count(page);
@@ -663,11 +668,11 @@ test("menu clicks and switches emit bounded native interface audio cues", async 
     const before = await count(page);
     await page.getByRole("button", { name: "Settings", exact: true }).click();
     const clicked = (await messages(page)).slice(before).filter((m) => m.type === "audioCue");
-    expect(clicked.some((m) => m.id === "ui_click" && m.gain === 0.8 && m.rate === 1)).toBe(true);
+    expect(clicked.some((m) => m.id === "ui_press" && m.gain === 1 && m.rate === 1)).toBe(true);
     const toggled = await count(page);
     await page.getByRole("switch", { name: "Mute all", exact: true }).click();
     const cues = (await messages(page)).slice(toggled).filter((m) => m.type === "audioCue");
-    expect(cues.some((m) => m.id === "ui_switch" && m.gain === 0.8 && m.rate === 1.12)).toBe(true);
+    expect(cues.some((m) => m.id === "ui_switch" && m.gain === 1 && m.rate === 1.12)).toBe(true);
     expect(errors).toEqual([]);
   } finally {
     await browser.close();
@@ -695,8 +700,8 @@ test("map loading: byte progress, cancellation, offline retry and stable transit
     );
     const panel = page.locator(".native-loading");
     await panel.waitFor();
-    expect(await panel.locator("progress").getAttribute("value")).toBe("0.25");
-    expect(await panel.textContent()).toContain("1.0 MB / 4.0 MB");
+    expect(await panel.getByRole("progressbar").getAttribute("aria-valuenow")).toBe("25");
+    expect(await panel.textContent()).toContain("1.0 MB of 4.0 MB");
     await shot(page, "map-loading-progress.png");
     let from = await count(page);
     await panel.getByRole("button", { name: "Cancel", exact: true }).click();
@@ -721,7 +726,7 @@ test("map loading: byte progress, cancellation, offline retry and stable transit
         },
       }),
     );
-    expect(await panel.textContent()).toContain("Offline");
+    expect(await panel.textContent()).toContain("You're offline.");
     await page.evaluate(() =>
       window.bunnyhopNativeMenu.onState({ map: "bhop_test", loading: false, error: null, loadProgress: null }),
     );
@@ -879,7 +884,7 @@ test("!jhud opens its settings, and on or off switches it in the host", async ()
       window.bunnyhopNativeMenu.onChatSubmit!("!jhud sideways");
       window.bunnyhopNativeMenu.onChatSubmit!("!jhud speeds");
     });
-    const line = (text: string) => ({ type: "chatLine", kind: "local", text, ms: 12000 });
+    const line = (text: string) => ({ type: "chatLine", kind: "local", text });
     expect(await sent(page, from)).toEqual([
       { type: "chatAction", action: "jumpStats" },
       { type: "chatAction", action: "movementStat", stat: "jhud", on: true },

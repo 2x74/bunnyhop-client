@@ -97,16 +97,18 @@ public:
 
 private:
     static native_precip::Columns trace_columns(const std::vector<native_precip::Volume> &volumes, BhContext *core) {
-        return native_precip::build_columns(
-                volumes, [core](double sx, double sy, double sz, double ex, double ey, double ez) {
+        // A map can take 300,000 of these lines, half a second on one core.
+        const auto threads = std::clamp(std::thread::hardware_concurrency(), 1u, 8u);
+        return native_precip::build_columns_parallel(
+                volumes,
+                [core](double sx, double sy, double sz, double ex, double ey, double ez) {
                     const float start[3] = {float(sx), float(sy), float(sz)},
                                 end[3] = {float(ex), float(ey), float(ez)};
-                    float fraction = 1;
-                    // Radius 0: a line through world, props and solid brush entities, as the website's traceRay(...,
-                    // 0).
-                    if (!bh_trace_camera(core, start, end, 0, &fraction)) return 1.f;
-                    return fraction;
-                }
+                    // A line through world, props and solid brush entities, as the website's traceRay(..., 0).
+                    const float fraction = bh_trace_line_shared(core, start, end);
+                    return fraction < 0 ? 1.f : fraction;
+                },
+                threads
         );
     }
 

@@ -39,7 +39,6 @@ import { api, lastKnownMe, type MySupport, type TopSupporter, type User } from "
 import { GIFT_CENTS, giftCreditsGained, type GiftWallet } from "../gifting";
 import { askOf, supportStatus } from "../support-ask";
 import { lookSaver, savedPicks } from "../support-look";
-import { SUPPORT_EXTRAS, supportLoadoutCount } from "../support-page";
 import { SUPPORTER_MIN_USD } from "../progression";
 import { getPlayerGlow, playerGlowRevision, setPlayerGlow } from "../player/cosmetics";
 import { discordLink } from "./community";
@@ -53,6 +52,7 @@ import { scrollCue } from "./scroll-cue";
 import { cardOwner, cardSection, cardShowcase, lookState, type CardSection } from "./support-card";
 import { profileWriteGuard } from "./profile-write";
 import { supportGifting } from "./support-gifting";
+import { supporterPerks } from "./supporter-perks";
 import { loadoutSection, type LoadoutSection } from "./support-loadout";
 // The look rows' choices and swatches are Edit card's, one implementation (ui/supporter-pickers.ts: FONT_CHOICES,
 // DECO_CHOICES, borderChoices, cardEffectChoices, HOVER_FX_CHOICES and the rest), drawn by ui/support-card.ts.
@@ -138,7 +138,8 @@ export function supportScreen(o: SupportScreenOpts): HTMLElement {
   look.on(() => saver.edit(look));
 
   // --- the first tab: the ask, what you get, and your card fading through designs
-  const what = whatYouGet((t, part) => select(t, part));
+  // What a Supporter gets, under the ask: a row for each section of the page.
+  const what = supporterPerks({ open: (t, part) => select(t, part) });
   const col = h("div.sp-col", null, ask, what);
   const page = h("div.sp", { role: "tabpanel", "aria-labelledby": "sp-tab-page" }, col, cardShowcase(look, owner, closed.signal).el);
   // Supporting again lives on the Gifting tab: past the first $5, more support means more gift credits.
@@ -514,29 +515,6 @@ export function supportScreen(o: SupportScreenOpts): HTMLElement {
   }, closed.signal);
   reopenTop = false;
   return root;
-}
-
-/**
- * What a Supporter gets, under the ask: a row for each section of the page (the count is the catalogue's own), and the
- * things with nothing to show for them in a sentence (support-page.ts SUPPORT_EXTRAS).
- */
-function whatYouGet(open: (tab: SupportTab, part?: string) => void): HTMLElement {
-  const gift = `$${GIFT_CENTS / 100}`;
-  const rows: [string, () => void][] = [
-    [`${supportLoadoutCount()} items to wear and use in the game`, () => open("loadout")],
-    ["Frames, borders and effects for your player card", () => open("card")],
-    ["Colours, effects and fonts for your name", () => open("card", "Name")],
-    ["A glow around your bunny", () => open("loadout", "glow")],
-    [`A gift for another player with every ${gift} after your first`, () => open("gifting")],
-  ];
-  const extras = [...SUPPORT_EXTRAS];
-  const last = extras.pop();
-  return h(
-    "div.sp-what",
-    null,
-    h("div.list-rows", null, ...rows.map(([text, go]) => h("button.list-row", { type: "button", onclick: go }, h("span.lr-text", null, text), icon("chevronRight", { size: "1rem" })))),
-    h("p.sp-also", null, `Also ${extras.join(", ")} and ${last}.`),
-  );
 }
 
 /** A supporter's "Show me in Top supporters" switch (also the About page's thank-you list). */

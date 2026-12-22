@@ -46,6 +46,20 @@ pub struct ReplayData {
     pub packed_loadout_ext: Option<String>,
     pub segments: Vec<super::segments::Load>,
 }
+/// Writes a file that doesn't exist yet. One cut short (a full disk) is removed: it would be listed as a replay.
+pub fn save_new(path: &Path, bytes: &[u8]) -> Result<(), String> {
+    let mut file = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(path)
+        .map_err(|e| format!("{}: {e}", path.display()))?;
+    let written = file.write_all(bytes);
+    drop(file);
+    written.map_err(|e| {
+        let _ = std::fs::remove_file(path);
+        format!("{}: {e}", path.display())
+    })
+}
 impl ReplayData {
     pub(crate) fn metadata(&self) -> Self {
         Self {
@@ -67,16 +81,14 @@ impl ReplayData {
     }
     /// Writes the replay as write_bhr does and returns the bytes written, so a caller need not read the file back.
     pub fn write_bhr_bytes(&self, path: &Path) -> Result<Vec<u8>, String> {
+        let bytes = self.encode_bhr()?;
+        save_new(path, &bytes)?;
+        Ok(bytes)
+    }
+    pub fn encode_bhr(&self) -> Result<Vec<u8>, String> {
         let mut gzip = GzEncoder::new(Vec::new(), Compression::default());
         gzip.write_all(&self.encode_raw()?).map_err(|e| e.to_string())?;
-        let bytes = gzip.finish().map_err(|e| e.to_string())?;
-        let mut file = OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(path)
-            .map_err(|e| format!("{}: {e}", path.display()))?;
-        file.write_all(&bytes).map_err(|e| format!("{}: {e}", path.display()))?;
-        Ok(bytes)
+        gzip.finish().map_err(|e| e.to_string())
     }
     pub fn write_bhr(&self, path: &Path) -> Result<(), String> {
         let bytes = self.encode_raw()?;
@@ -649,6 +661,29 @@ impl Map {
             self.capped_record = Some(self.capped(recorder.data));
         }
         result
+    }
+    /// The finished recording carries on as the attempt's, as the website's recorder does past a finish: a run started
+    /// again without a restart is then in the replay too. Only on the tick it ended, before anything else is stepped.
+    /// Moved, not copied (76 bytes a tick). A Segmented recording never stopped, so there is nothing to do.
+    pub fn resume_record(&mut self) -> Result<(), String> {
+        if self.recorder.is_some() {
+            return Ok(());
+        }
+        let tick = self.game.tick;
+        let on_last_tick = self
+            .completed_record
+            .as_ref()
+            .is_some_and(|data| data.checkpoints.last().is_some_and(|cp| cp.tick == tick));
+        if !self.record_valid || !on_last_tick {
+            return Err("no recording finished on this tick".into());
+        }
+        let data = self.completed_record.take().unwrap();
+        self.recorder = Some(Recorder {
+            writer: None,
+            checkpoint_interval: data.header["checkpointInterval"].as_u64().unwrap_or(100) as u32,
+            data,
+        });
+        Ok(())
     }
     /// A recording stopped at the cap, as a replay of everything played: the run's start if it had one, and no finish.
     fn capped(&self, mut data: ReplayData) -> ReplayData {

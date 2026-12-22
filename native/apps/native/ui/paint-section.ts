@@ -1,4 +1,4 @@
-// Settings → Paint: the website's colour, size and Clear paint rows (web paint/index.ts), and the paint keys. The
+// Settings → Practice → Surface paint: the website's colour, size and Clear paint rows (web paint/index.ts), and the paint keys. The
 // website's own section is built with its 3D paint engine, which the menu doesn't load; the native renderer paints,
 // so this section writes the same prefs and prefs-bridge.ts hands them to the host.
 
@@ -84,20 +84,19 @@ function keysGroup(ui: Ui): HTMLElement {
     return ui.row(label, h("div.native-paint-keys", null, ...keys), { keywords: `paint bind key ${label}` });
   });
   return ui.group(
-    "Keys",
+    "Paint keys",
     ...rows,
     ui.actions("Change keys", [ui.button("Open Keys", openKeys)], { keywords: "paint bind rebind keys" }),
   );
 }
 
-/** Registers Settings → Paint (call once). */
+/** Registers the paint groups on Settings → Practice (call once). */
 export function registerPaintSection(): void {
   registerSettingsSection(
     "paint",
-    (ui) => ({ columns: [[ui.group("Surface paint", colorRow(ui), sizeRow(ui), marksRow(ui))], [keysGroup(ui)]] }),
+    (ui) => [ui.group("Surface paint", colorRow(ui), sizeRow(ui), marksRow(ui)), keysGroup(ui)],
     {
-      label: "Paint",
-      icon: "paint",
+      under: "practice",
       order: 45,
       reset: () => prefs.update((p) => (p.paint = { ...DEFAULT_PREFS.paint })),
     },

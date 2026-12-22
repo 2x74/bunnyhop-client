@@ -158,8 +158,8 @@ test("keys: turn speeds in the host's ranges, and native-only binds take keys fr
     let from = await count(page);
     await page.getByLabel("Turn speed value", { exact: true }).fill("300");
     await page.getByLabel("Turn speed value", { exact: true }).press("Enter");
-    await page.getByLabel("Fast turn value", { exact: true }).fill("2.5");
-    await page.getByLabel("Fast turn value", { exact: true }).press("Enter");
+    await page.getByLabel("Fast turn speed value", { exact: true }).fill("2.5");
+    await page.getByLabel("Fast turn speed value", { exact: true }).press("Enter");
     // A slower key event can cross the batching interval; both final values still have to reach the host.
     expect(Object.assign({}, ...((await patchesSince(page, from)) as object[]))).toEqual({
       yawSpeed: 300,
@@ -314,17 +314,18 @@ test("the JHUD and Compare rows write the host's keys", async () => {
       ghostCompare: "auto",
     };
     await host(page, { settings, capabilities: ["hud:jhud", "hud:ghostSpeed"] });
-    await openSettings(page, "hud");
+    await openSettings(page, "stats");
+    await page.locator('details.set-adv[data-sec="stats"] summary').click();
     const layoutChange = (patches: unknown[], id: "jhud" | "ghostSpeed") =>
       (patches[0] as { hudLayoutWeb: Record<string, { on: boolean }> }).hudLayoutWeb[id].on;
     let from = await count(page);
-    await row(page, "hud", "JHUD").getByRole("switch").click();
+    await row(page, "stats", "JHUD").getByRole("switch").click();
     expect(layoutChange(await patchesSince(page, from), "jhud")).toBe(true);
     from = await count(page);
-    await row(page, "hud", "Sync").getByRole("switch").click();
+    await row(page, "stats", "Sync").getByRole("switch").click();
     expect(await patchesSince(page, from)).toEqual([{ hudJhudSync: false }]);
     from = await count(page);
-    await row(page, "hud", "90% and up").getByRole("radio", { name: "#ff0000" }).click();
+    await row(page, "stats", "90% and up").getByRole("radio", { name: "#ff0000" }).click();
     expect(await patchesSince(page, from)).toEqual([{ hudJhudColorsReallyGood: "#ff0000" }]);
     await page.locator('.set-rail-item[data-sec="ghost"]').click();
     from = await count(page);
@@ -348,11 +349,11 @@ test("Edit layout and Paint reach the host", async () => {
     const from = await count(page);
     await page.getByRole("button", { name: "Edit layout" }).click();
     await poll(async () => (await sent(page)).slice(from).some((message) => message.type === "hudEditor"), true);
-    await page.locator('.set-rail-item[data-sec="paint"]').click();
+    await page.locator('.set-rail-item[data-sec="practice"]').click();
     const before = await count(page);
-    const paint = page.locator('section[data-sec="paint"]');
-    await paint.getByRole("radio", { name: "Cyan" }).click();
-    await paint.locator(".set-row", { hasText: "Marks" }).getByRole("button", { name: "Clear paint" }).click();
+    const practice = page.locator('section[data-sec="practice"]');
+    await practice.getByRole("radio", { name: "Cyan" }).click();
+    await row(page, "practice", "Marks").getByRole("button", { name: "Clear paint" }).click();
     const messages = (await sent(page)).slice(before);
     expect(messages).toContainEqual({ type: "paint", action: "clear" });
     expect(await patchesSince(page, before)).toContainEqual({ paint: { color: "#40dcff", size: "medium" } });
@@ -425,28 +426,29 @@ test("Bar is a Style choice, and hides the rows it ignores", async () => {
       hudStrafeTrainerSound: false,
     };
     await host(page, { settings, capabilities: ["hud:strafeTrainer"] });
-    await openSettings(page, "hud");
-    await poll(() => row(page, "hud", "Follow the turn").isVisible(), true);
-    await poll(() => row(page, "hud", "On-pace zone").isVisible(), true);
+    await openSettings(page, "stats");
+    await page.locator('details.set-adv[data-sec="stats"] summary').click();
+    await poll(() => row(page, "stats", "Follow the turn").isVisible(), true);
+    await poll(() => row(page, "stats", "On pace within").isVisible(), true);
     let from = await count(page);
-    await row(page, "hud", "Style").getByRole("radio", { name: "Bar", exact: true }).click();
+    await row(page, "stats", "Style").getByRole("radio", { name: "Bar", exact: true }).click();
     expect(await patchesSince(page, from)).toEqual([{ hudStrafeTrainerStyle: "bar" }]);
     await host(page, { settings: { ...settings, hudStrafeTrainerStyle: "bar" } });
-    await poll(() => row(page, "hud", "Follow the turn").isVisible(), false);
-    await poll(() => row(page, "hud", "On-pace zone").isVisible(), false);
+    await poll(() => row(page, "stats", "Follow the turn").isVisible(), false);
+    await poll(() => row(page, "stats", "On pace within").isVisible(), false);
     for (const label of [
       "Smoothing",
-      "Height",
+      "Gauge thickness",
       "Dim below",
       "Trainer colour",
       "Percentage",
       "Turn hints",
       "Jump sound",
     ])
-      await poll(() => row(page, "hud", label).isVisible(), true);
+      await poll(() => row(page, "stats", label).isVisible(), true);
     // A preset keeps the look: Bar has no use for the one a preset would pick.
     from = await count(page);
-    await row(page, "hud", "Preset").getByRole("radio", { name: "Strict", exact: true }).click();
+    await row(page, "stats", "Preset").getByRole("radio", { name: "Strict", exact: true }).click();
     const presetPatch = Object.assign({}, ...((await patchesSince(page, from)) as object[]));
     expect(presetPatch.strafeTrainerSmoothing).toBe(3);
     expect(presetPatch.hudStrafeTrainerStyle ?? "bar").toBe("bar");

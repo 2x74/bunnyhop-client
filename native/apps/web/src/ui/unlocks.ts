@@ -7,9 +7,11 @@
 // except what the HUD announced since (bunnyhop:unlocks-fresh), so a fresh unlock always gets its dot. Celebration
 // cards are a separate, stricter matter: once per account on any device ("Celebrated once" below, notices.ts).
 
+import { MARK_VIEWBOX, markShapes } from "../brand/mark";
+import { shareHave, type AchievementShares } from "../achievement-share";
 import "./profile.css";
 import { api, type LevelView, type Profile } from "../api";
-import { claimNotices, NOTICE_STAFF_ALL } from "../notices";
+import { claimNotices, NOTICE_CATCH_UP, NOTICE_STAFF_ALL } from "../notices";
 import {
   achievement,
   ACHIEVEMENTS,
@@ -71,6 +73,7 @@ export const SLOT_NAMES: Record<CosmeticSlot, string> = {
   body: "Player model",
   camo: "Gun camo",
   back: "Back",
+  worn: "Accessory",
   hop: "Hop effect",
   charm: "Charm",
 };
@@ -129,11 +132,13 @@ function staffNote(p: Profile): void {
 
 const fmtN = (n: number) => (n >= 10_000 ? `${Math.round(n / 1000)}k` : n.toLocaleString("en-US"));
 
-/** [current, goal] towards an achievement, formatted ("2/5", "1.2h/10h"); null when there's nothing to count. */
-export function progressText(a: AchievementDef, prog: [number, number] | null | undefined): string | null {
+/** [current, goal] towards an achievement, formatted ("2/5", "1.2h/10h"; `full`: "21,400/25,000", not "21k/25k"); null when there's nothing to count. */
+export function progressText(a: AchievementDef, prog: [number, number] | null | undefined, full = false): string | null {
   if (!prog || prog[1] <= 1) return null;
   if (a.id.startsWith("clock_")) return `${fmtHours(prog[0])}/${fmtHours(prog[1])}`;
-  return `${fmtN(prog[0])}/${fmtN(prog[1])}`;
+  if (a.id.startsWith("dist_")) return `${+(prog[0] / 1000).toFixed(1)}/${+(prog[1] / 1000).toFixed(1)} km`;
+  const n = full ? (v: number) => v.toLocaleString("en-US") : fmtN;
+  return `${n(prog[0])}/${n(prog[1])}`;
 }
 
 export interface LockInfo {
@@ -194,10 +199,13 @@ export function earnedLine(c: CosmeticDef, p: Pick<Profile, "level" | "achieveme
   return earnedHint(c, { level: p.level.level, achievements: p.achievements, ranks: profileRanks(p), role: profileHolder(p) }, { when });
 }
 
-/** The three badges the card shows automatically when none are picked (server: profileView). */
+/**
+ * The three badges the card shows automatically when none are picked (server: profileView). Not the ones a new set gave
+ * for older runs (`past`): nobody's card changes by itself.
+ */
 export function autoBadges(p: Pick<Profile, "achievements">): string[] {
   return [...p.achievements]
-    .filter((a) => achievement(a.id))
+    .filter((a) => achievement(a.id) && !a.past)
     .sort((a, b) => achievement(b.id)!.ring - achievement(a.id)!.ring || Date.parse(b.unlockedAt) - Date.parse(a.unlockedAt))
     .slice(0, 3)
     .map((a) => a.id);
@@ -306,8 +314,21 @@ export function profileNotices(p: Profile | null): void {
   if (!p || !p.mine) return;
   // Community first: an account's first claim takes its baseline, and what's being announced stays out of it.
   communityNote(p);
+  pastNote(p);
   secretNote(p);
   staffNote(p);
+}
+
+/** Achievements a new set found in runs that were already there (api.ts `past`): one card for all of them, once. */
+function pastNote(p: Profile): void {
+  const n = p.achievements.filter((a) => a.past).length;
+  if (!n || !claimFor(p, [NOTICE_CATCH_UP]).length) return;
+  celebrate({
+    title: n === 1 ? "1 new achievement" : `${n} new achievements`,
+    detail: "Earned by runs you'd already done.",
+    action: { label: "See them", run: () => navigate({ screen: "profile", id: p.player.id, tab: "achievements" }) },
+    key: NOTICE_CATCH_UP,
+  });
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -404,9 +425,11 @@ export interface RunRewards {
   cosmetics: CosmeticDef[];
   /** [before, after] when the run levelled up. */
   levelUp: [number, number] | null;
+  /** How many players have each of the achievements (achievement-share.ts). */
+  shares?: AchievementShares | null;
 }
 
-export function runRewards(s: { xp?: number; level?: LevelView; achievements?: string[] }): RunRewards {
+export function runRewards(s: { xp?: number; level?: LevelView; achievements?: string[]; achievementShares?: AchievementShares | null }): RunRewards {
   const achievements = (s.achievements ?? []).map(achievement).filter((a): a is AchievementDef => !!a);
   const now = s.level?.level ?? null;
   const before = s.level && s.xp ? levelInfo(s.level.xp - s.xp).level : now;
@@ -417,8 +440,11 @@ export function runRewards(s: { xp?: number; level?: LevelView; achievements?: s
       (c.unlock.kind === "level" ? before !== null && now !== null && c.unlock.level > before && c.unlock.level <= now : c.unlock.kind === "achievement" && got.has(c.unlock.id)),
   );
   noteFresh([...achievements.map((a) => a.id), ...cosmetics.map((c) => c.id)]);
-  return { achievements, cosmetics, levelUp: before !== null && now !== null && now > before ? [before, now] : null };
+  return { achievements, cosmetics, levelUp: before !== null && now !== null && now > before ? [before, now] : null, shares: s.achievementShares };
 }
+
+/** "Finish a tier 4 map. 4.2% of players have this": a card's line, with how rare it is when that's known. */
+export const withShare = (text: string, shares: AchievementShares | null | undefined, id: string): string => [text.replace(/\.$/, ""), shareHave(shares, id)].filter(Boolean).join(". ");
 
 /** "Ember frame, Ember trail +2 more" */
 export function cosmeticList(cs: CosmeticDef[], max = 3): string {
@@ -446,6 +472,8 @@ export interface Celebration {
    * show), instead of tokens.
    */
   item?: CosmeticDef;
+  /** Something else to show in their place (titleEmblem). */
+  emblem?: Node;
   action?: { label: string; run: () => void };
   ms?: number;
   /** The bunny (big moments). */
@@ -486,8 +514,12 @@ export function rarityLadder(r: Rarity | undefined): Pick<Celebration, "stage" |
   }
 }
 
+/** The mark's three arches and ball (the hops a new title lands with), in the title's colour. */
+export const titleEmblem = (color: string): HTMLElement =>
+  h("span.nt-arches", { "aria-hidden": "true", style: `color:${color}`, html: `<svg viewBox="${MARK_VIEWBOX}">${markShapes()}</svg>` });
+
 export function celebrate(c: Celebration): void {
-  const emblem = c.item ? (isLoadoutSlot(c.item.slot) ? loadoutSwatch(c.item, c.item.slot) : undefined) : c.tokens?.length ? badgeToken(c.tokens[0], { size: "md" }) : undefined;
+  const emblem = c.emblem ?? (c.item ? (isLoadoutSlot(c.item.slot) ? loadoutSwatch(c.item, c.item.slot) : undefined) : c.tokens?.length ? badgeToken(c.tokens[0], { size: "md" }) : undefined);
   // The reward as a little 3D model (the item, or the first badge as a medal); the flat icon above stays as its fallback.
   const model = c.item ? liveEmblem({ cosmetic: c.item }, runGoing()) : c.tokens?.length ? liveEmblem({ achievement: c.tokens[0] }, runGoing()) : null;
   (c.stage ? notifyCelebrate : notifyMoment)({
@@ -504,7 +536,7 @@ export function celebrate(c: Celebration): void {
     mood: c.mood,
     confetti: c.confetti,
     feathers: c.feathers,
-    sound: c.sound ?? (c.tokens?.length || c.item ? "achievement" : undefined),
+    sound: c.sound ?? (c.item ? "unlock" : c.tokens?.length ? "achievement" : undefined),
     rate: c.rate,
     action: c.action,
     ms: c.ms,
@@ -514,8 +546,28 @@ export function celebrate(c: Celebration): void {
 }
 
 // What the card calls the item: the thing unlocked, never a rarity (owner 11-12: the unlock is what matters).
-const LOADOUT_KICKER: Record<string, string> = { knife: "New knife", finish: "New finish", hilt: "New hilt", glove: "New gloves", camo: "New gun camo" };
+const LOADOUT_KICKER: Record<string, string> = { knife: "New knife", finish: "New finish", hilt: "New hilt", glove: "New gloves", camo: "New gun camo", back: "New back item", hat: "New hat", outfit: "New colourway", charm: "New charm", hop: "New hop effect" };
+/** "New finish", "New gloves": what an unlocked item is. */
+export const itemKind = (c: CosmeticDef): string => LOADOUT_KICKER[c.slot] ?? "New unlock";
 
+/**
+ * A run's rewards that its result shows (hud/earned.ts): shown once, here, so never again on another device (the dots
+ * stay until you look). The secret (progression.ts WINGS) keeps its own stage; what's left is the result's.
+ */
+export function rewardsShown(r: RunRewards, customise: (slot: string) => void = openCustomise): RunRewards {
+  recordShown([...r.achievements.map((a) => a.id), ...r.cosmetics.map((c) => c.id)]);
+  const secret = secretsIn(r);
+  if (!secret.length) return r;
+  celebrateSecret(secret, r.cosmetics, customise);
+  return withoutSecrets(r, secret);
+}
+
+/** Hidden ones without an item are told like any other: the stage is for something to look at. */
+const secretsIn = (r: RunRewards) => r.achievements.filter((a) => isSecret(a) && COSMETICS.some((c) => c.unlock.kind === "achievement" && c.unlock.id === a.id));
+function withoutSecrets(r: RunRewards, secret: readonly AchievementDef[]): RunRewards {
+  const ids = new Set(secret.map((a) => a.id));
+  return { ...r, achievements: r.achievements.filter((a) => !ids.has(a.id)), cosmetics: r.cosmetics.filter((c) => !(c.unlock.kind === "achievement" && ids.has(c.unlock.id))) };
+}
 
 /**
  * The cards for a run's rewards (HUD, rooms); false when there's nothing to celebrate. In game the end card's reward
@@ -528,11 +580,10 @@ export function celebrateRun(r: RunRewards, customise?: (slot: string) => void):
   // Shown here (or on the end card), so never again on another device (the dots stay until you look).
   recordShown([...r.achievements.map((a) => a.id), ...r.cosmetics.map((c) => c.id)]);
   // The secret (progression.ts WINGS) gets its own stage, before everything else, and stays out of the others.
-  const secret = r.achievements.filter((a) => isSecret(a));
+  const secret = secretsIn(r);
   if (secret.length) {
     celebrateSecret(secret, r.cosmetics, customise);
-    const ids = new Set(secret.map((a) => a.id));
-    const rest = { ...r, achievements: r.achievements.filter((a) => !ids.has(a.id)), cosmetics: r.cosmetics.filter((c) => !(c.unlock.kind === "achievement" && ids.has(c.unlock.id))) };
+    const rest = withoutSecrets(r, secret);
     if (rest.achievements.length || rest.cosmetics.length || rest.levelUp) celebrateRun(rest, customise);
     return true;
   }
@@ -581,7 +632,7 @@ export function celebrateRun(r: RunRewards, customise?: (slot: string) => void):
     celebrate({
       kicker: many ? undefined : "Achievement",
       title: many ? `${achievements.length} achievements` : first.name,
-      detail: many ? [achievements.map((a) => a.name).join(", "), fresh].filter(Boolean).join(". ") : fresh ?? first.desc,
+      detail: many ? [achievements.map((a) => a.name).join(", "), fresh].filter(Boolean).join(". ") : withShare(fresh ?? first.desc, r.shares, first.id),
       tokens: achievements,
       // Meeting the owner on a server: the bunny waves.
       mood: owner ? "waving" : undefined,
@@ -617,11 +668,18 @@ export function celebrateSecret(achievements: readonly AchievementDef[], cosmeti
 }
 
 /**
+ * The hidden achievements a profile load celebrates: granted outside a run in the last two weeks. Not one a new set found
+ * in older runs: the server dates it when it's found, and pastNote's one card counts it already.
+ */
+export const secretsToTell = (achievements: Profile["achievements"], now: number): string[] =>
+  achievements.filter((a) => !a.past && isSecret(achievement(a.id)) && now - Date.parse(a.unlockedAt) < COMMUNITY_RECENT_MS).map((a) => a.id);
+
+/**
  * The secret granted outside a run (the owner, from the admin panel): celebrated on the next profile load like the
  * community rewards, once per account.
  */
 function secretNote(p: Profile): void {
-  const recent = p.achievements.filter((a) => isSecret(achievement(a.id)) && Date.now() - Date.parse(a.unlockedAt) < COMMUNITY_RECENT_MS).map((a) => a.id);
+  const recent = secretsToTell(p.achievements, Date.now());
   if (!recent.length) return;
   const fresh = claimFor(p, recent);
   if (fresh.length) celebrateSecret(fresh.map((id) => achievement(id)!));

@@ -16,9 +16,15 @@ public:
     MenuWebView(const MenuWebView &) = delete;
     MenuWebView &operator=(const MenuWebView &) = delete;
 
+    // The page is loaded again when its process dies (menu_reload.hpp): a `menuReloading` message, then `ready` from
+    // the new page.
     bool available() const;
     // Alpha composition over the SDL window; false for the separate GTK window.
     bool supports_backdrop() const;
+    // While visible, nothing of the game's picture shows: an opaque view over the whole window (Windows).
+    bool covers_window() const;
+    // The menu is a window of its own that is drawn from drain_messages() (GTK).
+    bool own_window() const;
     const std::string &error() const;
     void set_visible(bool visible);
     bool visible() const;

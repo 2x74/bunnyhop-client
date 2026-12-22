@@ -2,12 +2,15 @@
 #include <nlohmann/json.hpp>
 #include "input_backend_choice.hpp"
 #include "native_cosmetics.hpp"
+#include <map>
 #include <string>
 
 namespace native {
 // Built from validated settings when they change. JSON remains the persisted/menu form.
 struct Preferences {
     double sensitivity;
+    // The styles with a sensitivity of their own (Settings -> Mouse -> Own sensitivity for this style).
+    std::map<std::string, double> style_sensitivity;
     double m_yaw;
     double m_pitch;
     int show_pos;
@@ -37,6 +40,8 @@ struct Preferences {
     int hold_restart_after_minutes;
     // Other players' hop effects (cl_hopfx) and your Robe's sleeves in first person (cl_firstpersonrobe).
     bool show_hop_fx;
+    // Off hides everyone else in a room.
+    bool show_players;
     bool first_person_robe;
     bool show_ghost;
     float ghost_opacity;
@@ -46,6 +51,9 @@ struct Preferences {
     bool capture_pb_screenshots;
     bool always_on_top;
     bool remember_window_bounds;
+
+    // What `style` is played at, within the turn speeds the Sensitivity box allows (web mouse-settings.ts).
+    double sensitivity_in(const std::string &style) const;
     static Preferences from_settings(const nlohmann::json &settings);
 };
 }  // namespace native

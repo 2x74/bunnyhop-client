@@ -20,8 +20,9 @@
 
 import { sanitizeAliases, sanitizeCmdBinds } from "../console/bind-store";
 import { M_YAW_RANGE } from "../sens-convert";
-import { DEFAULT_PREFS, migratePrefs, type Prefs } from "./settings";
+import { CHAT_SECS, DEFAULT_PREFS, migratePrefs, type Prefs } from "./settings";
 import { importMapLooks } from "../map-look";
+import { sanitizeMenuMaps } from "../menu-maps";
 import { PAINT_COLORS } from "../paint/prefs";
 import { TRIGGER_OPACITY, TRIGGER_STYLES, TRIGGER_THICKNESS } from "../triggers/volumes";
 import { COLOR_BLIND_MODES } from "../palette";
@@ -131,7 +132,7 @@ export async function parseSettingsText(text: string): Promise<ParseResult> {
       return { ok: false, error: "That settings code is damaged or cut off. Copy the whole code, starting with bhs1." };
     }
   }
-  if (/\bbhl1\.[A-Za-z0-9_-]+/.test(raw)) return { ok: false, error: "That's a HUD layout code. Paste it under Settings → HUD → Share code instead." };
+  if (/\bbhl1\.[A-Za-z0-9_-]+/.test(raw)) return { ok: false, error: "That's a HUD layout code. Paste it under Settings → HUD → Advanced → Share layout instead." };
   // Tolerate a block a chat message fenced as code.
   return parseJson(raw.replace(/^```[a-z]*\s*/i, "").replace(/```$/, "").trim());
 }
@@ -167,6 +168,7 @@ const RULES: [string, Rule][] = [
   ["paint.color", { oneOf: PAINT_COLORS.map(([color]) => color) }],
   ["paint.size", { oneOf: ["small", "medium", "large"] }],
   ["sensitivity", { range: [0.01, 100] }],
+  ["styleSens.*", { range: [0, 100] }], // (0: the same as Sensitivity)
   ["mYaw", { range: [...M_YAW_RANGE] }],
   ["mPitch", { range: [...M_YAW_RANGE] }],
   ["verticalSensitivity", { range: [0.01, 100] }],
@@ -201,6 +203,7 @@ const RULES: [string, Rule][] = [
   ["hud.jhud.cutoff", { range: [0, 30], int: true }],
   ["hud.jhud.hideAbove", { range: [0, HIDE_ABOVE_MAX], int: true }],
   ["hud.jhud.colors.*", color],
+  ["hud.chat.secs", { range: [CHAT_SECS[0], CHAT_SECS[1]], int: true }],
   ["hud.place", { oneOf: ["off", "place", "top"] }],
   ["volume", pct],
   ["audio.music", pct],
@@ -209,6 +212,7 @@ const RULES: [string, Rule][] = [
   ["audio.ambience", pct],
   ["audio.map", pct],
   ["audio.musicMode", { oneOf: ["always", "menus", "off"] }],
+  ["audio.sounds", { oneOf: ["new", "old"] }],
   ["audio.announcer.lj", { oneOf: ["off", "perfect", "godlike", "holyshit"] }],
   ["audio.announcer.ljThreshold", { range: [200, 1000] }],
   ["colorBlind", { oneOf: COLOR_BLIND_MODES.map(([m]) => m) }],
@@ -304,16 +308,22 @@ export function planSettingsImport(doc: SettingsDoc, current: Prefs): ImportPlan
   const looks = importMapLooks(current.mapLooks ?? {}, raw.mapLooks);
   delete raw.mapLooks;
   // Command binds and aliases: a file that has them replaces mine whole (they go with its binds); none: mine stay.
-  const keyed = { cmdBinds: "cmdBinds" in raw ? sanitizeCmdBinds(raw.cmdBinds) : null, aliases: "aliases" in raw ? sanitizeAliases(raw.aliases) : null };
+  // The main menu's maps the same way: one list, not merged map by map.
+  const keyed = {
+    cmdBinds: "cmdBinds" in raw ? sanitizeCmdBinds(raw.cmdBinds) : null,
+    aliases: "aliases" in raw ? sanitizeAliases(raw.aliases) : null,
+    menuMaps: "menuMaps" in raw ? sanitizeMenuMaps(raw.menuMaps) : null,
+  };
   delete raw.cmdBinds;
   delete raw.aliases;
+  delete raw.menuMaps;
   walk(DEFAULT_PREFS as unknown as Record<string, unknown>, raw, next as unknown as Record<string, unknown>, "", plan);
   next.mapLooks = looks.next;
   plan.invalid.push(...looks.invalid);
-  for (const k of ["cmdBinds", "aliases"] as const) {
+  for (const k of ["cmdBinds", "aliases", "menuMaps"] as const) {
     const v = keyed[k];
     if (!v) continue;
-    next[k] = v;
+    Object.assign(next, { [k]: v });
     plan.applied.push(k);
     if (JSON.stringify(current[k] ?? {}) !== JSON.stringify(v)) plan.changed.push(k);
   }

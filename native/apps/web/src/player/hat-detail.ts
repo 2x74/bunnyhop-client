@@ -31,6 +31,8 @@ const BY_COLOUR: [number, number][] = [
   [0xe8650e, HAT_MAT.fabric], [0xd95a0c, HAT_MAT.fabric], [0x2f9a48, HAT_MAT.fabric],
   // Circlet: enamel band.
   [0x231b52, HAT_MAT.lacquer], [0x342a78, HAT_MAT.lacquer], [0x4d3fa6, HAT_MAT.lacquer], [0x8f72ff, HAT_MAT.lacquer], [0x150f33, HAT_MAT.lacquer],
+  // Silver Wreath: silver leaves on a darker stem.
+  [0xd3dae6, HAT_MAT.metal], [0xa3adc0, HAT_MAT.metal], [0x6f788c, HAT_MAT.metal], [0x596176, HAT_MAT.metal],
   // Lucky Coins: gold.
   [0xffcf4a, HAT_MAT.metal], [0xc9921f, HAT_MAT.metal], [0xffe08a, HAT_MAT.metal], [0xa8761a, HAT_MAT.metal],
   // Dealer's Visor: plastic band, gold trim; the shade is green celluloid, glossy and lit through (v0.0.42; it was
@@ -70,6 +72,10 @@ const BY_COLOUR: [number, number][] = [
   [0xf7fafd, HAT_MAT.metal], [0xf2b885, HAT_MAT.metal], [0x26304f, HAT_MAT.fabric], [0xffb43c, HAT_MAT.fabric],
   // Santa Hat (hats.ts santaHat): red felt, a white fur brim and pom-pom.
   [0xe23b3b, HAT_MAT.fabric], [0xf4f1eb, HAT_MAT.fur], [0xe4ded2, HAT_MAT.fur],
+  // Passenger (bunny/backs.ts snail): a wet snail and its polished shell.
+  ...[0xa7a183, 0x7d7860, 0xc8752a, 0xf2d9a8, 0x7c431a].map((c): [number, number] => [c, HAT_MAT.lacquer]),
+  // Worn extras (bunny/wear.ts): scarf and sock wools.
+  ...[0xf0e9d8, 0x2b3040, 0xe39a2b, 0x7f8f6a, 0xa8452f, 0x4f7396].map((c): [number, number] => [c, HAT_MAT.fabric]),
   // Wings: soft feathers.
   ...[0xf4f4ee, 0xeef0e8, 0xe2e6e0, 0xcfd6d4].map((c): [number, number] => [c, HAT_MAT.fabric]),
 ];

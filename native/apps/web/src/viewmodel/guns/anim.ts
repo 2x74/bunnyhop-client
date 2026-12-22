@@ -698,35 +698,44 @@ export class GunAnimator {
     p.indexOff = Math.max(0, Math.min(1, tilt));
     // The release flick: a quick roll back toward the drop as the magazine lets go.
     p.a[2] -= bump(u, 0.11, 0.24) * (long ? 2.5 : 5) * m;
-    // Old magazine: released at 0.12 (the magOut cue), slides out under gravity, falls and tumbles (gone by 0.42).
     const out = this.def.mag ? 3.6 : 0;
     if (u < 0.5) {
       const rel = Math.max(0, (u - 0.12) * s);
-      p.mag = out * Math.min(1, E.in2(rel / 0.14));
-      const fall = Math.max(0, rel - 0.1);
-      p.magDrop[2] = -0.5 * 260 * fall * fall;
-      p.magDrop[1] = -2.2 * fall;
-      p.magSpin = -150 * fall * fall * m;
+      if (long) {
+        // A rifle's old magazine leaves in the hand that swaps it: gripped by the magOut cue (0.12), rocked out, carried
+        // down out of view (gone by 0.42).
+        p.magHand = u >= 0.12 ? 1 : 0;
+        p.mag = out * 0.5 * Math.min(1, E.in2(rel / 0.2));
+      } else {
+        // A pistol's is let go at the cue: it slides out under gravity, falls and tumbles.
+        p.mag = out * Math.min(1, E.in2(rel / 0.14));
+        const fall = Math.max(0, rel - 0.1);
+        p.magDrop[2] = -0.5 * 260 * fall * fall;
+        p.magDrop[1] = -2.2 * fall;
+        p.magSpin = -150 * fall * fall * m;
+      }
       p.magHide = u > 0.42;
     } else {
       // New magazine: in the hand from 0.5, lined up under the well by 0.6, eased in to its lips by 0.665, shoved home
-      // by 0.7 (the magIn cue).
-      p.magHand = 1;
+      // by 0.7 (the magIn cue). Seated, it's the gun's again: the hand goes back to its grip without it.
+      p.magHand = u < 0.7 ? 1 : 0;
       p.mag = out * RL.magIn(u);
-      p.magHide = u < 0.5;
     }
-    // Left hand: leaves the grip, down out of view, back with the magazine along an arc, pushes it in, slaps, returns.
-    const away = RL.away(u);
+    // Left hand: leaves the grip (a pistol's straight down for the new magazine, clear of the falling one; a rifle's to
+    // the old one first), down out of view, back with the magazine along an arc, pushes it in, slaps, returns.
+    const away = (long ? RL.awayLong : RL.away)(u);
     p.leftW = away;
     p.leftT = "mag";
-    const pocket = RL.pocket(u);
+    const pocket = (long ? RL.pocketLong : RL.pocket)(u);
     // The way back comes in from the side and a little behind (an arc, not a straight line up).
     const arc = u > 0.46 ? Math.sin(Math.PI * Math.min(1, pocket)) : 0;
     p.leftOff[2] = -12 * pocket;
     p.leftOff[1] = 2.5 * pocket + 1.6 * arc;
     p.leftOff[0] = -2 * pocket - 0.8 * arc;
-    p.leftCurl = u < 0.48 ? "open" : "mag";
-    p.leftCurlW = Math.min(away, u < 0.48 ? pocket : 1);
+    const free = !long && u < 0.48;
+    p.leftCurl = free ? "open" : "mag";
+    p.leftCurlW = free ? Math.min(1, pocket * 3) : away;
+    if (!long) p.leftArm = Math.max(away, pocket);
     // The slap: a sharp jolt of the gun up as it seats, the hand pushing through.
     const slap = RL.slap(u);
     p.a[0] -= slap * 4.5 * m;
@@ -771,7 +780,7 @@ export class GunAnimator {
       // Grab the old pod (0.16-0.22), lift it off and away (gone by 0.42).
       const lift = CV[8](u);
       p.mag = 2.5 * lift;
-      p.magHand = 1;
+      p.magHand = u >= 0.18 ? 1 : 0; // (once the hand is on it: it left the gun with a hand still on the way)
       const pocket = CV[9](u);
       p.leftOff[2] = -11 * pocket;
       p.leftOff[1] = 3 * pocket;
@@ -1042,8 +1051,11 @@ const RL = {
   tilt: track([[0, 0], [0.05, -0.12, E.io], [0.17, 1, E.out2], [0.8, 1], [0.93, -0.07, E.io], [1, 0, E.io]]),
   podTilt: track([[0, 0], [0.04, -0.1, E.io], [0.13, 1, E.out2], [0.84, 1], [0.95, -0.06, E.io], [1, 0, E.io]]),
   magIn: track([[0.5, 0.9], [0.6, 0.9], [0.665, 0.5, E.io], [0.7, 0, E.in2]]),
-  away: track([[0.1, 0], [0.18, 1, E.io], [0.86, 1], [0.97, 0, E.io]]),
-  pocket: track([[0.16, 0], [0.32, 1, E.in2], [0.46, 1], [0.6, 0, E.out]]),
+  away: track([[0.2, 0], [0.34, 1, E.io], [0.86, 1], [0.97, 0, E.io]]),
+  pocket: track([[0.03, 0], [0.2, 1, E.in2], [0.46, 1], [0.6, 0, E.out]]),
+  // A rifle's: on the old magazine by the magOut cue, then down with it.
+  awayLong: track([[0.015, 0], [0.115, 1, E.io], [0.86, 1], [0.97, 0, E.io]]),
+  pocketLong: track([[0.16, 0], [0.34, 1, E.in2], [0.46, 1], [0.6, 0, E.out]]),
   // Sharp rise as the magazine seats (0.7), slower fall.
   slap: track([[0.7, 0], [0.718, 1, E.out], [0.86, 0, E.io]]),
 };
@@ -1121,6 +1133,8 @@ const INSPECTS: Partial<Record<GunDef["id"], InspectFn>> = {
       p.leftOff[2] = -6 * (2 - k);
     }
     // The flick at ~1.2 s: the tail squashes and wobbles.
+    p.leftOff[1] -= 0.5 * bump(t, 1.1, 1.34);
+    p.leftOff[2] += 0.6 * bump(t, 1.14, 1.4);
     p.tail = t > 1.2 ? Math.sin((t - 1.2) * 28) * Math.exp(-(t - 1.2) * 4.5) : 0;
   },
   // Jackrabbit: a press check (the left hand eases the slide back to peek at the chamber), then a slow turn to show

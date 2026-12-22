@@ -5,6 +5,7 @@
 // everything else once typing pauses, so "Dick" on the way to "Dickens" isn't flagged halfway. Availability comes
 // from GET /names/check after the pause.
 
+import { saveItem } from "../storage-guard";
 import { api, type RequestDispatch, ApiError, type User } from "../api";
 import { cleanName, nameProblem, NAME_MAX, NAME_MESSAGES, suggestName, type NameError } from "../moderation/names";
 import { h } from "./dom";
@@ -151,13 +152,13 @@ export function nameField(o: { dispatch?:RequestDispatch; initial?: string; labe
         return null;
       }
       if (!api.available()) {
-        localStorage.setItem(NAME_LOCAL_KEY, name);
+        saveItem(NAME_LOCAL_KEY, name);
         o.onSaved?.(null, name);
         return name;
       }
       try {
         const u = await api.setDisplayName(name,o.dispatch);
-        localStorage.setItem(NAME_LOCAL_KEY, u.name);
+        saveItem(NAME_LOCAL_KEY, u.name);
         input.value = u.name;
         const kept = u.oldNameHeld ? ` ${u.oldNameHeld.name} stays yours until ${new Date(u.oldNameHeld.until).toLocaleDateString()} if you want it back.` : "";
         set(u.nameAdjusted ? `That one was taken. You're ${u.name}.${kept}` : `Saved.${kept}`, u.nameAdjusted ? "warn" : "ok");
@@ -165,7 +166,7 @@ export function nameField(o: { dispatch?:RequestDispatch; initial?: string; labe
         return u.name;
       } catch (e) {
         if (o.keepOnLimit && e instanceof ApiError && e.code === "guest_limit") {
-          localStorage.setItem(NAME_LOCAL_KEY, name);
+          saveItem(NAME_LOCAL_KEY, name);
           set(e.message, "warn");
           o.onSaved?.(null, name);
           return name;

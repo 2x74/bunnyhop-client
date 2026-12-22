@@ -11,10 +11,9 @@
    on yesterday is fixed. Those are different documents.
 
    THE NUMBER IS PLAYER-FACING AND SMALL ON PURPOSE. bunnyhop.lol
-   launched on 2026-10-04 and nothing about it has been called stable:
-   it is an alpha, the UI says "alpha" next to the number, and it stays
-   in 0.0.x while it is. 0.1.0 is reserved for leaving alpha, not for
-   the next batch of fixes, however large.
+   launched on 2026-10-04 as an alpha and stayed in 0.0.x for as long
+   as the UI said "alpha" next to the number. 0.1.0 (2026-12-22) is
+   the release that leaves alpha: from there on the UI says "beta".
 
    `kind` is the size of the step as a PLAYER would feel it: `major`
    when the game changed shape (the launch, a release that changes how
@@ -45,12 +44,12 @@
    two words, and VERSION stays below 0.1.0 while STAGE is alpha.
    ============================================================ */
 
-export const VERSION = "0.0.46";
+export const VERSION = "0.1.0";
 
-/** Release stage, printed after the number ("v0.0.4 alpha"). */
-export const STAGE = "alpha";
+/** Release stage, printed after the number ("v0.1.0 beta"). */
+export const STAGE = "beta";
 
-/** "v0.0.4 alpha": the version button's label. */
+/** "v0.1.0 beta": the version button's label. */
 export const VERSION_LABEL = `v${VERSION} ${STAGE}`;
 
 export interface ChangelogEntry {
@@ -67,8 +66,8 @@ export interface ChangelogEntry {
 
 /** Notes for the next release, unpublished until promoted into CHANGELOG. */
 export const UPCOMING: ChangelogEntry = {
-  version: "0.0.47",
-  date: "2026-12-07",
+  version: "0.1.1",
+  date: "2026-12-22",
   kind: "minor",
   title: "Next update",
   notes: [],
@@ -76,6 +75,40 @@ export const UPCOMING: ChangelogEntry = {
 
 /** Newest first. */
 export const CHANGELOG: ChangelogEntry[] = [
+  {
+    version: "0.1.0",
+    date: "2026-12-22",
+    kind: "major",
+    title: "Out of alpha: a new look, challenges, 34 achievements and 24 new items",
+    notes: [
+      "bunnyhop.lol moves from alpha to beta. Your times, items and settings carry over, and no board is reset. It has a new look: a logo with three arches and a ball, a new font, cream buttons, sentence case instead of capitals, and small text on the home screen that stays readable over bright maps. The logo is on the hoodie and the Cape too. It draws itself on your first visit after the update, a personal best lands its decimal point, and a world record draws the logo beside your time.",
+      "After a finish, press Enter to go to the next map, or R to go again. The run you just finished is still sent.",
+      "The end card shows what the run earned, one thing after another: your overall place moving up, how far the next rank title is, a new title, levels, achievements and items. Press E to put a new item on. If you restart before it's over, you're told about the rest once you stand still, and all of it is in the pause menu under Replays.",
+      "34 new achievements, from beating your own time once to 50 jumps in a row without losing speed. They have their own tab on your page, in groups, with how far along you are. Older runs count for most of them and what you've already earned is on your page the next time you play. Two kinds start later: jumps in a row without losing speed count only in runs made after this update, and top speed and distance in runs since v0.0.43. Each one shows how many players have it, and you can sort yours by the rarest. The numbers fill in over the first day, and later for the 34 new ones.",
+      "24 new items: 5 accessories, 2 hats, 5 back items, 4 knives (Wooden Spoon, Carrot Hammer, Brush and Snips), 6 finishes and 2 charms. 20 are earned by playing and a few of those are secret. If you've already done what one asks for, you get it the next time you play, except the Head Start headband: its 10 jumps in a row have to come from a run after this update. Accessories have their own slot in the Loadout: the Cottontail, Relay leg warmers, One Row a Map scarf, Odd Sock and Bunny Slippers go with any outfit, and others see them in servers and replays.",
+      "Challenges: pick one of your runs and send it to a player. They have five days to beat it, with your ghost already loaded, and you both see how it went. You choose who can challenge you: everyone, friends or nobody. You need an account for it, not a guest. You can also send a run to a friend as a card with Watch and Race on it, from any run or from the pause menu, or save the same card as a picture.",
+      "Friends: right-click a name anywhere to follow, message, challenge or join them. The Friends panel shows your friends' new records, and you can mute a friend without unfollowing them. The panel also fits on a phone now, and Message on a player page works again.",
+      "Player pages start with what you have in common: the maps you've both finished, who is ahead, and Watch or Race for each. Best runs show the map, time and place. Your own page starts with what to do next, including what the next level unlocks and what the next rank title needs. Edit card has Undo, a way back to how it was and a view of what others see. You pick the three runs on your card there, and a status, a favourite map and the order of the sections on your page.",
+      "When someone takes your world record, the menu tells you once: who, on which map and by how much, with Race and Watch. The bell keeps the list for two weeks. Settings → HUD → Lost records turns the notice off.",
+      "The pause menu opens on This map: your place, maps to play next, brightness for maps that are too dark, who made the map, and every style with your time. How to play each style explains all twelve.",
+      "The map list shows how many players finished each map and your place on it, and lists the most played maps of a tier first. All maps, Not finished, Has bonuses and Favorites are one click away, and For you suggests three to try next. Your own row stays in view on Ranks and leaderboards. Thanks to sdot for suggesting the bonus filter.",
+      "Daily Challenge: most days are Tier 2, Wednesdays and Sundays are Tier 1, and one day a week is Tier 3. Strafe maps are left out.",
+      "Choose the map behind the main menu in Settings → Graphics → Main menu maps, or from a map's menu in the map list. With several (up to 20) they take turns: a new one each visit, every five minutes or once a day.",
+      "Knives and guns: each knife has small idle movements of its own. The Bunnyfly has a new draw, its flips follow the fingers, and the Golden Carrot, Twin Sprouts and Candy Cane Shiv have inspect tricks of their own. Your thumb rests on the grip, and on other bunnies the hand closes round the knife. Pistols are held with both hands on the grip, the new magazine stays in the gun after a reload, and the Furrow has a round carrot for a magazine. Attack speed, fire rate and hits haven't changed.",
+      "Bunnies move better: legs that split and tuck through a hop, a lean into each strafe, and a head that stays level. The Robe, Halo, Gem Orbit, Lucky Coins, Aurora, Kitsune Mask, Circlet, Silver Wreath, Propeller Cap, Starfish, Sheathed Blade and Daily Medal are redrawn. In first person your knife and gun lean into strafes and cover a little less of the screen.",
+      "New sounds for jumps, landings, menus, the start, splits, finishes, records and what a run earns. The footstep under every hop is gone, the start is quieter, and being ahead or behind at a split sounds different. Settings → Audio → Game sounds brings the old ones back. Speed notes, off by default, plays a soft note for every 100 u/s you reach.",
+      "Settings are sorted again: what people use most comes first, rare things are under Advanced, and Trainer & stats and Practice have their own sections. Rows you changed have a mark that puts them back with one click, a reset can be undone, and two open tabs no longer overwrite each other. Search still finds the old names.",
+      "New settings: paste a CS2 or CS:GO crosshair code or copy yours, a sensitivity of its own for a style, ping on the HUD, practice keys on screen, join and leave messages, how long chat stays, mute when another window is in front, a key for Use, and 4:3 stretched as its own choice. Thanks to PewPewPwnLazer for the sensitivity idea.",
+      "One click starts the game and opens fullscreen again, where newer browsers needed two. Holding keys with Ctrl no longer opens the browser's find bar or history, and Alt and F10 no longer jump to its menu.",
+      "Lighter and faster: changing maps no longer piles up memory (six maps in a row took 1.5 GB in our test instead of 3.7), the first visit downloads less, Settings opens faster, and the home screen uses less of your processor. If the page freezes for a moment while you turn, the turn is spread over the ticks that catch up.",
+      "Finished runs keep trying for longer when the connection or the server is down, and go out as soon as you're back online. Servers reconnect faster after a network drop, and watching a player who paused for a moment is smooth again. If the game can't start, it says why and what to do. If your graphics driver restarts, your run pauses and carries on when the picture is back. The game also works with site storage blocked. When something breaks it sends us a short error report without your name or ID; the privacy page has the details. Thanks to KaaNo and p4ge for the reports.",
+      "bhop_pym works: the start no longer sends you back, and stage 4's checkpoint counts. On bhop_kotodama2's bonus the booster no longer teleports you to the start. The native client can't send bhop_pym runs or play replays made after this update until its next version. Thanks to GothQueen and PewPewPwnLazer for the reports.",
+      "Small fixes: !noslide no longer stops you when you keep hopping (thanks to teto for the report). Loading a checkpoint brings back the turn speed you saved it with. Third person says which key takes you back, and the chat key stays on screen in your first few servers. The chat filter leaves \"lol i\", \"wooop\" and \"im backkk\" alone.",
+      "New pages: bunnyhop.lol/how-to-bhop, ten easy maps at bunnyhop.lol/bhop-maps-for-beginners, and a page for every tier. Map links work on phones, with the times and the record's replay. In Discord, a link to a replay, map, player or the Daily shows a card with buttons, and /recap about yourself answers only you.",
+      "Supporters get the Snips, the Clay Dip, Gingham and Sticker finishes, two card effects (Strafes and Blocks), the month they started on their page, and a small drawing under the time on their own personal bests.",
+      "Custom CSS: the main buttons use --press now, and a theme that sets --amber or --accent still colours them. The logo's ball is white, so a light menu needs body[data-screen=\"home\"] .logo-mark circle { fill: ... }.",
+    ],
+  },
   {
     version: "0.0.46",
     date: "2026-12-07",

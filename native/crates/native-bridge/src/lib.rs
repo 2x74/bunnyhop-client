@@ -85,7 +85,7 @@ pub use practice::{
     bh_practice_from_replay,
     BhNoclipState, bh_noclip_move, bh_practice_enter, bh_practice_free, bh_practice_noclip_exit,
     bh_practice_noclip_tick, bh_practice_restore, bh_practice_restore_v2, bh_practice_save, bh_practice_save_v2,
-    bh_trace_camera,
+    bh_trace_camera, bh_trace_line_shared,
 };
 pub use run::{BhRunOptions, BhRunState, BhZone};
 
@@ -1478,6 +1478,11 @@ pub unsafe extern "C" fn bh_record_begin(
 pub unsafe extern "C" fn bh_record_end(ctx: *mut BhContext) -> c_int {
     unsafe { call(ctx, |c| c.map()?.finish_record(true, "ended")) }
 }
+/// Carries on the recording that finished on this tick (Map::resume_record). Write it first: this releases it.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn bh_record_resume(ctx: *mut BhContext) -> c_int {
+    unsafe { call(ctx, |c| c.map()?.resume_record()) }
+}
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn bh_sha256(
     bytes: *const u8,
@@ -1533,8 +1538,8 @@ pub unsafe extern "C" fn bh_record_write_bhr(ctx: *mut BhContext, path: *const c
         })
     }
 }
-/// bh_record_write_bhr, also handing back the bytes written (valid until the next call), so the caller can send them
-/// without reading the file back.
+/// bh_record_write_bhr, also handing back the replay's bytes (valid until the next call), so the caller can send them
+/// without reading the file back. When only the file can't be written it fails with the bytes handed back all the same.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn bh_record_write_bhr_bytes(
     ctx: *mut BhContext,
@@ -1545,9 +1550,10 @@ pub unsafe extern "C" fn bh_record_write_bhr_bytes(
     unsafe {
         call(ctx, |c| {
             let m = c.map()?;
-            m.written_replay = m.record_to_write()?.write_bhr_bytes(Path::new(string(path)?))?;
+            m.written_replay = m.record_to_write()?.encode_bhr()?;
             output(bytes, m.written_replay.as_ptr())?;
-            output(byte_count, m.written_replay.len())
+            output(byte_count, m.written_replay.len())?;
+            recording::save_new(Path::new(string(path)?), &m.written_replay)
         })
     }
 }

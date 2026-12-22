@@ -149,8 +149,8 @@ export const STYLE_DEFS: readonly StyleDef[] = [
 ];
 
 /**
- * One short sentence or two per style for a list row (the pause menu's Style tab). `rule` stays the full text: that tab
- * shows it for the row under the pointer, and !help <style> prints it. A style that adds nothing to the Overall rank
+ * One short sentence or two per style, under the picked style in the pause menu (This map). `rule` stays the full text:
+ * that tab shows it for the row under the pointer, and !help <style> prints it. A style that adds nothing to the Overall rank
  * (ranking.ts STYLE_WEIGHT 0) ends "Own board only.", the words How points work uses for it.
  */
 export const STYLE_LINES: Record<StyleId, string> = {

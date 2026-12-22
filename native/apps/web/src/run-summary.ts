@@ -22,6 +22,19 @@ export interface RunSummary {
   avgSpeed: number;
   /** Mean gain (%) over the timed jumps that have one; null when none does. */
   gain: number | null;
+  /**
+   * The longest clean chain: timed jumps in a row, each taken off at least as fast as the one before (achievement-set.ts
+   * chain_10 ...). 0 without a timed jump, 1 when every next one was slower.
+   */
+  hopChain: number;
+}
+
+/** The longest run of take-off speeds that never drops (RunSummary.hopChain). */
+export function longestChain(speeds: readonly number[]): number {
+  let best = 0;
+  let n = 0;
+  for (let i = 0; i < speeds.length; i++) best = Math.max(best, (n = i > 0 && speeds[i] >= speeds[i - 1] ? n + 1 : 1));
+  return best;
 }
 
 /** Bytes this keeps per replay tick (the speed after each tick), for the verifier's memory estimate; 0 with `velocity`. */
@@ -114,10 +127,13 @@ export class RunSummaryTrace {
     }
     let gain = 0;
     let gains = 0;
+    const takeOffs: number[] = [];
     for (let k = 0; k < this.jumpTicks.length; k++) {
       const g = this.jumpGains[k];
-      if (this.jumpTicks[k] >= startTick && this.jumpTicks[k] <= endTick && g !== null) (gain += g), gains++;
+      if (this.jumpTicks[k] < startTick || this.jumpTicks[k] > endTick) continue;
+      takeOffs.push(this.speedAt(this.jumpTicks[k]));
+      if (g !== null) (gain += g), gains++;
     }
-    return { startSpeed: this.speedAt(startTick), topSpeed: top, avgSpeed: sum / (endTick - startTick + 1), gain: gains ? gain / gains : null };
+    return { startSpeed: this.speedAt(startTick), topSpeed: top, avgSpeed: sum / (endTick - startTick + 1), gain: gains ? gain / gains : null, hopChain: longestChain(takeOffs) };
   }
 }

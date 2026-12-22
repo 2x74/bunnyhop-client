@@ -2,7 +2,9 @@
 // (apps/api src/og/cards.ts: the map's in-engine hero render under a dark wash from the left and the bottom, the
 // wordmark, heavy numbers). The distance is the hero, in its tier colour; on the right the jump itself: its arc, side
 // on, drawn like the logo's hop arcs, and under it what each strafe gained. All local: nothing is uploaded.
+import { drawBackMark, drawWordmark } from "../brand/canvas";
 import { styleLabel } from "../styles";
+import { UI_FONT } from "../ui/fonts";
 import { ljTier, TIER_COLORS, TIER_NAMES, type LjReport } from "./stats";
 
 export interface JumpResult {
@@ -19,7 +21,7 @@ export const CARD_W = 1200;
 export const CARD_H = 630;
 
 export const C = { text: "#eef1f6", dim: "#a3abba", faint: "#6f7889", accent: "#ffb43a", bg: "#0b0d12", ink: "#07090d" };
-const FONT = `Inter, ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif`;
+const FONT = UI_FONT;
 export const font = (weight: number, size: number) => `${weight} ${size}px ${FONT}`;
 
 /** Draws the photo to cover the card, blurred and darkened (the og cards' blur / dim). */
@@ -39,13 +41,8 @@ export function backdrop(x: CanvasRenderingContext2D, img: CanvasImageSource | n
       x.fillRect(0, 0, CARD_W, CARD_H);
     }
   } else {
-    // No photo: the logo's hop arcs, faint, across the card (as the og cards do).
-    x.save();
-    x.strokeStyle = "rgba(255, 255, 255, 0.045)";
-    x.lineWidth = 16;
-    x.lineCap = "round";
-    x.stroke(new Path2D("M-30 560 Q60 450 150 560 Q290 360 430 560 Q640 240 850 560 Q975 400 1100 560 Q1160 470 1230 560"));
-    x.restore();
+    // No photo: the mark, very large and faint, behind the card (as the og cards do).
+    drawBackMark(x, CARD_W, CARD_H, "rgba(255, 255, 255, 0.045)");
   }
   // The wash: from the left (text side) and from the bottom.
   const l = x.createLinearGradient(0, 0, CARD_W, 0);
@@ -62,31 +59,8 @@ export function backdrop(x: CanvasRenderingContext2D, img: CanvasImageSource | n
   x.fillRect(0, 0, CARD_W, CARD_H);
 }
 
-/** The logo (three hop arcs and the landing dot) and "bunnyhop.lol", baseline at y. */
-export function wordmark(x: CanvasRenderingContext2D, left: number, y: number, size: number): void {
-  const mark = size * 1.35, s = mark / 64;
-  x.save();
-  x.translate(left, y - size * 0.36 - mark / 2 - size * 0.02);
-  x.scale(s, s);
-  x.strokeStyle = C.accent;
-  x.lineWidth = 5.5;
-  x.lineCap = "round";
-  x.lineJoin = "round";
-  x.stroke(new Path2D("M8 47 Q14.5 33 21 47 Q29 25 37 47 Q46.5 15 56 47"));
-  x.fillStyle = "#fff";
-  x.beginPath();
-  x.arc(56, 47, 4.5, 0, Math.PI * 2);
-  x.fill();
-  x.restore();
-  x.font = font(800, size);
-  x.letterSpacing = `${-0.035 * size}px`;
-  const tx = left + mark + size * 0.3;
-  x.fillStyle = C.text;
-  x.fillText("bunnyhop", tx, y);
-  x.fillStyle = C.accent;
-  x.fillText(".lol", tx + x.measureText("bunnyhop").width, y);
-  x.letterSpacing = "0px";
-}
+/** The mark and "bunnyhop.lol", baseline at y. */
+export const wordmark = (x: CanvasRenderingContext2D, left: number, y: number, size: number): void => drawWordmark(x, left, y, size, { line: C.accent, name: C.text });
 
 /** Largest size in [min, max] at which `s` fits `maxW` (canvas font set to it). */
 export function fit(x: CanvasRenderingContext2D, s: string, weight: number, max: number, min: number, maxW: number): number {

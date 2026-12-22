@@ -25,8 +25,8 @@ fn load(name: &str, version: u32) -> Option<Game> {
 }
 
 #[test]
-fn v31_is_the_latest() {
-    assert_eq!(PHYSICS_LATEST, PHYSICS_V31);
+fn v31_is_a_known_version() {
+    assert!(PHYSICS_LATEST >= PHYSICS_V31);
 }
 
 /// (map, trigger entity index in the lump, the v30 destination, the v31 destination). v30 is the first entity with the

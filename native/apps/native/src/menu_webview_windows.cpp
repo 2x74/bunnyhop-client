@@ -5,6 +5,7 @@
 #endif
 #include "menu_webview.hpp"
 #include "menu_messages.hpp"
+#include "menu_reload.hpp"
 #include "window_frame.hpp"
 #include <SDL3/SDL.h>
 #include <windows.h>
@@ -28,6 +29,7 @@ using Microsoft::WRL::ComPtr;
 namespace {
 constexpr wchar_t menu_url[] = L"https://bunnyhop.lol/__native_menu__/index.html";
 constexpr UINT auth_close_message = WM_APP + 0x4b2;
+constexpr UINT recover_message = WM_APP + 0x4b3;
 // A 16 MiB replay (the server's upload cap) as base64 in a JSON message, from the Replays list or a leaderboard.
 constexpr size_t max_message_bytes = 24 * 1024 * 1024;
 constexpr size_t max_queued_bytes = 32 * 1024 * 1024;
@@ -180,6 +182,8 @@ struct MenuWebView::Impl {
     bool shown = false, initial_navigation = true, served = false, com_initialized = false, failed = false;
     uint64_t auth_generation = 0;
     std::string html;
+    std::wstring profile;
+    MenuReloads reloads;
 
     static LRESULT CALLBACK host_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp, UINT_PTR, DWORD_PTR data) {
         auto *self = reinterpret_cast<Impl *>(data);
@@ -187,14 +191,22 @@ struct MenuWebView::Impl {
             RECT bounds;
             GetClientRect(h, &bounds);
             self->controller->put_Bounds(bounds);
+            self->apply_visibility();
         }
         if (msg == WM_MOVE && self->controller) self->controller->NotifyParentWindowPositionChanged();
         if (msg == auth_close_message) {
             self->close_auth(wp != 0);
             return 0;
         }
+        if (msg == recover_message) {
+            self->recover(wp != 0);
+            return 0;
+        }
         return DefSubclassProc(h, msg, wp, lp);
     }
+
+    // A child window stays visible when its parent is minimised, so the page would go on animating for nobody.
+    void apply_visibility() { controller->put_IsVisible(shown && !IsIconic(window)); }
 
     static LRESULT CALLBACK auth_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         auto *self = reinterpret_cast<Impl *>(GetWindowLongPtrW(h, GWLP_USERDATA));
@@ -237,16 +249,33 @@ struct MenuWebView::Impl {
             state->fail("Bundled menu HTML is not UTF-8");
             return;
         }
-        const auto data = profile_path();
-        if (data.empty()) {
+        profile = profile_path();
+        if (profile.empty()) {
             state->fail("Cannot create the WebView2 account profile");
             return;
         }
         SetWindowSubclass(window, host_proc, 0x4248, reinterpret_cast<DWORD_PTR>(this));
+        create();
+        if (failed) return;
+        // Construction is bounded. Afterwards SDL's normal Win32 pump delivers WebView2 callbacks.
+        const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(15);
+        while (!menu && !failed && std::chrono::steady_clock::now() < until) {
+            pump();
+            MsgWaitForMultipleObjects(0, nullptr, FALSE, 10, QS_ALLINPUT);
+        }
+        if (!menu && !failed) {
+            failed = true;
+            state->fail("WebView2 startup timed out");
+        }
+        if (menu) sync_window_frame(sdl);
+    }
+
+    // Starts the browser, the menu view and its page. Completes through callbacks.
+    void create() {
         const auto life = state;
         const HRESULT hr = CreateCoreWebView2EnvironmentWithOptions(
                 nullptr,
-                data.c_str(),
+                profile.c_str(),
                 nullptr,
                 Callback<ICoreWebView2CreateCoreWebView2EnvironmentCompletedHandler>(
                         [life](HRESULT result, ICoreWebView2Environment *env) -> HRESULT {
@@ -297,19 +326,42 @@ struct MenuWebView::Impl {
         if (FAILED(hr)) {
             failed = true;
             state->fail("Could not start Microsoft WebView2 Runtime");
+        }
+    }
+
+    void load() {
+        initial_navigation = true;
+        served = false;
+        menu->Navigate(menu_url);
+    }
+
+    // What WebView2 leaves to the app (learn.microsoft.com/microsoft-edge/webview2/concepts/process-related-events):
+    // a dead page is loaded again, and after a dead browser, which closes its views, everything is created again. It
+    // recreates its GPU, utility and other processes itself, and a page that is only busy answers later.
+    void process_failed(COREWEBVIEW2_PROCESS_FAILED_KIND kind) {
+        const bool browser = kind == COREWEBVIEW2_PROCESS_FAILED_KIND_BROWSER_PROCESS_EXITED;
+        if (!browser && kind != COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED) return;
+        if (!reloads.allow(std::chrono::steady_clock::now())) {
+            failed = true;
+            state->fail("WebView2 menu process terminated");
             return;
         }
-        // Construction is bounded. Afterwards SDL's normal Win32 pump delivers WebView2 callbacks.
-        const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(15);
-        while (!menu && !failed && std::chrono::steady_clock::now() < until) {
-            pump();
-            MsgWaitForMultipleObjects(0, nullptr, FALSE, 10, QS_ALLINPUT);
+        state->push({{"type", "menuReloading"}});
+        // Not from inside WebView2's own callback.
+        PostMessageW(window, recover_message, browser, 0);
+    }
+
+    void recover(bool browser) {
+        if (!browser) {
+            if (menu) load();
+            return;
         }
-        if (!menu && !failed) {
-            failed = true;
-            state->fail("WebView2 startup timed out");
-        }
-        if (menu) sync_window_frame(sdl);
+        close_auth(false, false);
+        if (controller) controller->Close();
+        menu.Reset();
+        controller.Reset();
+        environment.Reset();
+        create();
     }
 
     void configure() {
@@ -321,7 +373,7 @@ struct MenuWebView::Impl {
         RECT r;
         GetClientRect(window, &r);
         controller->put_Bounds(r);
-        controller->put_IsVisible(FALSE);
+        apply_visibility();
         const auto life = state;
         EventRegistrationToken token{};
         menu->add_NavigationStarting(
@@ -434,7 +486,7 @@ struct MenuWebView::Impl {
                             COREWEBVIEW2_PROCESS_FAILED_KIND kind{};
                             a->get_ProcessFailedKind(&kind);
                             std::cerr << "WebView2 process failed, kind " << int(kind) << '\n';
-                            life->fail("WebView2 menu process terminated");
+                            if (life->owner) life->owner->process_failed(kind);
                             return S_OK;
                         }
                 ).Get(),
@@ -478,7 +530,7 @@ struct MenuWebView::Impl {
                                                         life->owner->failed = true;
                                                         life->fail("Could not install the trusted menu bridge");
                                                     } else
-                                                        life->owner->menu->Navigate(menu_url);
+                                                        life->owner->load();
                                                 }
                                                 return S_OK;
                                             }
@@ -645,6 +697,14 @@ bool MenuWebView::supports_backdrop() const {
     return false;
 }
 
+bool MenuWebView::covers_window() const {
+    return true;
+}
+
+bool MenuWebView::own_window() const {
+    return false;
+}
+
 const std::string &MenuWebView::error() const {
     return impl_->state->error;
 }
@@ -670,11 +730,11 @@ void MenuWebView::set_visible(bool visible) {
     impl_->shown = visible;
     if (!visible) {
         SetFocus(impl_->window);
-        impl_->controller->put_IsVisible(FALSE);
+        impl_->apply_visibility();
         if (impl_->auth_window) ShowWindow(impl_->auth_window, SW_HIDE);
         return;
     }
-    impl_->controller->put_IsVisible(TRUE);
+    impl_->apply_visibility();
     if (impl_->auth_window) ShowWindow(impl_->auth_window, SW_SHOW);
     auto &focus = impl_->auth_controller ? impl_->auth_controller : impl_->controller;
     focus->MoveFocus(COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC);

@@ -176,6 +176,8 @@ function gunScene(spec: PreviewSpec): ItemScene {
 // ---------------------------------------------------------------------------------------------
 // Hats
 
+/** Hats that read badly level and head on: turned (yaw), tipped toward the camera, and framed closer. */
+const HAT_AT: Readonly<Record<string, { yaw: number; tip: number; fit: number }>> = { "hat-dash": { yaw: 1.35, tip: 0.12, fit: 0.66 }, "hat-maple": { yaw: 0, tip: 0, fit: 0.8 } };
 function hatScene(spec: PreviewSpec): ItemScene {
   // As the standard bunny wears it (a wig: the whole head of hair, not the fringe under a hood).
   const geo = spec.hat ? hatGeometry(headwearKey(spec.hat, "bunny")) : null;
@@ -183,15 +185,16 @@ function hatScene(spec: PreviewSpec): ItemScene {
   const { scene, pivot } = base();
   const u = playerUniforms();
   geo.computeBoundingBox();
-  const mesh = new THREE.Mesh(geo, solidMaterial(u));
+  const mesh = new THREE.Mesh(geo, spec.veil ? silhouetteMaterial(u) : solidMaterial(u));
   mesh.frustumCulled = false;
   // Bunny model space (z up, the face toward -y) -> three (y up, facing the camera).
   const holder = new THREE.Group();
-  holder.rotation.x = -Math.PI / 2;
+  const at = HAT_AT[spec.hat!];
+  holder.rotation.set((at?.tip ?? 0) - Math.PI / 2, 0, at?.yaw ?? 0);
   mesh.position.copy(geo.boundingBox!.getCenter(new THREE.Vector3())).multiplyScalar(-1);
   holder.add(mesh);
   pivot.add(holder);
-  return { scene, pivot, radius: geo.boundingBox!.getSize(new THREE.Vector3()).length() / 2, dispose: disposers(scene) };
+  return { scene, pivot, radius: (geo.boundingBox!.getSize(new THREE.Vector3()).length() / 2) * (at?.fit ?? 1), dispose: disposers(scene) };
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -244,16 +247,26 @@ function charmScene(spec: PreviewSpec): ItemScene {
 // ---------------------------------------------------------------------------------------------
 // The bunny (colourways) and its ghost (ghost colours)
 
+/** Accessories: which way the bunny faces (Source yaw), and the height, side and size of what is framed (units). */
+const WORN_AT: Readonly<Record<string, { yaw: number; z: number; x: number; radius: number }>> = {
+  "wear-cottontail": { yaw: 50, z: 38, x: -10, radius: 13 },
+  "wear-odd-sock": { yaw: 290, z: 81, x: 8, radius: 13 },
+  "wear-slippers": { yaw: 300, z: 6, x: 10, radius: 11.5 },
+  "wear-scarf": { yaw: 290, z: 56.5, x: 0, radius: 13.5 },
+  "wear-relay": { yaw: 300, z: 11, x: 8, radius: 13 },
+};
 function bunnyScene(spec: PreviewSpec, ghost: boolean): ItemScene {
   const { scene, pivot } = base();
-  const m = new PlayerModel(ghost ? { model: "bunny", style: "ghost", color: spec.color, rim: spec.color2 } : { model: "bunny", style: "solid", outfit: spec.outfit, loadout: loadoutFor({ body: spec.body }) });
+  const m = new PlayerModel(ghost ? { model: "bunny", style: "ghost", color: spec.color, rim: spec.color2 } : { model: "bunny", style: "solid", outfit: spec.outfit, loadout: loadoutFor({ body: spec.body, worn: spec.worn }) });
   m.setNearFade(0, 0);
   if (ghost) m.setOpacity(0.8);
   // A secret colourway not earned yet: its shape only (player/materials.ts silhouetteMaterial).
   if (spec.veil) m.bunnyModel?.setSilhouette(true);
   // Facing the camera (Source yaw 270 = -y = three +z), moved so the middle of its body is the centre (its stance
   // stands it off the origin, and changes once the CS:S animations load: bunny/model.ts bodyBox).
-  const pose = { position: [0, 0, 0], velocity: [0, 0, 0], yaw: 270, pitch: 4, crouched: false, grounded: true };
+  // (An accessory: close on where it is worn, the bunny turned to show it.)
+  const near = spec.worn ? WORN_AT[spec.worn] : undefined;
+  const pose = { position: [0, 0, 0], velocity: [0, 0, 0], yaw: near?.yaw ?? 270, pitch: 4, crouched: false, grounded: true };
   const holder = new THREE.Group();
   holder.add(m.root);
   const box = new THREE.Box3();
@@ -266,6 +279,7 @@ function bunnyScene(spec: PreviewSpec, ghost: boolean): ItemScene {
     box.getCenter(c);
     const a = THREE.MathUtils.degToRad(bm.feetYaw);
     // Source (x, y, z) -> three (x, z, -y), turned with the feet.
+    if (near) c.set(c.x + near.x, c.y, near.z);
     holder.position.set(-(c.x * Math.cos(a) - c.y * Math.sin(a)), -c.z, c.x * Math.sin(a) + c.y * Math.cos(a));
   };
   m.snap();
@@ -279,7 +293,7 @@ function bunnyScene(spec: PreviewSpec, ghost: boolean): ItemScene {
   return {
     scene,
     pivot,
-    radius: 42,
+    radius: near?.radius ?? 42,
     frame(dt) {
       const rig = rigSynced ? null : readyAnimRig();
       if (rig) {

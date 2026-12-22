@@ -1,11 +1,13 @@
 import { videoGrade, VIDEO_LIMITS, type VideoGrade } from "../video-settings";
 import { verticalFov } from "../fov";
 import { sanitizeMapLooks, type MapLook } from "../map-look";
+import { DEFAULT_MENU_MAPS, sanitizeMenuMaps, type MenuMapsPrefs } from "../menu-maps";
 import { ANGLE_SPEED_KEY_RANGE, YAW_SPEED_RANGE } from "../turn-binds";
 import { HOLD_AFTER_DEFAULT, HOLD_AFTER_RANGE } from "../restart-hold";
 import type { LightingProfileId } from "../graphics/profiles";
 import { graphicsPreset as lookPreset, MODEL_LIGHTING_MODES, type GraphicsPreset as LookPreset, type ModelLighting } from "../graphics/presets";
-import { DEFAULT_MOUSE_DPI } from "../mouse-settings";
+import { DEFAULT_MOUSE_DPI, DEFAULT_STYLE_SENS } from "../mouse-settings";
+import type { StyleId } from "../styles";
 import { M_YAW, M_YAW_RANGE } from "../sens-convert";
 import { sanitizeAliases, sanitizeCmdBinds } from "../console/bind-store";
 // Client preferences (localStorage, applied live). Landfix is recorded on every command; movement constants
@@ -23,6 +25,7 @@ import { DEFAULT_LANDING_PREFS, normalizeLandingPrefs, type LandingPrefs } from 
 import type { GhostRouteMode, GhostRouteSource } from "../ghost-route-data";
 import type { AutoRestartAction, AutoRestartWhen } from "../auto-restart";
 import { COLOR_BLIND_MODES, type ColorBlindMode } from "../palette";
+import type { SoundSet } from "../audio/catalog";
 import type { KeySoundKeys, KeySoundSet } from "../audio/keysound-policy";
 import type { PerfectSoundSet, StreakLength } from "../audio/perfect-policy";
 
@@ -203,11 +206,15 @@ export interface AudioPrefs {
   mute: { music: boolean; sfx: boolean; ui: boolean; ambience: boolean; map: boolean };
   musicMode: MusicMode;
   shuffle: boolean;
+  /** Game sounds: the New set (0.1.0: movement, menus, start, finish, records) or the Old one (audio/catalog.ts FELT). */
+  sounds: SoundSet;
   /** Use the original CS:S footstep / landing / water / knife sounds when the hosted CS:S content has them. */
   classic: boolean;
   footsteps: boolean;
   /** Wind that rises with speed (off by default since 0.0.25). */
   wind: boolean;
+  /** A soft note on each 100 u/s a run reaches, from 400 to 1,100 (hud.ts); off by default. */
+  speedNotes: boolean;
   /**
    * Revision of the audio defaults these values were saved under (AUDIO_REV): migrateAudio moves players from before it
    * to the new defaults once (0.0.25: Wind off), and keeps every choice made after.
@@ -219,6 +226,8 @@ export interface AudioPrefs {
   ghosts: boolean;
   /** Silence everything while the tab is in the background. */
   muteInBackground: boolean;
+  /** Silence the game while another window is in front, its tab still showing (a second screen). Off by default. */
+  muteUnfocused: boolean;
   /** A short sound as a key goes down (audio/keysounds.ts); off by default. */
   keySounds: KeySoundPrefs;
   /**
@@ -254,6 +263,8 @@ export interface Prefs {
   paint: PaintPrefs;
   /** CS:S `sensitivity` (degrees per count = sensitivity * m_yaw). */
   sensitivity: number;
+  /** A style's own sensitivity, 0 = `sensitivity` (mouse-settings.ts styleSensitivity). */
+  styleSens: Record<StyleId, number>;
   /**
    * CS:S `m_yaw`: degrees per count at sensitivity 1 (default 0.022, M_YAW_RANGE). Lets a sensitivity from another
    * game be used as is (Valorant's 0.07, say). Everything that turns mouse counts into degrees reads it (input.ts k, the
@@ -330,8 +341,10 @@ export interface Prefs {
     movement: { fjtChat: boolean; lj: boolean; ljChat: boolean; slowTicks: boolean; slowBelow: number };
     /** CS:S `cl_showpos` (hud/showpos.ts): 0 off, 1 eye position and view angles, 2 feet origin. */
     showPos: number;
-    /** `net_graph` (console): the FPS counter also shows your ping in servers. */
+    /** Ping (Settings → HUD, `net_graph`): the FPS counter also shows your ping in servers. */
     netGraph: boolean;
+    /** Chat: the room's "joined" / "left" lines (and their sound), and how many seconds a line stays up. */
+    chat: { joins: boolean; secs: number };
   };
   /** Master volume (0..1). The per-bus levels and the rest of the sound options are in `audio`. */
   volume: number;
@@ -385,6 +398,8 @@ export interface Prefs {
    * replays. Off draws none (nothing is spawned). Your own in third person and the Loadout always show.
    */
   showHopFx: boolean;
+  /** The menu says when somebody takes a world record of yours (social/lost-records.ts, v0.1.0). */
+  lostRecords: boolean;
   /** A supporter's own glow on their first-person hands and knife (0.0.21; the glow panel's "In first person"). */
   firstPersonGlow: boolean;
   /** The Robe's sleeves on your first-person arms while you wear it (v0.0.42; viewmodel/robe-sleeves.ts). */
@@ -401,6 +416,8 @@ export interface Prefs {
    * On screen tab. graphics.brightness / graphics.fullbright are what every other map uses.
    */
   mapLooks: Record<string, MapLook>;
+  /** The maps behind the main menu: Automatic, or your own (menu-maps.ts). */
+  menuMaps: MenuMapsPrefs;
   graphics: {
     /** Rendering look (graphics/presets.ts), separate from the Quality presets below. */
     preset: LookPreset;
@@ -560,10 +577,11 @@ export interface Prefs {
   /**
    * Practice mode (practice-mode/): a checkpoint teleport keeps the speed you saved it with (bhoptimer does), or stops you.
    * keepCheckpoints (0.0.44): checkpoints are kept on this device per map, style and track and come back on your next
-   * visit (practice-mode/cp-store.ts).
+   * visit (practice-mode/cp-store.ts). showKeys: the save, load and noclip keys under the HUD's Practice line
+   * (on for new players; setups saved before v0.1.0 start with it off, parsePrefs).
    */
   /** noSlide: practice mode only, a landing without a jump stops dead (practice-mode/rules.ts noSlideLanding). */
-  practice: { keepVelocity: boolean; keepCheckpoints: boolean; noSlide: boolean };
+  practice: { keepVelocity: boolean; keepCheckpoints: boolean; noSlide: boolean; showKeys: boolean };
   /** Physics 27+: the 1.5-unit jump lift, recorded per tick so it can change during a run. */
   landfix: boolean;
   /** Restart keys (R / B / M) need a short hold (restart-hold.ts HOLD_MS) so a stray press can't end a run (restart-guard.ts). */
@@ -702,9 +720,13 @@ export function trainerPreset(t: TrainerPrefs): TrainerPreset | null {
   return (Object.keys(TRAINER_PRESETS) as TrainerPreset[]).find((k) => Object.entries(TRAINER_PRESETS[k]).every(([f, v]) => ignored(f) || t[f as keyof TrainerPrefs] === v)) ?? null;
 }
 
+/** Bounds of hud.chat.secs, how long a chat line stays up (Settings → HUD → Chat, hud_saytext_time). */
+export const CHAT_SECS = [3, 60] as const;
+
 export const DEFAULT_PREFS: Prefs = {
   paint: { ...DEFAULT_PAINT },
   sensitivity: 2,
+  styleSens: { ...DEFAULT_STYLE_SENS },
   mYaw: M_YAW,
   mPitch: M_YAW,
   verticalSensitivityEnabled: false,
@@ -723,7 +745,7 @@ export const DEFAULT_PREFS: Prefs = {
   inputStats: false,
   fov: 90,
   crosshair: { style: "cross", color: "#4dff6a", size: 6, thickness: 2, gap: 4, outline: true, alpha: 1 },
-  hud: { speedColors: true, gainTicks: true, edgeGlow: false, place: "off", strafeTrainer: DEFAULT_TRAINER, scale: 1, layout: CLASSIC, keys: DEFAULT_KEYS, hidden: false, hiddenKeeps: "speedKeys", ssj: DEFAULT_SSJ, jhud: DEFAULT_JHUD, logs: DEFAULT_LOGS, movement: { fjtChat: false, lj: false, ljChat: true, slowTicks: false, slowBelow: 75 }, showPos: 0, netGraph: false },
+  hud: { speedColors: true, gainTicks: true, edgeGlow: false, place: "off", strafeTrainer: DEFAULT_TRAINER, scale: 1, layout: CLASSIC, keys: DEFAULT_KEYS, hidden: false, hiddenKeeps: "speedKeys", ssj: DEFAULT_SSJ, jhud: DEFAULT_JHUD, logs: DEFAULT_LOGS, movement: { fjtChat: false, lj: false, ljChat: true, slowTicks: false, slowBelow: 75 }, showPos: 0, netGraph: false, chat: { joins: true, secs: 12 } },
   volume: 0.8,
   audio: {
     announcer: { enabled: false, finish: true, movement: true, local: true, server: true, volume: 0.8, pb: "perfect", wr: "godlike", speed: "godlike", highSpeed: "holyshit", streak: "perfect", lj: "perfect", speedThreshold: 1500, highSpeedThreshold: 2500, streakThreshold: 3, ljThreshold: 250 },
@@ -738,13 +760,16 @@ export const DEFAULT_PREFS: Prefs = {
     mute: { music: false, sfx: false, ui: false, ambience: false, map: false },
     musicMode: "always",
     shuffle: true,
+    sounds: "new",
     classic: false,
     footsteps: true,
     wind: false,
+    speedNotes: false,
     rev: AUDIO_REV,
     others: true,
     ghosts: false,
     muteInBackground: true,
+    muteUnfocused: false,
     keySounds: { enabled: false, set: "thock", volume: 0.6, keys: "strafe" },
     wrMusic: true,
   },
@@ -759,15 +784,17 @@ export const DEFAULT_PREFS: Prefs = {
   showPlayerGlow: true,
   showPlayers: true,
   showHopFx: true,
+  lostRecords: true,
   firstPersonGlow: true,
   firstPersonRobe: true,
   mapLooks: {},
+  menuMaps: { ...DEFAULT_MENU_MAPS, maps: [] },
   graphics: { preset: "source", waterReflections: true, mapFog: true, mapDetails: true, precipitation: "full", frost: true, modelLighting: "subtle", propLighting: true, bloom: true, mapProfiles: false, ambienceShowcase: false, lightingProfile: "map", skyMode: "map", skyPackId: null, skyRotation: 0, skyExposure: 0, lightingSource: "map", directContribution: 1, ambientContribution: 1, clouds: false, cloudQuality: "low", cloudCoverage: .45, cloudDensity: 1, contactShading: false, atmosphere: false, sunShafts: false, materialResponse: true, volumetric: false, spatialAA: true, localLights: false, localQuality: "medium", localBudget: 1, localStrength: .2, dynamicGI: false, tracedGI: false, giQuality: "low", giStrength: .25, giRange: 256, dynamicShadows: false, shadowQuality: "medium", shadowDistance: 1024, shadowStrength: .18, resolutionScale: 1, maxPixelRatio: 2, antialias: true, hdrMsaa: 4, aspect: "native", aspectFit: "stretch", pixelated: false, anisotropy: 8, brightness: 1, gamma: 1, vibrance: 1, fullbright: false, menuBackground: "live", loadoutPreviews: "live", fullscreen: true, potato: false, flashlight: false, fpsLimit: 1000, uncapped: false, lowLatency: false, menuFps: 0 },
   viewmodel: { show: true, ...VIEWMODEL_POS, bob: VIEWMODEL_BOB, sway: 1, hand: "right", inspect: "tricks", landSettle: false, speedFov: false, smoothStairs: true, rev: VIEWMODEL_REV },
   binds: DEFAULT_BINDS,
   cmdBinds: {},
   aliases: {},
-  practice: { keepVelocity: true, keepCheckpoints: true, noSlide: false },
+  practice: { keepVelocity: true, keepCheckpoints: true, noSlide: false, showKeys: true },
   landfix: true,
   holdRestart: false,
   holdRestartAfter: HOLD_AFTER_DEFAULT,
@@ -1020,6 +1047,7 @@ export function parsePrefs(raw: string | null): Prefs {
   const p = merge(DEFAULT_PREFS, m);
   // (merge keeps only the defaults' keys; the per-map looks are keyed by map name.)
   p.mapLooks = sanitizeMapLooks(m.mapLooks);
+  p.menuMaps = sanitizeMenuMaps(m.menuMaps);
   // (Keyed by key code / alias name, so not in the defaults' keys either.)
   p.cmdBinds = sanitizeCmdBinds(m.cmdBinds);
   p.aliases = sanitizeAliases(m.aliases);
@@ -1036,6 +1064,8 @@ export function parsePrefs(raw: string | null): Prefs {
   if (typeof (m.graphics as Record<string, unknown> | undefined)?.frost !== "boolean") p.graphics.frost = PRESET_FROST[graphicsPreset(p.graphics) ?? "high"];
   // Loadout previews too (a Low PC from before it existed starts on Still).
   if (!LOADOUT_PREVIEWS.includes((m.graphics as Record<string, unknown> | undefined)?.loadoutPreviews as LoadoutPreviews)) p.graphics.loadoutPreviews = PRESET_LOADOUT_PREVIEWS[graphicsPreset(p.graphics) ?? "high"];
+  // The practice keys are for new players: a setup saved before they existed keeps its screen as it was.
+  if (typeof (m.practice as Record<string, unknown> | undefined)?.showKeys !== "boolean") p.practice.showKeys = false;
   return p;
 }
 
@@ -1049,11 +1079,22 @@ function load(): Prefs {
   }
 }
 
+/** The stored text, or null (none, or storage is blocked). */
+function stored(): string | null {
+  try {
+    return localStorage.getItem(KEY);
+  } catch {
+    return null;
+  }
+}
+
 type Listener = (p: Prefs) => void;
 
-class PrefStore {
+export class PrefStore {
   private p = load();
   private listeners = new Set<Listener>();
+  /** The stored text these prefs were last read from or written as: any other text there is another tab's. */
+  private raw = stored();
 
   get(): Prefs {
     return this.defaults ?? this.p;
@@ -1074,13 +1115,53 @@ class PrefStore {
   }
 
   update(fn: (p: Prefs) => void): void {
+    // The whole object is saved, so a change another tab made since is taken in first: it would be written over.
+    this.adopt(stored());
     fn(this.p);
     try {
-      localStorage.setItem(KEY, JSON.stringify(this.p));
+      const raw = JSON.stringify(this.p);
+      localStorage.setItem(KEY, raw);
+      this.raw = raw;
     } catch {
       /* private mode / quota: still applied for this session */
     }
     for (const l of this.listeners) l(this.p);
+  }
+
+  /** While the listeners hear about a change another tab made (and saved: settings-sync.ts leaves it to that tab). */
+  fromOtherTab = false;
+  private replaced = new Set<() => void>();
+  /** Calls fn after every value may have changed at once because another tab saved its settings (open screens redraw). */
+  onReplaced(fn: () => void): () => void {
+    this.replaced.add(fn);
+    return () => this.replaced.delete(fn);
+  }
+
+  /** Another tab saved `raw`: use it here too (the `storage` event below; update() for one that is still on its way). */
+  takeFromOtherTab(raw: string | null): void {
+    if (!this.adopt(raw)) return;
+    this.fromOtherTab = true;
+    try {
+      for (const l of this.listeners) l(this.p);
+      for (const f of this.replaced) f();
+    } finally {
+      this.fromOtherTab = false;
+    }
+  }
+
+  /** False when there is nothing new, or nothing usable (storage cleared, a broken copy): what is here stays. */
+  private adopt(raw: string | null): boolean {
+    if (raw === null || raw === this.raw) return false;
+    this.raw = raw;
+    let next: Prefs;
+    try {
+      next = parsePrefs(raw);
+    } catch {
+      return false;
+    }
+    next.graphics.flashlight = this.p.graphics.flashlight; // (this tab's, this session's)
+    Object.assign(this.p, next);
+    return true;
   }
 
   reset(section?: keyof Prefs): void {
@@ -1099,6 +1180,8 @@ class PrefStore {
 }
 
 export const prefs = new PrefStore();
+// Two tabs open: a change in one shows in the other (the event only fires in the tabs that didn't write).
+if (typeof window !== "undefined") window.addEventListener?.("storage", (e) => e.key === KEY && prefs.takeFromOtherTab(e.newValue));
 
 /**
  * The keyboard layout's character for each key code (navigator.keyboard.getLayoutMap(): Chromium), or null where the
@@ -1176,6 +1259,16 @@ export function gamePixelRatio(g: Prefs["graphics"]): number {
 /** The preset these graphics settings match, or null (custom). */
 export function graphicsPreset(g: Prefs["graphics"]): GraphicsPreset | null {
   return PRESET_ORDER.find((k) => (Object.keys(GRAPHICS_PRESETS[k]) as PresetKeys[]).every((f) => g[f] === GRAPHICS_PRESETS[k][f])) ?? null;
+}
+
+/**
+ * What a graphics setting a Quality preset picks counts as its default: the matched preset's value, so a PC the first
+ * visit put on Low doesn't show ten changed settings. High's while they match none.
+ */
+export function graphicsDefault<K extends keyof Prefs["graphics"]>(g: Prefs["graphics"], key: K): Prefs["graphics"][K] {
+  const as = clone(DEFAULT_PREFS.graphics);
+  applyGraphicsPreset(as, graphicsPreset(g) ?? "high");
+  return as[key];
 }
 
 export function applyGraphicsPreset(g: Prefs["graphics"], preset: GraphicsPreset): void {

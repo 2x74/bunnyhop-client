@@ -104,6 +104,12 @@ export interface CosmeticLoadout {
    */
   back?: string;
   /**
+   * What else the bunny wears (progression.ts "wear-*" id, v0.1.0; player/bunny/wear.ts): one thing that is neither
+   * headwear nor on the back. Absent = nothing. Older readers drop it. Replays carry it in the continuation
+   * (packLoadoutExt), like the charm, so packLoadout's text never changes.
+   */
+  worn?: string;
+  /**
    * Hop effect (progression.ts "hop-*" id; player/hop-fx.ts): a small burst at the feet on every hop (v0.0.42). Absent =
    * none. Older readers drop it.
    */
@@ -196,7 +202,9 @@ export const DEFAULT_LOADOUT: CosmeticLoadout = Object.freeze({ knife: DEFAULT_K
  * Shader finish designs (viewmodel/finishes/shader.ts FINISH_CODE): one per finish, each a fixed design baked into its
  * GLSL. "founder": Founder's Gold, the owner's finish (role-held in progression.ts).
  */
-export type FinishKind = "none" | "sunset" | "ember" | "tigerlily" | "nebula" | "dewweb" | "frost" | "heartbeet" | "fourleaf" | "founder" | "geode" | "rift" | "spectrum" | "goldleaf" | "aurora" | "contour" | "meteor" | "hourglass" | "lantern" | "wildflower" | "tally" | "devgrid" | "emerald" | "ruby" | "sapphire" | "pearl" | "chromatic" | "chrome" | "ruler" | "linework" | "sunray" | "packice";
+export type FinishKind = "none" | "sunset" | "ember" | "tigerlily" | "nebula" | "dewweb" | "frost" | "heartbeet" | "fourleaf" | "founder" | "geode" | "rift" | "spectrum" | "goldleaf" | "aurora" | "contour" | "meteor" | "hourglass" | "lantern" | "wildflower" | "tally" | "devgrid" | "emerald" | "ruby" | "sapphire" | "pearl" | "chromatic" | "chrome" | "ruler" | "linework" | "sunray" | "packice"
+  // v0.1.0 (item-set.ts).
+  | "egg" | "claydip" | "gingham" | "birch" | "sticker" | "missing";
 
 export interface FinishStyle {
   kind: FinishKind;
@@ -242,6 +250,13 @@ export const FINISH_STYLE: Record<string, FinishStyle> = {
   "fin-sunray": { kind: "sunray" },
   // Winter (v0.0.44, progression.ts WINTER_MAPS): Deep Winter's pack ice.
   "fin-pack-ice": { kind: "packice" },
+  // v0.1.0 (item-set.ts).
+  "fin-egg": { kind: "egg" },
+  "fin-claydip": { kind: "claydip" },
+  "fin-gingham": { kind: "gingham" },
+  "fin-birch": { kind: "birch" },
+  "fin-sticker": { kind: "sticker" },
+  "fin-missing": { kind: "missing" },
 };
 
 /** Render data of a finish id (retired ids resolve to their replacement; unknown -> the plain carrot). */
@@ -447,7 +462,7 @@ const slotId = (slot: CosmeticSlot, v: unknown, fallback: string): string => {
  * fall back to the defaults, retired ids read as their replacement). Unlocks are checked where choices are saved and
  * read (the API).
  */
-export function loadoutFor(choice: { knife?: unknown; finish?: unknown; glove?: unknown; hilt?: unknown; hat?: unknown; body?: unknown; hairColor?: unknown; hairLength?: unknown; hairHighlight?: unknown; maskOn?: unknown; camo?: unknown; hop?: unknown; hopTrail?: unknown; trail?: unknown; back?: unknown; capeLength?: unknown; capeColor?: unknown; capeLining?: unknown; robePattern?: unknown; robeTied?: unknown; robeColor?: unknown; robePrint?: unknown; charm?: unknown; charmLength?: unknown; charmSize?: unknown; charmSwing?: unknown; charmPommel?: unknown; medal?: unknown; medalMetal?: unknown } | null | undefined, crown: 1 | 2 | 3 | null = null, medals: MedalCounts | null = null): CosmeticLoadout {
+export function loadoutFor(choice: { knife?: unknown; finish?: unknown; glove?: unknown; hilt?: unknown; hat?: unknown; body?: unknown; hairColor?: unknown; hairLength?: unknown; hairHighlight?: unknown; maskOn?: unknown; camo?: unknown; hop?: unknown; hopTrail?: unknown; trail?: unknown; back?: unknown; worn?: unknown; capeLength?: unknown; capeColor?: unknown; capeLining?: unknown; robePattern?: unknown; robeTied?: unknown; robeColor?: unknown; robePrint?: unknown; charm?: unknown; charmLength?: unknown; charmSize?: unknown; charmSwing?: unknown; charmPommel?: unknown; medal?: unknown; medalMetal?: unknown } | null | undefined, crown: 1 | 2 | 3 | null = null, medals: MedalCounts | null = null): CosmeticLoadout {
   const c = choice ?? {};
   const l: CosmeticLoadout = { knife: slotId("knife", c.knife, DEFAULT_KNIFE), finish: slotId("finish", c.finish, DEFAULT_FINISH), glove: slotId("glove", c.glove, DEFAULT_GLOVE) };
   // Absent = the knife's own hilt; only a real skin is carried (so every older reader and writer stays the same).
@@ -497,6 +512,8 @@ export function loadoutFor(choice: { knife?: unknown; finish?: unknown; glove?: 
     if (cloth) l.robeColor = parseInt(cloth.slice(1), 16);
     if (print) l.robePrint = parseInt(print.slice(1), 16);
   }
+  const worn = slotId("worn", c.worn, "");
+  if (worn) l.worn = worn;
   const charm = slotId("charm", c.charm, "");
   if (charm) {
     l.charm = charm;
@@ -522,9 +539,9 @@ export function cleanLoadout(raw: unknown): CosmeticLoadout | null {
 }
 
 export const sameLoadout = (a: CosmeticLoadout | null | undefined, b: CosmeticLoadout | null | undefined) =>
-  !!a && !!b && a.knife === b.knife && a.finish === b.finish && a.glove === b.glove && (a.hilt ?? DEFAULT_HILT) === (b.hilt ?? DEFAULT_HILT) && (a.crown ?? null) === (b.crown ?? null) && (a.hat ?? null) === (b.hat ?? null) && (a.body ?? "body-a") === (b.body ?? "body-a") && (a.outfit ?? null) === (b.outfit ?? null) && (a.hairColor ?? null) === (b.hairColor ?? null) && (a.hairLength ?? null) === (b.hairLength ?? null) && (a.hairHighlight ?? null) === (b.hairHighlight ?? null) && !!a.maskOn === !!b.maskOn && (a.camo ?? null) === (b.camo ?? null) && (a.hop ?? null) === (b.hop ?? null) && (a.hopTrail ?? null) === (b.hopTrail ?? null) && (a.back ?? null) === (b.back ?? null) && (a.capeLength ?? null) === (b.capeLength ?? null) && (a.capeColor ?? null) === (b.capeColor ?? null) && (a.capeLining ?? null) === (b.capeLining ?? null) && (a.robePattern ?? null) === (b.robePattern ?? null) && (a.robeTied ?? null) === (b.robeTied ?? null) && (a.robeColor ?? null) === (b.robeColor ?? null) && (a.robePrint ?? null) === (b.robePrint ?? null) && (a.charm ?? null) === (b.charm ?? null) && (a.charmLength ?? null) === (b.charmLength ?? null) && (a.charmSize ?? null) === (b.charmSize ?? null) && (a.charmSwing ?? null) === (b.charmSwing ?? null) && !!a.charmPommel === !!b.charmPommel;
+  !!a && !!b && a.knife === b.knife && a.finish === b.finish && a.glove === b.glove && (a.hilt ?? DEFAULT_HILT) === (b.hilt ?? DEFAULT_HILT) && (a.crown ?? null) === (b.crown ?? null) && (a.hat ?? null) === (b.hat ?? null) && (a.body ?? "body-a") === (b.body ?? "body-a") && (a.outfit ?? null) === (b.outfit ?? null) && (a.hairColor ?? null) === (b.hairColor ?? null) && (a.hairLength ?? null) === (b.hairLength ?? null) && (a.hairHighlight ?? null) === (b.hairHighlight ?? null) && !!a.maskOn === !!b.maskOn && (a.camo ?? null) === (b.camo ?? null) && (a.hop ?? null) === (b.hop ?? null) && (a.hopTrail ?? null) === (b.hopTrail ?? null) && (a.back ?? null) === (b.back ?? null) && (a.worn ?? null) === (b.worn ?? null) && (a.capeLength ?? null) === (b.capeLength ?? null) && (a.capeColor ?? null) === (b.capeColor ?? null) && (a.capeLining ?? null) === (b.capeLining ?? null) && (a.robePattern ?? null) === (b.robePattern ?? null) && (a.robeTied ?? null) === (b.robeTied ?? null) && (a.robeColor ?? null) === (b.robeColor ?? null) && (a.robePrint ?? null) === (b.robePrint ?? null) && (a.charm ?? null) === (b.charm ?? null) && (a.charmLength ?? null) === (b.charmLength ?? null) && (a.charmSize ?? null) === (b.charmSize ?? null) && (a.charmSwing ?? null) === (b.charmSwing ?? null) && !!a.charmPommel === !!b.charmPommel;
 
-export const isDefaultLoadout = (l: CosmeticLoadout) => l.knife === DEFAULT_KNIFE && l.finish === DEFAULT_FINISH && l.glove === DEFAULT_GLOVE && (l.hilt ?? DEFAULT_HILT) === DEFAULT_HILT && l.body !== "body-b" && !l.camo && !l.hop && !l.back && !l.charm;
+export const isDefaultLoadout = (l: CosmeticLoadout) => l.knife === DEFAULT_KNIFE && l.finish === DEFAULT_FINISH && l.glove === DEFAULT_GLOVE && (l.hilt ?? DEFAULT_HILT) === DEFAULT_HILT && l.body !== "body-b" && !l.camo && !l.hop && !l.back && !l.worn && !l.charm;
 
 // ---------------------------------------------------------------------------------------------
 // Knife pool (progression.ts KnifePool): which knife is held. The pool itself never travels with a loadout: a replay
@@ -683,36 +700,41 @@ export function unpackRobe(s: string | null | undefined): { robePattern?: number
  * The loadout's continuation (v0.0.43): the fields that come after packLoadout's 16, in their own text, which replays
  * carry in their own trailer after every other one (replay.ts BHLX) so packLoadout's text, and every reader that drops
  * it past 200 characters, never changes. "" when there is nothing to carry (no trailer is written).
- *   "<charm>[;<charm options>]"
+ *   "<charm>[;<charm options>[;<worn>]]"
  * charm = the charm's id; options = two characters (B64, 12 bits: the cord's length step + 16 × the size step + 128 ×
- * the swing step + 2048 if it hangs from the pommel), only when one isn't its default. Later fields append after a ";".
+ * the swing step + 2048 if it hangs from the pommel), only when one isn't its default. worn (v0.1.0) = what else the
+ * bunny wears; empty fields before it are placeholders (";;wear-scarf" with no charm: a reader from before it sees no
+ * charm and stops). Later fields append after a ";".
  * At most 200 characters, like packLoadout's.
  */
 export function packLoadoutExt(l: CosmeticLoadout): string {
-  if (!l.charm) return "";
+  const tail = l.worn ? `;${l.worn}` : "";
+  if (!l.charm) return tail && `;${tail}`;
   const opt = l.charmLength !== undefined || l.charmSize !== undefined || l.charmSwing !== undefined || l.charmPommel;
-  if (!opt) return l.charm;
+  if (!opt) return l.charm + (tail && `;${tail}`);
   const step = (v: number | undefined, r: { min: number; step: number; default: number }) => ((v ?? r.default) - r.min) / r.step;
   const n = step(l.charmLength, CHARM_LENGTH) + 16 * step(l.charmSize, CHARM_SIZE) + 128 * step(l.charmSwing, CHARM_SWING) + (l.charmPommel ? 2048 : 0);
-  return `${l.charm};${b64(n, 2)}`;
+  return `${l.charm};${b64(n, 2)}${tail}`;
 }
 /**
  * Inverse of packLoadoutExt, as loadoutFor's fields ({} for nothing, an empty or malformed text, or an unknown charm:
- * loadoutFor then drops the rest). A malformed options field keeps the charm at its defaults.
+ * loadoutFor then drops the charm's fields). A malformed options field keeps the charm at its defaults.
  */
-export function unpackLoadoutExt(s: string | null | undefined): { charm?: string; charmLength?: number; charmSize?: number; charmSwing?: number; charmPommel?: true } {
+export function unpackLoadoutExt(s: string | null | undefined): { charm?: string; charmLength?: number; charmSize?: number; charmSwing?: number; charmPommel?: true; worn?: string } {
   if (!s || s.length > 200) return {};
-  const [charm, opt] = s.split(";");
-  if (!charm) return {};
+  const [charm, opt, item] = s.split(";");
+  const worn = item ? { worn: item } : {};
+  if (!charm) return worn;
   const n = opt && opt.length === 2 ? unb64(opt) : -1;
-  if (n < 0 || n >= 4096) return { charm };
+  if (n < 0 || n >= 4096) return { charm, ...worn };
   const at = (k: number, r: { min: number; step: number }) => r.min + k * r.step;
-  return { charm, charmLength: at(n & 15, CHARM_LENGTH), charmSize: at((n >> 4) & 7, CHARM_SIZE), charmSwing: at((n >> 7) & 15, CHARM_SWING), ...(n & 2048 ? { charmPommel: true as const } : {}) };
+  return { charm, charmLength: at(n & 15, CHARM_LENGTH), charmSize: at((n >> 4) & 7, CHARM_SIZE), charmSwing: at((n >> 7) & 15, CHARM_SWING), ...(n & 2048 ? { charmPommel: true as const } : {}), ...worn };
 }
 
-/** `l` with the continuation's fields (unpackLoadoutExt) checked and added: an unknown charm adds nothing. */
+/** `l` with the continuation's fields (unpackLoadoutExt) checked and added: an unknown charm or worn item adds nothing. */
 export function withLoadoutExt(l: CosmeticLoadout, s: string | null | undefined): CosmeticLoadout {
   const x = loadoutFor(unpackLoadoutExt(s));
+  if (x.worn) l = { ...l, worn: x.worn };
   if (!x.charm) return l;
   const { charm, charmLength, charmSize, charmSwing, charmPommel } = x;
   return { ...l, charm, ...(charmLength !== undefined ? { charmLength } : {}), ...(charmSize !== undefined ? { charmSize } : {}), ...(charmSwing !== undefined ? { charmSwing } : {}), ...(charmPommel ? { charmPommel } : {}) };

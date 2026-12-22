@@ -14,6 +14,7 @@ import { charmDef, charmMetrics } from "../../web/src/viewmodel/charms/meshes";
 import { PointCloud } from "../../web/src/viewmodel/charms/physics";
 import { charmClamp } from "../../web/src/viewmodel/charms/places";
 import type { CharmHang } from "../../web/src/viewmodel/charms/anchors";
+import { guardBesideHand, thumbShelf } from "./charm-shelf";
 
 const rig = vmRig();
 const hangOf = (h: CharmHang | null) =>
@@ -85,6 +86,7 @@ const RESTING: Case[] = [
     left: false,
     contact: "start",
   },
+  { knife: "carrot", hilt: null, glove: "knit", choice: { charm: "charm-eggtimer" }, left: false, contact: "late" },
 ];
 const CASES: Case[] = [...RESTING, ...RESTING.map((c) => ({ ...c, bare: true }))];
 
@@ -187,6 +189,8 @@ for (const c of CASES) {
       pommel: hangOf(fit.pommel),
       joints: fit.joints.map((j) => ({ bone: rig.bone(j.bone), p: j.p })),
       places: charmPlaces(c.knife),
+      guardBesideHand: guardBesideHand(c.knife),
+      shelf: thumbShelf(knife, c.glove),
       clamps: [false, true].map((pommel) => {
         const low = charmClamp(c.knife, pommel, 50, 80);
         const high = charmClamp(c.knife, pommel, 200, 140);

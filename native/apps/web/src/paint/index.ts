@@ -107,7 +107,7 @@ export function openPaintOptions(): void {
 /** Registered before the main menu, so Paint is available even before a map is loaded. */
 export function registerPaint(): void {
   registerSettingsSection("paint", () => [controls("Surface paint")], {
-    label: "Paint", icon: "paint", order: 45,
+    under: "practice", order: 45,
     reset: () => prefs.update((p) => (p.paint = { ...DEFAULT_PREFS.paint })),
   });
   registerPaintCommands({ place: requestPaint, clear: clearPaint, options: openPaintOptions });

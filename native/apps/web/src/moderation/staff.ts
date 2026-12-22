@@ -129,6 +129,10 @@ export const PERMISSIONS = {
   "analytics.read": "admin",
   /** The one-off achievement XP backfill (api/src/achievement-xp.ts): every player's level can move, so the owner's. */
   "progression.backfill": "owner",
+  /** Stop the desktop app's own updates (apps/api src/desktop-updates.ts). Any admin may stop a bad release. */
+  "desktop.pause": "admin",
+  /** Let a desktop app version install itself on players' computers, and on how many. */
+  "desktop.release": "owner",
   // --- the staff handbook (/docs, apps/api/src/docs.ts; pages in docs/)
   /** Read the handbook's staff pages. Admins for now; players with the Contributor badge read them too (no role). */
   "docs.read": "admin",
@@ -194,6 +198,8 @@ const LABELS: Record<Permission, string> = {
   "costs.read": "see what the servers cost",
   "analytics.read": "see player analytics",
   "progression.backfill": "pay achievement XP for achievements already held",
+  "desktop.pause": "pause desktop app updates",
+  "desktop.release": "open a desktop app version for updates",
   "docs.read": "read the staff handbook",
   "docs.admin": "read the handbook's admin pages",
   "staff.moderators": "add or remove moderators",

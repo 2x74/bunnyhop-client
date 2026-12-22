@@ -1,13 +1,12 @@
 // Build-time only: compile the site's original meshes, material recipes and procedural pose clips.
 // Runtime gameplay uses C++/OpenGL and Rust; this compiler is never embedded in the application.
-import { mkdir, writeFile, rm, readFile } from "node:fs/promises";
+import { mkdir, writeFile, rm } from "node:fs/promises";
 import * as THREE from "three";
 import { deflateSync } from "node:zlib";
 import { createHash } from "node:crypto";
 import { resolve } from "node:path";
 import { Builder } from "../../web/src/player/bunny/builder";
 import { concat, rig as bunnyRig } from "../../web/src/player/bunny/rig";
-import { buildBunnyGeometry } from "../../web/src/player/bunny/mesh";
 import { BunnyProcedural } from "../../web/src/player/bunny/procedural";
 import {
   CAPE_ITEM,
@@ -35,9 +34,12 @@ import { writePlayerMaterials } from "./export-player-materials";
 import { writeHopEffects } from "./export-hop-effects";
 import { assertPortableDirectory } from "./glsl-portable";
 import { writeCharms } from "./export-charms";
+import { knifeRigData } from "./knife-rig-data";
+import { heldStill, knifeGrip, knifeRest } from "./export-knife-rests";
+import { BODY_FITS, bodyWithMarkLast, writeSmallPrints, writeWorn } from "./export-worn";
 import { crownGeometry } from "../../web/src/player/bunny/crown";
 import { vmRig } from "../../web/src/viewmodel/rig";
-import { VmProcedural, PROC_DURATION, type VmAction } from "../../web/src/viewmodel/procedural";
+import { baseAction, VmProcedural, PROC_DURATION, type VmAction } from "../../web/src/viewmodel/procedural";
 import { buildFpHands } from "../../web/src/viewmodel/gloves/fp";
 import { fpCtx, tpCtx } from "../../web/src/viewmodel/knives/ctx";
 import { inspectSetFor } from "../../web/src/viewmodel/inspects/index";
@@ -62,7 +64,7 @@ import {
 import { fistFrames } from "../../web/src/player/bunny/gun-hold";
 import { holdData } from "./gun-hold-data";
 import { FINISH_STYLE, GLOVE_STYLE, GLOVE_STYLE_IDS, HAIR_DEFAULT, HILT_SKIN } from "../../web/src/loadout";
-import { FINISH_CODE } from "../../web/src/viewmodel/finishes/shader";
+import { FINISH_CODE, setFinishShape } from "../../web/src/viewmodel/finishes/shader";
 import { HILT_KIND_CODE } from "../../web/src/viewmodel/hilts/glsl";
 import { camoZoneColor } from "../../web/src/viewmodel/guns/camo";
 import { CAMO_KIND_CODE, CAMO_STAMP_CODE, CAMO_STYLE } from "../../web/src/camo";
@@ -96,24 +98,46 @@ const STRIDE = 26;
 /** The Cape lengths native carries (percent steps from the shortest); the website builds every 5. */
 const NATIVE_CAPE_STEP = 20;
 const EXTRA_ATTRIBUTES = ["backfx", "hairRoot"] as const;
-const pieces: Buffer[] = [];
-let byteOffset = 0;
-const put = (data: Float32Array) => {
-  const offset = byteOffset;
-  pieces.push(Buffer.from(data.buffer, data.byteOffset, data.byteLength));
-  byteOffset += data.byteLength;
-  return offset;
-};
 const meshes: Record<string, any> = {},
   entries: Record<string, any> = {};
+/** Each distinct array once: [floats, floats in a row or 0, compressed bytes], in file order (native_model_data.hpp). */
+const pieces: [number, number, number][] = [];
+const packed: Buffer[] = [];
 const blobs = new Map<string, number>();
-const putUnique = (v: Float32Array) => {
-  const key = createHash("sha256")
-    .update(new Uint8Array(v.buffer, v.byteOffset, v.byteLength))
-    .digest("hex");
+let byteOffset = 0;
+/**
+ * The rows as planes: per column the four bytes of each value in a plane of their own, each value the difference from
+ * the row above. Lossless, and a quarter smaller than the rows compressed as they are.
+ */
+function packPlanes(v: Float32Array, stride: number): Uint8Array {
+  const words = new Uint32Array(v.buffer, v.byteOffset, v.length);
+  const rows = v.length / stride;
+  const planes = new Uint8Array(v.byteLength);
+  for (let column = 0; column < stride; column++) {
+    const at = column * 4 * rows;
+    for (let row = 0; row < rows; row++) {
+      const above = row ? words[(row - 1) * stride + column] : 0;
+      const value = (words[row * stride + column] - above) >>> 0;
+      planes[at + row] = value & 255;
+      planes[at + rows + row] = (value >>> 8) & 255;
+      planes[at + rows * 2 + row] = (value >>> 16) & 255;
+      planes[at + rows * 3 + row] = value >>> 24;
+    }
+  }
+  return planes;
+}
+/** Adds the array unless it is there already, and returns its byte offset in the unpacked bundle. */
+const putUnique = (v: Float32Array, stride = 0) => {
+  if (!v.length) return 0;
+  const bytes = new Uint8Array(v.buffer, v.byteOffset, v.byteLength);
+  const key = createHash("sha256").update(bytes).digest("hex");
   const at = blobs.get(key);
   if (at !== undefined) return at;
-  const offset = put(v);
+  const compressed = deflateSync(stride ? packPlanes(v, stride) : bytes, { level: 9 });
+  const offset = byteOffset;
+  pieces.push([v.length, stride, compressed.length]);
+  packed.push(compressed);
+  byteOffset += v.byteLength;
   blobs.set(key, offset);
   return offset;
 };
@@ -202,9 +226,9 @@ function geometry(name: string, source: any) {
   }
   meshes[name] = {
     glowOffset: putUnique(smooth),
-    offset: putUnique(new Float32Array(unique)),
+    offset: putUnique(new Float32Array(unique), STRIDE),
     vertices: unique.length / STRIDE,
-    indexOffset: putUnique(new Float32Array(indices.buffer)),
+    indexOffset: putUnique(new Float32Array(indices.buffer), 1),
     indices: indices.length,
     ...(extras.length
       ? {
@@ -281,7 +305,14 @@ function bakeInspect(
     for (let i = 0; i < vr.names.length; i++) concat(W, i * 12, vr.inv, i * 12, S, i * 12);
     baked.set(S, f * S.length);
   }
-  return { name, duration: c.len, frames, offset: putUnique(baked), jointBones, angleOffset: putUnique(angles) };
+  return {
+    name,
+    duration: c.len,
+    frames,
+    offset: putUnique(baked, S.length),
+    jointBones,
+    angleOffset: putUnique(angles),
+  };
 }
 /**
  * Poses the gun's idle with one grip-idle field held at `value` (the animator writes its pose each update; this sets
@@ -317,27 +348,6 @@ function gunClipSeconds(def: GunDef, action: string): number {
  */
 function withoutRecoil(anim: GunAnimator) {
   (anim as unknown as { rv: Float64Array }).rv.fill(0);
-}
-/** What native needs to blend knife poses and move the hand (inspects/kit.ts Arm, inspects/runtime.ts blends). */
-function knifeRig() {
-  const arm = new Arm(vr);
-  const parts = [...new Set(KNIVES.flatMap((def) => def.joints ?? []))].map((name) => vr.bone(name));
-  const knife = new Set(arm.knife);
-  return {
-    parent: Array.from(vr.parent),
-    bind: Array.from(vr.bind),
-    inv: Array.from(vr.inv),
-    blend: [...arm.all.filter((i) => !knife.has(i)).sort((a, b) => a - b), ...arm.knife, ...parts],
-    hand: arm.hand,
-    helper: arm.helper,
-    knife: [...arm.knife, ...parts],
-    parts,
-    fingers: arm.fingers,
-    handBone: arm.handBone,
-    armBone: arm.armBone,
-    knifeHandle: arm.kb,
-    knifeParent: vr.bone("knife_Parent"),
-  };
 }
 for (const glove of GLOVE_STYLE_IDS) {
   const b = new Builder();
@@ -400,10 +410,20 @@ for (const def of GUNS) {
   const sil = bunnySilencerGeometry(def);
   if (sil) geometry(`tpsilencer:${def.id}`, onGunBones(sil));
 }
-// The web thumb stroke is periodic; keep its source period so the native idle loop closes without a jump.
-const bunnyflySource = await readFile(resolve(import.meta.dir, "../../web/src/viewmodel/knives/bunnyfly.ts"), "utf8");
-const bunnyflyPeriod = Number(bunnyflySource.match(/const IDLE_PERIOD = ([\d.]+)/)?.[1]);
-if (!(bunnyflyPeriod > 0 && bunnyflyPeriod < 15)) throw new Error("Bunnyfly idle period missing");
+/** The broad blades' half widths at the guard and the tip, which the finish shader spreads a pattern over. */
+function finishShapes(): Record<string, [number, number]> {
+  const uFinHalf = { value: new THREE.Vector2() };
+  const shapes: Record<string, [number, number]> = {};
+  for (const def of KNIVES) {
+    setFinishShape({ uFinHalf } as unknown as Parameters<typeof setFinishShape>[0], def.cosmeticId);
+    if (uFinHalf.value.x) shapes[def.id] = [uFinHalf.value.x, uFinHalf.value.y];
+  }
+  return shapes;
+}
+/** Samples a second of a knife's swings and draws. */
+const KNIFE_CLIP_RATE = 60;
+const knifeRests: Record<string, ReturnType<typeof knifeRest>> = {};
+const knifeGrips: Record<string, ReturnType<typeof knifeGrip>> = {};
 for (const glove of GLOVE_STYLE_IDS) {
   for (const def of KNIVES) {
     const proc = new VmProcedural(vr),
@@ -412,20 +432,30 @@ for (const glove of GLOVE_STYLE_IDS) {
       S = new Float32Array(W.length),
       clips = [];
     for (const action of ["idle", "draw", "slash1", "slash2", "stab"] as VmAction[]) {
-      const duration = action === "idle" ? (def.id === "bunnyfly" ? bunnyflyPeriod : 0) : PROC_DURATION[action],
-        frames = duration ? Math.ceil(duration * 60) + 1 : 1,
+      const duration = action === "idle" ? 0 : PROC_DURATION[action],
+        frames = duration ? Math.ceil(duration * KNIFE_CLIP_RATE) + 1 : 1,
         baked = new Float32Array(frames * S.length);
       for (let f = 0; f < frames; f++) {
-        const t = Math.min(duration, f / 60);
-        proc.pose(action, action === "idle" ? 0 : t, W);
+        const t = Math.min(duration, f / KNIFE_CLIP_RATE);
+        proc.pose(baseAction(action, def), t, W);
         hold.state.time = t;
         hold.apply(W, action, t, "procedural");
         finishPose(hold, W);
         for (let i = 0; i < vr.names.length; i++) concat(W, i * 12, vr.inv, i * 12, S, i * 12);
         baked.set(S, f * S.length);
       }
-      clips.push({ name: action, duration, frames, offset: putUnique(baked) });
+      clips.push({ name: action, duration, frames, offset: putUnique(baked, S.length) });
     }
+    // The hold with nothing added, which knife_play.hpp moves: the sway, the habits, a draw cut short.
+    proc.pose("idle", 0, W);
+    heldStill(hold, W);
+    finishPose(hold, W);
+    for (let i = 0; i < vr.names.length; i++) concat(W, i * 12, vr.inv, i * 12, S, i * 12);
+    clips.push({ name: "held", duration: 0, frames: 1, offset: putUnique(S.slice(), S.length) });
+    knifeGrips[`knife:${def.id}:${glove}`] = knifeGrip(hold);
+    knifeRests[def.id] ??= knifeRest(def, hold, vr, W);
+    // Every inspect is posed at one moment of the sway, so gloves share the frames where their fingers agree.
+    hold.state.time = 0;
     const inspect = inspectSetFor(def),
       arm = new Arm(vr);
     inspect.clips.forEach((c, j) => clips.push(bakeInspect(c, `inspect${j}`, def, proc, hold, arm, W, S)));
@@ -486,20 +516,23 @@ for (const glove of GLOVE_STYLE_IDS) {
             concat(poser.bonesW, i * 12, gr.hands.inv, i * 12, matrix, i * 12);
           baked.set(matrix, f * matrix.length);
         }
-        clips.push({ name: action + (silenced ? ":silenced" : ""), duration, frames, offset: putUnique(baked) });
+        const offset = putUnique(baked, matrix.length);
+        clips.push({ name: action + (silenced ? ":silenced" : ""), duration, frames, offset });
       }
     entries[`gun:${def.id}:${glove}`] = { bones: gr.count, meshes: [`hands:${glove}`, `fpgun:${def.id}`], clips };
   }
   console.log(`native assets: original knives/guns and ${glove} hands`);
 }
-for (const look of ["bunny", "tek", "plush", "bune"] as const)
-  for (const body of look === "bunny" ? (["classic", "feminine"] as const) : (["classic"] as const))
-    for (const glove of GLOVE_STYLE_IDS)
-      for (const hood of look === "bunny" ? (["up", "down"] as const) : (["up"] as const))
-        geometry(
-          `body:${look}:${body}:${glove}${hood === "down" ? ":down" : ""}`,
-          buildBunnyGeometry({ ...KNIVES[0], build: () => {} }, glove, look, body, hood),
-        );
+for (const fit of BODY_FITS)
+  for (const glove of GLOVE_STYLE_IDS) {
+    const name = `body:${fit.look}:${fit.body}:${glove}${fit.hood === "down" ? ":down" : ""}`;
+    const { geometry: bunny, markCorners } = bodyWithMarkLast(glove, fit);
+    geometry(name, bunny);
+    // Behind the Life Ring: the same buffers without the big mark on the back, whose triangles come last.
+    if (markCorners) meshes[`${name}:bare`] = { ...meshes[name], indices: meshes[name].indices - markCorners };
+  }
+writeSmallPrints(geometry);
+const worn = writeWorn(geometry);
 const headwearMesh = (name: string, g: THREE.BufferGeometry) => {
   const copy = g.clone();
   ensureHeadwear(copy);
@@ -611,7 +644,7 @@ const hatFits = Object.fromEntries(
         }
         baked.set(skin, f * skin.length);
       }
-      clips.push({ name: `${action}:${pitch}`, duration, frames, offset: putUnique(baked) });
+      clips.push({ name: `${action}:${pitch}`, duration, frames, offset: putUnique(baked, skin.length) });
     }
   entries.bunny = { bones: br.names.length, meshes: [], clips };
 }
@@ -663,15 +696,14 @@ function outfitPatterns(): Record<string, { kind: number[]; shape: number[]; col
 // The charms' meshes go in the same blob as everything else.
 const charms = writeCharms(geometry);
 await mkdir(directory, { recursive: true });
-const compressed = deflateSync(Buffer.concat(pieces), { level: 9 });
-await writeFile(resolve(directory, "viewmodels.bin.z"), compressed);
+await writeFile(resolve(directory, "viewmodels.bin.z"), Buffer.concat(packed));
 await rm(resolve(directory, "viewmodels.bin"), { force: true });
 await writeFile(
   resolve(directory, "viewmodels.json"),
   JSON.stringify({
-    version: 3,
+    version: 4,
     stride: STRIDE,
-    bytes: byteOffset,
+    pieces,
     weapons: ids.map((id) => (id === "knife" ? id : (gunById(id)?.id ?? ""))),
     meshes,
     entries,
@@ -708,6 +740,7 @@ await writeFile(
       sleeveAnchor: sleeveAnchor().at,
       firstPersonRobe: fpRobeUniform(0),
     },
+    worn,
     charms,
     hair: {
       hats: HAIR_HATS,
@@ -740,7 +773,9 @@ await writeFile(
       loop: null,
       cues: [],
     },
-    knifeRig: knifeRig(),
+    knifeRig: knifeRigData(),
+    knifeRests,
+    knifeGrips,
     gunMotion: Object.fromEntries(
       GUNS.map((d) => [
         d.id,
@@ -755,6 +790,7 @@ await writeFile(
     gunLowerSeconds: GUN_LOWER_SECONDS,
     gripIdle: { indexOff: GRIP_INDEX_OFF, leftOpen: GRIP_LEFT_OPEN },
     finishes: Object.fromEntries(Object.entries(FINISH_STYLE).map(([id, spec]) => [id, FINISH_CODE[spec.kind]])),
+    finishShapes: finishShapes(),
     hilts: Object.fromEntries(
       Object.entries(HILT_SKIN).map(([id, skin]) => [
         id,
@@ -802,8 +838,9 @@ for (const name of [
 ])
   await rm(resolve(directory, name + ".glsl"), { force: true });
 await assertPortableDirectory(directory);
+const packedBytes = packed.reduce((sum, piece) => sum + piece.length, 0);
 console.log(
-  `native original meshes/poses/cosmetics: ${(byteOffset / 1048576).toFixed(1)} MiB native data, ${(compressed.byteLength / 1048576).toFixed(1)} MiB packaged -> ${directory}`,
+  `native original meshes/poses/cosmetics: ${(byteOffset / 1048576).toFixed(1)} MiB native data, ${(packedBytes / 1048576).toFixed(1)} MiB packaged -> ${directory}`,
 );
 
 // Hosted actor clips share the pinned verifier decoder; package no procedural-only release.

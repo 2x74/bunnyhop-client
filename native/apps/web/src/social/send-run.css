@@ -1,0 +1,31 @@
+/* Sending a run or a challenge (social/send-run.ts). People use the dock's rows (dock.css). */
+dialog.sr-dialog { width: min(30rem, 94vw); }
+.sr-dialog .acct-body { gap: 0.8rem; }
+.sr-run { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 0.9rem; align-items: center; }
+.sr-art { width: 9.6rem; }
+.sr-run-text { display: grid; gap: 0.15rem; min-width: 0; }
+.sr-map { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: var(--w-ui); }
+.sr-board { font-size: var(--fs-sm); color: var(--dim); font-variant-numeric: tabular-nums; }
+.sr-board > b { color: var(--text); font-weight: var(--w-ui); margin-right: 0.35rem; }
+.sr-time { margin: 0; display: flex; align-items: baseline; gap: 0.7rem; font-variant-numeric: tabular-nums; }
+.sr-time > b { font-size: var(--fs-2xl); font-weight: var(--w-head); letter-spacing: -0.02em; line-height: 1.15; }
+.sr-place { color: var(--dim); font-weight: var(--w-ui); }
+.sr-place small { color: var(--faint); font-weight: var(--w-text); }
+.sr-people { display: grid; gap: 0.6rem; }
+.sr-modes { display: flex; }
+.sr-modes button { flex: 1 1 0; }
+.sr-dialog .fd-finder { margin: 0; padding: 0; }
+.sr-list { list-style: none; margin: 0 -0.4rem; padding: 0 0.4rem; max-height: min(38vh, 19rem); min-height: 3rem; overflow-y: auto; scrollbar-width: thin; }
+.sr-runs { max-height: min(56vh, 27rem); }
+.sr-row { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 0.75rem; padding: 0.4rem 0.3rem; }
+.sr-row-text { display: grid; gap: 0.05rem; min-width: 0; }
+.sr-gap { font-size: var(--fs-xs); color: var(--faint); font-variant-numeric: tabular-nums; }
+.sr-send.is-sent { opacity: 1; background: none; box-shadow: none; color: var(--gain); }
+.sr-lede { margin: 0; color: var(--dim); font-size: var(--fs-sm); }
+.sr-outside { display: flex; flex-wrap: wrap; gap: 0.4rem; padding-top: 0.8rem; border-top: 1px solid var(--line); }
+.sr-signin { display: grid; gap: 0.6rem; justify-items: start; }
+.sr-signin p { margin: 0; color: var(--dim); }
+@media (max-width: 30rem) {
+  .sr-art { width: 7rem; }
+  .sr-time > b { font-size: var(--fs-xl); }
+}

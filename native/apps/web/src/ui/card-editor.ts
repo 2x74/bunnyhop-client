@@ -8,7 +8,7 @@ import { NewTracker as IndicatorTracker } from "./new-tracker";
 // Also here, shared with the Loadout: the Loadout model (draft + saved choice, autosave) and the NewTracker ("new since
 // last seen" dots).
 
-import { api, ApiError, type CosmeticChoice, type MapBackgrounds, type Profile, type SupporterSettings } from "../api";
+import { api, ApiError, type CosmeticChoice, type MapBackgrounds, type PlayerCardView, type Profile, type RunCard, type SupporterSettings } from "../api";
 import { MAP_BG_MIN_FINISHERS, type MapBgView } from "../map-bg";
 import { styleLabel } from "../styles";
 import { formatTime } from "../timer";
@@ -43,6 +43,9 @@ import { flagList, type FlagList } from "./country-picker";
 import { countryFlag } from "./country-flag";
 import { countryCode, flagName } from "../countries";
 import { scrollCue } from "./scroll-cue";
+import { CardHistory, MAX_PINS, patchTo, togglePinned } from "./card-history";
+import type { ArrangeTools } from "./card-arrange";
+import { DEFAULT_PAGE, type ProfilePage } from "../profile-page";
 
 export const MAX_BADGES = 3;
 
@@ -163,7 +166,7 @@ export class Loadout {
     this.choice = { ...this.choice, ...patch };
     Object.assign(this.pending, patch);
     // Loadout items show at once (the preview stage and the game follow it); a refused save puts it back.
-    if (Object.keys(patch).some((k) => isLoadoutSlot(k) || k === "camo" || k === "hop" || k === "trail" || k === "hat" || k === "back" || k === "body" || k === "hairColor" || k === "hairLength" || k === "hairHighlight" || k === "maskOn" || k === "capeLength" || k === "capeColor" || k === "capeLining" || k.startsWith("robe") || k.startsWith("charm") || k === "knifePool")) this.syncLoadout();
+    if (Object.keys(patch).some((k) => isLoadoutSlot(k) || k === "camo" || k === "hop" || k === "trail" || k === "hat" || k === "back" || k === "worn" || k === "body" || k === "hairColor" || k === "hairLength" || k === "hairHighlight" || k === "maskOn" || k === "capeLength" || k === "capeColor" || k === "capeLining" || k.startsWith("robe") || k.startsWith("charm") || k === "knifePool")) this.syncLoadout();
     this.status = { kind: "saving", text: "Saving…" };
     this.emit();
     clearTimeout(this.timer);
@@ -210,13 +213,20 @@ export class Loadout {
     this.setBadges(next);
   }
 
-  setBadges(next: string[]): void {
+  /** Sends a waiting pick now, and answers once it is saved or refused. */
+  async settle(): Promise<void> {
+    clearTimeout(this.timer);
+    await this.flush();
+    await this.inflight;
+  }
+
+  async setBadges(next: string[]): Promise<void> {
     if (!this.current()) return;
     const before = this.badges;
     this.badges = next;
     this.status = { kind: "saving", text: "Saving…" };
     this.emit();
-    api.saveBadges(next,this.writes).then(
+    await api.saveBadges(next,this.writes).then(
       () => { if (this.current()) this.setStatus({ kind: "saved", text: "Saved" }); },
       (e) => {
         if (!this.current()) return;
@@ -305,10 +315,20 @@ export interface CardEditorOpts {
   onFlagPreview?: (code: string | null | undefined) => void;
   /** The profile flag was saved (null: none). */
   onFlag?: (code: string | null) => void;
+  /** Edit card → Runs: the runs on the card. `ids` [] = automatic. */
+  pins: { ids: () => string[]; known: (id: string) => RunCard | undefined; learn: (r: RunCard) => void; save: (ids: string[]) => Promise<void> };
+  /** Runs and Page (ui/card-arrange.ts), handed in: they need the map list, which this module's tests can't load. */
+  arrange: Pick<typeof import("./card-arrange"), "runsPart" | "pagePart">;
+  /** The card others see on your name (ui/hover-card.ts hoverCardBody). */
+  smallCard: (who: Profile["player"], view: PlayerCardView) => HTMLElement;
+  /** Edit card → Page: the page's settings were saved (they are on the profile already). */
+  onPage: () => void;
   done: () => void;
 }
 
 let lastPart: CardPart = "background";
+/** "What others see" stays as you left it. */
+let othersOpen = false;
 
 /**
  * Edit card → Title, for the overall Number One only: the title's colour (CosmeticChoice.rankColor, ranking.ts
@@ -432,12 +452,16 @@ export function cardEditor(p: Profile, lo: Loadout, news: NewTracker, o: CardEdi
   let hoverLook: SupporterLook | undefined;
   /** Edit card was left (Done, Esc, another tab): nothing here may reach the card any more. */
   let closed = false;
+  /** What the last preview laid over the saved card, for the small card too. */
+  let previewed: { c: Partial<CosmeticChoice>; l: SupporterLook } = { c: {}, l: {} };
   const show = () => {
     if (closed) return;
     const c = { ...tries.cosmetics(), ...hoverCos };
     o.onPreview(Object.keys(c).length ? c : null);
     const l = { ...tries.look(), ...hoverLook };
     o.onNamePreview?.(Object.keys(l).length ? l : undefined);
+    previewed = { c, l };
+    drawOthers();
   };
   const hover = (c: Partial<CosmeticChoice> | null, l?: SupporterLook) => {
     hoverCos = c;
@@ -464,10 +488,15 @@ export function cardEditor(p: Profile, lo: Loadout, news: NewTracker, o: CardEdi
   // A redraw (the map list arriving) replaces the grid under a resting pointer, and the new grid never sees it leave:
   // the panel itself ends any hover preview.
   body.addEventListener("pointerleave", () => hover(null));
+  // Undo and Put back (ui/card-history.ts), and the small card others see on your name.
+  const undoBtn = h("button.link-btn", { type: "button", disabled: true, title: "Take back your last change", onclick: () => void restore(history.undo()) }, "Undo") as HTMLButtonElement;
+  const resetBtn = h("button.link-btn", { type: "button", disabled: true, title: "Back to how it was when you started editing", onclick: () => void restore(history.reset()) }, "Put back") as HTMLButtonElement;
+  const othersBtn = h("button.link-btn", { type: "button", "aria-expanded": "false", "aria-controls": "ce-others", title: "The small card players see when they rest on your name", onclick: () => showOthers(!othersOpen) }, "What others see");
+  const others = h("div.ce-others#ce-others", { hidden: true });
   const doneBtn = h("button.btn.primary.ce-done", { type: "button", onclick: () => leave() }, "Done");
   const flagPreview = (code: string | null | undefined) => !closed && o.onFlagPreview?.(code);
   // Source order is the keyboard's: the parts, the choices, Done. (On screen the card and this line sit between.)
-  const el = h("section.ce", { "aria-label": "Edit your card" }, h("div.ce-head", null, tabs), body, h("div.ce-foot", null, note, doneBtn));
+  const el = h("section.ce", { "aria-label": "Edit your card" }, h("div.ce-head", null, tabs), body, h("div.ce-foot", null, note, h("div.ce-tools", null, undoBtn, resetBtn, othersBtn), doneBtn, others));
 
   /**
    * Leaving (ui/profile.ts calls it for Done, Esc and a tab switch alike): whatever was tried on comes off and the
@@ -483,6 +512,116 @@ export function cardEditor(p: Profile, lo: Loadout, news: NewTracker, o: CardEdi
   function leave(): void {
     close();
     o.done();
+  }
+
+  // --- undo, and back to the start: what is saved, as one value
+  interface Kept {
+    choice: CosmeticChoice;
+    badges: string[];
+    flag: string | null;
+    look: Record<LookKey, string | null> | null;
+    pins: string[];
+    page: ProfilePage;
+  }
+  const keep = (): Kept => ({ choice: { ...lo.choice }, badges: [...lo.badges], flag: countryCode(p.player.country), look: p.supporterSettings ? savedLook() : null, pins: [...o.pins.ids()], page: { ...(p.page ?? DEFAULT_PAGE) } });
+  const history = new CardHistory<Kept>(keep());
+  let restoring = false;
+  function mark(picked: boolean): void {
+    if (!restoring) history.see(keep(), picked);
+    drawTools();
+  }
+  function drawTools(): void {
+    undoBtn.disabled = restoring || !history.canUndo;
+    resetBtn.disabled = restoring || !history.changed;
+  }
+  /** Saves whatever differs from `to`, one after the other; the line says how it went, as for a pick. */
+  async function restore(to: Kept | null): Promise<void> {
+    if (!to || restoring) return;
+    restoring = true;
+    drawTools();
+    tries.clear();
+    show();
+    const cur = keep();
+    const cos = patchTo(cur.choice, to.choice);
+    if (Object.keys(cos).length) lo.apply(cos), await lo.settle();
+    if (String(cur.badges) !== String(to.badges)) await lo.setBadges(to.badges);
+    if (cur.flag !== to.flag) await saveFlag(to.flag);
+    const look = cur.look && to.look ? patchTo(cur.look, to.look) : {};
+    if (Object.keys(look).length) await saveLook(look as SupporterPatch);
+    if (String(cur.pins) !== String(to.pins)) await savePins(to.pins);
+    const page = patchTo(cur.page, to.page);
+    if (Object.keys(page).length) await savePage(page);
+    restoring = false;
+    // (A save that was refused leaves its part as it was: the buttons go by what is really there.)
+    history.see(keep(), false);
+    if (!closed) drawBody(), syncRail(), drawTools();
+  }
+
+  async function savePins(ids: string[]): Promise<void> {
+    say({ kind: "saving", text: "Saving…" });
+    try {
+      await o.pins.save(ids);
+      say({ kind: "saved", text: "Saved" });
+      mark(true);
+    } catch (e) {
+      say({ kind: "error", text: e instanceof ApiError ? e.message : "Couldn't save" });
+    }
+    refresh();
+  }
+  /** One save at a time, the newest last: clicks on the order's arrows come quicker than the answers. */
+  const pageWrites=profileWriteGuard(p.player.id);
+  let paging: Promise<void> = Promise.resolve();
+  function savePage(patch: Partial<ProfilePage>): Promise<void> {
+    const before = p.page ?? DEFAULT_PAGE;
+    p.page = { ...before, ...patch };
+    say({ kind: "saving", text: "Saving…" });
+    mark(true);
+    if (part === "page") drawBody();
+    drawOthers();
+    return (paging = paging.then(async () => {
+      try {
+        await api.savePage(patch,pageWrites);
+        if(!pageWrites.current())return;
+        o.onPage();
+        say({ kind: "saved", text: "Saved" });
+      } catch (e) {
+        if(!pageWrites.current())return;
+        p.page = { ...p.page!, ...Object.fromEntries(Object.keys(patch).map((k) => [k, before[k as keyof ProfilePage]])) };
+        mark(false);
+        if (part === "page") drawBody();
+        drawOthers();
+        say({ kind: "error", text: e instanceof ApiError ? e.message : "Couldn't save" });
+      }
+    }));
+  }
+  const drawRuns = o.arrange.runsPart(p, { ids: o.pins.ids, known: o.pins.known, toggle: (r) => (o.pins.learn(r), void savePins(togglePinned(o.pins.ids(), r.runId, MAX_PINS))), auto: () => (o.pins.ids().length ? void savePins([]) : undefined) });
+  const drawPage = o.arrange.pagePart(p, (patch) => void savePage(patch));
+  const arrange = (which: "runs" | "page"): ArrangeTools => ({ item: (look, name, x) => add(pickItem(look, name, x)), list: listOf, redraw: () => !closed && part === which && drawBody() });
+
+  // --- what others see: the small card (ui/hover-card.ts), following the picks and the try-ons
+  let small: PlayerCardView | null = null;
+  function drawOthers(): void {
+    othersBtn.setAttribute("aria-expanded", String(othersOpen));
+    others.hidden = !othersOpen;
+    if (!othersOpen || !small) return;
+    const l = previewed.l;
+    const c = { ...lo.choice, ...previewed.c };
+    const map = c.mapBg ? (p.mapBg?.map === c.mapBg ? p.mapBg : lo.heldMap(c.mapBg)) : null;
+    const view: PlayerCardView = { ...small, cosmetics: { frame: c.frame, background: c.background, title: c.title }, level: p.level, rank: p.rank, status: p.page?.status ?? null, cardBorder: p.player.cardBorder ?? null, cardEffect: p.player.cardEffect ?? null, hoverFx: null, ...(p.mapBg !== undefined ? { mapBg: "background" in previewed.c && !("mapBg" in previewed.c) ? null : map } : {}), ...(l.cardBorder !== undefined ? { cardBorder: l.cardBorder } : {}), ...(l.cardEffect !== undefined ? { cardEffect: l.cardEffect } : {}) };
+    const key = JSON.stringify([view, l, p.player, lo.badges]);
+    if (key === othersKey) return;
+    othersKey = key;
+    others.replaceChildren(o.smallCard({ ...p.player, ...l }, view));
+  }
+  let othersKey = "";
+  function showOthers(on: boolean): void {
+    othersOpen = on;
+    if (on && !small)
+      void api.playerCard(p.player.id).then(
+        (v) => ((small = v), closed || drawOthers()),
+        () => say({ kind: "error", text: "Couldn't load it" }),
+      );
+    drawOthers();
   }
 
   const listedIn = (x: CardPart) => COSMETICS.filter((c) => c.slot === x && shownCosmetic(c, lo.owned));
@@ -582,10 +721,10 @@ export function cardEditor(p: Profile, lo: Loadout, news: NewTracker, o: CardEdi
   }
 
   /** The look saved for this account (a supporter's), all off for anyone else. */
-  const savedLook = (): Record<LookKey, string | null> => {
+  function savedLook(): Record<LookKey, string | null> {
     const s = p.supporterSettings ?? null;
     return { nameColor: s?.nameColor ?? null, nameEffect: s?.nameEffect ?? null, nameColor2: s?.nameColor2 ?? null, nameFont: s?.nameFont ?? null, nameStyle: s?.nameStyle ?? null, avatarDeco: s?.avatarDeco ?? null, cardBorder: s?.cardBorder ?? null, cardEffect: s?.cardEffect ?? null, hoverFx: s?.hoverFx ?? null };
-  };
+  }
 
   async function saveLook(patch: SupporterPatch): Promise<void> {
     if (!supporter) return;
@@ -593,6 +732,7 @@ export function cardEditor(p: Profile, lo: Loadout, news: NewTracker, o: CardEdi
     say({ kind: "saving", text: "Saving…" });
     await supporter.save(patch);
     say(p.supporterSettings !== before ? { kind: "saved", text: "Saved" } : { kind: "error", text: "Not saved" });
+    mark(true);
   }
 
   /**
@@ -746,9 +886,11 @@ export function cardEditor(p: Profile, lo: Loadout, news: NewTracker, o: CardEdi
     flags?.mark(code);
     say({ kind: "saving", text: "Saving…" });
     try {
-      const r = await api.setCountry(code);
+      const r = await api.setCountry(code,pageWrites);
+      if(!pageWrites.current())return;
       p.player.country = r.country;
       o.onFlag?.(r.country);
+      mark(true);
       say({ kind: "saved", text: "Saved" });
     } catch (e) {
       say({ kind: "error", text: e instanceof ApiError ? e.message : "Couldn't save your flag" });
@@ -779,6 +921,8 @@ export function cardEditor(p: Profile, lo: Loadout, news: NewTracker, o: CardEdi
     body.dataset.part = part;
     body.setAttribute("aria-labelledby", `ce-tab-${part}`);
     if (part === "links") body.replaceChildren(linksEd.el);
+    else if (part === "runs") body.replaceChildren(...drawRuns(arrange("runs")));
+    else if (part === "page") body.replaceChildren(...drawPage(arrange("page")));
     else if (part === "flag") {
       body.replaceChildren(...flagPart());
       flags!.reveal();
@@ -900,10 +1044,14 @@ export function cardEditor(p: Profile, lo: Loadout, news: NewTracker, o: CardEdi
     if (!el.isConnected) return void off();
     said = null;
     refresh();
+    mark(lo.status.kind === "saving");
+    drawOthers();
   });
   drawBody();
   syncRail();
   drawNote();
+  drawTools();
+  if (othersOpen) showOthers(true);
   return { el, part: () => part, select, step, close };
 }
 

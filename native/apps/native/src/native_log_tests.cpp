@@ -11,6 +11,7 @@
 #include <iostream>
 #include <sstream>
 #include <stdexcept>
+#include <streambuf>
 #include <string>
 #include <thread>
 #include <vector>
@@ -227,6 +228,30 @@ void check_sdl_output() {
     check(!contains(text, "hidden-value"), "SDL's log wasn't scrubbed");
 }
 
+// A windowless Windows program has no console, so flushing its output fails. cerr is tied to cout and flushes it before
+// every line, which marked cout bad, and none of its later lines reached the log.
+struct DeadOutput : std::streambuf {
+    int sync() override { return -1; }
+};
+
+void check_dead_output() {
+    TemporaryFolder folder;
+    static DeadOutput dead;
+    auto *output = std::cout.rdbuf(&dead);
+    {
+        native::log::Session session;
+        native::log::open(folder.path);
+        std::cout << "before an error\n";
+        std::cerr << "an error\n";
+        std::cout << "after an error\n";
+    }
+    std::cout.rdbuf(output);
+    std::cout.clear();
+    const auto text = read_text(folder.log());
+    check(contains(text, "before an error"), "output is lost without a console");
+    check(contains(text, "after an error"), "output is lost after the first flush without a console");
+}
+
 void check_threads_keep_lines_whole() {
     constexpr int line_count = 200;
     TemporaryFolder folder;
@@ -295,6 +320,7 @@ int main(int argc, char **argv) {
         check_size_cap();
         check_unclean_exit_noted();
         check_unusable_folder();
+        check_dead_output();
         check_threads_keep_lines_whole();
         check_sdl_output();
 #ifndef _WIN32

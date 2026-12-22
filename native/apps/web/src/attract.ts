@@ -1,55 +1,48 @@
-// Attract mode: a map rendered live behind the main menu (darkened + blurred in CSS). Which map:
-// ui/featured.ts backgroundPick() (your latest PB with a replay, else the featured map).
-//
-//   - With a PB replay, your PB ghost runs the course with a chase camera that trails along the
-//     ghost's own path (so it never clips through walls).
-//   - Otherwise a slow cinematic tour: one dolly shot per checkpoint (info_teleport_destination,
-//     in course order), looking down the section; shot length is limited by a raycast so the camera
-//     stops short of walls.
+// Attract mode: a map rendered live behind the main menu (darkened + blurred in CSS). Which map: your own
+// (Settings → Graphics → Menus → Main menu maps; menu-maps.ts), taking turns when there are several, else
+// ui/featured.ts backgroundPick() (your latest PB with a replay, else the featured map). Each map is a Stage
+// (attract-stage.ts): your PB ghost with a chase camera, or a slow tour.
 //
 // Starts after first paint (the static gradient shows until the first frame is ready), renders at a
 // reduced resolution (it is blurred anyway), caps at ~60 fps, pauses while the tab is hidden, and
 // drops to a still frame on slow GPUs. prefers-reduced-motion and Settings → Graphics → Menu
 // background ("still" / "off") are respected. The downloaded BSP is handed to the game if you then
 // play the same map. Nothing here touches the simulation of the actual game (separate Core).
+//
+// Changing maps: the next stage is built in short slices while this one plays on, its first frame goes under a copy of
+// the last picture, and that fades away (menu-fade.ts). The old stage is freed right after. Maps only take turns while
+// the home screen is in view; never on a machine that's been found slow.
 
 import * as THREE from "three";
-import { disposeWorldTree as dispose } from "./world-resources";
-import { Core } from "./core";
-import { Ghost } from "./ghost";
-import { buildWorld, type WorldView } from "./render";
-import { volumesOf } from "./player/map-volumes";
-import { decodeReplay, replayStyle, sha256Hex } from "./replay";
-import { FRAME_STRIDE, simulate } from "./sim";
-import { formatTime } from "./timer";
-import { backgroundPick, featuredArtReady } from "./ui/featured";
-import { localName } from "./ui/account";
-import { PRECIPITATION_DENSITY, prefs, type MenuBackground } from "./ui/settings";
-import { backdropLive, backdropRendered, onBackdropWanted } from "./ui/backdrop";
+import { featuredArtReady, backgroundPick, chosenPick, forced } from "./ui/featured";
+import { fetchMapIndex } from "./ui/maps";
+import { prefs, type MenuBackground } from "./ui/settings";
+import { backdropLive, backdropRendered, onBackdropThaw, onBackdropWanted } from "./ui/backdrop";
+import { Stage, Superseded, type AttractInfo } from "./attract-stage";
+import { MenuFade } from "./menu-fade";
+import { MENU_MAP_MINUTES, dayMenuMap, nextMenuMap, parseTurn, usableMenuMaps, type MenuMapTurn } from "./menu-maps";
 
-export interface AttractInfo {
-  map: string;
-  author: string | null;
-  kind: "ghost" | "tour";
-  /** e.g. "Your PB · 00:18.340" or "Map tour". */
-  caption: string;
-}
-
-type Listener = (info: AttractInfo | null) => void;
+/** `loading`: the map being made ready to take its place. */
+type Listener = (info: AttractInfo | null, loading: string | null) => void;
 let info: AttractInfo | null = null;
+let loading: string | null = null;
 const listeners = new Set<Listener>();
 /** Subscribe to what the background is showing (null = nothing / static gradient). Calls fn now. */
 export function onAttractInfo(fn: Listener): () => void {
   listeners.add(fn);
-  fn(info);
+  fn(info, loading);
   return () => listeners.delete(fn);
 }
 function setInfo(i: AttractInfo | null): void {
   info = i;
-  for (const l of listeners) l(i);
+  for (const l of listeners) l(info, loading);
+}
+function setLoading(map: string | null): void {
+  if (loading === map) return;
+  loading = map;
+  for (const l of listeners) l(info, loading);
 }
 
-const EYE = 64;
 /**
  * Leaving the menu for a map (leave): a short pull back (anticipation), then a push forward that keeps accelerating
  * while the lens widens (a speed kick) until the loading screen's art slides over it.
@@ -79,11 +72,9 @@ const PERF_WINDOW_MS = 2000;
 const PERF_SLOW_MEDIAN_MS = 42;
 const PERF_SLOW_WINDOWS = 3;
 
-/** Source (x, y, z) -> three (x, z, -y). */
-const toThree = (x: number, y: number, z: number, out = new THREE.Vector3()) => out.set(x, z, -y);
-
+const REDUCED = "(prefers-reduced-motion: reduce)";
 function reducedMotion(): boolean {
-  return matchMedia("(prefers-reduced-motion: reduce)").matches;
+  return matchMedia(REDUCED).matches;
 }
 
 function mode(): MenuBackground {
@@ -91,219 +82,16 @@ function mode(): MenuBackground {
   return m === "still" || m === "off" ? m : "live";
 }
 
-// ---------------------------------------------------------------------------------------------
-// Camera directors
+/** Whose turn it is among your menu maps, on this device. */
+const TURN_KEY = "bunnyhop:menu-map";
+/** Picking maps one after another, or an account's settings arriving: only what's settled on is loaded. */
+const SETTLE_MS = 350;
+/** After a cut between two shots the picture is back in full (style.css: #game's opacity). */
+const CUT_MS = 600;
+const today = () => Math.floor(Date.now() / 86_400_000);
 
-interface Director {
-  /** Advance by dt seconds and position the camera. Returns true when a cut (fade) is wanted now. */
-  update(dt: number, camera: THREE.PerspectiveCamera): void;
-  /** Jump to a representative moment (still frames). */
-  still(camera: THREE.PerspectiveCamera): void;
-}
-
-interface Shot {
-  from: THREE.Vector3;
-  to: THREE.Vector3;
-  yaw: number;
-  sway: number;
-}
-
-/** Natural sort so t2 < t10 and stage names keep course order. */
-const natural = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" });
-
-function anchors(core: Core): { pos: [number, number, number]; yaw: number }[] {
-  const ents = core.entities();
-  const parse = (s: string | undefined) => (s ?? "").trim().split(/\s+/).map(Number);
-  const pick = (cls: RegExp) =>
-    ents
-      .filter((e) => cls.test(e.classname ?? "") && e.origin)
-      .sort((a, b) => natural.compare(a.targetname ?? "", b.targetname ?? ""))
-      .map((e) => {
-        const o = parse(e.origin);
-        const a = parse(e.angles);
-        return { pos: [o[0], o[1], o[2]] as [number, number, number], yaw: isFinite(a[1]) ? a[1] : 0 };
-      })
-      .filter((x) => x.pos.every(isFinite));
-  let list = pick(/^info_teleport_destination$/);
-  if (list.length < 2) list = [...pick(/^info_player_(start|counterterrorist|terrorist)$/), ...list];
-  // Drop near-duplicates (spawn grids, stacked destinations).
-  const out: typeof list = [];
-  for (const a of list) if (!out.some((b) => Math.hypot(a.pos[0] - b.pos[0], a.pos[1] - b.pos[1], a.pos[2] - b.pos[2]) < 160)) out.push(a);
-  return out;
-}
-
-class TourDirector implements Director {
-  private shots: Shot[] = [];
-  private i = 0;
-  private t = 0;
-  private readonly duration = 7.5;
-
-  constructor(core: Core, world: THREE.Object3D, private fade: (out: boolean) => void) {
-    const meshes: THREE.Object3D[] = [];
-    world.traverse((o) => {
-      if ((o as THREE.Mesh).isMesh && Array.isArray((o as THREE.Mesh).material)) meshes.push(o);
-    });
-    world.updateMatrixWorld(true);
-    const ray = new THREE.Raycaster();
-    const free = (from: THREE.Vector3, dir: THREE.Vector3, max: number) => {
-      ray.set(from, dir);
-      ray.far = max;
-      const hit = ray.intersectObjects(meshes, false)[0];
-      return hit ? hit.distance : max;
-    };
-    const up = new THREE.Vector3(0, 1, 0);
-    for (const a of anchors(core)) {
-      const yaw = (a.yaw * Math.PI) / 180;
-      const dir = new THREE.Vector3(Math.cos(yaw), 0, -Math.sin(yaw));
-      const eye = toThree(a.pos[0], a.pos[1], a.pos[2] + EYE);
-      const ahead = free(eye, dir, 900);
-      const behind = free(eye, dir.clone().negate(), 120);
-      const ceil = free(eye, up, 220);
-      const rise = Math.max(0, Math.min(110, ceil - 28));
-      const back = Math.max(0, Math.min(56, behind - 24));
-      const len = Math.max(0, Math.min(560, ahead - 150));
-      const from = eye.clone().addScaledVector(dir, -back).addScaledVector(up, Math.min(18, rise));
-      const to = eye.clone().addScaledVector(dir, len).addScaledVector(up, rise);
-      this.shots.push({ from, to, yaw, sway: (this.shots.length % 2 ? 1 : -1) * 0.12 });
-    }
-    if (!this.shots.length) {
-      // No entities to go by: slow orbit around the origin.
-      const c = new THREE.Vector3(0, 200, 0);
-      this.shots.push({ from: c.clone().add(new THREE.Vector3(-400, 0, 0)), to: c.clone().add(new THREE.Vector3(400, 80, 0)), yaw: 0, sway: 0.1 });
-    }
-  }
-
-  get count(): number {
-    return this.shots.length;
-  }
-
-  private place(camera: THREE.PerspectiveCamera, s: Shot, u: number): void {
-    camera.position.lerpVectors(s.from, s.to, u);
-    const yaw = s.yaw + s.sway * (u - 0.5);
-    const pitch = -0.1 - 0.06 * u;
-    const look = new THREE.Vector3(Math.cos(yaw) * Math.cos(pitch), Math.sin(pitch), -Math.sin(yaw) * Math.cos(pitch));
-    camera.lookAt(camera.position.clone().add(look));
-  }
-
-  update(dt: number, camera: THREE.PerspectiveCamera): void {
-    this.t += dt;
-    const d = this.duration;
-    if (this.t >= d) {
-      this.t -= d;
-      this.i = (this.i + 1) % this.shots.length;
-    }
-    // Fade through black around each cut (only when there is more than one shot).
-    if (this.shots.length > 1) this.fade(this.t > d - 0.55 || this.t < 0.08);
-    this.place(camera, this.shots[this.i], this.t / d);
-  }
-
-  still(camera: THREE.PerspectiveCamera): void {
-    this.place(camera, this.shots[Math.min(1, this.shots.length - 1)], 0.35);
-  }
-}
-
-class GhostDirector implements Director {
-  private t: number;
-  private readonly t0: number;
-  private readonly t1: number;
-  private cam = new THREE.Vector3();
-  private look = new THREE.Vector3();
-  private snapped = false;
-  private readonly n: number;
-
-  constructor(
-    private frames: Float32Array,
-    startTick: number,
-    endTick: number,
-    private ghost: Ghost,
-    private fade: (out: boolean) => void,
-  ) {
-    this.n = frames.length / FRAME_STRIDE;
-    this.t0 = Math.max(0, startTick - 90);
-    this.t1 = Math.min(this.n - 1, endTick + 110);
-    this.t = this.t0;
-  }
-
-  private p(t: number): [number, number, number] {
-    const [x, y, z] = this.ghost.positionAt(t);
-    return [x, y, z];
-  }
-
-  /** Per-tick teleport check (path discontinuity). */
-  private jumpAt(i: number): boolean {
-    const f = this.frames;
-    const a = i * FRAME_STRIDE;
-    const b = (i + 1) * FRAME_STRIDE;
-    return Math.abs(f[b] - f[a]) + Math.abs(f[b + 1] - f[a + 1]) + Math.abs(f[b + 2] - f[a + 2]) > 200;
-  }
-
-  private targets(t: number, cam: THREE.Vector3, look: THREE.Vector3): boolean {
-    const p = this.p(t);
-    // Camera sits on the ghost's own path ~210 units back (so it is always in open space).
-    let k = Math.floor(t);
-    let found = -1;
-    for (let back = 0; back < 220 && k > 0; back++, k--) {
-      if (this.jumpAt(k - 1)) break;
-      const f = this.frames;
-      const o = (k - 1) * FRAME_STRIDE;
-      if (Math.hypot(f[o] - p[0], f[o + 1] - p[1]) >= 210) {
-        found = k - 1;
-        break;
-      }
-    }
-    const ahead = this.p(Math.min(this.t1, t + 25));
-    toThree(ahead[0], ahead[1], ahead[2] + 36, look);
-    if (found >= 0) {
-      const c = this.p(found);
-      toThree(c[0], c[1], c[2] + EYE + 44, cam);
-      return true;
-    }
-    // Standing still / just teleported: first person from the ghost's eye, its own view direction.
-    const f = this.frames;
-    const o = Math.max(0, Math.min(this.n - 1, Math.floor(t))) * FRAME_STRIDE;
-    const yaw = (f[o + 4] * Math.PI) / 180;
-    toThree(p[0], p[1], p[2] + EYE, cam);
-    look.set(cam.x + Math.cos(yaw) * 300, cam.y - 30, cam.z - Math.sin(yaw) * 300);
-    return false;
-  }
-
-  update(dt: number, camera: THREE.PerspectiveCamera): void {
-    const prev = this.t;
-    this.t += dt * 100; // 100 tick
-    let cut = false;
-    if (this.t >= this.t1) {
-      this.t = this.t0;
-      cut = true;
-    } else {
-      for (let i = Math.floor(prev); i < Math.floor(this.t); i++) if (this.jumpAt(i)) cut = true;
-    }
-    this.fade(this.t > this.t1 - 45 || this.t < this.t0 + 12);
-    const trailing = this.targets(this.t, this.tmpCam, this.tmpLook);
-    this.ghost.root.visible = trailing;
-    // Animated runner along the path (positions itself; no tag: it is sized for close range).
-    this.ghost.showAt(this.t, true, dt, camera.position, { opacity: 0.7, trail: true, nearFade: false, tag: false }, this.t >= this.ghost.d.startTick);
-    if (cut || !this.snapped) {
-      this.cam.copy(this.tmpCam);
-      this.look.copy(this.tmpLook);
-      this.snapped = true;
-    } else {
-      const k = 1 - Math.exp(-dt / 0.22);
-      const kl = 1 - Math.exp(-dt / 0.12);
-      this.cam.lerp(this.tmpCam, k);
-      this.look.lerp(this.tmpLook, kl);
-    }
-    camera.position.copy(this.cam);
-    camera.lookAt(this.look);
-  }
-  private tmpCam = new THREE.Vector3();
-  private tmpLook = new THREE.Vector3();
-
-  still(camera: THREE.PerspectiveCamera): void {
-    this.t = this.t0 + (this.t1 - this.t0) * 0.4;
-    this.snapped = false;
-    this.update(0, camera);
-  }
-}
+/** The mode to run in: the setting, and never moving under "reduce motion". */
+const wantedMode = (): MenuBackground => (mode() === "live" && reducedMotion() ? "still" : mode());
 
 // ---------------------------------------------------------------------------------------------
 
@@ -317,24 +105,40 @@ export function attractLeave(): boolean {
   return !!current?.leave();
 }
 
+/** Puts one of your menu maps behind the menu now (the picker). Nothing happens in a run or with the background off. */
+export function showMenuMap(name: string): void {
+  current?.preview(name);
+}
+
+/** The menu background is here to show a map (the main menu, not a paused run). */
+export const menuMapShows = (): boolean => !!current;
+
 export class Attract {
-  private scene = new THREE.Scene();
-  private camera = new THREE.PerspectiveCamera(62, 1, 2, 60000);
-  private world: WorldView | null = null;
-  private effectTime = 12;
-  private updateEffects: (time: number) => void = () => {};
-  private director: Director | null = null;
-  /** The PB ghost runner, when there is one (disposed in stop()). */
-  private ghost: Ghost | null = null;
+  private stage: Stage | null = null;
+  /** The next stage, ready: it goes in with a frame of the loop. */
+  private next: Stage | null = null;
+  /** The map being made ready (null name: the automatic pick). */
+  private job: { name: string | null; ctl: AbortController; done: Promise<void> } | null = null;
+  private fade = new MenuFade();
   private raf = 0;
+  /** The loop has stopped behind a full screen; the thaw starts it again (wake). */
+  private parked = false;
   private last = 0;
+  /** When the picture was last faded out for a cut. */
+  private cutAt = 0;
   private stopped = false;
   private bsp: { name: string; bytes: Uint8Array } | null = null;
   private resScale = RES_SCALE;
+  /** Found slow (watchPerf): your maps don't take turns any more this visit. */
+  private slow = false;
   private perf = { since: 0, windowStart: 0, frames: [] as number[], slow: 0 };
   private live = false;
+  /** Seconds this map has been in view, and the day it was picked. */
+  private seen = 0;
+  private day = today();
+  private settling: ReturnType<typeof setTimeout> | undefined;
   private unwatch: (() => void) | null = null;
-  private onResize = () => this.director && this.mode !== "live" && this.renderStill();
+  private onResize = () => this.stage && !this.live && this.mode !== "off" && this.renderStill();
   /** leave() in progress (or over: the director stays paused and nothing is drawn until stop()). */
   private flight: { t0: number; from: THREE.Vector3; dir: THREE.Vector3; fov0: number; over: boolean } | null = null;
   private mode: MenuBackground;
@@ -345,8 +149,10 @@ export class Attract {
     private download: (map: string) => Promise<Uint8Array>,
     /** Draws a frame the way the game does (graphics/pipeline.ts: the chosen look); `time` is visual seconds. */
     private draw: (scene: THREE.Scene, camera: THREE.Camera, time: number) => void,
+    /** Starts compiling what `draw` needs of its own for a scene that's next (GraphicsPipeline.compileNext). */
+    private compileNext: (scene: THREE.Scene) => void,
   ) {
-    this.mode = reducedMotion() ? "still" : mode();
+    this.mode = wantedMode();
   }
 
   /** Starts loading the background map (no-op when disabled). `download` is the game's own BSP fetch. */
@@ -355,46 +161,60 @@ export class Attract {
     wasm: Promise<Uint8Array>,
     download: (map: string) => Promise<Uint8Array>,
     draw: (scene: THREE.Scene, camera: THREE.Camera, time: number) => void = (s, c) => renderer.render(s, c),
+    compileNext: (scene: THREE.Scene) => void = () => {},
   ): Attract {
-    const a = new Attract(renderer, wasm, download, draw);
+    const a = new Attract(renderer, wasm, download, draw, compileNext);
     current = a;
     let lastMode = a.mode;
+    let lastMaps = JSON.stringify(prefs.get().menuMaps);
     let redraw = 0;
-    a.unwatch = prefs.watch((p) => {
-      a.world?.setPotato(p.graphics.potato);
-      a.world?.setFullbright(p.graphics.fullbright);
-      a.world?.setFog(p.graphics.mapFog);
-      a.world?.setPropLighting(p.graphics.propLighting);
-      a.world?.setDetails(p.graphics.mapDetails);
-      a.world?.setPrecipitation(PRECIPITATION_DENSITY[p.graphics.precipitation]);
-      a.world?.setFrost(p.graphics.frost);
-      a.world?.setModelLighting(p.graphics.modelLighting);
-      const m = reducedMotion() ? "still" : mode();
+    const stopPrefs = prefs.watch((p) => {
+      a.stage?.applyPrefs();
+      a.next?.applyPrefs();
+      const maps = JSON.stringify(p.menuMaps);
+      if (maps !== lastMaps) {
+        lastMaps = maps;
+        a.settle(null);
+      }
+      const m = wantedMode();
       // Any settings change resizes the shared canvas (main.ts resize()), which clears it: a still frame (Still, or
       // reduced motion) is drawn again on the next frame, or the menu would sit on black until the window resizes.
       if (m === "still" && m === lastMode && !redraw)
         redraw = requestAnimationFrame(() => {
           redraw = 0;
-          if (a.mode === "still" && !a.live && a.director && !a.stopped) a.renderStill();
+          if (a.mode === "still" && !a.live && a.stage && !a.stopped) a.renderStill();
         });
       if (m === lastMode) return;
       lastMode = m;
       a.setMode(m);
     });
-    if (a.mode !== "off") void a.load();
+    // The system's "reduce motion" switched while the menu is open.
+    const motion = matchMedia(REDUCED);
+    const onMotion = () => {
+      if (wantedMode() !== lastMode) a.setMode((lastMode = wantedMode()));
+    };
+    motion.addEventListener("change", onMotion);
+    const stopThaw = onBackdropThaw(() => a.wake());
     // "Still" background (no loop): a freeze needs one frame to copy.
-    onBackdropWanted(() => {
-      if (!a.live && a.director && !a.stopped) a.renderStill();
+    const stopWanted = onBackdropWanted(() => {
+      if (!a.live && a.stage && !a.stopped) a.renderStill();
     });
+    const clock = setInterval(() => a.tick(), 1000);
+    addEventListener("resize", a.onResize);
+    a.unwatch = () => (stopPrefs(), stopThaw(), stopWanted(), clearInterval(clock), motion.removeEventListener("change", onMotion), removeEventListener("resize", a.onResize));
+    if (a.mode !== "off") void a.begin();
     return a;
   }
 
   leave(): boolean {
-    if (!this.live || this.stopped || this.flight || !this.director || !backdropLive() || reducedMotion()) return false;
+    clearTimeout(this.settling);
+    if (this.stage) this.drop(); // (the map being opened needs the machine more than the menu's next one)
+    if (!this.live || this.stopped || this.flight || !this.stage || !backdropLive() || reducedMotion()) return false;
     document.body.classList.remove("attract-cut");
+    const { camera } = this.stage;
     const dir = new THREE.Vector3();
-    this.camera.getWorldDirection(dir);
-    this.flight = { t0: performance.now(), from: this.camera.position.clone(), dir, fov0: this.camera.fov, over: false };
+    camera.getWorldDirection(dir);
+    this.flight = { t0: performance.now(), from: camera.position.clone(), dir, fov0: camera.fov, over: false };
     return true;
   }
 
@@ -418,9 +238,10 @@ export class Attract {
       w = u * u;
       if (u >= 1) f.over = true;
     }
-    this.camera.position.copy(f.from).addScaledVector(f.dir, d);
-    this.camera.fov = f.fov0 + LEAVE_FOV * w;
-    this.camera.updateProjectionMatrix();
+    const { camera } = this.stage!;
+    camera.position.copy(f.from).addScaledVector(f.dir, d);
+    camera.fov = f.fov0 + LEAVE_FOV * w;
+    camera.updateProjectionMatrix();
     return true;
   }
 
@@ -433,119 +254,192 @@ export class Attract {
     if (this.stopped) return;
     this.mode = m;
     if (m === "off") {
+      this.drop();
       this.halt();
       document.body.classList.remove("attract-live");
       setInfo(null);
       return;
     }
-    if (!this.director) {
-      void this.load();
-      return;
-    }
+    if (!this.stage) return void this.begin();
+    setInfo(this.stage.info);
     document.body.classList.add("attract-live");
     if (m === "still") {
       this.halt();
       this.renderStill();
     } else this.loop();
+    this.settle(null); // the maps may have changed while it was off
   }
 
-  private async load(): Promise<void> {
-    if (this.world || this.stopped) return;
-    try {
-      const pick = await backgroundPick(STYLE);
-      if (!pick || this.stopped) return;
-      const entry = pick.map;
-      // Let the menu paint and settle (the featured card's art is the LCP) before the download competes with it.
-      await new Promise((r) => setTimeout(r, 120));
-      await featuredArtReady(2500);
-      const bytes = await this.download(entry.name);
-      if (this.stopped) return;
-      this.bsp = { name: entry.name, bytes };
-      const core = await Core.create((await this.wasm) as Uint8Array<ArrayBuffer>);
-      if (this.stopped) return;
-      await idle();
-      core.loadMap(bytes);
-      await idle();
-      if (this.stopped) return;
-      const world = await buildWorld(core, this.renderer, { bsp: bytes });
-      if (this.stopped) return dispose(world.root);
-      // The snow's column map in short slices first (up to a few hundred ms of traces on some maps), so turning it on
-      // with setPrecipitation below never stalls the menu.
-      if (PRECIPITATION_DENSITY[prefs.get().graphics.precipitation] > 0) await world.preparePrecipitation();
-      if (this.stopped) return dispose(world.root);
-      const volumes = volumesOf(bytes); // the menu's ghost swims on its own map (not the registry's: a game map's)
-      this.world = world;
-      world.setPotato(prefs.get().graphics.potato);
-      world.setFullbright(prefs.get().graphics.fullbright);
-      world.setFog(prefs.get().graphics.mapFog);
-      world.setPropLighting(prefs.get().graphics.propLighting);
-      world.setDetails(prefs.get().graphics.mapDetails);
-      world.setPrecipitation(PRECIPITATION_DENSITY[prefs.get().graphics.precipitation]);
-      world.setFrost(prefs.get().graphics.frost);
-      world.setModelLighting(prefs.get().graphics.modelLighting);
-      this.effectTime = 12;
-      this.updateEffects = time => world.update(core.brushOrigins(), time, core.effectStates(), core.propAnims());
-      this.updateEffects(this.effectTime);
-      this.scene.add(world.root);
-      this.scene.onBeforeRender = (_r, _s, cam) => world.cull(cam);
-      const fade = (out: boolean) => document.body.classList.toggle("attract-cut", out);
+  // --- which map
 
-      let director: Director | null = null;
-      const bytesPB = pick.pbReplay;
-      if (bytesPB) {
-        try {
-          const replay = await decodeReplay(bytesPB);
-          if (replay.header.map === entry.name && replay.header.mapSha256 === (await sha256Hex(bytes as Uint8Array<ArrayBuffer>))) {
-            await idle();
-            const sim = simulate(core, replay, replay.header.zones, { frames: true });
-            if (sim.checkpointsMatch && sim.endTick && sim.frames) {
-              // The PB ghost runner (ghost.ts / player/model.ts); its name tag is hidden in GhostDirector.update.
-              const ghost = new Ghost({
-                kind: "pb",
-                track: sim.track,
-                style: replayStyle(replay.header),
-                name: `PB · ${replay.header.player || localName()}`,
-                frames: sim.frames,
-                startTick: sim.startTick,
-                endTick: sim.endTick,
-                tickInterval: Math.fround(replay.header.settings.tickInterval),
-                side: replay.side,
-                forward: replay.forward,
-                cosmetic: replay.cosmetic,
-                inspect: replay.inspect,
-                loadout: replay.loadout,
-              });
-              ghost.volumes = volumes;
-              this.ghost = ghost;
-              this.scene.add(ghost.root);
-              director = new GhostDirector(sim.frames, sim.startTick, sim.endTick, ghost, fade);
-              const time = sim.timer.status === "finished" ? sim.timer.timeMs() / 1000 : (sim.endTick - sim.startTick) * Math.fround(replay.header.settings.tickInterval);
-              setInfo({ map: entry.name, author: entry.author ?? null, kind: "ghost", caption: `Your PB · ${formatTime(time)}` });
-            }
-          }
-        } catch (e) {
-          console.warn("attract: PB replay unusable", e);
-        }
+  /** Your menu maps that can be shown (none: Automatic, or `?attract=` says which). */
+  private async mine(): Promise<string[]> {
+    const p = prefs.get().menuMaps;
+    return p.on && !forced() ? usableMenuMaps(p, await fetchMapIndex()) : [];
+  }
+
+  /** The map whose turn it is now, or null for the automatic pick. */
+  private async upNext(): Promise<string | null> {
+    const names = await this.mine();
+    const { every, shuffle } = prefs.get().menuMaps;
+    this.day = today();
+    if (every === "day") return dayMenuMap(names, shuffle, Date.now());
+    this.turn = nextMenuMap(names, shuffle, parseTurn(localStorage.getItem(TURN_KEY)));
+    return this.turn?.name ?? null;
+  }
+  private turn: ReturnType<typeof nextMenuMap> = null;
+
+  /** Notes that `name` had its turn (picked by hand: the round goes on without it). */
+  private took(name: string): void {
+    const was = parseTurn(localStorage.getItem(TURN_KEY));
+    const turn: MenuMapTurn = this.turn?.name === name ? this.turn.turn : { last: name, left: was.left.filter((m) => m !== name) };
+    this.turn = null;
+    try {
+      localStorage.setItem(TURN_KEY, JSON.stringify(turn));
+    } catch { /* storage full or blocked: the first map every time */ }
+  }
+
+  private async begin(): Promise<void> {
+    if (this.stage || this.job || this.stopped) return;
+    const name = await this.upNext().catch(() => null);
+    if (!this.stage && !this.job && !this.stopped && this.mode !== "off") this.show(name);
+  }
+
+  preview(name: string): void {
+    this.settle(name);
+  }
+
+  /** Soon: shows `name`, or without one makes sure the map on screen is still one of those chosen. */
+  private settle(name: string | null): void {
+    if (this.stopped || this.flight) return;
+    if (name) this.wish = name;
+    clearTimeout(this.settling);
+    this.settling = setTimeout(async () => {
+      const wish = this.wish;
+      this.wish = null;
+      const names = await this.mine().catch(() => null);
+      if (!names || this.stopped || this.flight || this.mode === "off") return;
+      if (!this.stage && !this.job) return void this.begin();
+      const coming = this.job ? this.job.name : this.next?.map ?? this.stage?.map ?? null;
+      if (wish && names.includes(wish)) {
+        if (wish !== coming) this.show(wish);
+      } else if (!names.length) {
+        if (!this.job || this.job.name) this.show(null);
+      } else if (!coming || !names.includes(coming)) this.show(await this.upNext());
+    }, SETTLE_MS);
+  }
+  private wish: string | null = null;
+
+  /** Every second: several maps take turns, while the home screen is what's being looked at. */
+  private tick(): void {
+    const p = prefs.get().menuMaps;
+    if (!p.on || p.maps.length < 2 || p.every === "visit" || !this.stage || this.job || this.next || this.slow || this.mode === "off" || this.flight) return;
+    if (document.hidden || document.body.dataset.screen !== "home" || !backdropLive() || document.body.classList.contains("leaving") || document.querySelector("dialog[open]")) return;
+    if (p.every === "day" ? today() === this.day : ++this.seen < MENU_MAP_MINUTES * 60) return;
+    this.seen = 0;
+    if ((navigator as { connection?: { saveData?: boolean } }).connection?.saveData) return;
+    void this.upNext().then((name) => {
+      if (name && name !== this.stage?.map && !this.job && !this.stopped && !this.flight) this.show(name);
+    }, () => {});
+  }
+
+  /** Makes a map ready and puts it on. A newer call takes the place of one still under way. */
+  private show(name: string | null): void {
+    const before = this.job?.done;
+    this.drop();
+    const ctl = new AbortController();
+    const done = (async () => {
+      await before; // (one extra map in memory at a time)
+      await this.ready(name, ctl.signal);
+      if (this.job?.ctl !== ctl) return;
+      this.job = null;
+      setLoading(null);
+    })();
+    this.job = { name, ctl, done };
+    setLoading(this.stage ? name : null);
+  }
+
+  /** Lets go of a map on its way. */
+  private drop(): void {
+    this.job?.ctl.abort();
+    this.job = null;
+    this.next?.dispose();
+    this.next = null;
+    setLoading(null);
+  }
+
+  private async ready(name: string | null, signal: AbortSignal): Promise<void> {
+    try {
+      const pick = name ? await chosenPick(name) : await backgroundPick(STYLE);
+      if (signal.aborted) return;
+      if (!pick) {
+        if (name && !this.stage) await this.ready(null, signal);
+        return;
       }
-      if (!director) {
-        director = new TourDirector(core, world.root, fade);
-        setInfo({ map: entry.name, author: entry.author ?? null, kind: "tour", caption: "Map tour" });
+      if (this.stage?.map === pick.map.name) return;
+      const gentle = !!this.stage;
+      if (!gentle) {
+        // Let the menu paint and settle (the featured card's art is the LCP) before the download competes with it.
+        await new Promise((r) => setTimeout(r, 120));
+        await featuredArtReady(2500);
       }
-      this.director = director;
-      if (this.stopped) return this.disposeGhost(); // stopped while the replay decoded: stop() never saw this ghost
-      addEventListener("resize", this.onResize);
-      // Warm up: upload textures with one render before revealing.
-      this.size();
-      director.still(this.camera);
-      this.renderer.compile(this.scene, this.camera);
-      if (this.mode === "off") return;
-      document.body.classList.add("attract-live");
-      if (this.mode === "still") this.renderStill();
-      else this.loop();
+      const download = async (map: string) => {
+        const bytes = await this.download(map);
+        if (!signal.aborted) this.bsp = { name: map, bytes };
+        return bytes;
+      };
+      const stage = await Stage.build(pick, { renderer: this.renderer, wasm: this.wasm, download, compileNext: this.compileNext, gentle, apart: gentle || !!name, signal });
+      if (name) this.took(name);
+      this.put(stage);
     } catch (e) {
+      if (e instanceof Superseded) return;
+      if (name && !signal.aborted) this.took(name); // (its turn is over all the same: the next one gets a go)
+      if (this.stage) return console.warn("attract: map not changed", e);
+      if (name) {
+        console.warn(`attract: ${name} didn't load, showing the automatic map`, e);
+        return this.ready(null, signal);
+      }
       console.warn("attract: background disabled", e);
       setInfo(null);
     }
+  }
+
+  private put(stage: Stage): void {
+    if (this.stage) {
+      stage.director.begin();
+      // In view and moving: with the next frame that isn't faded out for a cut. Otherwise now.
+      if (this.live && !this.parked) this.next = stage;
+      else this.swap(stage);
+      return;
+    }
+    this.stage = stage;
+    this.seen = 0;
+    if (this.mode === "off") return;
+    setInfo(stage.info);
+    document.body.classList.add("attract-live");
+    if (this.mode === "still") this.renderStill();
+    else this.loop();
+  }
+
+  /** The next map in the last one's place, under its fading picture when it's in view. */
+  private swap(stage: Stage): void {
+    const old = this.stage!;
+    const seen = this.mode !== "off" && backdropLive() && !document.hidden;
+    // (A still frame may have left the drawing buffer long ago: drawn again to be copied.)
+    if (seen && !this.live) this.renderStill();
+    if (seen) this.fade.hold(this.renderer.domElement);
+    this.next = null;
+    this.stage = stage;
+    this.seen = 0;
+    this.perf.since = this.perf.windowStart = performance.now();
+    this.perf.frames = [];
+    document.body.classList.remove("attract-cut");
+    if (this.mode !== "off") {
+      setInfo(stage.info);
+      if (!this.live) this.renderStill();
+    }
+    this.fade.release();
+    setTimeout(() => old.dispose());
   }
 
   private size(): void {
@@ -553,54 +447,73 @@ export class Attract {
     if (Math.abs(this.renderer.getPixelRatio() - pr) > 1e-3) this.renderer.setPixelRatio(pr);
     const c = this.renderer.domElement;
     if (c.width !== Math.floor(innerWidth * pr) || c.height !== Math.floor(innerHeight * pr)) this.renderer.setSize(innerWidth, innerHeight, false);
-    if (this.camera.aspect !== innerWidth / innerHeight) {
-      this.camera.aspect = innerWidth / innerHeight;
-      this.camera.updateProjectionMatrix();
-    }
+    this.stage!.aspect();
   }
 
   private renderStill(): void {
-    if (!this.director || this.stopped) return;
+    if (!this.stage || this.stopped) return;
     this.size();
-    this.director.still(this.camera);
-    this.updateEffects(12);
+    const time = this.stage.still();
     document.body.classList.remove("attract-cut");
-    this.draw(this.scene, this.camera, 12);
+    this.draw(this.stage.scene, this.stage.camera, time);
     backdropRendered(this.renderer.domElement);
   }
 
   private loop(): void {
     if (this.raf || this.stopped) return;
+    this.parked = false;
     this.last = performance.now();
     this.live = true;
     this.perf = { since: this.last, windowStart: this.last, frames: [], slow: 0 };
-    const frame = (now: number) => {
-      this.raf = requestAnimationFrame(frame);
-      const dtMs = now - this.last;
-      const menuFps = prefs.get().graphics.menuFps; // Settings → Graphics → FPS limit in menus
-      if (dtMs < Math.max(FRAME_MIN_MS, menuFps > 0 ? 1000 / menuFps : 0) - 1) return;
-      this.last = now;
-      const dt = Math.min(dtMs, 100) / 1000;
-      if (this.flight) {
-        if (!this.fly(now)) return;
-      } else this.director!.update(dt, this.camera);
-      // Behind a full menu screen: drawn once into the blurred still (ui/backdrop.ts), then skipped.
-      if (!backdropLive()) return;
-      this.effectTime += dt;
-      this.updateEffects(this.effectTime);
-      this.size();
-      this.draw(this.scene, this.camera, this.effectTime);
-      backdropRendered(this.renderer.domElement);
-      this.watchPerf(now, dtMs);
-    };
-    this.raf = requestAnimationFrame(frame);
+    this.raf = requestAnimationFrame(this.frame);
+  }
+
+  private frame = (now: number): void => {
+    this.raf = requestAnimationFrame(this.frame);
+    const dtMs = now - this.last;
+    const menuFps = prefs.get().graphics.menuFps; // Settings → Graphics → FPS limit in menus
+    if (dtMs < Math.max(FRAME_MIN_MS, menuFps > 0 ? 1000 / menuFps : 0) - 1) return;
+    this.last = now;
+    const dt = Math.min(dtMs, 100) / 1000;
+    if (this.flight) {
+      if (!this.fly(now)) return;
+    }
+    // Behind a full menu screen: drawn once into the blurred still (ui/backdrop.ts), then nothing runs until the thaw.
+    if (!backdropLive()) return this.park();
+    const stage = this.stage!;
+    const time = stage.advance(dt, !!this.flight);
+    if (!this.flight) {
+      document.body.classList.toggle("attract-cut", stage.cut);
+      if (stage.cut) this.cutAt = now;
+    }
+    this.size();
+    this.draw(stage.scene, stage.camera, time);
+    backdropRendered(this.renderer.domElement);
+    if (this.next && !this.flight && now - this.cutAt > CUT_MS) this.swap(this.next);
+    this.watchPerf(now, dtMs);
+  };
+
+  private park(): void {
+    cancelAnimationFrame(this.raf);
+    this.raf = 0;
+    this.parked = true;
+    if (this.next) this.swap(this.next);
+  }
+
+  /** A frame is wanted again (ui/backdrop.ts): the camera goes on from the still's picture. */
+  private wake(): void {
+    if (!this.parked || this.stopped) return;
+    this.parked = false;
+    this.last = this.perf.windowStart = performance.now();
+    this.perf.frames = [];
+    this.raf = requestAnimationFrame(this.frame);
   }
 
   /** Slow GPU: first lower the resolution, then fall back to a still frame (not persisted). */
   private watchPerf(now: number, dtMs: number): void {
     const p = this.perf;
-    if (document.hidden || dtMs > 250) {
-      // Tab switch / long hitch: start a fresh window (and give it a moment to settle).
+    if (document.hidden || dtMs > 250 || this.job) {
+      // Tab switch / long hitch / the next map being built: start a fresh window (and give it a moment to settle).
       p.windowStart = now;
       p.frames.length = 0;
       return;
@@ -617,6 +530,7 @@ export class Attract {
     if (p.slow < PERF_SLOW_WINDOWS) return;
     p.slow = 0;
     p.since = now; // re-warm after a change
+    this.slow = true;
     if (this.resScale > LOW_RES_SCALE) {
       this.resScale = LOW_RES_SCALE;
       console.info(`attract: median frame ${median.toFixed(1)} ms, lowering background resolution`);
@@ -630,7 +544,9 @@ export class Attract {
   private halt(): void {
     if (this.raf) cancelAnimationFrame(this.raf);
     this.raf = 0;
+    this.parked = false;
     this.live = false;
+    if (this.next) this.swap(this.next);
   }
 
   get running(): boolean {
@@ -642,23 +558,15 @@ export class Attract {
     if (this.stopped) return;
     this.stopped = true;
     if (current === this) current = null;
+    clearTimeout(this.settling);
+    this.drop();
     this.flight = null;
     this.halt();
     this.unwatch?.();
-    removeEventListener("resize", this.onResize);
+    this.fade.end();
     document.body.classList.remove("attract-live", "attract-cut");
-    if (this.world) dispose(this.world.root);
-    this.disposeGhost();
-    this.scene.clear();
-    this.world = null;
-    this.director = null;
+    this.stage?.dispose();
+    this.stage = null;
     setInfo(null);
   }
-
-  private disposeGhost(): void {
-    this.ghost?.dispose();
-    this.ghost = null;
-  }
 }
-
-const idle = () => new Promise<void>((r) => ("requestIdleCallback" in window ? requestIdleCallback(() => r(), { timeout: 300 }) : setTimeout(r, 16)));

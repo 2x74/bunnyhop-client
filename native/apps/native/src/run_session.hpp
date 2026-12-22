@@ -49,8 +49,24 @@ struct RunRecorder {
           const std::string &loadout,
           const std::string &charm = {});
     void resume_segment(BhContext *core);
-    // Writes the finished replay to `path` and returns the bytes written.
+    // Marks the next command's input in the replay's header, past a finish too: the next run's replay holds those
+    // commands. `run` is the timer before the command; without a recording there is nothing to mark.
+    void mark_input(BhContext *core, const BhRunState &run, const InputMarks &marks);
+    // Writes the finished replay to `path` and returns its bytes. A file that can't be written (a full disk) doesn't
+    // cost the run its upload: `saved` says whether there is one.
     std::string write(BhContext *core);
+    bool saved = true;
+
+    // A run or a practice attempt finished; its replay is written after this.
+    void finish();
+    // The recording goes on past the finish, so a run started again without a restart is recorded too, as on the
+    // website. Right after the finished replay is written, before the next step.
+    void carry_on(BhContext *core);
+    // The timer left the finish without a restart, back in a start zone: the next run needs next_attempt().
+    bool started_over(const BhRunState &run) const;
+    void next_attempt();
+    // A run is on after a finish and its recording didn't go on, so it can't be saved or submitted.
+    bool unrecorded(const BhRunState &run) const;
     nlohmann::json finish_event(
             uint32_t track,
             double seconds,
@@ -60,6 +76,10 @@ struct RunRecorder {
     ) const;
     // A finish past the ranked length: saved locally, never uploaded, so it carries no replay bytes.
     static nlohmann::json too_long_finish_event(uint32_t track);
+
+private:
+    bool finished_ = false;
+    bool mark_failed_ = false;
 };
 
 }  // namespace native

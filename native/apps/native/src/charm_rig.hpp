@@ -43,6 +43,8 @@ struct Fit {
     std::optional<Hang> pommel;
     std::vector<Joint> joints;
     bool offers_guard = true, offers_pommel = false;
+    // The guard's knot is beside the fingers, on the left of a right hand (knife.ts KnifeCharm.side).
+    bool guard_beside_hand = false;
     PointCloud solid, hands;
 };
 
@@ -63,6 +65,7 @@ struct Clamp {
 struct KnifePlaces {
     bool guard = true, pommel = false;
     Clamp at_guard, at_pommel;
+    bool guard_beside_hand = false;
 };
 
 // The options as drawn on this knife: the Cord and Size inside its clamps for the place the charm hangs at.
@@ -244,7 +247,8 @@ public:
            const Matrix34 &bone,
            const V3 &at,
            const std::vector<Collider> &colliders,
-           const std::vector<CloudInput> &clouds) {
+           const std::vector<CloudInput> &clouds,
+           double side = 0) {
         if (!def) return;
         const auto anchor = rig_detail::transform(bone, at);
         ChainInput in;
@@ -255,6 +259,7 @@ public:
         in.velocity = f.velocity;
         in.colliders = &colliders;
         in.clouds = &clouds;
+        in.side = side;
         chain.update(in);
         write(mount_bone,
               {bone[0], bone[4], bone[8]},
@@ -422,6 +427,13 @@ inline bool CharmRig::part_motion(
             s = {1, 1, u < blink_seconds ? std::max(l.amount, std::abs(std::cos(pi * u / blink_seconds))) : 1};
             return true;
         }
+        case LifeKind::tick: {
+            // Clockwork: still, then one step round with a hair of overshoot.
+            constexpr double tick_seconds = .06, overshoot = .35;
+            const double n = std::floor(clock / l.rate), u = std::min(1., (clock - n * l.rate) / tick_seconds);
+            angle = l.amount * (n - 1 + u + overshoot * std::sin(pi * u) * u);
+            return true;
+        }
         case LifeKind::bob:
         case LifeKind::rock:
             angle = l.amount * std::sin(2 * pi * l.rate * clock);
@@ -478,7 +490,9 @@ public:
             if (c.b && c.bone_b >= 0) at = rig_detail::concat(M.data(), bone(c.bone_b));
             colliders.push_back({a, c.b ? std::optional<V3>(rig_detail::transform(at, *c.b)) : std::nullopt, c.r});
         }
-        rig.update(f.dt, f.clock, f, E, hang->at, colliders, clouds);
+        const bool beside_hand = held && hang == &fit->guard && fit->guard_beside_hand;
+        const double side = !beside_hand ? 0 : f.left ? -1 : 1;
+        rig.update(f.dt, f.clock, f, E, hang->at, colliders, clouds, side);
     }
 
 private:

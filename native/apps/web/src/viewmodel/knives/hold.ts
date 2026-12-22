@@ -9,6 +9,7 @@
 //
 // Runtime cost: ~20 3x4 concats per frame. The carrot's hold is CARROT_HOLD (also procedural.ts's rest pose).
 
+import { DEFAULT_HABITS, playHabits } from "../habits";
 import { add, Builder, cross, dot, len, norm, scale, sub } from "../../player/bunny/builder";
 import { concat, invert34, xform, type V3 } from "../../player/bunny/rig";
 import { angleMatrix, fromAxes, identity, rotAbout } from "../math";
@@ -23,24 +24,25 @@ const D2R = Math.PI / 180;
 const FINGERS = ["Index", "Middle", "Ring", "Pinky"] as const;
 
 /**
+ * A hammer grip's thumb: its root swings over the front of the fist just below the guard, turned to face the fingers
+ * (oppose), so it arches over the handle and its tip rests on the index and middle finger, whatever the handle's
+ * thickness. (Before v0.1.0 it only closed toward the palm: on a thick grip it stayed ramrod straight with its side
+ * 0.3 units inside the index, on a slim one it hung in the air up to 0.6 units off the hand.)
+ */
+export const THUMB: Curl = { c: [30, 50, 65], spread: 0, oppose: -40 };
+
+/**
  * The carrot fist: the default hold (and procedural.ts's rest pose). The grip solver (wrapFingers) closes the four
  * fingers onto the grip and the thumb's MCP / IP onto the index finger (or the grip); the curls here are their limits.
- * The thumb's root crosses the front of the fist just below the guard, spread toward the index like a CS hammer grip
- * (v0.0.4's [-18, 28, 32] lay along the grip and put its tip ~1.25 units inside the guard).
  */
 export const CARROT_HOLD: HoldSpec = {
   index: { c: [78, 92, 75] },
   middle: { c: [82, 95, 75] },
   ring: { c: [86, 95, 75] },
   pinky: { c: [90, 92, 75] },
-  thumb: { c: [15, 40, 60], spread: 20 },
+  thumb: THUMB,
   wrap: { fingers: ["Index", "Middle", "Ring", "Pinky", "Thumb"], seat: -0.02 },
 };
-
-/** The straight holds' thumb (the carrot's: over the front of the fist, below the guard). */
-const STRAIGHT_THUMB = { c: [15, 40, 60] as V3, spread: 20 };
-/** The straight hold's thumb for slim grips (Daikon-tana, Candy Cane Shiv): further round, over the index. */
-export const SLIM_THUMB = { c: [18, 40, 60] as V3, spread: 30 };
 
 /**
  * Where a hammer grip's handle crosses the palm, as a fraction of the wrist -> knuckles length: across the base of the
@@ -304,6 +306,8 @@ export const GRIP_CONTACT = -0.03;
 const THUMB_FROM = [10, 22];
 /** Curls of a finger that has let go of the handle (KnifeState.loosen): open, a little bent. */
 const LOOSE: V3 = [4, 14, 10];
+/** The thumb off the grip (state.thumbOff), as inspects/common.ts opens it: root, joints, and its swing about the palm normal. */
+const THUMB_OFF = { c: [-35, 4, 6] as V3, spread: -15, detour: -65 };
 /** Closing rate per joint (proximal leads, like a hand closing on a handle: the palm side of the finger lands first). */
 const RATE = [2, 1, 0.8];
 /** How far a finger may sink into the knife while it closes (anything deeper stops that joint). */
@@ -326,18 +330,18 @@ export function wrapFingers(h: HandFrame, spec: HoldSpec, knife: Float32Array, w
     const key = f.toLowerCase() as "index";
     const target = spec[key];
     const skin = f === "Thumb" ? GRIP_SKIN[glove].thumb : GRIP_SKIN[glove].finger;
-    // The thumb rests on the knife or on the index finger wrapped round it (a hammer grip's thumb lies over it), with
+    // The thumb rests on the knife or on the index or middle finger wrapped round it (a hammer grip's thumb lies over them), with
     // its palm side: a glove's thumb skin (guards, wrap turns) is on its back, so it only counts against the knife.
-    const index = f === "Thumb" ? digitSegs(h, "Index", GRIP_SKIN[glove].finger) : null;
+    const over = f === "Thumb" ? [...digitSegs(h, "Index", GRIP_SKIN[glove].finger), ...digitSegs(h, "Middle", GRIP_SKIN[glove].finger)] : null;
     const pose = (ang: V3) => {
-      h.curl(f, { c: ang, spread: target.spread });
+      h.curl(f, { c: ang, spread: target.spread, oppose: target.oppose });
       segGaps(h, f, pts, skin, gaps);
-      if (!index) return;
+      if (!over) return;
       digitSegs(h, f, GRIP_SKIN[glove].finger).forEach((t, s) => {
         // (Not the thumb's metacarpal: its base and the index's sit side by side in the palm.)
         if (s === 0) return;
         let d = Infinity;
-        for (const q of index) d = Math.min(d, segSeg(t.a, t.b, q.a, q.b) - t.r - q.r);
+        for (const q of over) d = Math.min(d, segSeg(t.a, t.b, q.a, q.b) - t.r - q.r);
         gaps[s][0] = Math.min(gaps[s][0], d);
         gaps[s][1] = Math.min(gaps[s][1], d);
       });
@@ -387,7 +391,7 @@ export function wrapFingers(h: HandFrame, spec: HoldSpec, knife: Float32Array, w
       }
       close(ang, true);
     }
-    h.curl(f, { c: ang, spread: target.spread });
+    h.curl(f, { c: ang, spread: target.spread, oppose: target.oppose });
     out.set(f, ang);
   }
   return out;
@@ -455,7 +459,7 @@ export function solvedHold(spec: HoldSpec, r: VmRig = vmRig(), def: KnifeDef = c
   const h = handFrame(spec, r);
   const solved = wrapFingers(h, spec, holdKnife(h, spec, def), spec.wrap, def, glove);
   const out: HoldSpec = { ...spec };
-  for (const [f, c] of solved) out[f.toLowerCase() as "index"] = { c, spread: spec[f.toLowerCase() as "index"].spread };
+  for (const [f, c] of solved) out[f.toLowerCase() as "index"] = { ...spec[f.toLowerCase() as "index"], c };
   return out;
 }
 
@@ -499,6 +503,12 @@ export function handFrame(spec: HoldSpec, r: VmRig = vmRig()): HandFrame {
       rotAbout(axis, (c.c[k] * Math.PI) / 180, at(nm), tmp);
       concat(acc, 0, tmp, 0, acc2, 0);
       acc.set(acc2);
+      if (k === 0 && c.oppose) {
+        // About its own first segment, so the joints past it hinge round it.
+        rotAbout(norm(sub(at(names[1]), at(nm))), c.oppose * D2R, at(nm), tmp);
+        concat(acc, 0, tmp, 0, acc2, 0);
+        acc.set(acc2);
+      }
       const m = new Float32Array(12);
       concat(acc, 0, r.bind, B(nm) * 12, m, 0);
       posed.set(nm.replace("Right_", ""), m);
@@ -646,6 +656,8 @@ export class KnifeHold {
   /** Dev (knives/lab.ts): live overrides of the state after the knife's own pose. */
   devPose: ((s: KnifeState) => void) | null = null;
   private right: number[];
+  private leftArm: number[];
+  private curlThumb: { c: V3; spread?: number; oppose?: number } = { c: [0, 0, 0] };
   private arm: number;
   private helper: number[];
   private M = new Float32Array(12);
@@ -678,8 +690,9 @@ export class KnifeHold {
       return { i, parent, local };
     });
     this.rest = this.joints.map(() => 0);
-    this.state = { arm: { o: [0, 0, 0], a: [0, 0, 0] }, wrist: [0, 0, 0], offset: [0, 0, 0], local: null, angles: [...this.rest], show: 0, loosen: 0, lock: 0, thumb: [0, 0, 0], time: 0 };
+    this.state = { arm: { o: [0, 0, 0], a: [0, 0, 0] }, wrist: [0, 0, 0], offset: [0, 0, 0], local: null, angles: [...this.rest], show: 0, loosen: 0, lock: 0, thumb: [0, 0, 0], thumbOff: 0, fingers: [0, 0, 0, 0], left: [0, 0, 0], rest: 0, play: 0, drawT: 0, drawW: 0, time: 0 };
     this.right = [...r.subtree(r.bone("Root36")), this.kp, this.kb];
+    this.leftArm = r.subtree(r.bone("Root34"));
     this.arm = r.bone("Right_Arm");
     this.helper = ["Root98", "R_wrist_helper"].map((n) => r.bone(n));
   }
@@ -700,8 +713,12 @@ export class KnifeHold {
     s.loosen = 0;
     s.lock = 0;
     s.thumb[0] = s.thumb[1] = s.thumb[2] = 0;
+    s.fingers[0] = s.fingers[1] = s.fingers[2] = s.fingers[3] = 0;
+    s.left[0] = s.left[1] = s.left[2] = 0;
+    s.thumbOff = 0;
     for (let j = 0; j < this.rest.length; j++) s.angles[j] = this.rest[j];
     this.def.pose?.(action, t, s, src);
+    if (s.play > 0 && action !== "draw") playHabits(this.def.habits ?? DEFAULT_HABITS, s);
     this.devPose?.(s);
     const ho = this.hand * 12;
     const H = this.H;
@@ -750,8 +767,9 @@ export class KnifeHold {
     } else H.set(W.subarray(ho, ho + 12));
     const n = this.bones.length;
     for (let j = 0; j < n; j++) concat(H, 0, this.L, j * 12, W, this.bones[j] * 12);
-    if (s.loosen > 0) this.loosenFingers(W, H, Math.min(1, s.loosen));
-    if (s.thumb[0] || s.thumb[1] || s.thumb[2]) this.playThumb(W, H, s.thumb);
+    if (s.loosen > 0 || s.fingers[0] || s.fingers[1] || s.fingers[2] || s.fingers[3]) this.loosenFingers(W, H, Math.min(1, s.loosen), s.fingers);
+    if (s.left[0] || s.left[1] || s.left[2]) for (const i of this.leftArm) (W[i * 12 + 3] += s.left[0]), (W[i * 12 + 7] += s.left[1]), (W[i * 12 + 11] += s.left[2]);
+    if (s.thumb[0] || s.thumb[1] || s.thumb[2] || s.thumbOff > 0) this.playThumb(W, H, s.thumb, Math.min(1, s.thumbOff));
     const kb = this.kb * 12;
     if (s.offset[0] || s.offset[1] || s.offset[2]) {
       identity(this.T);
@@ -767,10 +785,10 @@ export class KnifeHold {
    * in front of them); the index a little less (with the thumb it keeps the safe handle). Each finger is re-curled
    * between its held and loose curls in bind space (like the solver), so it opens along its own joints.
    */
-  private loosenFingers(W: Float32Array, H: Float32Array, k: number): void {
+  private loosenFingers(W: Float32Array, H: Float32Array, k: number, each: readonly number[]): void {
     const { h, spec, curls } = this.loose;
     FINGERS.forEach((f, i) => {
-      const kk = f === "Index" ? k * 0.85 : k;
+      const kk = Math.max(f === "Index" ? k * 0.85 : k, Math.min(1, each[i]));
       const c = curls[i];
       h.curl(f, { c: [c[0] + (LOOSE[0] - c[0]) * kk, c[1] + (LOOSE[1] - c[1]) * kk, c[2] + (LOOSE[2] - c[2]) * kk], spread: spec[f.toLowerCase() as "index"].spread });
       for (let j = 1; j <= 3; j++) {
@@ -845,15 +863,21 @@ export class KnifeHold {
   }
 
   /** Re-curls the thumb by `d` (deg per joint) from its held curl, in bind space like loosenFingers. */
-  private playThumb(W: Float32Array, H: Float32Array, d: V3): void {
+  private playThumb(W: Float32Array, H: Float32Array, d: V3, off: number): void {
     const { h, spec, thumb } = this.loose;
-    const sp = spec.thumb.spread;
-    h.curl("Thumb", { c: [thumb[0] + d[0], thumb[1] + d[1], thumb[2] + d[2]], spread: sp });
+    const t = THUMB_OFF, held = spec.thumb.spread ?? 0;
+    this.curlThumb.c[0] = thumb[0] + (t.c[0] - thumb[0]) * off + d[0];
+    this.curlThumb.c[1] = thumb[1] + (t.c[1] - thumb[1]) * off + d[1];
+    this.curlThumb.c[2] = thumb[2] + (t.c[2] - thumb[2]) * off + d[2];
+    // (Out toward the wrist first, so it never drags across the guard on the way.)
+    this.curlThumb.spread = held + (t.spread - held) * off + t.detour * Math.sin(Math.PI * off);
+    this.curlThumb.oppose = spec.thumb.oppose;
+    h.curl("Thumb", this.curlThumb);
     for (let j = 1; j <= 3; j++) {
       concat(this.invHand, 0, h.bone(`Thumb0${j}`), 0, this.Lf, 0);
       concat(H, 0, this.Lf, 0, W, this.r.bone(`Right_Thumb0${j}`) * 12);
     }
-    h.curl("Thumb", { c: thumb, spread: sp });
+    h.curl("Thumb", { ...spec.thumb, c: thumb });
   }
 
   /** Applies state.local to Knife_Handle (after the inspect may have set it), then solves the extra bones. */
@@ -887,9 +911,9 @@ export function knifeToBind(knife: Float32Array, p: V3): V3 {
  * The usual hammer grip for a straight knife (carrot fist, the handle through it, edge (-y) toward the knuckles):
  * the carrot's knife frame turned about z (a quarter, plus 40° so the flat of the blade faces the camera in idle) and
  * shifted by `o` (carrot frame), seated on the palm, the fingers wrapped round its grip. `a` adds rotation (deg);
- * `thumb`: its root over the fist (a slim grip lets the index wrap closer in, so the thumb sits further round).
+ * `thumb`: another thumb than the hammer grip's.
  */
-export function straightHold(o: V3 = [0, 0, 0], a: V3 = [0, 0, 40], thumb: Curl = STRAIGHT_THUMB): HoldSpec {
+export function straightHold(o: V3 = [0, 0, 0], a: V3 = [0, 0, 40], thumb: Curl = THUMB): HoldSpec {
   return {
     ...CARROT_HOLD,
     thumb,

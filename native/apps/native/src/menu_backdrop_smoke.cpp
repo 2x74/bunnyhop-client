@@ -53,7 +53,7 @@ int main(int argc, char **argv) {
         }
         bool bounded_bsp = false;
         try {
-            native::load_backdrop_map(oversized, {});
+            native::begin_backdrop_map(oversized, {});
         } catch (const std::exception &e) {
             bounded_bsp = std::string(e.what()) == "Backdrop BSP exceeds 32 MiB";
         }

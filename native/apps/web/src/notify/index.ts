@@ -692,7 +692,7 @@ function kick(): void {
  * Counts `el`'s text from → to over `ms` (ease-out), calling `onStep` each time the number changes. Each change ticks
  * (count_tick, paced and rising, see TickPacer) unless a run is going.
  */
-export function countUp(el: HTMLElement, from: number, to: number, ms = 700, onStep?: () => void, fmt: (n: number) => string = String): void {
+export function countUp(el: HTMLElement, from: number, to: number, ms = 700, onStep?: () => void, fmt: (n: number) => string = String, mute = false): void {
   if (reduced() || from === to) {
     el.textContent = fmt(to);
     return;
@@ -705,7 +705,7 @@ export function countUp(el: HTMLElement, from: number, to: number, ms = 700, onS
     if (v !== shown) {
       shown = v;
       el.textContent = fmt(v);
-      if (!quiet() && el.isConnected) {
+      if (!mute && !quiet() && el.isConnected) {
         const rate = ticks.next(now());
         if (rate !== null) playSound("count_tick", 1, rate);
       }
@@ -818,10 +818,10 @@ export function ring(el: HTMLElement, color = "var(--accent)"): void {
 /**
  * A big word stamping onto the screen (an end-of-run "New PB", the verified place): from 1.7x down past 1 and back
  * (tixy's slam), with a soft thump as it lands (~45 ms in, where the ease reaches the 0.94 squash). Reduced motion: no
- * slam, the thump still marks it appearing.
+ * slam, the thump still marks it appearing. `mute`: no thump (it lands with a sound of its own).
  */
-export function stamp(el: Element, delay = 0): void {
-  window.setTimeout(() => (el as HTMLElement).isConnected && playSound("stamp"), reduced() ? delay : delay + 45);
+export function stamp(el: Element, delay = 0, mute = false): void {
+  if (!mute) window.setTimeout(() => (el as HTMLElement).isConnected && playSound("stamp"), reduced() ? delay : delay + 45);
   if (reduced()) return;
   el.animate({ transform: ["scale(1.7) rotate(-6deg)", "scale(0.94) rotate(1deg)", "scale(1.02)", "none"], opacity: [0, 1, 1, 1], offset: [0, 0.4, 0.7, 1] }, { duration: 460, delay, easing: "cubic-bezier(0.2, 0.9, 0.3, 1)", fill: "backwards" });
 }

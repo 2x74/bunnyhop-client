@@ -37,6 +37,8 @@ enum class Output { preview, webp, file };
 
 struct Spec {
     std::string outfit = "outfit-cream", loadout, pose = "holdup", knife = "knife-carrot", gun = "usp";
+    // The loadout's continuation (loadout.ts packLoadoutExt), for what else the bunny wears.
+    std::string continuation;
     Hand hand = Hand::knife;
     double moment = .5, tilt = 0, ears = 0, turn = 0, zoom = 1;
     Frame frame = Frame::bust;
@@ -251,6 +253,8 @@ inline std::optional<Spec> parse_spec(const nlohmann::json &s) {
         return std::nullopt;
     out.outfit = *outfit;
     out.loadout = *loadout;
+    // (An older menu sends none.)
+    out.continuation = text(s, "continuation", max_loadout_bytes).value_or("");
     out.pose = *pose;
     out.knife = *knife;
     out.gun = *gun;

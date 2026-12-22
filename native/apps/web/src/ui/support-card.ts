@@ -36,6 +36,8 @@ import { UNRANKED } from "../ranking";
 import { PREVIEW_LOOK, type LookPicks } from "../support-look";
 import { cardDesign, looksIn, startCard, SUPPORT_LOOKS, supportCardItems, type CardItemPart, type LookGroup } from "../support-page";
 import { nameStyleShown } from "../supporter-looks";
+import { SUPPORTER_EXTRAS } from "../supporter-extras";
+import { finishMark, FINISH_MARKS, MARK_SVG, setFinishMark, type FinishMarkId } from "../finish-mark";
 import { myProfile } from "./account-state";
 import { playerCard, updatePlayerCard, type CardOverrides, type SupporterLook } from "./card";
 import { cosmeticSwatch } from "./card-editor";
@@ -404,6 +406,7 @@ export function cardSection(o: {
   const l = o.look;
   let stale = false;
   let supporter = false;
+  let markTried: string | null = null;
   // The card's own parts being tried: the first Supporter frame, background and title, then whatever is picked.
   const part: Record<CardItemPart, string | null> = startCard();
   // The choice under the pointer (or with the keyboard's focus): shown on the card while it is there, never picked or
@@ -476,12 +479,31 @@ export function cardSection(o: {
       return row.el;
     });
   const group = (name: string, ...els: HTMLElement[]) => h("section.sp-group", { "aria-label": name }, h("h3.sp-h", null, name), ...els);
+  // Your own result (finish-mark.ts), off until its switch is on: kept on this device, so it is a supporter's to pick
+  // and only a look at the drawings for anyone else.
+  const markRow = SUPPORTER_EXTRAS.finishMark
+    ? optionRow({
+        key: "finishMark",
+        label: "Drawing",
+        aria: "Drawing under your time on a personal best",
+        choices: () => [{ id: null, name: "None" }, ...FINISH_MARKS],
+        current: () => (supporter ? finishMark() : markTried),
+        swatch: (id) => (id ? h("span.sp-mark", { "aria-hidden": "true", html: MARK_SVG[id as FinishMarkId] }) : h("span.sp-mark.sp-mark-none", null, "None")),
+        pick: (id) => {
+          if (supporter) setFinishMark(id as FinishMarkId | null);
+          else markTried = id;
+          markRow?.sync();
+        },
+      })
+    : null;
+  if (markRow) rows.push(markRow);
   const list = h(
     "div.sp-card-rows",
     null,
     group(GROUP_NAME.card, ...itemRows.map((r) => r.el), ...lookRows("card")),
     group(GROUP_NAME.avatar, ...lookRows("avatar")),
     group(GROUP_NAME.name, ...lookRows("name")),
+    ...(markRow ? [group("Your personal bests", markRow.el, h("p.sp-mark-note", null, "Shows on your own result when you beat your best time. Only you see it, on this device."))] : []),
   );
   // The edge fades while there are more rows below (the rows rest, so the fade is not a mask over moving things).
   scrollCue(list);
@@ -515,6 +537,7 @@ export function cardSection(o: {
       if (yes === supporter) return;
       supporter = yes;
       drawFoot();
+      markRow?.sync();
     },
   };
 }

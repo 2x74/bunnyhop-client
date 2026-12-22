@@ -245,7 +245,7 @@ void test_defaults_and_saved_settings() {
     assert(defaults["crosshairColor"] == "#4dff6a" && defaults["crosshairGap"] == 4);
     assert(defaults["fpsLimit"] == 1000);
     assert(defaults["hudLayoutWeb"]["fps"]["on"] == false);
-    assert(defaults["hudLayoutWeb"].size() == 26);
+    assert(defaults["hudLayoutWeb"].size() == 27);
     assert(defaults["hudLayoutWeb"]["jhud"]["on"] == false && defaults["hudLayoutWeb"]["ghostSpeed"]["on"] == false);
     assert(defaults["ghostOpacity"] == .55 && defaults["strafeTrainerSmoothing"] == 8);
     assert(defaults["strafeTrainerHints"] == false);
@@ -826,26 +826,196 @@ void test_ghost_progress() {
     assert(extras.place.empty());
 }
 
+native::Json earned_beat(unsigned id, const char *kind, unsigned ms, const char *name) {
+    return {{"id", id},
+            {"kind", kind},
+            {"ms", ms},
+            {"name", name},
+            {"lines", native::Json::array({"what it was for"})},
+            {"cues", native::Json::array({{{"id", std::string("cue_") + kind}, {"ms", 100}}})}};
+}
+
+// The website's hud/earned-plan.ts EarnedSequence and test/earned.test.ts: order, waits, and what a restart cuts off.
+void test_earned_rows() {
+    using native::Json;
+    const auto rows_owner = std::make_unique<native::EarnedRows>();
+    auto &rows = *rows_owner;
+    std::vector<std::string> played;
+    const auto play = [&](std::string_view id, float, float) {
+        played.emplace_back(id);
+    };
+    const auto landed = [&](unsigned id) {
+        for (size_t i = 0; i < rows.size(); ++i)
+            if (rows[i].id == id) return rows[i].landed >= 0;
+        return false;
+    };
+    const Json run = Json::array({earned_beat(1, "level", 850, "Level up"), earned_beat(2, "item", 1100, "Nebula")});
+    const Json standing = Json::array({earned_beat(3, "overall", 1000, ""), earned_beat(4, "title", 1700, "Elite")});
+    rows.begin(7, run, 10, false);
+    rows.tick(10.8, false, false, play);
+    assert(!landed(1) && !landed(3));
+    // The level waits for the standing, which takes its places first.
+    rows.tick(11, false, false, play);
+    assert(!landed(1));
+    rows.standing(standing, nullptr);
+    rows.tick(11.1, false, false, play);
+    assert(landed(3) && !landed(4) && played.empty());
+    rows.tick(11.25, false, false, play);
+    assert(played.size() == 1 && played[0] == "cue_overall");
+    rows.tick(12.15, false, false, play);
+    assert(landed(4) && !landed(1));
+    // A restart now: everything stops, and the two that had no turn are handed back once.
+    rows.stop();
+    const auto left = rows.take_left();
+    assert(left && left->generation == 7 && left->count == 2 && left->ids[0] == 1 && left->ids[1] == 2);
+    assert(!rows.take_left() && !rows.size());
+    played.clear();
+    rows.tick(20, false, false, play);
+    assert(played.empty());
+    // No standing: the rest goes on without it after a moment. A world record's own tune gets longer.
+    rows.begin(8, run, 30, true);
+    rows.tick(32.1, false, false, play);
+    assert(!landed(1));
+    rows.tick(32.3, false, false, play);
+    assert(landed(1) && !landed(2));
+    // Behind the menu the rows are just there, without sounds.
+    played.clear();
+    rows.tick(33.2, true, false, play);
+    assert(landed(2) && rows[1].still && played.empty());
+    rows.stop();
+    assert(!rows.take_left());
+    // An achievement the verdict had missed joins a row that is still to come, else it follows as its own.
+    const Json merge{
+            {"replaces", 1u},
+            {"joined", earned_beat(5, "achievement", 1100, "2 achievements")},
+            {"own", earned_beat(6, "achievement", 1100, "Night Owl")}
+    };
+    const Json first = Json::array({earned_beat(1, "achievement", 1100, "First Hop")});
+    rows.begin(9, first, 40, false);
+    rows.standing(Json::array(), merge);
+    assert(rows.size() == 1 && rows[0].id == 5 && rows[0].name.view() == "2 achievements");
+    rows.begin(10, first, 50, false);
+    rows.tick(53, false, true, play);
+    rows.standing(Json::array(), merge);
+    assert(rows.size() == 2 && rows[1].id == 6);
+}
+
+void test_result_card_rows() {
+    using native::Json;
+    const auto result_owner = std::make_unique<native::HudResult>();
+    auto &result = *result_owner;
+    const auto silent = [](std::string_view, float, float) {
+    };
+    result.restart_bind("KeyR");
+    result.finish(4, 12.345, 1, 13, true);
+    // Not this run's: nothing changes, and its rows are handed back for a card later.
+    result.earned_message(
+            "runEarned",
+            {{"generation", 3u}, {"beats", Json::array({earned_beat(9, "level", 850, "Level up")})}},
+            2,
+            true
+    );
+    const auto refused = result.earned.take_left();
+    assert(refused && refused->count == 1 && refused->ids[0] == 9 && !result.xp);
+    assert(!result.press("Enter", 2));
+    result.earned_message(
+            "runNext",
+            {{"generation", 4u},
+             {"map", "bhop_easyhop"},
+             {"tier", "T1"},
+             {"detail", "Next map, record 00:41.747"},
+             {"behind", "0.120 s behind Rose, #3"}},
+            2,
+            true
+    );
+    result.service({{"generation", 4}, {"status", "verified"}, {"pb", true}, {"rank", 3u}, {"prevRank", 16u}}, 3);
+    auto item = earned_beat(2, "item", 1100, "Nebula");
+    item["code"] = "KeyE";
+    item["key"] = "E";
+    item["side"] = "Equip";
+    auto overall = earned_beat(1, "overall", 1000, "");
+    overall["from"] = 1240u;
+    overall["to"] = 1228u;
+    overall["way"] = {{"was", .2}, {"now", .5}, {"from", "Gold"}, {"to", "39 points to Elite"}};
+    result.earned_message(
+            "runEarned",
+            {{"generation", 4u},
+             {"points", 120u},
+             {"xp", 450u},
+             {"xpNext", "90 XP to level 14"},
+             {"beats", Json::array({item})}},
+            3,
+            true
+    );
+    result.earned_message("runStanding", {{"generation", 4u}, {"beats", Json::array({overall})}}, 3.5, true);
+    assert(!result.press("KeyE", 3.6));
+    for (double now = 3.5; now < 9; now += .05)
+        result.earned.tick(now, false, false, silent);
+    DrawProbe probe;
+    {
+        NoAllocations no_allocations;
+        native::draw_result(probe, 1280, 720, 100, result, 9);
+    }
+    for (const auto *text :
+         {"Map rank #16 → #3",
+          "+120 pts",
+          "+450 XP",
+          "90 XP to level 14",
+          "#1,228",
+          "39 points to Elite",
+          "Nebula",
+          "Equip",
+          "Go again",
+          "0.120 s behind Rose, #3",
+          "bhop_easyhop",
+          "Next map, record 00:41.747"})
+        assert(probe.has(text));
+    assert(!probe.has("R to go again"));
+    // Everything stays on the screen at the largest HUD scale too.
+    for (const auto &[width, height] : {std::pair{1280, 720}, std::pair{1920, 1080}, std::pair{2560, 1440}})
+        for (const float percent : {50.f, 100.f, 175.f}) {
+            const native::HudGeometry geometry(width, height, percent);
+            assert(native::result_bottom(geometry, result, 9) <= geometry.height);
+        }
+    // The item's key works once, then says how it went; Enter works once.
+    const auto equip = result.press("KeyE", 9);
+    assert(equip && !equip->next && equip->item == 2 && !result.press("KeyE", 9));
+    result.earned_message("runWorn", {{"generation", 4u}, {"id", 2u}, {"ok", false}}, 9, true);
+    DrawProbe worn;
+    native::draw_result(worn, 1280, 720, 100, result, 9.1);
+    assert(worn.has("Couldn't equip it"));
+    const auto next = result.press("Enter", 9);
+    assert(next && next->next && !result.press("Enter", 9));
+    assert(native::result_press_script(*equip) == "window.bunnyhopNativeMenu?.onResultEquip?.(2)");
+    // A restart takes the card, its keys and its rows away at once.
+    result.reset();
+    assert(!result.visible(9.2) && !result.next.offered && !result.earned.take_left());
+    // Nothing to see while the HUD is hidden: all of it is told later.
+    result.finish(5, 12, 20, 13, true);
+    result.earned_message("runEarned", {{"generation", 5u}, {"beats", Json::array({item})}}, 21, false);
+    assert(result.earned.take_left()->count == 1);
+    // The card for that comes after standing still for a moment, counted from when it was asked for.
+    native::LaterCard later;
+    assert(!later.take(30, true) && !later.take(40, true));
+    later.set({{"title", "New finish: Nebula"}, {"text", "For Tier 4"}, {"sound", "unlock"}});
+    assert(!later.take(41, true) && !later.take(43, true) && !later.take(43.4, false) && !later.take(44, true));
+    assert(!later.take(46.4, true) && later.take(46.6, true) && !later.take(60, true));
+}
+
 void test_results_toasts_and_room_widgets() {
     const auto result_owner = std::make_unique<native::HudResult>();
     auto &result = *result_owner;
     result.finish(4, 12.345, 1, 13, true);
     assert(result.delta && *result.delta < 0 && result.stamp == native::ResultStamp::pending);
     assert(result.status_line.view() == "Submitting…");
-    result.service({{"generation", 3}, {"status", "verified"}, {"announcer", "wr"}}, 4, 1.5);
+    result.service({{"generation", 3}, {"status", "verified"}, {"announcer", "wr"}}, 1.5);
     assert(result.stamp == native::ResultStamp::pending);
-    result.service({{"generation", 4}, {"status", "uploading"}}, 4, 1.5);
+    result.service({{"generation", 4}, {"status", "uploading"}}, 1.5);
     assert(result.status_line.view() == "Verifying replay…");
     result.service(
-            {{"generation", 4},
-             {"status", "verified"},
-             {"announcer", "wr"},
-             {"rank", 1u},
-             {"rewards", native::Json::array({{{"title", "+120 XP"}, {"detail", "New hat unlocked"}}})}},
-            4,
-            1.5
+            {{"generation", 4}, {"status", "verified"}, {"announcer", "wr"}, {"rank", 1u}, {"rankOf", 603u}}, 1.5
     );
-    assert(result.status_line.view() == "Rank #1" && result.record_started == 1.5);
+    assert(result.status_line.view() == "Map rank #1 of 603" && result.record_started == 1.5);
     assert(result.daily_line.empty());
     result.service(
             {{"generation", 4},
@@ -854,7 +1024,6 @@ void test_results_toasts_and_room_widgets() {
              {"rank", 1u},
              {"daily", "Daily Challenge: 1st of 40"},
              {"dailyGood", true}},
-            4,
             1.5
     );
     assert(result.daily_line.view() == "Daily Challenge: 1st of 40" && result.daily_good);
@@ -865,7 +1034,7 @@ void test_results_toasts_and_room_widgets() {
         native::draw_result(result_probe, 1280, 720, 100, result, 2);
     }
     // Confetti goes under the words; the hint waits two seconds.
-    assert(result_probe.has("World record") && result_probe.has("+120 XP") && result_probe.has("Rank #1"));
+    assert(result_probe.has("World record") && result_probe.has("Map rank #1"));
     assert(result_probe.has("Daily Challenge: 1st of 40"));
     assert(!result_probe.has("R to go again") && !result_probe.particle_after_text);
     DrawProbe settled_probe;
@@ -875,33 +1044,52 @@ void test_results_toasts_and_room_widgets() {
     DrawProbe unbound_probe;
     native::draw_result(unbound_probe, 1280, 720, 100, result, 3.5);
     assert(!unbound_probe.has("to go again"));
-    assert(!result.visible(16));
-    result.service(
-            {{"generation", 4},
-             {"status", "verified"},
-             {"xp", 120u},
-             {"level", {{"level", 12u}}},
-             {"achievements", native::Json::array({"First finish"})}},
-            4,
-            2
-    );
-    assert(result.reward_count == 3);
-    assert(result.rewards[0].title.view() == "+120 XP");
-    assert(result.rewards[1].title.view() == "Level 12");
-    assert(result.rewards[2].detail.view() == "First finish");
-    result.service({{"generation", 3}, {"status", "verified"}, {"xp", 999u}}, 4, 2);
-    assert(result.rewards[0].title.view() == "+120 XP");
-    result.service({{"generation", 4}, {"status", "rejected"}}, 4, 2);
+    // It stays until the next attempt, as on the website.
+    assert(result.visible(600));
+    result.service({{"generation", 4}, {"status", "rejected"}}, 2);
     assert(result.status_bad && native::result_word(result).empty());
     result.finish(6, 10, 3, 12.5, true);
-    result.service({{"generation", 6}, {"status", "verified"}, {"rank", 3u}, {"prevRank", 16u}}, 6, 3);
-    assert(result.status_line.view() == "Rank #16 → #3");
-    result.service({{"generation", 6}, {"status", "verified"}, {"rank", 3u}, {"prevRank", 3u}}, 6, 3);
-    assert(result.status_line.view() == "Rank #3");
+    result.service({{"generation", 6}, {"status", "verified"}, {"rank", 3u}, {"prevRank", 16u}}, 3);
+    assert(result.status_line.view() == "Map rank #16 → #3");
+    result.service({{"generation", 6}, {"status", "verified"}, {"rank", 3u}, {"prevRank", 3u}}, 3);
+    assert(result.status_line.view() == "Map rank #3");
     result.finish(5, 0.05, 3, 12.5, true);
     result.too_short(native::too_short_line);
     assert(!result.delta && native::result_word(result).empty());
     assert(result.status_bad && result.status_line.view() == "Under 0.1 s, too short to count");
+    // The reason, not that there is one: the server's, the run service's, or neither.
+    result.finish(7, 10, 3, 12.5, true);
+    const auto line = [&](native::Json message) {
+        message["generation"] = 7;
+        result.service(message, 3);
+        return result.status_line.view();
+    };
+    assert(line({{"status", "rejected"}, {"id", "r1"}, {"message", "start zone left at 412 u/s"}})
+           == "Not accepted: start zone left at 412 u/s.");
+    assert(line({{"status", "rejected"}, {"id", "r1"}}) == "Not accepted: the replay didn't check out.");
+    assert(line({{"status", "rejected"}, {"message", "run is 7 ticks, under the 10-tick minimum"}})
+           == "Not submitted: run is 7 ticks, under the 10-tick minimum.");
+    assert(line({{"status", "kept"},
+                 {"message",
+                  "The server refused this run: this map build has been superseded. Replay remains in your local "
+                  "native archive."}})
+           == "The server refused this run: this map build has been superseded.");
+    assert(line({{"status", "kept"},
+                 {"sendsLater", true},
+                 {"message", "The replay could not reach the server. It uploads by itself once the server answers."}})
+           == "The replay could not reach the server. It uploads by itself later.");
+    assert(line({{"status", "kept"}}) == "Saved on this device.");
+    assert(line({{"status", "rejected"}, {"message", std::string(300, 'x')}}).ends_with("x…"));
+    // The next attempt doesn't take the card's verdict away. Once the card is gone, a run that didn't make it says so.
+    const native::Json refused{{"generation", 7}, {"status", "rejected"}, {"id", "r1"}, {"message", "bad clock"}};
+    assert(!native::earlier_run_toast(result, refused, 4));
+    result.reset();
+    assert(native::earlier_run_toast(result, refused, 60) == "Earlier run. Not accepted: bad clock.");
+    result.finish(8, 10, 61, 12.5, true);
+    assert(native::earlier_run_toast(result, refused, 62) == "Earlier run. Not accepted: bad clock.");
+    assert(!native::earlier_run_toast(result, {{"generation", 7}, {"status", "verified"}}, 62));
+    result.failed("Not submitted.");
+    assert(result.status_bad && native::result_word(result).empty());
     native::Toasts toasts;
     for (unsigned i = 0; i < 8; ++i)
         toasts.push(std::to_string(i), 1);
@@ -945,6 +1133,8 @@ void test_movement_widgets_and_restart() {
     const auto extras_owner = std::make_unique<native::HudExtras>();
     auto &extras = *extras_owner;
     extras.contract({{"pb", 12.345}, {"spectators", {"Watcher"}}, {"ghostButtons", native::left}});
+    extras.show_world_record(11.9);
+    assert(extras.pb.view() == "PB 12.345s" && extras.world_record.view() == "WR 11.900s");
     BhRunState run{};
     run.track = 1;
     run.split_count = 3;
@@ -963,6 +1153,12 @@ void test_movement_widgets_and_restart() {
     );
     for (const auto label : {"Start Pre", "Offset -1", "FJT", "LJ 275.50", "Watcher", "Practice", "Stage", "Ghost"})
         assert(probe.has(label));
+    // The practice keys follow the binds, and go with their setting.
+    assert(options.practice_keys == "C save \xC2\xB7 X load \xC2\xB7 Z noclip" && probe.has("C save"));
+    settings["binds"]["cpTeleport"] = native::Json::array();
+    assert(native::HudPreferences::from(settings).practice_keys == "C save \xC2\xB7 Z noclip");
+    settings["practiceShowKeys"] = false;
+    assert(native::HudPreferences::from(settings).practice_keys.empty());
     // The map line names the bonus; its own line only shows where the player put it.
     assert(!probe.has("Bonus"));
     settings["hudLayout"]["track"] = {{"x", 50}, {"y", 30}};
@@ -1119,10 +1315,15 @@ void test_crosshair_pixels() {
 // Layout codes made by the website's encodeLayout (hud/layout.ts): its Classic layout, and one with a moved timer,
 // the FPS counter on and a minimal keys overlay.
 constexpr const char *web_classic_code =
-        "bhl1.CocAAPXEMocAAPdoMocC0PdULYcAAPPkK4cAAPmOMocAAPiUMgcAAPq6MoQAAAR-MgQDUgR-KAYAlv7UMgQAAP2oMoAAeACgMoL"
+        "bhl1.C4cAAPXEMocAAPdoMocC0PdULYcAAPPkK4cAAPmOMocAAPiUMgcAAPq6MoQAAAR-MgQDUgR-KAYAlv7UMgQAAP2oMoAAeACgMoL"
         "_iACgMgAAeAHCMoYAePgwMoj_dP8kMgEAAAiYOQf9EvXEMgQAAPrsKwQAAPvwKwQAAPjGMoMAeP2oMoQAAAFAMgQAAP2oMgcC0PXELYY"
-        "AeP7UMgFkB____5qjsg";
+        "AeP7UMgL_iAGQMgFkB____5qjsg";
 constexpr const char *web_custom_code =
+        "bhl1.C4cAAPXEMoEE0gH0RocC0PdULYcAAPPkK4cAAPmOMocAAPiUMgcAAPq6MoQAAAR-MgQDUgR-KAYAlv7UMgQAAP2oMoAAeACgMoL"
+        "_iACgMoAAeAHCMoYAePgwMoj_dP8kMgEAAAiYOQf9EvXEMgQAAPrsKwQAAPvwKwQAAPjGMoMAeP2oMoQAAAFAMgQAAP2oMgcC0PXELYY"
+        "AeP7UMgL_iAGQMgI8Bf-2PZqjsg";
+// The same custom layout from before the world record was an element (version 10).
+constexpr const char *web_version_10_code =
         "bhl1.CocAAPXEMoEE0gH0RocC0PdULYcAAPPkK4cAAPmOMocAAPiUMgcAAPq6MoQAAAR-MgQDUgR-KAYAlv7UMgQAAP2oMoAAeACgMoL"
         "_iACgMoAAeAHCMoYAePgwMoj_dP8kMgEAAAiYOQf9EvXEMgQAAPrsKwQAAPvwKwQAAPjGMoMAeP2oMoQAAAFAMgQAAP2oMgcC0PXELYY"
         "AeP7UMgI8Bf-2PZqjsg";
@@ -1143,6 +1344,7 @@ void test_new_elements_in_old_layouts() {
     layout.erase("jhud");
     layout.erase("ghostSpeed");
     layout.erase("voice");
+    layout.erase("wr");
     native::save_settings(file, {{"hudLayoutWeb", layout}});
     const auto settings = native::load_settings(file);
     std::filesystem::remove(file);
@@ -1162,6 +1364,7 @@ void test_presets_keep_personal_elements() {
         const auto moved = native::patch_settings(settings, native::hud_preset(id, settings), false);
         assert(moved.at("hudLayoutWeb").at("jhud").at("on") == true);
         assert(moved.at("hudLayoutWeb").at("ghostSpeed").at("on") == false);
+        assert(moved.at("hudLayoutWeb").at("wr").at("on") == false);
         assert(native::hud_layout_is_preset(moved, id));
     }
 }
@@ -1223,6 +1426,8 @@ void test_layout_codes() {
     assert(older && older->at("hudLayoutWeb").at("timer") == custom->at("hudLayoutWeb").at("timer"));
     assert(older->at("hudLayoutWeb").at("jhud") == defaults.at("hudLayoutWeb").at("jhud"));
     assert(older->at("hudLayoutWeb").at("ghostSpeed") == defaults.at("hudLayoutWeb").at("ghostSpeed"));
+    const auto version_10 = native::decode_hud_layout(web_version_10_code);
+    assert(version_10 && version_10->at("hudLayoutWeb") == custom->at("hudLayoutWeb"));
     const auto version_9 = native::decode_hud_layout(web_version_9_code);
     assert(version_9 && version_9->at("hudLayoutWeb").at("timer") == custom->at("hudLayoutWeb").at("timer"));
     assert(version_9->at("hudLayoutWeb").at("voice") == defaults.at("hudLayoutWeb").at("voice"));
@@ -1319,6 +1524,8 @@ int main() {
     test_merged_menu_contracts();
     test_tags_and_race_picker();
     test_ghost_progress();
+    test_earned_rows();
+    test_result_card_rows();
     test_results_toasts_and_room_widgets();
     test_movement_widgets_and_restart();
     test_prespeed_clock();

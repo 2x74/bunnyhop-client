@@ -116,28 +116,34 @@ export const thumper: GunDef = {
     wrap: ["Middle", "Ring", "Pinky", "Thumb"],
     seat: -0.02,
   },
+  // v0.1.0: the support hand comes in from the left the way two hands hold a pistol: its palm on the grip's open flank, its
+  // fingers round the firing hand's under the guard, its thumb under the other. It used to follow the gun's own line,
+  // which aimed its forearm at the lens: a foreshortened sleeve over the grip and both gloves.
   left: {
-    o: [-0.51, 0.0, -3.02],
-    up: [0.45, 0, 0.89],
-    fwd: [0.876, -0.173, -0.443],
+    o: [-0.35, 0.16, -2.45],
+    up: [0.27, 0.1, 0.95],
+    fwd: [0.72, -0.68, -0.12],
     index: { c: [62, 70, 50] },
     middle: { c: [70, 80, 60] },
     ring: { c: [76, 84, 62] },
     pinky: { c: [80, 84, 60] },
-    thumb: { c: [10, 4, 4], spread: -26 },
+    thumb: { c: [2, 2, 2], spread: -40 },
     wrap: ["Index", "Middle", "Ring", "Pinky"],
     proxy: [[gripAt(0.9, GRIP_DEPTH + 0.55), gripAt(GRIP_LEN - 0.2, GRIP_DEPTH + 0.5), 0.75]],
   },
   places: {
-    mag: { o: gripAt(GRIP_LEN + 0.55, 0.95), up: [UP[0], 0, UP[1]], fwd: [FWD[0], 0, FWD[1]] },
-    rack: { o: [0.25, 0.95, 0.75], up: [-1, 0, 0], fwd: [0, 0, 1] },
+    // The palm under the base, the fingers up round the body, the arm from the lower left (straight from behind put the
+    // sleeve over the whole gun).
+    mag: { o: gripAt(GRIP_LEN + 0.55, 0.95), up: [0.25, 0.52, 0.82], fwd: [0.42, -0.78, 0.4] },
+    // Over the top of the slide from the left, the fingers across it (they closed on air below it).
+    rack: { o: [-0.2, 0.65, 1.8], up: [-1, 0, 0], fwd: [0, -0.64, 0.77] },
   },
   // 0.6 lower than v0.0.28 (-3.6) since the v0.0.29 default framing (viewmodel/defaults.ts) lifts the hands: the support
   // cuff stays under the grip instead of standing up in front of the gloves.
-  frame: { o: [18, -5.2, -4.2], a: [0, 6, -5] },
-  // v0.0.38 gun grips: the support elbow where its wrist rests near neutral (about 15 deg extension, 20 ulnar; it sat
-  // at 27 and 28, the hand cocked down off a steep forearm): both arms reach out to the gun.
-  elbows: { R: [10, -20, -24], L: [6.45, -1.3, -7.1] },
+  frame: { o: [18, -5.2, -4.65], a: [0, 6, -5] },
+  // Both arms open into a V below the gun: the support forearm leaves by the bottom left (v0.1.0; see `left`).
+  elbows: { R: [10, -20, -24], L: [9, 5, -21] },
+  workElbow: [9, 7, -28],
   trigger: TRIGGER,
   muzzle: [6.8, 0, 0.78],
   eject: { p: [2.7, -0.3, 1.45], dir: [-0.1, -0.85, 0.5] },

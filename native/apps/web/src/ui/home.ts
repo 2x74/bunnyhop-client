@@ -12,23 +12,25 @@ import { getPB, onPBChange } from "../pb";
 import { clampTier, tierLabel, tierName, tierNum } from "../tiers";
 import { formatTime } from "../timer";
 import { accountChip, me, myProfile } from "./account";
-import { suggestNextMaps } from "../progression";
 import { RECAP_MIN_RUNS, recapOfferedYear } from "../recap";
 import { profileNotices } from "./unlocks";
-import { STYLE_DEFS } from "../styles";
+import { logoIntro } from "../brand/motion";
 import { wordmark } from "./brand";
 import { icon } from "./icons";
 import { SUPPORT_ICON } from "./support";
 import { hopIndicator } from "./hop";
 import { arrowNav, h } from "./dom";
 import { backgroundPick, featuredArtReady, markFeaturedArtReady } from "./featured";
-import { fetchMapIndex, onlineMaps, prewarmMapRows, tierOf, type MapEntry } from "./maps";
+import { fetchMapIndex, onlineMaps, orderOf, prewarmMapRows, tierOf, type MapEntry } from "./maps";
+import { easiestFirst } from "../map-list";
 import { mapArt, observeThumbs, prefetchThumbs } from "./thumbs";
 import { recentRecords } from "./home-records";
+import { lostSlot } from "../social/lost-records";
 import { dailyHiddenByCss, dailySeen, homeDaily, homeDailyWait, noteDaily } from "./home-daily";
-import { dailyNow, dailyPlayHref, timeLeft, forgetDaily } from "../daily/state";
+import { dailyNow, dailyPlayHref, forgetDaily } from "../daily/state";
 import { onCssStatus } from "../custom-css";
 import { liveNow } from "./home-live";
+import { continueMap, dailyToday, suggestedMaps, weeklyGauntlet } from "../home-data";
 import { landRows } from "./land";
 import { selectedStyle } from "./style-picker";
 import { onlineSummary } from "./servers";
@@ -36,9 +38,8 @@ import { openFeedback } from "../feedback/state";
 import { openInbox, withInboxBadge } from "../inbox/state";
 import { versionLink } from "./changelog";
 import { legalHref } from "./legal";
-import { formatCountdown } from "../gauntlet/state";
-import { gauntletHub } from "../shared-reads";
 import { discordLink } from "./community";
+import { appUpdateLine } from "./app-update";
 import { desktopLinkShown, openDesktopApp } from "./desktop-link";
 import { openTutorial, tutorialEnabled, tutorialOnHome, tutorialSub } from "../tutorial/entry";
 import { onAccountChange, ONBOARDED_KEY, openAccount } from "./account-state";
@@ -72,7 +73,6 @@ export interface HomeActions {
   exit?: () => void;
 }
 
-const LAST_MAP = "bunnyhop:last-map";
 /** PBs and WRs on the home screen follow the selected style (ui/style-picker.ts). */
 const STYLE = selectedStyle();
 
@@ -90,7 +90,7 @@ function item(label: string, sub: string | HTMLElement | null, fn: () => void, o
 /**
  * Maps to try (right side): six tiles, two columns by three rows, as quick links with their pictures. First the map the
  * background is showing (featured.ts backgroundPick: your latest PB's map, or the featured pick; its picture is the
- * page's LCP), then what to play next from your clears (progression.ts suggestNextMaps), then popular ranked maps of a
+ * page's LCP), then what to play next from your clears (next-maps.ts), then popular ranked maps of a
  * similar tier. Each tile: picture, name, tier in its colour, the world record and your PB. A click plays the map.
  * No card around them; they land one after another. `onFirst` hears the first map (Play goes there when you have
  * nothing to continue).
@@ -102,36 +102,10 @@ const TILES = 6;
 function mapsToTry(a: HomeActions, onFirst: (name: string) => void): HTMLElement {
   const grid = h("div.home-grid", { role: "group", "aria-label": "Maps to try" });
   void (async () => {
-    // The profile's list of cleared maps, once it's in.
-    let serverClears: string[] | null = null;
-    const profile = myProfile().then((p) => void (serverClears = p?.stats.clearedMaps ?? null));
-    const [pick, maps] = await Promise.all([backgroundPick(), fetchMapIndex()]);
-    if (!maps.length) return markFeaturedArtReady();
-    const online = await Promise.race([onlineMaps(STYLE), new Promise<null>((r) => setTimeout(() => r(null), 1500))]);
-    const byName = new Map(maps.map((m) => [m.name, m]));
-    // Online, only ranked maps are suggested (they give points); offline, any tiered map.
-    const pool = maps.filter((m) => !online || online.get(m.name)?.ranked);
-    const choose = (first: string | null | undefined): string[] => {
-      const names: string[] = [];
-      const add = (n: string | null | undefined) => n && byName.has(n) && !names.includes(n) && names.length < TILES && names.push(n);
-      add(first);
-      // Local clears (any style, main track) work offline; online, the server's list also knows your other devices.
-      const cleared = new Set(maps.filter((m) => STYLE_DEFS.some((d) => getPB(m.name, d.id))).map((m) => m.name));
-      for (const m of serverClears ?? []) cleared.add(m);
-      const next = suggestNextMaps(pool.map((m) => ({ name: m.name, tier: tierOf(m, online?.get(m.name)) })), cleared, TILES);
-      for (const x of next) add(x.map);
-      // Fill with popular maps of a similar tier (around the first suggestion's), the ones you haven't cleared first.
-      const around = clampTier(next[0]?.tier ?? tierOf(byName.get(names[0] ?? "") ?? { name: "" }, online?.get(names[0] ?? "")) ?? 1) ?? 1;
-      const popular = [...pool]
-        .filter((m) => Math.abs((tierOf(m, online?.get(m.name)) ?? 9) - around) <= 1)
-        .sort((x, y) => Number(cleared.has(x.name)) - Number(cleared.has(y.name)) || (online?.get(y.name)?.runners ?? 0) - (online?.get(x.name)?.runners ?? 0));
-      for (const m of popular) add(m.name);
-      return names;
-    };
-    const names = choose(pick?.map.name);
-    if (!names.length) return markFeaturedArtReady();
-    onFirst(names[0]);
-    let tiles = names.map((n, i) => mapTile(a, byName.get(n)!, online?.get(n) ?? null, i === 0));
+    const found = await suggestedMaps(TILES, STYLE);
+    if (!found) return markFeaturedArtReady();
+    onFirst(found.maps[0].entry.name);
+    let tiles = found.maps.map((m, i) => mapTile(a, m.entry, m.online, i === 0));
     grid.replaceChildren(...landRows(tiles));
     // Grid navigation: arrows move between tiles; left from the first column goes back to the menu.
     grid.addEventListener("keydown", (e) => {
@@ -154,10 +128,10 @@ function mapsToTry(a: HomeActions, onFirst: (name: string) => void): HTMLElement
     observe();
     // Once the profile is in (it may already have been): the first tile stays (it's the LCP), a tile whose map changed is
     // swapped in its place, the others aren't touched.
-    await profile;
+    const later = await found.later;
     if (!grid.isConnected) return;
     const drawn = tiles;
-    tiles = choose(names[0]).map((n, i) => (drawn[i]?.dataset.name === n ? drawn[i] : mapTile(a, byName.get(n)!, online?.get(n) ?? null, false)));
+    tiles = later.map((m, i) => (drawn[i]?.dataset.name === m.entry.name ? drawn[i] : mapTile(a, m.entry, m.online, false)));
     if (tiles.every((t, i) => t === drawn[i]) && tiles.length === drawn.length) return;
     tiles.forEach((t, i) => t !== drawn[i] && (drawn[i] ? drawn[i].replaceWith(t) : grid.append(t)));
     for (const t of drawn.slice(tiles.length)) t.remove();
@@ -258,17 +232,24 @@ function homeTop(a: HomeActions, onFirst: (name: string) => void): HTMLElement {
   return box;
 }
 
+/** The map under Continue and your best time on it, which may come with the account's times after the menu is up. */
+function continueSub(c: NonNullable<ReturnType<typeof continueMap>>): HTMLElement {
+  const time = h("span");
+  const paint = () => {
+    const t = c.time();
+    time.textContent = t === null ? "" : formatTime(t);
+    time.hidden = t === null;
+  };
+  paint();
+  const el = h("span.cont-sub", null, h("b", null, c.map), time);
+  onPBChange(el, paint);
+  return el;
+}
+
 /** The time left today under Daily on the menu; nothing without a daily. */
 function dailySub(): HTMLElement {
   const el = h("span.cont-sub");
-  void dailyNow().then(
-    (v) => {
-      if (!v.enabled) return;
-      const left = timeLeft(v.today.endsAt, Date.now() + (v.now - Date.now()));
-      if (left) el.replaceChildren(h("b", null, v.today.map.name), h("span", null, `${left} left`));
-    },
-    () => {},
-  );
+  void dailyToday().then((d) => d?.left && el.replaceChildren(h("b", null, d.map), h("span", null, `${d.left} left`)), () => {});
   return el;
 }
 
@@ -286,16 +267,8 @@ function profileItem(a: HomeActions): HTMLElement {
  */
 function weeklySub(): HTMLElement {
   const el = h("span.cont-sub");
-  if (!api.available()) return el;
-  void gauntletHub(5 * 60_000).then(
-    (hub) => {
-      const w = hub.weekly;
-      const left = w?.endsAt != null ? formatCountdown(w.endsAt) : null;
-      // (The title is too long for the menu line: "Weekly" and the time left say it.)
-      if (w && left) el.replaceChildren(h("b", null, "Weekly"), h("span", { title: w.title }, `${left} left`));
-    },
-    () => {},
-  );
+  // (The title is too long for the menu line: "Weekly" and the time left say it.)
+  void weeklyGauntlet().then((w) => w && el.replaceChildren(h("b", null, "Weekly"), h("span", { title: w.title }, `${w.left} left`)), () => {});
   return el;
 }
 
@@ -362,23 +335,9 @@ function homeLinks(a: HomeActions, learnOnMenu: boolean): HTMLElement {
   );
 }
 
-/** The hop trail: the logo's arcs continuing out of the wordmark, a dot bouncing along them once, then resting at the end. */
-function hopTrail(): HTMLElement {
-  // Each hop longer and higher than the last (gaining speed), like the logo mark.
-  const d = "M4 68 Q30 46 56 68 Q92 34 128 68 Q178 22 228 68 Q294 8 360 68";
-  const el = h("div.hop-trail", { "aria-hidden": "true" });
-  const still = matchMedia("(prefers-reduced-motion: reduce)").matches || document.body.classList.contains("potato");
-  const motion = still
-    ? ""
-    : `<animateMotion dur="2.6s" begin="1.2s" fill="freeze" calcMode="linear" path="${d}"/>` +
-      `<animate attributeName="opacity" dur="2.6s" begin="1.2s" fill="freeze" values="0;1;1" keyTimes="0;0.07;1"/>`;
-  el.innerHTML = `<svg viewBox="0 0 364 72" preserveAspectRatio="xMinYMid meet"><path class="trail" d="${d}"/><path class="trail-hot" d="${d}"/><circle class="hop-dot" r="4.5" cx="0" cy="0" ${still ? 'transform="translate(360 68)"' : 'opacity="0"'}>${motion}</circle></svg>`;
-  return el;
-}
-
 export function homeScreen(a: HomeActions): HTMLElement {
-  const last = localStorage.getItem(LAST_MAP);
-  const lastPB = last ? getPB(last, STYLE) : null;
+  const cont = continueMap(STYLE);
+  const last = cont?.map ?? null;
   const learn = tutorialOnHome(!!localStorage.getItem(ONBOARDED_KEY));
   // Play: with nothing to continue, straight into the first map to try (the one behind the menu); else the map list.
   let plateMap: string | null = null;
@@ -399,7 +358,7 @@ export function homeScreen(a: HomeActions): HTMLElement {
     // The Daily Challenge, only while there is one (dailyItem fills in when the answer says so).
     a.daily && DAILY_ON_HOME && api.available() ? dailyItem(a) : null,
     a.gauntlets ? item("Gauntlets", weeklySub(), a.gauntlets) : null,
-    last ? item("Continue", h("span.cont-sub", null, h("b", null, last), lastPB ? h("span", null, formatTime(lastPB.time)) : null), () => a.pick(last)) : null,
+    cont ? item("Continue", continueSub(cont), () => a.pick(cont.map)) : null,
     api.available() ? profileItem(a) : a.loadout ? loadoutItem(a.loadout) : null,
     api.available() ? recapItem(a) : null,
     api.available() ? item("Ranks", null, a.ranks) : null,
@@ -413,7 +372,7 @@ export function homeScreen(a: HomeActions): HTMLElement {
   hopIndicator(menu, ".home-item", { inset: 4, rest: () => menu.querySelector<HTMLElement>(".home-item.primary") });
   // The maps to try, then who is streaming right now (ui/home-live.ts, only while someone is) and the recent world
   // records (ui/home-records.ts) under them: online only.
-  const right = h("aside.home-right", null, homeTop(a, (n) => (plateMap = n)), liveNow({ profile: (id) => a.profile(id) }), recentRecords({ profile: (id) => a.profile(id) }));
+  const right = h("aside.home-right", null, homeTop(a, (n) => (plateMap = n)), liveNow({ profile: (id) => a.profile(id) }), recentRecords({ profile: (id) => a.profile(id) }), lostSlot("home"));
   // Right arrow from the menu goes to the maps to try (the grid takes its own arrows, and Left back).
   menu.addEventListener("keydown", (e) => {
     if (e.key !== "ArrowRight" || !(document.activeElement as HTMLElement)?.closest(".home-menu")) return;
@@ -423,19 +382,22 @@ export function homeScreen(a: HomeActions): HTMLElement {
   // Prefetch the map list (and, once idle, the slow-to-load thumbnails and the list's rows) so Play opens instantly.
   void fetchMapIndex().then((maps) =>
     setTimeout(() => void onlineMaps().then((online) => {
-      prefetchThumbs([...maps].sort((x, y) => Number(y.name === last) - Number(x.name === last)).map((m) => online?.get(m.name)?.thumbnailUrl ?? m.thumbnail));
+      const first = [...maps.filter((m) => m.name === last), ...[...maps].sort((a, b) => easiestFirst(orderOf(a, online), orderOf(b, online)))];
+      prefetchThumbs(first.map((m) => ({ name: m.name, url: online?.get(m.name)?.thumbnailUrl ?? m.thumbnail })));
       prewarmMapRows(maps);
     }), 1500),
   );
+  const logo = wordmark("xl");
+  logoIntro(logo); // (the first visit only, over a menu that already works)
   return h(
     "section.home",
     null,
     h(
       "div.home-left",
       null,
-      h("header.home-brand", null, h("div.brand-row", null, wordmark("xl"), hopTrail()), h("p.tagline", null, "Counter-Strike: Source bunnyhop in your browser.")),
+      h("header.home-brand", null, h("div.brand-row", null, logo), h("p.tagline", null, "Counter-Strike: Source bunnyhop in your browser.")),
       menu,
-      h("footer.home-foot", null, h("div.home-foot-row", null, accountChip({ quiet: true }), homeActs(a)), homeLinks(a, learn)),
+      h("footer.home-foot", null, appUpdateLine(), h("div.home-foot-row", null, accountChip({ quiet: true }), homeActs(a)), homeLinks(a, learn)),
     ),
     right,
   );

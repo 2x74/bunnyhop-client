@@ -47,6 +47,19 @@ export function finishBackground(id: string | null | undefined): string {
     case "sunray":
       // The Daily Challenge's knife finish (lane v43/daily): a sun at the guard, rays, peach to indigo.
       return "radial-gradient(circle at 4% 50%, #ffcc42 0 9%, #fff0bc 9% 11.5%, transparent 12%), repeating-conic-gradient(from 60deg at 4% 50%, rgba(255, 222, 128, 0.5) 0 4deg, transparent 4deg 10deg), linear-gradient(90deg, #ffb870 0%, #f0736b 40%, #5a4a8e 78%, #38387f 100%)";
+    // v0.1.0 (item-set.ts).
+    case "egg":
+      return "radial-gradient(circle at 16% 34%, #6b4530 0 4%, transparent 5%), radial-gradient(circle at 24% 66%, #6b4530 0 5%, transparent 6%), radial-gradient(circle at 38% 28%, #6b4530 0 2.5%, transparent 3.5%), radial-gradient(circle at 47% 60%, #6b4530 0 3.5%, transparent 4.5%), radial-gradient(circle at 66% 38%, #6b4530 0 3%, transparent 4%), radial-gradient(circle at 82% 62%, #6b4530 0 2.5%, transparent 3.5%), linear-gradient(90deg, #97cfcf, #a9dcd9 50%, #8fc9ca)";
+    case "claydip":
+      return "radial-gradient(ellipse 14% 60% at 40% 40%, #f3ead6 0 90%, transparent 100%), linear-gradient(96deg, #c9764f 0 38%, #e3d2b0 38% 40%, #f6eedc 42%)";
+    case "gingham":
+      return "repeating-linear-gradient(0deg, rgba(204, 51, 43, 0.55) 0 7px, transparent 7px 14px), repeating-linear-gradient(90deg, rgba(204, 51, 43, 0.55) 0 7px, transparent 7px 14px), #f7f0de";
+    case "birch":
+      return "radial-gradient(ellipse 2.5% 34% at 18% 40%, #2b2624 0 90%, transparent 100%), radial-gradient(ellipse 2% 24% at 33% 68%, #2b2624 0 90%, transparent 100%), radial-gradient(ellipse 3% 38% at 52% 46%, #2b2624 0 90%, transparent 100%), radial-gradient(ellipse 2% 20% at 68% 28%, #2b2624 0 90%, transparent 100%), radial-gradient(ellipse 2.5% 30% at 84% 60%, #2b2624 0 90%, transparent 100%), linear-gradient(90deg, #f0ebde, #ddd6c6)";
+    case "sticker":
+      return "radial-gradient(ellipse 13% 30% at 45% 50%, #f7f0db 0 90%, transparent 100%), radial-gradient(ellipse 19% 42% at 45% 50%, #216b3d 0 95%, transparent 100%), linear-gradient(90deg, #ff7a1a, #ff9a3c)";
+    case "missing":
+      return "repeating-conic-gradient(#e100e1 0 25%, #050505 0 50%) 0 0 / 16px 16px";
     case "packice":
       // Winter's Pack Ice: flat floes in snow white and ice blues with cold blue leads between them.
       return "linear-gradient(118deg, transparent 0 17%, #245285 17% 18.5%, transparent 18.5% 47%, #245285 47% 48.5%, transparent 48.5% 74%, #245285 74% 75.5%, transparent 75.5%), linear-gradient(64deg, #f2f6fa 0 30%, #245285 30% 31.5%, #bcdcf2 31.5% 58%, #245285 58% 59.5%, #f2f6fa 59.5% 84%, #245285 84% 85.5%, #7fb4e0 85.5%)";

@@ -399,13 +399,13 @@ export class StrafeTrainer {
 
 export function trainerCommand(get: () => boolean, set: (on: boolean) => void): ChatCommand {
   return { name: "strafetrainer", aliases: ["st"], args: "[on|off]", help: "strafe trainer", group: "more", where: "both",
-    about: "Toggle the turn-pace trainer. Aim for 100%. Settings → HUD has its look, presets and smoothing; Edit layout moves it. Works in every style.",
+    about: "Toggle the turn-pace trainer. Aim for 100%. Settings → Trainer & stats has its look, presets and smoothing; Edit layout moves it. Works in every style.",
     run: (ctx, arg) => {
       const value = arg.toLowerCase();
       if (value && value !== "on" && value !== "off") return void ctx.reply("Usage: !strafetrainer [on|off]");
       const on = value ? value === "on" : !get();
       set(on);
-      ctx.reply(`Strafe trainer ${on ? "on" : "off"}. Settings → HUD to change how it looks.`);
+      ctx.reply(`Strafe trainer ${on ? "on" : "off"}. Settings → Trainer & stats to change how it looks.`);
     },
   };
 }

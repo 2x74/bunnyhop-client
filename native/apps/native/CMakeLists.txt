@@ -188,6 +188,8 @@ if(BUNNYHOP_BUILD_CLIENT)
         src/room_bridge.cpp
         src/runtime_smoke.cpp
         src/client_smoke.cpp
+        src/budget_script.cpp
+        src/process_memory.cpp
         src/room_smoke.cpp
         src/practice_controller.cpp
         src/tutorial_runner.cpp
@@ -267,9 +269,9 @@ if(BUNNYHOP_BUILD_CLIENT)
     set(BUNNYHOP_ICON_DIR "${CMAKE_CURRENT_SOURCE_DIR}/assets")
     set(BUNNYHOP_ICON_FILES icon-512.png icon.ico icon.icns)
     set(BUNNYHOP_ICON_HASHES
-        b556536d4834d01e67941ef94b535aba627fcabf0576394e1416d7fcc7df28ad
-        ba98c24713ffdc554e119b336a171833efa8f59df665c360b43075fef4b90a1a
-        fcd60a26e5a3025bd9c189aea8ee90a8950244b77422f5729f5a0cbe516d51ee)
+        0928771b96674a5a8e8416b0d317e758d29d0678235af7cc83004b7286a1fd90
+        411a6c35de903e46ff8affbaac46fcd7ac5485ea6bd320ebb99698bd146eb750
+        02bc66a4000888e462e5f1005898296c846921d71c69b0a2ec5887ba30ba4367)
     foreach(INDEX RANGE 0 2)
         list(GET BUNNYHOP_ICON_FILES ${INDEX} ICON_FILE)
         list(GET BUNNYHOP_ICON_HASHES ${INDEX} ICON_HASH)
@@ -391,6 +393,7 @@ if(BUNNYHOP_BUILD_CLIENT)
                     $<TARGET_PROPERTY:SDL3::SDL3,INTERFACE_INCLUDE_DIRECTORIES>)
                 add_test(NAME native_menu_gl_boundaries COMMAND bunnyhop-native-menu-gl-tests)
                 add_executable(bunnyhop-native-menu-gtk-tests src/menu_webview_gtk_tests.cpp src/menu_webview_gtk.cpp)
+                target_include_directories(bunnyhop-native-menu-gtk-tests PRIVATE vendor)
                 target_link_libraries(bunnyhop-native-menu-gtk-tests PRIVATE SDL3::SDL3 OpenGL::GL PkgConfig::WEBKITGTK)
                 if(BUNNYHOP_TEST_GTK)
                     find_program(XVFB_RUN xvfb-run REQUIRED)
@@ -460,7 +463,7 @@ if(BUNNYHOP_BUILD_CLIENT)
     # Explicit framebuffer check of the home backdrop over a local BSP: run on a
     # desktop or under Xvfb/Mesa, not in ordinary headless CTest. No network,
     # menu or gameplay context.
-    add_executable(bunnyhop-native-menu-backdrop-smoke src/menu_backdrop_smoke.cpp)
+    add_executable(bunnyhop-native-menu-backdrop-smoke src/menu_backdrop_smoke.cpp src/process_memory.cpp)
     target_include_directories(bunnyhop-native-menu-backdrop-smoke PRIVATE vendor include)
     target_link_libraries(bunnyhop-native-menu-backdrop-smoke PRIVATE bunnyhop_core_native SDL3::SDL3 OpenGL::GL ZLIB::ZLIB)
     target_compile_definitions(bunnyhop-native-menu-backdrop-smoke PRIVATE
@@ -530,7 +533,7 @@ if(BUILD_TESTING)
         $<$<CXX_COMPILER_ID:MSVC>:/UNDEBUG> $<$<NOT:$<CXX_COMPILER_ID:MSVC>>:-UNDEBUG>)
     add_test(NAME native_room_stack COMMAND bunnyhop-native-room-stack-tests)
     set_tests_properties(native_room_stack PROPERTIES TIMEOUT 30)
-    foreach(parity_test IN ITEMS scene_draw_list graphics_settings zone_effects native_chat render_math water_capture texture_bleed room_state gameplay data_location sniper_zoom music_envelope weapon_menu ghost_trails actor_ticks actor_posture hair_motion activity cosmetics window_settings window_modes display_modes hud_theme replay_controls ghost_compare)
+    foreach(parity_test IN ITEMS scene_draw_list graphics_settings zone_effects native_chat render_math water_capture texture_bleed room_state menu_reload gl_error_check gameplay data_location sniper_zoom music_envelope weapon_menu ghost_trails actor_ticks actor_posture hair_motion activity cosmetics window_settings window_modes display_modes hud_theme replay_controls ghost_compare)
         add_executable(bunnyhop-native-${parity_test}-tests src/${parity_test}_tests.cpp)
         target_include_directories(bunnyhop-native-${parity_test}-tests PRIVATE include vendor src)
         target_compile_options(bunnyhop-native-${parity_test}-tests PRIVATE $<$<CXX_COMPILER_ID:MSVC>:/UNDEBUG> $<$<NOT:$<CXX_COMPILER_ID:MSVC>>:-UNDEBUG>)
@@ -734,6 +737,13 @@ if(BUILD_TESTING)
             WORKING_DIRECTORY "${BUNNYHOP_ROOT}" FIXTURES_SETUP charms_oracle TIMEOUT 120)
         add_test(NAME native_charms COMMAND bunnyhop-native-charms-tests "${CHARMS_ORACLE}")
         set_tests_properties(native_charms PROPERTIES FIXTURES_REQUIRED charms_oracle)
+        set(WORN_ORACLE "${CMAKE_CURRENT_BINARY_DIR}/worn-oracle.json")
+        add_test(NAME native_worn_oracle
+            COMMAND "${BUN_EXECUTABLE}" apps/native/src/worn-oracle.ts "${WORN_ORACLE}")
+        set_tests_properties(native_worn_oracle PROPERTIES
+            WORKING_DIRECTORY "${BUNNYHOP_ROOT}" FIXTURES_SETUP worn_oracle TIMEOUT 60)
+        add_test(NAME native_worn COMMAND bunnyhop-native-worn-tests "${WORN_ORACLE}")
+        set_tests_properties(native_worn PROPERTIES FIXTURES_REQUIRED worn_oracle)
         set(HOP_EFFECTS_ORACLE "${CMAKE_CURRENT_BINARY_DIR}/hop-effects-oracle.json")
         add_test(NAME native_hop_effects_oracle
             COMMAND "${BUN_EXECUTABLE}" apps/native/src/hop-effects-oracle.ts "${HOP_EFFECTS_ORACLE}")
@@ -763,6 +773,13 @@ if(BUILD_TESTING)
             WORKING_DIRECTORY "${BUNNYHOP_ROOT}" FIXTURES_SETUP viewmodel_pose_oracle TIMEOUT 120)
         add_test(NAME native_viewmodel_pose COMMAND bunnyhop-native-viewmodel-pose-tests "${VIEWMODEL_POSE_ORACLE}")
         set_tests_properties(native_viewmodel_pose PROPERTIES FIXTURES_REQUIRED viewmodel_pose_oracle)
+        set(KNIFE_PLAY_ORACLE "${CMAKE_CURRENT_BINARY_DIR}/knife-play-oracle.json")
+        add_test(NAME native_knife_play_oracle
+            COMMAND "${BUN_EXECUTABLE}" apps/native/src/knife-play-oracle.ts "${KNIFE_PLAY_ORACLE}")
+        set_tests_properties(native_knife_play_oracle PROPERTIES
+            WORKING_DIRECTORY "${BUNNYHOP_ROOT}" FIXTURES_SETUP knife_play_oracle TIMEOUT 120)
+        add_test(NAME native_knife_play COMMAND bunnyhop-native-knife-play-tests "${KNIFE_PLAY_ORACLE}")
+        set_tests_properties(native_knife_play PROPERTIES FIXTURES_REQUIRED knife_play_oracle)
         set(GUN_RECOIL_ORACLE "${CMAKE_CURRENT_BINARY_DIR}/gun-recoil-oracle.json")
         add_test(NAME native_gun_recoil_oracle
             COMMAND "${BUN_EXECUTABLE}" apps/native/src/gun-recoil-oracle.ts "${GUN_RECOIL_ORACLE}")
@@ -815,6 +832,10 @@ if(BUILD_TESTING)
     target_include_directories(bunnyhop-native-viewmodel-pose-tests PRIVATE vendor)
     target_compile_options(bunnyhop-native-viewmodel-pose-tests PRIVATE
         $<$<CXX_COMPILER_ID:MSVC>:/UNDEBUG> $<$<NOT:$<CXX_COMPILER_ID:MSVC>>:-UNDEBUG>)
+    add_executable(bunnyhop-native-knife-play-tests src/knife_play_tests.cpp)
+    target_include_directories(bunnyhop-native-knife-play-tests PRIVATE vendor)
+    target_compile_options(bunnyhop-native-knife-play-tests PRIVATE
+        $<$<CXX_COMPILER_ID:MSVC>:/UNDEBUG> $<$<NOT:$<CXX_COMPILER_ID:MSVC>>:-UNDEBUG>)
     add_executable(bunnyhop-native-viewmodel-feel-tests src/viewmodel_feel_tests.cpp)
     target_include_directories(bunnyhop-native-viewmodel-feel-tests PRIVATE vendor)
     target_compile_options(bunnyhop-native-viewmodel-feel-tests PRIVATE
@@ -853,6 +874,10 @@ if(BUILD_TESTING)
     add_executable(bunnyhop-native-charms-tests src/charms_tests.cpp)
     target_include_directories(bunnyhop-native-charms-tests PRIVATE vendor)
     target_compile_options(bunnyhop-native-charms-tests PRIVATE
+        $<$<CXX_COMPILER_ID:MSVC>:/UNDEBUG> $<$<NOT:$<CXX_COMPILER_ID:MSVC>>:-UNDEBUG>)
+    add_executable(bunnyhop-native-worn-tests src/worn_tests.cpp)
+    target_include_directories(bunnyhop-native-worn-tests PRIVATE vendor)
+    target_compile_options(bunnyhop-native-worn-tests PRIVATE
         $<$<CXX_COMPILER_ID:MSVC>:/UNDEBUG> $<$<NOT:$<CXX_COMPILER_ID:MSVC>>:-UNDEBUG>)
     add_executable(bunnyhop-native-hop-effects-tests src/hop_effects_tests.cpp)
     target_include_directories(bunnyhop-native-hop-effects-tests PRIVATE vendor)
@@ -920,6 +945,9 @@ if(BUILD_TESTING)
         target_compile_options(bunnyhop-native-audio-voice-tests PRIVATE -ffp-contract=off)
     endif()
     add_test(NAME native_audio_voice COMMAND bunnyhop-native-audio-voice-tests)
+    add_executable(bunnyhop-native-run-cues-tests src/run_cues_tests.cpp)
+    target_include_directories(bunnyhop-native-run-cues-tests PRIVATE vendor src)
+    add_test(NAME native_run_cues COMMAND bunnyhop-native-run-cues-tests)
     add_executable(bunnyhop-native-audio-cue-mix-tests src/audio_cue_mix_tests.cpp)
     target_include_directories(bunnyhop-native-audio-cue-mix-tests PRIVATE vendor src)
     add_test(NAME native_audio_cue_mix

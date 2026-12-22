@@ -25,6 +25,10 @@ export const STALL_TAGS = [
   // A ghost loaded (its programs compile and draw off screen), and a ghost first shown (ghost.ts).
   "ghost-load",
   "ghost-show",
+  // The tutorial's demo ghosts drawn off screen for the first time, and one shown (tutorial/mode.ts).
+  "tutorial-demo",
+  // The first click into the game on this page (input.ts).
+  "first-lock",
   // A player joined the room (their bunny starts building), and their bunny first drawn (net/players.ts).
   "player-join",
   "player-show",

@@ -1,6 +1,6 @@
 // Build-time conversion only; the desktop client renders text and mixes audio natively.
 import { CLASSIC_SOUNDS } from "../../web/src/audio/classic-map";
-import { SFX } from "../../web/src/audio/catalog";
+import { FELT, SFX, STAND_INS } from "../../web/src/audio/catalog";
 import { supporterGiftWave } from "../../web/src/audio/gift";
 import { GunAnimator, type BaseClip, type Cue } from "../../web/src/viewmodel/guns/anim";
 import { gunById } from "../../web/src/viewmodel/guns/index";
@@ -48,6 +48,17 @@ for (const [id, entry] of Object.entries(manifest.sfx) as [string, { variants: n
         : join(source, "sfx", `${id}-${i}.webm`),
       dest: join(out, "audio", `${id}-${i}.f32`),
     });
+// The New game sounds (web audio/catalog.ts FELT): their own files and levels, beside the Old ones they replace.
+manifest.newSounds = manifest.felt;
+delete manifest.felt;
+await mkdir(join(out, "audio/new"), { recursive: true });
+for (const [id, entry] of Object.entries(manifest.newSounds) as [string, { variants: number }][])
+  for (let i = 1; i <= entry.variants; i++)
+    tasks.push({
+      id,
+      source: join(source, "sfx/felt", `${id}-${i}.webm`),
+      dest: join(out, "audio/new", `${id}-${i}.f32`),
+    });
 let next = 0;
 await Promise.all(
   Array.from({ length: 4 }, async () => {
@@ -94,7 +105,9 @@ const weaponIds = [
   "m249",
 ];
 manifest.classic = CLASSIC_SOUNDS;
-manifest.mix = Object.fromEntries(Object.entries(SFX));
+manifest.mix = SFX;
+manifest.mixNew = FELT;
+manifest.standIns = STAND_INS;
 manifest.guns = weaponIds.map((id) => gunById(id)?.sounds ?? null);
 // Capture the authored animation cue schedule at build time. These are the
 // web animator's actual timestamps, including the silencer's individual turns.

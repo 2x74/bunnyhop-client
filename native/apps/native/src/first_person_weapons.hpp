@@ -9,6 +9,7 @@
 //                 springs (gun_recoil.hpp), so rapid fire and bursts build up.
 //   inspects      the knife's chain (viewmodel_inspect.hpp), the quiet style for your own presses, attacks blending it
 //                 out with the knife home in the fist by the middle of the blend, chain switches crossfading.
+//   knife play    what each knife's hand does with it at rest, and a cut-short draw's arm (knife_play.hpp).
 //   hand idle     the knife wrist and two fingers easing while idle, a settle after an action; on a gun the trigger
 //                 finger and support hand after a quiet second or two.
 //   feel          the knife's bob, lag, tilt, crouch, landing dip and hard-landing settle (the gun rides it, clamped),
@@ -16,6 +17,7 @@
 //
 // NativeViewmodel draws the layers this returns. first_person_weapons_tests.cpp drives it with synthetic clips.
 #include "gun_recoil.hpp"
+#include "knife_play.hpp"
 #include "viewmodel_clips.hpp"
 #include "viewmodel_feel.hpp"
 #include "viewmodel_inspect.hpp"
@@ -94,6 +96,9 @@ struct GunMotionInfo {
 struct FirstPersonConfig {
     std::unordered_map<std::string, std::vector<TrickSpec>> chains, quiet_chains;
     std::optional<KnifeRig> knife_rig;
+    // How each knife rests in the hand, by knife id, and how each glove's fingers hold it, by rig entry.
+    std::unordered_map<std::string, KnifeRest> knife_rests;
+    std::unordered_map<std::string, KnifeGrip> knife_grips;
     std::unordered_map<std::string, GunMotionInfo> guns;
     double gun_lower_seconds = .15;
     double grip_index_off = .28, grip_left_open = .3;
@@ -123,6 +128,12 @@ inline FirstPersonConfig FirstPersonConfig::from_metadata(const nlohmann::json &
         quiet_chain.insert(quiet_chain.end(), chain.begin(), chain.end());
     }
     if (metadata.contains("knifeRig")) out.knife_rig = KnifeRig::from_json(metadata.at("knifeRig"));
+    if (metadata.contains("knifeRests"))
+        for (const auto &[knife, rest] : metadata.at("knifeRests").items())
+            out.knife_rests.emplace(knife, KnifeRest::from_json(knife, rest));
+    if (metadata.contains("knifeGrips"))
+        for (const auto &[entry, grip] : metadata.at("knifeGrips").items())
+            out.knife_grips.emplace(entry, KnifeGrip::from_json(grip));
     // A named copy: looping over `metadata.value(...).items()` keeps only the items() proxy alive in C++20, so the
     // copy value() returns is destroyed before the loop runs (MSVC then reads its nulled entries and throws).
     const auto gun_motion = metadata.value("gunMotion", nlohmann::json::object());
@@ -207,6 +218,10 @@ struct WeaponState {
     bool silenced_now = false, shell_gun = false;
     uint32_t rounds = 0;
     std::vector<float> pose;
+    // A knife's way of resting, its fingers' hold and its pose without either; null in a bundle that has none.
+    const KnifeRest *rest = nullptr;
+    const KnifeGrip *grip = nullptr;
+    const PoseClip *held = nullptr;
 
     const PoseClip *clip() const {
         if (action == Action::preview) return preview_clip;
@@ -235,7 +250,7 @@ struct WeaponState {
 
 class FirstPersonWeapons {
 public:
-    explicit FirstPersonWeapons(FirstPersonConfig config, std::span<const float> data)
+    explicit FirstPersonWeapons(FirstPersonConfig config, const PoseSource &data)
         : config_(std::move(config))
         , data_(data) {
         if (config_.knife_rig) work_.size_for(*config_.knife_rig);
@@ -253,6 +268,7 @@ public:
         view_feel_.reset();
         gun_motion_.reset();
         hand_idle_.reset();
+        rest_clock_ = {};
         grip_idle_.reset();
         landing_.reset();
         frame_clock_ = {};
@@ -423,8 +439,18 @@ private:
     void begin_knife(const FirstPersonInput &in) {
         combo_.cancel_draw();
         hand_idle_.reset();
+        rest_clock_ = {};
+        resolve_rest();
         resolve_chain_clips(in.item);
         pending_presses_ = 0;
+    }
+
+    void resolve_rest() {
+        const auto rest = config_.knife_rests.find(current_.item);
+        const auto grip = config_.knife_grips.find(current_.entry_name);
+        current_.rest = rest == config_.knife_rests.end() ? nullptr : &rest->second;
+        current_.grip = grip == config_.knife_grips.end() ? nullptr : &grip->second;
+        current_.held = current_.entry ? current_.entry->find("held") : nullptr;
     }
 
     void resolve_chain_clips(std::string_view knife) {
@@ -504,6 +530,8 @@ private:
             const Action swing = in.attack_mode == stab_mode ? Action::stab
                                  : in.tick % 2               ? Action::slash1
                                                              : Action::slash2;
+            // The clock takes this frame's step in advance_knife.
+            leave_draw(time_in(current_, in.seconds) - frame_clock_.dt);
             start(current_, in, swing);
             combo_.cancel_attack(cancel_blend(gap_distance_, gap_angle_));
             return;
@@ -557,15 +585,26 @@ private:
         grip_idle_.quiet_reset();
     }
 
+    // Whatever cuts a knife's own draw short, or follows it, starts with the arm where the draw had it.
+    void leave_draw(double seconds) {
+        if (current_.action != Action::draw || !current_.rest || !current_.rest->own_draw) return;
+        rest_clock_.draw_seconds = seconds;
+        rest_clock_.draw_weight = 1;
+    }
+
     void advance_knife(double dt, const FirstPersonInput &in, native_render::InspectCueQueue &cues) {
         const auto *clip = current_.clip();
         if (clip && current_.action != Action::idle && current_.action != Action::preview
-            && time_in(current_, in.seconds) >= clip->duration)
+            && time_in(current_, in.seconds) >= clip->duration) {
+            leave_draw(time_in(current_, in.seconds));
             start(current_, in, Action::idle);
+        }
         ComboEvents events;
         events.cues = &cues;
         combo_.update(dt, inspect_held_, events);
-        hand_idle_.update(dt, current_.action == Action::idle && !combo_.active());
+        const bool resting = current_.action == Action::idle && !combo_.active();
+        rest_clock_.update(dt, resting);
+        hand_idle_.update(dt, resting);
     }
 
     void advance_lowering_knife(double dt, const FirstPersonInput &in, native_render::InspectCueQueue &cues) {
@@ -603,24 +642,23 @@ private:
 
     // The knife's pose: its base clip, the inspect over it, the hand idle; into state.pose.
     void pose_knife(WeaponState &state, const FirstPersonInput &in) {
-        const auto *clip = state.clip();
+        const bool rigged = config_.knife_rig && state.entry && config_.knife_rig->bones() == state.entry->bones;
+        const bool plays = rigged && in.feel && state.rest && state.grip && state.action != Action::draw
+                           && state.action != Action::preview;
+        const bool idle = state.action == Action::idle;
+        const auto *clip = plays && idle && state.held ? state.held : state.clip();
         if (!state.entry || !clip) return;
-        sample_clip(
-                data_,
-                *state.entry,
-                *clip,
-                state.action == Action::idle ? in.seconds : time_in(state, in.seconds),
-                state.action == Action::idle,
-                state.pose
-        );
-        if (!config_.knife_rig || config_.knife_rig->bones() != state.entry->bones) {
+        sample_clip(data_, *state.entry, *clip, idle ? in.seconds : time_in(state, in.seconds), idle, state.pose);
+        if (!rigged) {
             blend_inspect_flat(state);
             return;
         }
         const auto &rig = *config_.knife_rig;
         world_.resize(state.pose.size());
-        bool posed = blend_inspect(rig, state);
         const double amount = std::min(hand_idle_most, in.bob / hand_idle_bob_reference) * in.motion;
+        const bool played = plays && play_knife(rig, state, {idle && state.held, clock_, amount, in.motion < 1});
+        const bool posed_inspect = blend_inspect(rig, state, played);
+        bool posed = played || posed_inspect;
         const auto hand = in.feel ? hand_idle_.pose(clock_, amount) : HandIdlePose{};
         if (hand.flex || hand.deviation || hand.index || hand.pinky) {
             if (!posed) to_world(rig, state.pose, world_);
@@ -630,15 +668,25 @@ private:
         if (posed) to_skin(rig, world_, state.pose);
     }
 
+    // What the hand does with the knife at rest, into world_; false when it has nothing to add.
+    bool play_knife(const KnifeRig &rig, const WeaponState &state, const KnifePlayInput &play) {
+        if (!play.idle && rest_clock_.rest_weight <= 0 && rest_clock_.draw_weight <= 0) return false;
+        to_world(rig, state.pose, world_);
+        const auto pose = knife_play_pose(*state.rest, rest_clock_, play);
+        apply_knife_pose(rig, world_, *state.grip, pose, state.rest->joints);
+        return true;
+    }
+
     // The inspect over the base pose in world_ (inspects/runtime.ts apply); false when there's no inspect showing.
-    bool blend_inspect(const KnifeRig &rig, WeaponState &state) {
+    // `in_world`: world_ has the base pose already.
+    bool blend_inspect(const KnifeRig &rig, WeaponState &state, bool in_world) {
         const auto pose = combo_.pose();
         const auto chain = combo_.chain();
         const auto &clips = chain.data() == quiet_chain_.data() ? quiet_clips_ : own_clips_;
         if (!pose.playing || pose.weight <= 0 || size_t(pose.current.trick) >= clips.size()) return false;
         const auto *current = clips[size_t(pose.current.trick)];
         if (!current) return false;
-        to_world(rig, state.pose, world_);
+        if (!in_world) to_world(rig, state.pose, world_);
         sample_world(rig, *state.entry, *current, pose.current.t, inspect_world_);
         if (pose.crossfading && pose.mix < 1 && size_t(pose.previous.trick) < clips.size()
             && clips[size_t(pose.previous.trick)]) {
@@ -676,9 +724,10 @@ private:
     void sample_joint_angles(const PoseClip &clip, double seconds, double weight, std::array<double, 4> &angles) const {
         const double f = std::clamp(seconds * 60, 0., double(clip.frames - 1));
         const size_t i = size_t(f), next = std::min(i + 1, clip.frames - 1);
+        const float *frames = clip.joint_count ? data_.poses(clip.angle_offset) : nullptr;
         for (size_t joint = 0; joint < clip.joint_count; joint++) {
-            const double a = data_[clip.angle_offset + i * clip.joint_count + joint];
-            const double b = data_[clip.angle_offset + next * clip.joint_count + joint];
+            const double a = frames[i * clip.joint_count + joint];
+            const double b = frames[next * clip.joint_count + joint];
             angles[joint] += (a + (b - a) * (f - double(i))) * weight;
         }
     }
@@ -880,7 +929,7 @@ private:
     };
 
     FirstPersonConfig config_;
-    std::span<const float> data_;
+    const PoseSource &data_;
     WeaponState current_, knife_;
     GunLowering lowering_;
     bool lowering_knife_ = false;
@@ -895,6 +944,7 @@ private:
     ClipFade fade_;
     bool shown_last_frame_ = false;
     HandIdle hand_idle_;
+    KnifeRestClock rest_clock_;
     GripIdle grip_idle_;
     LandingWatch landing_;
     FrameClock frame_clock_;

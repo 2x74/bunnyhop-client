@@ -215,10 +215,11 @@ export function sleeveFrame(sx: number): { arm: V3; side: V3; up: V3 } {
 export const ROBE_BODY = { a: 11.3, b: 8.8, cy: 0.85, z: [30, 34, 55, 61] } as const;
 
 /**
- * A sleeve narrows over the shoulder, in toward the neck: its radius is `min` of the full one at `from` (units along
- * the arm from the shoulder joint) and full from `to` on.
+ * A sleeve's head is a dome over the shoulder, as a set-in sleeve's: its radius goes from `min` of the full one at `from`
+ * (units along the arm from the shoulder joint; inside the body's cloth) round to the full one at `to`. It covers the
+ * hoodie's own sleeve cap wherever the arm is, and has no cut end to show.
  */
-export const SLEEVE_CAP = { min: 0.66, from: -4.8, to: 0.4 } as const;
+export const SLEEVE_CAP = { min: 0.06, from: -5.8, to: 0.4, round: 3 } as const;
 export const SLEEVE_TAPER = 0.1, SLEEVE_TAPER_AT = 14;
 
 /** A sleeve's radius `along` units from the shoulder joint, for a full radius `r` (as the shader's rbRad). */
@@ -228,7 +229,8 @@ export function sleeveRadius(along: number, r: number): number {
     return t * t * (3 - 2 * t);
   };
   // Fitted: it narrows with the arm toward the forearm (SLEEVE_TAPER of its radius by SLEEVE_TAPER_AT units along).
-  return r * (SLEEVE_CAP.min + (1 - SLEEVE_CAP.min) * st(SLEEVE_CAP.from, SLEEVE_CAP.to, along)) * (1 - SLEEVE_TAPER * st(SLEEVE_CAP.to, SLEEVE_TAPER_AT, along));
+  const c = Math.min(1, Math.max(0, (SLEEVE_CAP.to - along) / (SLEEVE_CAP.to - SLEEVE_CAP.from)));
+  return r * (SLEEVE_CAP.min + (1 - SLEEVE_CAP.min) * Math.pow(1 - Math.pow(c, SLEEVE_CAP.round), 1 / SLEEVE_CAP.round)) * (1 - SLEEVE_TAPER * st(SLEEVE_CAP.to, SLEEVE_TAPER_AT, along));
 }
 
 /** How far above a bottom edge the hem's stitching runs (the turned-up fold, drawn as a fine darker line). */
@@ -341,7 +343,8 @@ export const ROBE_FX_VERTEX_POSITION = /* glsl */ `
     vRobe = vec3(partColor.xy, backfx.w);
   } else if (rbSleeve()) {
     float rbS = backfx.z * ${f3(ROBE_S)} + uRobe.w;
-    rbRad = uRobe.z * (${f3(SLEEVE_CAP.min)} + ${f3(1 - SLEEVE_CAP.min)} * smoothstep(${f3(SLEEVE_CAP.from)}, ${f3(SLEEVE_CAP.to)}, rbS)) * (1.0 - ${f3(SLEEVE_TAPER)} * smoothstep(${f3(SLEEVE_CAP.to)}, ${f3(SLEEVE_TAPER_AT)}, rbS));
+    float rbC = clamp((${f3(SLEEVE_CAP.to)} - rbS) / ${f3(SLEEVE_CAP.to - SLEEVE_CAP.from)}, 0.0, 1.0);
+    rbRad = uRobe.z * (${f3(SLEEVE_CAP.min)} + ${f3(1 - SLEEVE_CAP.min)} * pow(max(1.0 - pow(rbC, ${f3(SLEEVE_CAP.round)}), 0.0), ${f3(1 / SLEEVE_CAP.round)})) * (1.0 - ${f3(SLEEVE_TAPER)} * smoothstep(${f3(SLEEVE_CAP.to)}, ${f3(SLEEVE_TAPER_AT)}, rbS));
     if (rbFp()) {
       // (A first-person sleeve: snug where it starts, widening to its opening.)
       float s1 = (backfx.x > 11.5 ? ${f3(FP_ARMS[1].length)} : ${f3(FP_ARMS[0].length)}) + ${f3(FP_ROBE.to)};
@@ -528,7 +531,9 @@ export const ROBE_FX_FRAGMENT_SOLID = /* glsl */ `
     // Cloth: its own colour in the light, and at grazing angles a sheen of that colour plus a little the weave scatters
     // whatever its colour (a black robe keeps its form).
     col = rb * (ambient + key * vec3(0.78, 0.74, 0.68)) + (rb * 0.3 + vec3(0.026, 0.028, 0.032)) * graze * (0.45 + 0.55 * key);
-    col *= (1.0 - 0.75 * shade) * (gl_FrontFacing ? 1.0 : 0.8);
+    // (And the light on the crest of a fold, so dark cloth shows its folds as well.)
+    col += (rb * 0.12 + vec3(0.010, 0.011, 0.013)) * max(0.0, 1.0 - 4.0 * shade) * (gl_FrontFacing ? key : 0.0);
+    col *= (1.0 - 1.15 * shade) * (gl_FrontFacing ? 1.0 : 0.8);
   }`;
 
 /** Fragment (ghost): the print as a faint change of tone. */

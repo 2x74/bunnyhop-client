@@ -1,0 +1,27 @@
+/* Runs and challenges in the inbox (social/cards.ts): the map's picture, who and what, then Race it and Watch. */
+.rcm-row { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 0.8rem; padding: 0.6rem 0.7rem; border-radius: var(--radius-sm); }
+.rcm-row:hover { background: var(--raise); }
+.rcm-row p { margin: 0; }
+.rcm-main { display: grid; gap: 0.15rem; min-width: 0; }
+.rcm-line { display: flex; align-items: baseline; gap: 0.5rem; font-size: var(--fs-sm); color: var(--dim); min-width: 0; }
+.rcm-line > span:first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rcm-line .ib-dot { align-self: center; flex: none; }
+.rcm-who { display: inline-flex; align-items: baseline; gap: 0.25rem; }
+.rcm-who .link-btn { font-size: inherit; padding: 0; color: var(--text); }
+.rcm-when { flex: none; margin-left: auto; font-size: var(--fs-xs); color: var(--faint); white-space: nowrap; }
+.rcm-run { display: flex; align-items: baseline; gap: 0.55rem; min-width: 0; font-variant-numeric: tabular-nums; }
+.rcm-time { font-weight: var(--w-head); }
+.rcm-map { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: var(--w-ui); }
+.rcm-run small { flex: none; color: var(--faint); font-size: var(--fs-xs); }
+.rcm-place { flex: none; font-weight: var(--w-ui); color: var(--dim); }
+.rcm-state { font-size: var(--fs-xs); color: var(--faint); font-variant-numeric: tabular-nums; }
+.rcm-row.is-beaten .rcm-state, .rcm-row.is-open .rcm-state { color: var(--dim); }
+.rcm-row.is-gone .run-art, .rcm-row.is-over .run-art { opacity: 0.55; }
+.rcm-acts { display: flex; align-items: center; gap: 0.3rem; }
+@media (max-width: 34rem) {
+  .rcm-row { grid-template-columns: auto minmax(0, 1fr); gap: 0.5rem 0.7rem; padding: 0.6rem 0.3rem; }
+  .rcm-row .run-art { width: 4.4rem; align-self: start; }
+  .rcm-run { flex-wrap: wrap; gap: 0 0.5rem; }
+  .rcm-state { flex: 1 1 100%; }
+  .rcm-acts { grid-column: 1 / -1; justify-content: flex-end; }
+}

@@ -23,6 +23,7 @@ import {
   type RoomDaily,
 } from "../../web/src/net/protocol";
 import { nativeChatDecoration } from "./chat-decoration";
+import { chatKeyHintDue, chatKeyKnown, chatKeyLine } from "../../web/src/net/chat-key-hint";
 import { announceLine, roomChatLines, type RoomChatLine } from "./room-chat-lines";
 import { isStyleId } from "../../web/src/styles";
 import { validRoomRace } from "./room-race";
@@ -64,6 +65,8 @@ interface Dependencies {
   chatKey?: () => string | null;
   /** The knife and finish held now: the knife pool's pick (player/cosmetics.ts getHeldLoadout). */
   heldKnife?: () => { knife: string; finish: string };
+  /** Chat says who joined and left (hud.chat.joins). */
+  chatJoins?: () => boolean;
   /** Voice chat is on in settings (voiceEnabled). */
   voiceEnabled?: () => boolean;
   /** Gain logs (gain-logs-native.ts): the room's bar, other players' lines, and the bar to ask the room for. */
@@ -307,7 +310,9 @@ export function validRoomEvent(message: ServerMsg): boolean {
 export class NativeRoomService {
   readonly view: RoomView = {
     id: null,
-    generation: 0,
+    // The host ignores rooms older than the last one it knew. This page may be a second one (menu_reload.hpp), so it
+    // starts past every room an earlier page can have joined.
+    generation: Date.now(),
     status: "closed",
     detail: "",
     room: null,
@@ -354,6 +359,10 @@ export class NativeRoomService {
   private practicing = false;
   private practiceSent = false;
   private practiceAt = -Infinity;
+  private sentPing = 0;
+  private keyHint = false;
+  private keyLine = "";
+  private pingAt = -Infinity;
   private cue(id: string): void {
     this.dependencies.send({ type: "audioCue", id, gain: 1, rate: 1 });
   }
@@ -518,6 +527,8 @@ export class NativeRoomService {
     this.lastSnapshot = -Infinity;
     this.lastTick = -1;
     this.view.generation++;
+    this.keyHint = false;
+    this.syncKeyLine();
     if (id) this.dependencies.send({ type: "roomEvent", id, generation, event: { t: "nativeLeave" } });
     this.changed();
   }
@@ -571,6 +582,20 @@ export class NativeRoomService {
     return true;
   }
   /** Asks the room for other players' gain logs at your bar, or for none, when that changed (and after each welcome). */
+  /** "Press Y to chat" in a player's first rooms, following their bind; gone for good once they open the chat. */
+  syncKeyLine(): void {
+    const text = this.keyHint ? chatKeyLine(this.dependencies.chatKey?.() ?? null) : "";
+    if (text === this.keyLine) return;
+    this.keyLine = text;
+    this.dependencies.send({ type: "chatKeyLine", text });
+  }
+  /** The chat was opened in the game. */
+  chatOpened(): void {
+    if (!this.view.id) return;
+    chatKeyKnown();
+    this.keyHint = false;
+    this.syncKeyLine();
+  }
   syncLogs(): void {
     const logs = this.dependencies.gainLogs;
     if (!logs || this.roomLogs === null || !this.transport || this.view.status !== "open") return;
@@ -600,7 +625,7 @@ export class NativeRoomService {
     for (const sample of pose.samples) this.transport.pushSample(sample);
     this.lastTick = pose.samples[pose.samples.length - 1].tick;
     const you = String(this.view.you);
-    this.view.metas[you] = { ...meta, ping: this.view.metas[you]?.ping ?? 0 };
+    this.view.metas[you] = { ...meta, ping: this.ping() ?? 0 };
     (this.view.metaAt ??= {})[you] = this.now();
     this.syncPractice();
     const weapon = uint(pose.weapon, 25) ? pose.weapon : null;
@@ -614,7 +639,17 @@ export class NativeRoomService {
   }
   flush(): void {
     this.audioCountdown();
+    this.sendPing();
     this.flushSnapshot();
+  }
+  /** Your ping for the HUD's FPS counter: at most once a second, and only when it changed. */
+  private sendPing(): void {
+    const ms = this.view.status === "open" ? (this.ping() ?? 0) : 0;
+    const now = this.now();
+    if (ms === this.sentPing || now - this.pingAt < 1000) return;
+    this.sentPing = ms;
+    this.pingAt = now;
+    this.event({ t: "nativePing", ms });
   }
   private flushSnapshot(): void {
     if (this.pendingSnapshot && this.now() - this.lastSnapshot >= 50) {
@@ -668,6 +703,8 @@ export class NativeRoomService {
   private chatLines(message: ServerMsg): RoomChatLine[] {
     if (message.t === "gift" && this.audioGifts.has(message.batchId)) return [];
     if (message.t === "welcome") this.youId = message.youId;
+    const coming = message.t === "join" || message.t === "leave";
+    if (coming && !(this.dependencies.chatJoins?.() ?? true)) return [];
     const lobby = message.t === "welcome" && message.room.private ? message.room.id : null;
     const introduced = lobby !== null && this.introducedLobbies.has(lobby);
     if (lobby !== null) this.introducedLobbies.add(lobby);
@@ -688,7 +725,8 @@ export class NativeRoomService {
     // Compare before updating room state, so vote refreshes and reconnects
     // cannot duplicate a cue. Identity fencing above rejects stale sockets.
     // A quiet join is a player coming back after a dropped connection or a map change: no sound.
-    if (message.t === "join" && !message.quiet) this.cue("player_join");
+    const joins = this.dependencies.chatJoins?.() ?? true;
+    if (message.t === "join" && !message.quiet && joins) this.cue("player_join");
     else if (message.t === "chat" && message.slot !== undefined && message.slot !== this.view.you) this.cue("chat");
     else if (message.t === "gift" && !this.audioGifts.has(message.batchId)) {
       this.audioGifts.add(message.batchId);
@@ -758,6 +796,8 @@ export class NativeRoomService {
       this.view.metaAt = Object.fromEntries(Object.keys(this.view.metas).map((slot) => [slot, this.now()]));
       this.view.change = message.change;
       this.scheduleChange(message.change);
+      this.keyHint = chatKeyHintDue(message.room.id);
+      this.syncKeyLine();
       this.voice.welcome(message.room);
       this.sendHeldKnife();
       // A new connection: the room knows nothing of practice yet (the next batch says so if it is).

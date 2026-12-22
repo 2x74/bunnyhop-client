@@ -1,0 +1,64 @@
+/* What a run earned, on the result (hud/earned.ts): a row each, in the card's own rows' measures (.ec-row, style.css). */
+.ec-earned { width: 31em; max-width: calc(100vw - 4rem); text-align: left; text-shadow: none; }
+.ec-earned[hidden] { display: none; }
+.ec-card > .ec-earned { grid-column: 1 / -1; margin: 0.2em -1.2em 0; width: 33em; max-width: calc(100vw - 2rem); }
+#hud-endcard.has-next .ec-card > .ec-earned { flex: 1 0 100%; width: auto; max-width: none; margin: 0.35em -1.25em -0.3em; }
+/* (Rows under a row without a rule of their own keep one line between them.) */
+.er-row { display: flex; align-items: center; gap: 0 1em; min-height: 3.1em; padding: 0.45em 1.25em; border-top: 1px solid var(--line); }
+/* (The width of the keys under them: every row's words start on one line.) */
+.er-mark { position: relative; flex: none; display: grid; place-items: center start; min-width: 3.6em; }
+.er-text { display: flex; flex: 1; flex-direction: column; gap: 0.05em; min-width: 0; line-height: 1.32; }
+.er-text > b { font-size: 1.06em; font-weight: 700; color: var(--cream); }
+.er-text > span { font-size: 0.9em; color: var(--cream-2); text-wrap: pretty; }
+
+/* Overall place, and the way to the next rank title. */
+.er-place { flex: none; display: flex; flex-direction: column; min-width: 9.2em; line-height: 1.2; }
+.er-n { align-self: flex-start; font-size: 1.62em; font-weight: 800; font-stretch: 90%; color: var(--cream); font-variant-numeric: tabular-nums; transform-origin: 50% 100%; }
+.er-place > span { font-size: 0.9em; color: var(--cream-2); }
+.er-way { flex: 1; min-width: 0; }
+.er-bar { position: relative; height: 1.5em; }
+.er-track { position: absolute; inset: auto 0 0.22em; height: 0.36em; border-radius: 99px; background: var(--raise-3); overflow: hidden; }
+.er-fill { display: block; height: 100%; background: var(--amber); transform-origin: 0 50%; }
+.er-run { position: absolute; inset: auto 0 0; height: 0.8em; pointer-events: none; }
+.er-lift { position: absolute; left: -0.4em; bottom: 0; width: 0.8em; height: 0.8em; }
+.er-ball { display: block; width: 100%; height: 100%; border-radius: 50%; background: #fff; box-shadow: 0 0 0 0.16em var(--ink-1); transform-origin: 50% 100%; }
+.er-ends { display: flex; justify-content: space-between; gap: 1em; margin-top: 0.12em; font-size: 0.86em; color: var(--cream-2); font-variant-numeric: tabular-nums; }
+.er-ends > :last-child { text-align: right; }
+
+/* A new rank title: the one big line on the card. */
+.er-title { align-items: baseline; gap: 0 0.9em; flex-wrap: wrap; padding-top: 0.85em; padding-bottom: 0.4em; }
+.er-title + .er-overall { border-top: 0; }
+.er-words { position: relative; display: inline-grid; justify-items: start; font-size: 2.3em; font-weight: 850; font-stretch: 90%; line-height: 1.05; }
+.er-words > b { grid-area: 1 / 1; color: var(--c); transform-origin: 50% 100%; }
+.er-words > .er-run { height: 0.26em; bottom: 0.12em; }
+.er-words .er-lift { left: 0; width: 0.24em; height: 0.24em; font-size: 1em; }
+.er-words .er-ball { box-shadow: 0 0 0 0.04em var(--ink-1); }
+.er-sub { font-size: 0.95em; color: var(--cream-2); }
+
+.er-level .reel-lvbox { min-width: 0; }
+.er-level .reel-lvn { font-size: 1.75em; font-weight: 850; font-stretch: 90%; line-height: 1; font-variant-numeric: tabular-nums; }
+/* How rare it is: across from the badge. */
+.er-rare { flex: none; max-width: 11em; text-align: right; font-size: 0.9em; line-height: 1.32; color: var(--cream-2); text-wrap: balance; }
+.er-tokens { display: flex; }
+.er-tokens .tk + .tk { margin-left: -0.35em; }
+
+/* The item: its model over its flat swatch (notify/item3d.ts .nt-model). It is bigger than its row on purpose. */
+.er-item { position: relative; display: grid; place-items: center; width: 2.9em; height: 2.9em; }
+.er-item .nt-model { width: 5.2em; height: 5.2em; translate: -50% -52%; }
+.er-flat { display: grid; place-items: center; width: 2.4em; height: 2.4em; transition: opacity 0.2s var(--ease); }
+.er-flat .pf-sw { width: 100%; height: 100%; }
+.er-item.has-model:not(.nt-model-off) .er-flat { opacity: 0; }
+.er-equip { flex: none; font-weight: 700; color: var(--cream); }
+.er-equip kbd { margin-right: 0.35em; padding: 0.25em 0.6em; border: 0; border-radius: var(--r-1); background: var(--raise-3); font-family: inherit; font-size: 0.86em; font-weight: 700; color: var(--cream); }
+.er-equip.done { color: var(--gain); }
+
+/* The pause menu's copy. */
+.earned-still { width: 100%; max-width: 34rem; font-size: 0.9rem; }
+.earned-still .endcard-reel { padding-bottom: 0.4rem; margin: 0; }
+.earned-still .er-row { padding-inline: 0; }
+
+@media (max-width: 560px) {
+  #hud-endcard.has-next .ec-card { box-sizing: border-box; width: calc(100vw - 1rem); max-width: none; }
+  .er-place { min-width: 7.6em; }
+  .er-row { gap: 0 0.75em; }
+}

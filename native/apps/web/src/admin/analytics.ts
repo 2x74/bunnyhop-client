@@ -42,6 +42,17 @@ interface Retention {
   recordedFrom: string | null;
   daily: { day: string; active: number | null; newPlayers: number | null; returning: number | null; runs: number | null; runners: number | null }[];
   signups: { since: string | null; client: SignupRow[]; browser: SignupRow[]; os: SignupRow[] };
+  sources: SourceRow[];
+}
+
+/** New players of one week (from its Monday) by where they came from. */
+interface SourceRow {
+  week: string;
+  source: string;
+  players: number | null;
+  ran: Cell;
+  nextDay: Cell;
+  days3: Cell;
 }
 
 interface SignupRow {
@@ -401,6 +412,22 @@ function signupPanels(r: Retention): HTMLElement {
   );
 }
 
+const SOURCE_NAMES: Record<string, string> = { google: "Google", bing: "Bing", search: "Other search", tiktok: "TikTok", x: "X", youtube: "YouTube", reddit: "Reddit", discord: "Discord", portal: "Game sites", other: "Other sites", direct: "Direct or unknown" };
+
+function sourcePanel(r: Retention): HTMLElement {
+  if (!r.sources.length) return h("p", { class: "an-empty" }, "Where a new player came from is kept from this update on. Nothing has been recorded in this range yet.");
+  const cell = (c: Cell) => h("td", { class: "num", title: c.open ? "Not over yet" : c.pct === null ? "Too few players" : `${n(c.n)} of ${n(c.of)} players` }, c.open ? "Open" : c.pct === null ? "–" : pct(c.pct));
+  let week = "";
+  return table(
+    ["Week from", "Came from", ["New players", "num"], ["Finished a run", "num"], ["Back next day", "num"], ["Three run days", "num"]],
+    r.sources.map((x) => {
+      const first = x.week !== week;
+      week = x.week;
+      return h("tr", null, h("td", null, first ? date(x.week) : ""), h("td", null, SOURCE_NAMES[x.source] ?? x.source), h("td", { class: "num" }, x.players === null ? "Under 5" : n(x.players)), cell(x.ran), cell(x.nextDay), cell(x.days3));
+    }),
+  );
+}
+
 function paintRetention(r: Retention): Child {
   const all = r.pools.all;
   const d = (off: number, label: string) => {
@@ -428,6 +455,7 @@ function paintRetention(r: Retention): Child {
       h("div", { class: "an-stack" }, h("section", null, h("div", { class: "an-head" }, sectionTitle("By signup day"), picker), cohortSlot), daily[1]),
     ),
     h("section", { class: "an-section" }, sectionTitle("Every new player"), signupPanels(r)),
+    h("section", { class: "an-section" }, sectionTitle("Where new players came from", "By week. Three run days: finished runs on three different days in their first 14"), sourcePanel(r)),
     h(
       "section",
       { class: "an-notes" },

@@ -11,7 +11,7 @@ import { ring, type Paint } from "../../player/bunny/builder";
 import type { V3 } from "../../player/bunny/rig";
 import { attackFlavour, hump, idleSway, reducedMotion } from "./bayonet";
 import { ACCENT, fixed, LEAF, LEAF_DARK, withHilt, type KnifeCtx } from "./ctx";
-import { SLIM_THUMB, straightHold } from "./hold";
+import { straightHold } from "./hold";
 import { KMAT, PART, type KnifeDef } from "./types";
 
 const X: V3 = [1, 0, 0], Y: V3 = [0, 1, 0];
@@ -100,8 +100,9 @@ export const sprouts: KnifeDef = withHilt({
   build,
   // crook: where it rides on the index finger in its finger spins (under the seed, edge side).
   pivots: { guard: { p: [0, 0, G1 + 0.36], axis: [1, 0, 0] }, crook: { p: [0, -0.62, 1.05], axis: [1, 0, 0] }, balance: { p: [0, 0, 2.8], axis: [1, 0, 0] } },
-  tp: { o: [3.16, -1.24, 1.34], z: [0.53, 0.1, -0.84], y: [1, 0, 0], s: 1.6 },
-  hold: straightHold([0, 0, 0.12], undefined, SLIM_THUMB),
+  tp: { o: [4, -1.4, 0], z: [0.53, 0.1, -0.84], y: [1, 0, 0], s: 1.6 },
+  hold: straightHold([0, 0, 0.12]),
+  habits: ["regrip", "heft"],
   pose(action, t, s) {
     const k = reducedMotion() ? 0.4 : 1;
     if (action === "idle") return idleSway(s, 1);

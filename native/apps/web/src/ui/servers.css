@@ -1,14 +1,14 @@
 /* Server browser (ui/servers.ts): the base table is net/net.css; this is the AIRTIME pass. The row is the button: its
-   Join label is quiet until the row is hovered or focused, then it's the one amber thing. No boxes.
+   Join label is quiet until the row is hovered or focused, then it's the one solid thing. No boxes.
    A row carries a picture of its map on the left and, under its line, everyone who is in it. */
 .srv-table th { font-family: var(--font-text); font-size: var(--fs-xs); font-weight: 600; color: var(--cream-3); }
 .srv-table td { border-top-color: var(--ink-3); }
 .srv-table tr.srv-row:hover td, .srv-table tr.srv-row:focus-within td { background: var(--ink-2); }
 .srv-name small { font-family: var(--font-text); }
-.srv-join { min-width: 5.2rem; padding: 0.42em 0.9em 0.42em calc(0.9em + var(--lean) * 0.6); border: 0; border-radius: 0; background: transparent; color: var(--cream-3); font-weight: 750; font-size: var(--fs-md); cursor: pointer; clip-path: polygon(var(--lean) 0, 100% 0, 100% 100%, 0 100%); transition: background var(--t-step) var(--ease-glide), color var(--t-step) var(--ease-glide), box-shadow var(--t-tick); }
+.srv-join { min-width: 5.2rem; padding: 0.42em 0.9em; border: 0; border-radius: var(--r-2); background: transparent; color: var(--cream-3); font-weight: 750; font-size: var(--fs-md); cursor: pointer; transition: background var(--t-step) var(--ease-glide), color var(--t-step) var(--ease-glide); }
 .srv-join::after { content: " ›"; }
-.srv-row:hover .srv-join:not(:disabled), .srv-join:focus-visible { background: var(--amber); color: var(--amber-ink); box-shadow: inset 0 -3px 0 var(--amber-deep); outline: none; }
-.srv-join:active:not(:disabled) { box-shadow: inset 0 -1px 0 var(--amber-deep); }
+.srv-row:hover .srv-join:not(:disabled), .srv-join:focus-visible { background: var(--press); color: var(--press-ink); outline: none; }
+.srv-join:focus-visible { box-shadow: var(--ring); }
 .srv-join:disabled { cursor: default; color: var(--cream-3); opacity: 0.6; }
 .srv-join:disabled::after { content: ""; }
 .srv-bar i { transform-origin: left center; }
@@ -155,5 +155,5 @@ button.srv-more:hover, button.srv-more:focus-visible { color: var(--amber-hi); t
   .servers .srv-table td.srv-who { display: block; margin-top: 0.6rem; }
   .servers .srv-table td.srv-who[hidden] { display: none; }
   .servers .srv-people { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.25rem 0.8rem; }
-  .srv-join:not(:disabled) { background: var(--amber); color: var(--amber-ink); box-shadow: inset 0 -3px 0 var(--amber-deep); }
+  .srv-join:not(:disabled) { background: var(--press); color: var(--press-ink); }
 }

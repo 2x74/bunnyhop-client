@@ -5,7 +5,7 @@
 //   main.ts     initTriggerOverlay(core, world.root) once the world is built; triggerOverlayFrame(...) every frame
 //   viewer      the same frame call with the replay's own core (its triggers switch with the replay)
 //   prefs       Prefs.triggers (ui/settings.ts): on / off, the kinds and the look (colours, style, opacity, line
-//               thickness: Settings → HUD → Triggers and clips; style and thickness also in the !triggers menu), per device
+//               thickness: Settings → Practice → Zones, triggers and clips; style and thickness also in the !triggers menu), per device
 //
 // The kinds and geometry are volumes.ts; the drawing overlay.ts. The overlay is built the first time something is
 // shown on this map.
@@ -102,7 +102,7 @@ function showMenu(): void {
         const none = !!o && o.count(i) === 0;
         return { label: k.label, detail: none ? "none" : kindShown(t, k.id) ? "on" : "off", disabled: none };
       }),
-      // The look, a step per press (colours and fill opacity: Settings → HUD → Triggers and clips).
+      // The look, a step per press (colours and fill opacity: Settings → Practice → Zones, triggers and clips).
       { label: "Style", detail: TRIGGER_STYLES.find(([s]) => s === t.style)?.[1] ?? "" },
       { label: "Line thickness", detail: `${t.thickness} px` },
     ],

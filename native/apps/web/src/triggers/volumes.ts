@@ -34,7 +34,7 @@ export const TRIGGER_STYLES: readonly [TriggerStyle, string][] = [
   ["bottom", "Bottom"],
 ];
 
-/** Settings → HUD → Triggers and clips: the slider bounds (settings-io.ts clamps imports to the same). */
+/** Settings → Practice → Zones, triggers and clips: the slider bounds (settings-io.ts clamps imports to the same). */
 export const TRIGGER_OPACITY: [number, number] = [0, 1];
 export const TRIGGER_THICKNESS: [number, number] = [1, 6];
 

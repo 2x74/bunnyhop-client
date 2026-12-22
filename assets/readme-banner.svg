@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1280" height="400" viewBox="0 0 1280 400" role="img" aria-labelledby="title desc">
-<title id="title">Bunnyhop — Desktop client</title><desc id="desc">Amber hop trail on charcoal. Find your flow. The desktop home for bunnyhop.lol.</desc>
+<title id="title">Bunnyhop — Desktop client</title><desc id="desc">The bunnyhop.lol mark on charcoal. Find your flow. The desktop home for bunnyhop.lol.</desc>
 <defs><linearGradient id="bg" x2="1" y2="1"><stop stop-color="#1c2028"/><stop offset="1" stop-color="#101216"/></linearGradient><pattern id="grid" width="40" height="40" patternUnits="userSpaceOnUse"><path d="M40 0H0V40" fill="none" stroke="#ffffff" stroke-opacity=".035"/></pattern></defs>
 <rect width="1280" height="400" rx="24" fill="url(#bg)"/><rect width="1280" height="400" rx="24" fill="url(#grid)"/>
 <path d="M0 398H1280" stroke="#ffb432" stroke-width="4"/>
@@ -7,5 +7,5 @@
 <text x="68" y="184" fill="#f8f9fb" font-family="Arial,Helvetica,sans-serif" font-size="80" font-weight="800" letter-spacing="-3">Find your flow.</text>
 <text x="72" y="239" fill="#b4bac5" font-family="Arial,Helvetica,sans-serif" font-size="23">Your game. A dedicated desktop home.</text>
 <text x="72" y="329" fill="#e1e4ea" font-family="Arial,Helvetica,sans-serif" font-size="14" letter-spacing="2">DISCORD PRESENCE  /  RUN HISTORY  /  NATIVE CONTROLS</text>
-<g transform="translate(860 80) scale(.63)"><path d="M64 336Q116 222 168 336Q232 160 296 336Q372 80 448 320" fill="none" stroke="#ffb432" stroke-width="44" stroke-linecap="round" stroke-linejoin="round"/><circle cx="448" cy="336" r="36" fill="#fff"/></g>
+<g transform="translate(850 272) scale(.3)"><path d="M59.3 0L59.3 -122.3C59.3 -172 111.4 -240.7 177.7 -240.7C244 -240.7 296 -172 296 -122.3L296 0M296 0L296 -302.3C296 -356.2 352.5 -430.7 424.4 -430.7C496.2 -430.7 552.7 -356.2 552.7 -302.3L552.7 0M552.7 0L552.7 -509.3C552.7 -567.8 614 -648.7 692 -648.7C770.1 -648.7 831.4 -567.8 831.4 -509.3L831.4 0" fill="none" stroke="#ffb432" stroke-width="118.68"/><circle cx="1004.7" cy="-70" r="70" fill="#fff"/></g>
 </svg>

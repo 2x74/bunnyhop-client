@@ -10,6 +10,7 @@
 import type { Input } from "./input";
 import { EV_DISCARD, EV_OK, EV_SPIKE, InputStats } from "./mouse-filter";
 import { stalls } from "./stall-log";
+import { gpuLatency } from "./gpu-latency";
 
 const W = 400;
 const H = 213;
@@ -220,6 +221,8 @@ export function summary(input: Input) {
     discards: st.discards,
     mismatches: st.mismatches,
     ...frameNumbers(st),
+    // How far behind the page the graphics card is (gpu-latency.ts); absent before the first sample.
+    ...gpuLatency.summary(),
     ageP50: r1(InputStats.pct(Float32Array.from(ages, (a) => a + 1e-3), 0.5)),
     ageMax: r1(ages.length ? Math.max(...ages) : 0),
     // Wheel notches: how long after their timestamp they reached the page, and the share stamped before a command that

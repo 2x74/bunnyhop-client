@@ -15,7 +15,8 @@ function build(k: KnifeCtx): void {
   const fp = k.view === "fp";
   if (!fp) return buildCarrotTp(k, PALETTE);
   buildCarrotFp(k, PALETTE);
-  // Crown on the guard: six small leaf points leaning out toward the blade.
+  // Crown on the guard: six small leaf points leaning out toward the blade, thick enough to read as cast metal (as
+  // 0.05 sheets they were hairlines from the side, their two faces fighting along the edge).
   for (let j = 0; j < 6; j++) {
     const a = (j / 6) * Math.PI * 2 + Math.PI / 6;
     const d: V3 = [Math.cos(a) * 0.8, Math.sin(a), 0];
@@ -23,9 +24,9 @@ function build(k: KnifeCtx): void {
     for (let i = 0; i <= 3; i++) {
       const t = i / 3;
       const r = 0.95 + 0.3 * t;
-      path.push([d[0] * r, d[1] * r, 2.15 + 0.75 * t]);
+      path.push([d[0] * r, d[1] * r, 2.1 + 0.72 * t]);
     }
-    k.hilt("guard", () => k.leaf(path, (i) => 0.15 * (1 - i / 3.4) + 0.02, 0.05, [d[0], d[1], 0], () => (j % 2 ? GOLD : GOLD_DARK), { part: PART.guard, name: "crown" }));
+    k.hilt("guard", () => k.leaf(path, (i) => [0.25, 0.24, 0.17, 0.05][i], 0.12, [d[0], d[1], 0], () => (j % 2 ? GOLD : GOLD_DARK), { part: PART.guard, name: "crown" }));
   }
   // A gold band round the grip's middle.
   const rows = [-0.45, -0.3, -0.15].map((z, i) => ring([0, 0, z], [1, 0, 0], [0, 1, 0], [0.5, 0.56, 0.5][i], [0.55, 0.62, 0.55][i], 12));

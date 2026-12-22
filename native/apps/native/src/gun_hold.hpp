@@ -233,6 +233,9 @@ struct HoldInput {
     bool snap = false;
     // Potato: the hold stays, the gestures simplify (cosmeticsStill).
     bool still = false;
+    bool grounded = true;
+    // Units per second: a take-off or a landing is felt in the arms.
+    double vertical_speed = 0;
 };
 
 struct Spring {
@@ -283,6 +286,9 @@ private:
     std::vector<int> chest_sub_, neck_sub_;
     const GunHoldData *data_ = nullptr;
     Spring flip_, back_;
+    // The arms' give: units the gun is below its place.
+    Spring give_;
+    double last_vertical_speed_ = 0;
     double roll_ = 0, roll_sign_ = 1;
     double reload_t_ = -1, cant_k_ = 0, reload_length_ = 0;
     bool reload_shell_ = false, reload_empty_ = false;
@@ -301,6 +307,7 @@ private:
     static void store(std::span<float> skinning, int bone, const M34 &m);
     static void pre(std::span<float> skinning, const std::vector<int> &bones, const M34 &m);
     void reset();
+    void advance_give(const HoldInput &input, double dt);
     void advance_clocks(const HoldInput &input);
     void aim(const HoldInput &input);
     void blade(std::span<float> skinning, double want);
@@ -331,10 +338,21 @@ inline constexpr double soft_long_degrees = 20;
 inline constexpr double soft_support_degrees = 25;
 // Long guns: the grip at least this share of the arm's length from the shoulder.
 inline constexpr double min_grip_share = .5;
+// Long guns: how far in front of the shoulder joint the butt sits, on the hoodie and not inside the chest.
+inline constexpr double butt_forward_units = 4;
 // Stance (deg): the shoulders' line turned from square to the aim, left shoulder forward.
 inline constexpr double blade_long_degrees = 32;
 inline constexpr double blade_pistol_degrees = 10;
 inline constexpr double max_blade_degrees = 40;
+// The arms' give on a hop: the spring, the speed it takes per unit/s of a take-off or landing (a bhop's touch is about
+// 600: the gun sinks about two units) and how far the muzzle dips per unit.
+inline constexpr double give_stiffness = 95;
+inline constexpr double give_damping = .42;
+inline constexpr double give_speed_share = .05;
+inline constexpr double give_min_push = 110;
+inline constexpr double give_max_push = 750;
+inline constexpr double give_dip_degrees_per_unit = 1.7;
+inline constexpr double gravity_units_per_second2 = 800;
 inline constexpr double draw_seconds = .42;
 inline constexpr double shell_tail_seconds = .35;
 inline constexpr double cant_ease_out_seconds = .22;
@@ -535,8 +553,18 @@ inline void GunHold::reload(double seconds, bool shell, bool empty) {
 inline void GunHold::reset() {
     reload_t_ = -1;
     draw_t_ = -1;
-    flip_ = back_ = {};
+    flip_ = back_ = give_ = {};
     since_shot_ = 9;
+}
+
+// What the body's vertical speed changes by beyond gravity pushes the arms, so flight itself doesn't move them.
+inline void GunHold::advance_give(const HoldInput &input, double dt) {
+    if (dt > 0) {
+        const double fall = input.grounded ? 0 : gravity_units_per_second2 * dt;
+        const double push = input.vertical_speed - last_vertical_speed_ + fall;
+        if (push > give_min_push) give_.v += std::min(push, give_max_push) * give_speed_share;
+    }
+    step_spring(give_, give_stiffness, give_damping, dt);
 }
 
 inline void GunHold::advance_clocks(const HoldInput &input) {
@@ -547,12 +575,14 @@ inline void GunHold::advance_clocks(const HoldInput &input) {
         if (!input.snap && !input.still) draw_t_ = 0;
     }
     if (input.still) {
-        flip_ = back_ = {};
+        flip_ = back_ = give_ = {};
     } else {
+        advance_give(input, dt);
         const auto k = kick_of(data_->cls);
         step_spring(flip_, k.stiffness, k.damping, dt);
         step_spring(back_, k.stiffness * .8, k.damping + .1, dt);
     }
+    last_vertical_speed_ = input.vertical_speed;
     since_shot_ += dt;
     if (draw_t_ >= 0 && (draw_t_ += dt) > draw_seconds) draw_t_ = -1;
     const double length = reload_shell_ ? reload_length_ + shell_tail_seconds : reload_length_;
@@ -633,6 +663,8 @@ GunHold::place_gun(std::span<float> skinning, const HoldInput &input, const std:
         gun_[r * 4 + 2] = up_[r];
     }
     ReloadPhase pose = phase.value_or(ReloadPhase{});
+    pose.lower += give_.x;
+    pose.dip += give_.x * give_dip_degrees_per_unit;
     if (draw_t_ >= 0) {
         const double k = 1 - smooth(draw_t_ / draw_seconds);
         pose.dip += 55 * k;
@@ -647,7 +679,8 @@ GunHold::place_gun(std::span<float> skinning, const HoldInput &input, const std:
         const double hz = flat > 0 ? flat : 1;
         for (int r = 0; r < 3; ++r)
             pivot[r] = right_shoulder[r] - right_[r] * (3.2 + pose.inward - high * 6)
-                       + (r < 2 ? aim_[r] / hz * (1.6 + high * 5) : 0) - (r == 2 ? 1.2 + pose.lower + high * 5 : 0);
+                       + (r < 2 ? aim_[r] / hz * (butt_forward_units + high * 3) : 0)
+                       - (r == 2 ? 1.2 + pose.lower + high * 5 : 0);
         place_by(d.butt, pivot);
         // A short stock puts the grip almost on the shoulder: slide the gun forward until the grip is far enough.
         const V3 grip = sub(add(origin(gun_), scaled(rotate(gun_, origin(d.right)), d.scale)), right_shoulder);

@@ -43,10 +43,12 @@ import { Banner, ChatBox, localLine, NumberMenu, releaseCursorOnClose, Scoreboar
 import { forgetHoverCard } from "../ui/hover-card";
 import { RemotePlayers, remoteTime, slotColor } from "./players";
 import { registerRoomActions, roomLineShown, roomUrl, setRoomPresence } from "./presence";
+import { chatKeyHintDue, chatKeyKnown, chatKeyLine } from "./chat-key-hint";
 import { connectedLine, dayAt, roomTimeLeft } from "./daily-room";
 import { prefetchMap } from "../content/map-prefetch";
 import { copyLobbyInvite, lobbyInviteUrl } from "./lobby";
 import { allowLeave, resumePlay } from "../play-lock";
+import { uploadInFlight, uploadsSettled } from "../update";
 import { spectateSlot, welcomeSpectate, type WelcomeSpectate } from "../social/spectate";
 import { spectatorsOf } from "./spectators";
 import { buttonsOf, InputFeed, InputRecorder, jhudOf, shownSsj } from "./spectate-input";
@@ -86,10 +88,12 @@ import {
   type VoteView,
 } from "./protocol";
 import { RoomConnection, type RoomStatus } from "./room";
+import { heldByRace } from "./room-race";
 import { RaceUi } from "./race";
 import { NetClock, practiceMessage } from "./slow-clock";
 import type { GunImpacts } from "../viewmodel/guns/impacts";
 import { announce, keySounds, sfx } from "../audio";
+import { knownShares } from "../overall";
 import { celebrateRun, openCustomise, runRewards } from "../ui/unlocks";
 import type { StaffRole } from "../progression";
 import { staffBadgeOf, type PlayerMarks } from "../creators";
@@ -178,6 +182,8 @@ export class Multiplayer {
   private welcomed = false;
   /** Reconnect attempts since the connection was last open (the banner waits out the first, quick one). */
   private lostSeq: number | null = null;
+  /** The chat key's line is owed (chat-key-hint.ts): from joining until the chat is opened. */
+  private keyHint = false;
   /** Back after a drop while the one you watch hasn't come back yet: watch them again if they do before `until`. */
   private rewatch: { id: string; until: number } | null = null;
   /** How long a spectator waits for the watched player to come back after both dropped (a room restart). */
@@ -247,6 +253,7 @@ export class Multiplayer {
     prefs.watch(() => this.syncLogs());
     const root = document.getElementById("hud")!;
     this.chat = new ChatBox(hud.chatEl);
+    prefs.watch(() => this.syncKeyHint());
     hud.els.chat.classList.remove("empty");
     this.menu = new NumberMenu(root);
     this.board = new Scoreboard(root);
@@ -370,7 +377,7 @@ export class Multiplayer {
 
   filterInput(cmd: UserCmd): UserCmd {
     // A race's countdown holds you on the start (the view still turns), like a race plugin's freeze.
-    if (this.race.frozen) return { ...cmd, forwardmove: 0, sidemove: 0, buttons: cmd.buttons & IN_WEAPON_COMMAND_MASK };
+    if (heldByRace(this.race.frozen, this.status)) return { ...cmd, forwardmove: 0, sidemove: 0, buttons: cmd.buttons & IN_WEAPON_COMMAND_MASK };
     if (this.spectating === null && !this.chat.isOpen) return cmd;
     // Typing: no movement, but a weapon command typed in chat (!usp) still goes through.
     return { ...cmd, forwardmove: 0, sidemove: 0, buttons: this.spectating === null ? cmd.buttons & IN_WEAPON_COMMAND_MASK : 0 };
@@ -595,11 +602,18 @@ export class Multiplayer {
     this.refreshSpecBar();
   }
 
+  /** "Press Y to chat" (chat-key-hint.ts), following the player's bind. */
+  private syncKeyHint(): void {
+    this.chat.setKeyLine(this.keyHint ? chatKeyLine(bindLabel("chat")) : null);
+  }
+
   onAction(a: Action): boolean {
     if (a === "chat") {
       if (!this.chat.isOpen && this.o.input.locked) {
         this.o.input.releaseAll();
         this.chat.open();
+        this.keyHint = false;
+        chatKeyKnown();
         this.o.input.freeCursor();
       }
       return true;
@@ -740,6 +754,8 @@ export class Multiplayer {
         this.race.connected();
         this.setChange(m.change);
         if (!resumed) this.chat.add({ kind: "local", text: connectedLine({ room: m.room.name, players: m.players.length, max: m.room.maxPlayers, map: m.map.name, chat: bindLabel("chat") ?? "Settings → Keys →", daily: this.daily() }) });
+        this.keyHint = !this.chat.isOpen && chatKeyHintDue(m.room.id);
+        this.syncKeyHint();
         this.prefetchNext();
         if (m.room.private) this.lobbyIntro(m.room.id);
         if (this.specOnJoin) {
@@ -764,13 +780,13 @@ export class Multiplayer {
             this.refreshSpecBar();
           } else if (m.player.slot === this.spectating) this.endSpectate();
         }
-        if (!m.quiet) {
+        if (!m.quiet && prefs.get().hud.chat.joins) {
           this.chat.add({ kind: "server", text: `${m.player.name} joined${m.player.rank ? ` (${m.player.rank.name})` : ""}.` });
           sfx("player_join");
         }
         break;
       case "leave":
-        if (!m.quiet) this.chat.add({ kind: "server", text: `${m.name} left${m.reason ? ` (${m.reason})` : ""}.` });
+        if (!m.quiet && prefs.get().hud.chat.joins) this.chat.add({ kind: "server", text: `${m.name} left${m.reason ? ` (${m.reason})` : ""}.` });
         this.players.remove(m.slot);
         voice.left(m.slot);
         // The room also patches each spectator back to spec null (0.0.42; older rooms sent no patch): drop them here too.
@@ -820,7 +836,7 @@ export class Multiplayer {
       case "achievement":
         // The room recorded an achievement for you (Play with the Owner): the same celebration as a run's unlocks
         // (its sound with it; held until your run ends if you're mid-run).
-        celebrateRun(runRewards({ achievements: [m.id] }), openCustomise);
+        celebrateRun(runRewards({ achievements: [m.id], achievementShares: knownShares() }), openCustomise);
         break;
       case "vote":
         // A new vote resets your choice; updates carry your own vote back.
@@ -921,8 +937,15 @@ export class Multiplayer {
     this.banner.set(`Loading ${map}…`, this.room?.name ?? "", "change");
     voice.detach();
     this.conn.close(CLOSE.MAP_CHANGE);
-    allowLeave(); // no "Leave site?" prompt for the room's own map change
-    location.href = roomUrl(this.o.serverId, map, { spectate: this.specOnJoin, daily: day });
+    const url = roomUrl(this.o.serverId, map, { spectate: this.specOnJoin, daily: day });
+    void this.navigate(url);
+  }
+
+  /** Off this page, once a run just finished is on the server (update.ts uploadsSettled: a few seconds at most). */
+  private async navigate(url: string): Promise<void> {
+    if (uploadInFlight()) await uploadsSettled();
+    allowLeave(); // no "Leave site?" prompt for the room's own map change or Leave
+    location.href = url;
   }
 
   private leave(): void {
@@ -932,8 +955,8 @@ export class Multiplayer {
     setRoomPresence(null);
     const url = new URL(appHref());
     url.searchParams.delete("server");
-    allowLeave();
-    location.href = url.toString();
+    if (uploadInFlight()) this.banner.set("Sending your run…", this.room?.name ?? "", "change");
+    void this.navigate(url.toString());
   }
 
   private announce(a: Announcement): void {
@@ -1117,6 +1140,11 @@ export class Multiplayer {
   }
 
   /** Everyone in the room, you included (RosterPlayer: slot, id, spec). */
+  /** Everyone's name here, to keep them out of error reports (client-errors.ts). */
+  names(): string[] {
+    return this.roster().map((p) => p.name);
+  }
+
   private roster(): RosterPlayer[] {
     return [...this.players.players.values()].map((p) => p.info);
   }

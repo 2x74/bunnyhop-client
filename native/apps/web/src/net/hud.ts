@@ -14,14 +14,13 @@ import type { StaffRole } from "../progression";
 import type { RankTag } from "./protocol";
 import type { NameLook, PlayerMarks } from "../creators";
 import { countryFlag } from "../ui/country-flag";
-import { bindLabel } from "../ui/settings";
+import { bindLabel, prefs } from "../ui/settings";
 import { liveMark, nameAttrs, nameMarks } from "../ui/marks";
 import { liveOf } from "../live";
 import { hoverCardFor } from "../ui/hover-card";
 import { hopKeyframes, hopOffKeyframes } from "../notify/spring";
 
 const MAX_LINES = 60;
-const LINE_MS = 12_000;
 
 export interface ChatLineOpts extends PlayerMarks {
   kind: "say" | "server" | "admin" | "private" | "announce" | "local";
@@ -34,7 +33,7 @@ export interface ChatLineOpts extends PlayerMarks {
   tone?: string;
   /** The line as nodes (e.g. one accented number) instead of `text`; `text` stays its plain version. */
   rich?: (string | Node)[];
-  /** How long it stays up before fading (default LINE_MS). */
+  /** How long it stays up before fading (default: the setting, hud.chat.secs). */
   ms?: number;
   /** The speaker's account id (from the roster): their name shows the compact hover card while the cursor is free. */
   id?: string;
@@ -91,6 +90,8 @@ export class ChatBox {
   private form: HTMLFormElement;
   /** Matching commands under the input while typing one (chat-commands.ts suggestChat). */
   private hint = h("div.chat-hint", { hidden: true });
+  /** Which key opens the chat, for new players (chat-key-hint.ts): under the log while the chat is closed. */
+  private keyLine = h("div.chat-hint", { hidden: true });
   private history = loadHistory();
   /** Position in history while browsing it (history.length = the line being typed). */
   private at = 0;
@@ -103,7 +104,7 @@ export class ChatBox {
   constructor(private container: HTMLElement, placeholder = "say…  (Enter to send, Esc to close)") {
     this.input = h("input.chat-input", { type: "text", maxlength: 128, autocomplete: "off", spellcheck: false, "aria-label": "Chat message", placeholder });
     this.form = h("form.chat-form", { hidden: true }, h("span.chat-prompt", null, "Say:"), this.input);
-    container.append(this.lines, this.form, this.hint);
+    container.append(this.lines, this.form, this.hint, this.keyLine);
     current = this;
     this.form.addEventListener("submit", (e) => {
       e.preventDefault();
@@ -138,7 +139,14 @@ export class ChatBox {
     return !this.form.hidden;
   }
 
+  /** Shows `text` under the log until the chat is opened; null takes it down. */
+  setKeyLine(text: string | null): void {
+    this.keyLine.textContent = text ?? "";
+    this.keyLine.hidden = !text;
+  }
+
   open(prefill = ""): void {
+    this.setKeyLine(null);
     this.form.hidden = false;
     this.container.classList.add("chat-open");
     this.lines.scrollTop = this.lines.scrollHeight;
@@ -212,7 +220,7 @@ export class ChatBox {
     l.append(line);
     if (follow) l.scrollTop = l.scrollHeight;
     while (this.lines.childElementCount > MAX_LINES) this.lines.firstElementChild!.remove();
-    setTimeout(() => line.classList.add("old"), o.ms ?? LINE_MS);
+    setTimeout(() => line.classList.add("old"), Math.max(o.ms ?? 0, prefs.get().hud.chat.secs * 1000));
   }
 }
 

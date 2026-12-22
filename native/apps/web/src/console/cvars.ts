@@ -4,6 +4,7 @@
 // `cl_` / `hud_` / `r_` / `snd_` names in the same spirit for this game's own. Older names stay as aliases.
 // Landfix is recorded in the command stream; the other cvars are client settings. DOM-free.
 
+import { STYLE_DEFS } from "../styles";
 import { ANGLE_SPEED_KEY_RANGE, YAW_SPEED_RANGE } from "../turn-binds";
 import { HOLD_AFTER_RANGE } from "../restart-hold";
 import { M_YAW_RANGE, SENS_RANGE, sensProblem } from "../sens-convert";
@@ -16,7 +17,7 @@ import { PAINT_COLORS } from "../paint/prefs";
 import { LANDING_MODES } from "../landing/prefs";
 import { KEY_SOUND_SETS } from "../audio/keysound-policy";
 import { PERFECT_SOUND_SETS } from "../audio/perfect-policy";
-import { applyGraphicsPreset, DEFAULT_PREFS, graphicsPreset, PRECIPITATION_LEVELS, PRESET_ORDER, type GraphicsPreset, type Prefs } from "../ui/settings";
+import { applyGraphicsPreset, CHAT_SECS, DEFAULT_PREFS, graphicsPreset, PRECIPITATION_LEVELS, PRESET_ORDER, type GraphicsPreset, type Prefs } from "../ui/settings";
 
 export type CvarValue = number | string;
 
@@ -79,7 +80,7 @@ const SSJ_FIELDS = ["speed", "diff", "gain", "sync", "strafes", "eff", "height",
 const LINES = ["off", "perfect", "godlike", "holyshit"] as const;
 const ANNOUNCED = ["pb", "wr", "speed", "highSpeed", "streak", "lj"] as const;
 const BUSES = ["music", "sfx", "ui", "ambience", "map"] as const;
-/** The trainer, keys overlay, jump stats, JHUD and longjump settings (Settings → HUD). */
+/** The trainer, keys overlay, jump stats, JHUD and longjump settings (Settings → HUD, Trainer & stats). */
 const hudDetail: Cvar[] = [
   pick("hud_trainer_style", "Strafe trainer look: classic, detailed, minimal, bar, gauge or arc.", ["classic", "detailed", "minimal", "bar", "gauge", "arc"] as const, (p) => p.hud.strafeTrainer.style, (p, v) => (p.hud.strafeTrainer.style = v)),
   col("hud_trainer_color", "Strafe trainer colour.", (p) => p.hud.strafeTrainer.color, (p, v) => (p.hud.strafeTrainer.color = v)),
@@ -176,6 +177,7 @@ export const FPS_MENU_RANGE: [number, number] = [10, 1000];
 export const CVARS: readonly Cvar[] = [
   // ---- mouse (Source's names)
   num("sensitivity", "Mouse sensitivity. Degrees per count = sensitivity × m_yaw.", SENS_RANGE, (p) => p.sensitivity, (p, v) => (p.sensitivity = v), { check: (p, v) => sensProblem(n(v), p.mYaw) }),
+  ...STYLE_DEFS.map((s) => num(`bh_sens_${s.name.toLowerCase().replace(/[^a-z0-9]/g, "")}`, `Your own sensitivity for ${s.name} (0: the same as sensitivity).`, [0, SENS_RANGE[1]], (p) => p.styleSens[s.id], (p, v) => (p.styleSens[s.id] = v), { check: (p, v) => (n(v) === 0 ? null : sensProblem(n(v), p.mYaw)) })),
   num("m_yaw", "Degrees per count at sensitivity 1 (CS:S 0.022).", M_YAW_RANGE, (p) => p.mYaw, (p, v) => (p.mYaw = v), { check: (p, v) => sensProblem(p.sensitivity, n(v)) }),
   num("m_pitch", "The same for looking up and down. Negative inverts mouse Y.", [-M_YAW_RANGE[1], M_YAW_RANGE[1]], (p) => (p.invertY ? -p.mPitch : p.mPitch), (p, v) => ((p.invertY = v < 0), (p.mPitch = Math.abs(v))), {
     check: (_p, v) => (Math.abs(n(v)) < M_YAW_RANGE[0] ? `m_pitch can't be smaller than ${M_YAW_RANGE[0]} (or -${M_YAW_RANGE[0]}).` : null),
@@ -198,6 +200,7 @@ export const CVARS: readonly Cvar[] = [
   pick("cl_autorestart", "Restart a timed run once it's past: off, pb, wr or ghost.", ["off", "pb", "wr", "ghost"] as const, (p) => p.autoRestart.when, (p, v) => (p.autoRestart.when = v)),
   pick("cl_autorestart_action", "What auto restart does: restart or sound.", ["restart", "sound"] as const, (p) => p.autoRestart.action, (p, v) => (p.autoRestart.action = v)),
   sw("cl_cp_keepvelocity", "A checkpoint teleport keeps the speed you saved it with.", (p) => p.practice.keepVelocity, (p, v) => (p.practice.keepVelocity = v)),
+  sw("hud_practicekeys", "In practice, the save, load and noclip keys under the Practice line.", (p) => p.practice.showKeys, (p, v) => (p.practice.showKeys = v)),
   sw("cl_noslide", "Practice mode only: landing without a jump stops you dead (!noslide).", (p) => p.practice.noSlide, (p, v) => (p.practice.noSlide = v)),
   sw("cl_cp_keep", "Keep your checkpoints on this device and bring them back when you return to the map.", (p) => p.practice.keepCheckpoints, (p, v) => (p.practice.keepCheckpoints = v)),
   // ---- view
@@ -228,6 +231,9 @@ export const CVARS: readonly Cvar[] = [
   // ---- HUD
   ...hudCvars,
   sw("net_graph", "FPS counter with your ping in servers.", (p) => p.hud.netGraph, (p, v) => ((p.hud.netGraph = v), v && (p.hud.layout.fps.on = true))),
+  sw("chat_joinleave", "Chat lines when players join and leave.", (p) => p.hud.chat.joins, (p, v) => (p.hud.chat.joins = v)),
+  sw("hud_lostrecords", "Say in the menu when somebody takes your world record.", (p) => p.lostRecords, (p, v) => (p.lostRecords = v)),
+  num("hud_saytext_time", "Seconds a chat line stays up, 3 to 60.", [CHAT_SECS[0], CHAT_SECS[1]], (p) => p.hud.chat.secs, (p, v) => (p.hud.chat.secs = v), { int: true }),
   num("cl_showpos", "Position readout, top right: 1 eye and view angles, 2 feet.", [0, 2], (p) => p.hud.showPos, (p, v) => (p.hud.showPos = v), { int: true }),
   sw("cl_drawhud", "Draw the HUD in game (0 is Hide UI).", (p) => !p.hud.hidden, (p, v) => (p.hud.hidden = !v)),
   pick("hud_hiddenkeeps", "What Hide UI keeps: speedkeys or nothing.", ["speedkeys", "nothing"] as const, (p) => (p.hud.hiddenKeeps === "speedKeys" ? "speedkeys" : "nothing"), (p, v) => (p.hud.hiddenKeeps = v === "speedkeys" ? "speedKeys" : "nothing")),
@@ -301,12 +307,15 @@ export const CVARS: readonly Cvar[] = [
   sw("voice_enable", "Voice chat in rooms: hear others and talk with push to talk.", (p) => p.voice.enabled, (p, v) => (p.voice.enabled = v)),
   num("voice_scale", "Everyone's voice volume, 0 to 1.", pct, (p) => p.voice.volume, (p, v) => (p.voice.volume = v)),
   sw("snd_mute", "Mute everything.", (p) => p.audio.muted, (p, v) => (p.audio.muted = v)),
+  sw("snd_mute_unfocused", "Silence while another window is in front.", (p) => p.audio.muteUnfocused, (p, v) => (p.audio.muteUnfocused = v)),
   sw("snd_mute_losefocus", "Silence while the tab is in the background.", (p) => p.audio.muteInBackground, (p, v) => (p.audio.muteInBackground = v)),
   pick("snd_musicmode", "Music: always, menus or off.", ["always", "menus", "off"] as const, (p) => p.audio.musicMode, (p, v) => (p.audio.musicMode = v)),
   sw("snd_shuffle", "Shuffle the music.", (p) => p.audio.shuffle, (p, v) => (p.audio.shuffle = v)),
+  pick("snd_set", "Game sounds: new or old.", ["new", "old"] as const, (p) => p.audio.sounds, (p, v) => (p.audio.sounds = v)),
   sw("snd_classic", "The original CS:S footsteps and landings where available.", (p) => p.audio.classic, (p, v) => (p.audio.classic = v)),
   sw("snd_footsteps", "Footsteps.", (p) => p.audio.footsteps, (p, v) => (p.audio.footsteps = v)),
   sw("snd_wind", "Wind that rises with speed.", (p) => p.audio.wind, (p, v) => (p.audio.wind = v)),
+  sw("snd_speednotes", "A soft note on each 100 u/s you reach in a run, from 400 to 1100.", (p) => p.audio.speedNotes, (p, v) => (p.audio.speedNotes = v)),
   sw("snd_others", "Other players' sounds in servers.", (p) => p.audio.others, (p, v) => (p.audio.others = v)),
   sw("snd_ghosts", "Ghost sounds.", (p) => p.audio.ghosts, (p, v) => (p.audio.ghosts = v)),
   sw("snd_announcer", "The announcer.", (p) => p.audio.announcer.enabled, (p, v) => (p.audio.announcer.enabled = v)),
@@ -331,6 +340,7 @@ export const NOT_CONSOLE: Readonly<Record<string, string>> = {
   cmdBinds: "keys: bind",
   aliases: "alias",
   mapLooks: "per map: !bright, !fb, the pause menu",
+  menuMaps: "a picker with pictures: Settings → Graphics → Menus",
   "hud.layout": "positions and sizes: the HUD editor (on / off: hud_*)",
   "graphics.lightingProfile": "a picker with previews: Settings → Graphics",
   "graphics.skyMode": "a picker with previews: Settings → Graphics",

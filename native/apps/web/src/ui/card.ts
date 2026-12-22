@@ -103,7 +103,7 @@ const edgeStyle = (e: FeatEdge): string => {
 
 /**
  * One of the card's three runs: tier and place, the map, the time with the points the record gives on the overall
- * board (record_points.points, as the profile's Top points list shows it; none when the run isn't a current record).
+ * board (record_points.points, as the profile's Best runs list shows it; none when the run isn't a current record).
  */
 export function featTile(r: RunCard): HTMLElement {
   // v0.0.44: a thin rim in the run's metal (feat-edge.ts: a held WR, a Daily podium, a current top 10).
@@ -306,7 +306,7 @@ function buildCard(p: Profile, o: CardOverrides): HTMLElement {
         null,
         ...(featured.length ? featured.map(featTile) : [h("div.pc-feat-empty", null, "No ranked runs yet")]),
       ),
-      h("div.pc-badges", { "data-part": "badges" }, ...badges.map(badgeChip), mapBg && mapSrc ? wrLine(mapBg, "pc-wrline", true) : null),
+      h("div.pc-badges", { "data-part": "badges" }, ...badges.map((id) => badgeChip(id, { shares: p.achievementShares, mine: p.mine })), mapBg && mapSrc ? wrLine(mapBg, "pc-wrline", true) : null),
       h(
         "footer.pc-band",
         null,

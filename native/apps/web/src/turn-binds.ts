@@ -49,6 +49,9 @@ export function turnSpeedOf(yawSpeed: number, angleSpeedKey: number): TurnSpeed 
   return { yawSpeed: c(yawSpeed, YAW_SPEED_RANGE, DEFAULT_TURN_SPEED.yawSpeed), angleSpeedKey: c(angleSpeedKey, ANGLE_SPEED_KEY_RANGE, DEFAULT_TURN_SPEED.angleSpeedKey) };
 }
 
+/** Both turn by the same angle, fast turn included. */
+export const sameTurnSpeed = (a: TurnSpeed, b: TurnSpeed): boolean => a.yawSpeed === b.yawSpeed && a.angleSpeedKey === b.angleSpeedKey;
+
 /**
  * Degrees the view turns on one simulation tick (independent of render FPS). Opposing binds cancel; IN_TURN_FAST
  * multiplies by angleSpeedKey (Source CInput::DetermineKeySpeed). Evaluated left to right in float64:

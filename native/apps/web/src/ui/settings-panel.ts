@@ -1,7 +1,8 @@
 // Settings screen (v0.0.4 redesign, after Aimperion's settings page): one scrolling page of sections (Mouse & view,
-// Crosshair, HUD, Keys, Ghost, Graphics, Viewmodel, Audio, Account + any registered through settings-registry.ts), a
-// rail on the left with a glyph per section that tracks where you are and jumps between them, and a search box across
-// the top that filters every row in place (settings-search.ts: aliases, typos, AND semantics, ranking).
+// Keys, Crosshair, HUD, Trainer & stats, Practice, Ghosts & players, Graphics, Viewmodel, Audio, Account + any
+// registered through settings-registry.ts), a rail on the left with a glyph per section that tracks where you are and
+// jumps between them, and a search box across the top that filters every row in place (settings-search.ts: aliases,
+// typos, AND semantics, ranking).
 //
 // Each section: a header (glyph, title, one-line description, "Reset" with a confirm click), then its groups, in two
 // columns where the screen is wide enough and one below that. Each row reads  label · hint  |  control · ⓘ  (controls.ts).
@@ -21,22 +22,26 @@
 // allowed) rather than scrolling through everything in between: a 3000px smooth scroll is a journey, the destination is
 // the message. Scrolling by hand moves the rail marker; the last section can always reach the top (a measured tail of
 // padding), so its rail item never lies about where you are.
+//
+// OPENING BUILDS ONE SECTION, the one you land on; the others follow one per idle moment (they are some 4,000 elements
+// together: a 0.4 s freeze on a slow laptop when built in the click). A jump builds its section there and then, a search
+// builds all of them first, so neither can miss a row that isn't there yet.
 
 import { fpsSelect } from "./fps-select";
 import { FPS_MAX_RANGE, FPS_MENU_RANGE } from "../console/cvars";
-import { HIDE_ABOVE_MAX } from "../ssj/jhud";
 import { cinematicSettings } from "../graphics/cinematic-preset";
 import { composerPreset } from "../graphics/presets";
-import { hybridStatusNode } from "../graphics/hybrid-status";
+import { dropHybridStatusNode, hybridStatusNode } from "../graphics/hybrid-status";
 import { importSkyFile, skyFileKind, skyGroup } from "../sky-packs/settings";
-import { DEFAULT_PREFS, gameView, horizontalFovAt, HDR_MSAA_LEVELS, MAX_PIXEL_RATIOS, keyLabel, prefs, ACTIONS, assignBindSlot, bindIsDefault, resetBind, type Action, type CrosshairStyle, applyGraphicsPreset, graphicsPreset, applyTrainerPreset, pickTrainerStyle, trainerPreset, type TrainerPreset, type TrainerStyle, type AspectFit, type AspectRatio, type GraphicsPreset, type LoadoutPreviews, type MenuBackground, type PlaceReadout, type PrecipitationLevel, type Prefs } from "./settings";
+import { CHAT_SECS, DEFAULT_PREFS, gameView, horizontalFovAt, HDR_MSAA_LEVELS, MAX_PIXEL_RATIOS, keyLabel, prefs, ACTIONS, assignBindSlot, bindIsDefault, resetBind, type Action, type CrosshairStyle, applyGraphicsPreset, graphicsDefault, graphicsPreset, type AspectFit, type AspectRatio, type GraphicsPreset, type LoadoutPreviews, type MenuBackground, type PlaceReadout, type PrecipitationLevel, type Prefs } from "./settings";
 import { arrowNav, h } from "./dom";
 import * as ui from "./controls";
-import { actions, group, range, rowDesc, segmented, select, toggle, check, color, row, button, syncSwitches, SWATCHES } from "./controls";
+import { actions, group, range, rowDesc, rowChanged, segmented, select, toggle, check, color, markChanged, row, button, sweepLive, syncSwitches, valued, whileShown, type RowValue } from "./controls";
 import { loadRuns } from "../bench/store";
 import { pushToTalkRow } from "../voice/settings";
-import { DEFAULT_LANDING_COLOR, LANDING_MODES, type LandingMode } from "../landing/prefs";
-import { DEFAULT_TRIGGER_PREFS, KINDS, TRIGGER_OPACITY, TRIGGER_STYLES, TRIGGER_THICKNESS, type TriggerStyle } from "../triggers/volumes";
+import { practiceSection } from "./settings-practice";
+import { statsSection } from "./settings-stats";
+import { RESETS } from "./settings-resets";
 import { onSettingsSections, registeredSections, type SettingsContent } from "./settings-registry";
 import { didYouMean, indexEntry, matchRanges, searchSettings, tokenize, type IndexedEntry } from "./settings-search";
 import { confirmDialog, openSettingsTransfer } from "./settings-transfer";
@@ -45,16 +50,15 @@ import { icon, sectionIcon } from "./icons";
 import { renderCrosshair } from "../hud";
 import { EDITOR_CLOSED, hudEditorAvailable, openHudEditor } from "../hud/editor";
 import { mouseFromPrefs } from "../mouse-settings";
+import { styleLabel } from "../styles";
+import { selectedStyle } from "./style-picker";
 import { api } from "../api";
 import { uiSound } from "../audio/ui";
 import { KeysOverlay, PREVIEW_BITS } from "../hud/keys";
-import { StrafeTrainerView } from "../hud/strafe-trainer-view";
-import { trainerZone } from "../hud/strafe-trainer";
 import { clampScale, decodeLayout, presetLayout, encodeLayout, HUD_ELEMENTS, HUD_SCALE, PRESETS, sameLayout, type HudElId, type KeysStyle } from "../hud/layout";
 import { hideUiKeeps, hideUiSwitch, hudMiniature } from "./quick-toggles";
 import { mapLooksSettingsRow } from "./map-look-rows";
-import { jhudRows, ssjRows } from "../ssj";
-import { movementRows } from "../movement-stats";
+import { menuMapsText } from "../menu-maps";
 import { requestRace } from "../player/race";
 import { guardSideMouseButtons, mouseCode } from "../binds";
 import { ANGLE_SPEED_KEY_RANGE, YAW_SPEED_RANGE } from "../turn-binds";
@@ -62,7 +66,8 @@ import { clampSens, cmPer360, convertSens, cssEquivalent, fmtTurn, gameById, GAM
 import type { RowOpts } from "./controls";
 import { openConsole } from "../console/view";
 import { openConfigImport } from "../console/import-dialog";
-import { bindCommand, isChatCommand, uncommand } from "../console/exec";
+import { bindCommand, importConfig, isChatCommand, uncommand } from "../console/exec";
+import { crosshairFromCode, crosshairLines, hasCrosshairLines } from "../crosshair-code";
 import { chatMessageOf, sayCommand } from "../console/bind-store";
 import "./settings.css";
 import { nativeClient, openClientSettings } from "../client-bridge";
@@ -93,10 +98,6 @@ interface Section {
 const P = () => prefs.get();
 const up = (fn: (p: Prefs) => void) => prefs.update(fn);
 const clone = <T>(v: T): T => JSON.parse(JSON.stringify(v));
-const resetKeys = (...keys: (keyof Prefs)[]) => () =>
-  prefs.update((p) => {
-    for (const k of keys) (p as unknown as Record<string, unknown>)[k] = clone(DEFAULT_PREFS[k]);
-  });
 const reducedMotion = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
 
 // ---------------------------------------------------------------------------------------------
@@ -123,8 +124,8 @@ function numberRow(label: string, get: () => number, set: (v: number) => void, o
   });
   num.addEventListener("keydown", (e) => (e as KeyboardEvent).key === "Enter" && (num.blur(), e.preventDefault()));
   show();
-  prefs.watch(() => document.activeElement !== num && show());
-  return row(label, h("div.set-num", null, err, num), o, id);
+  whileShown(num, () => document.activeElement !== num && show());
+  return valued(row(label, h("div.set-num", null, err, num), o, id), get, set, show, String, o.own);
 }
 
 /** Settings → Mouse & view's converter: what you play elsewhere and at what sensitivity (kept while the page is open). */
@@ -190,8 +191,7 @@ function convertGroup(paintStats: () => void): HTMLElement {
     desc: "Converts by each game's degrees per count, so a turn takes the same mouse distance.",
     keywords: "convert converter sensitivity valorant overwatch apex fortnite cs2 csgo quake tf2 momentum other game",
   });
-  prefs.watch(() => out.isConnected && paint());
-  paint();
+  whileShown(out, paint);
   return group(
     "From another game",
     pick,
@@ -201,6 +201,7 @@ function convertGroup(paintStats: () => void): HTMLElement {
 }
 
 function mouseSection(): SettingsContent {
+  const style = selectedStyle();
   const cm = h("b");
   const inch = h("small.dim");
   const edpi = h("b");
@@ -229,26 +230,27 @@ function mouseSection(): SettingsContent {
             desc: "Degrees per count = sensitivity × m_yaw, as in CS:S. Type values beyond the slider in the box (up to 100).",
             keywords: "sens aim mouse speed",
           }),
-          numberRow("m_yaw", () => P().mYaw, (v) => (up((p) => (p.mYaw = v)), paint()), {
-            range: M_YAW_RANGE,
-            check: (v) => sensProblem(P().sensitivity, v),
-            desc: "Degrees per count at sensitivity 1. CS:S and CS2 use 0.022. Set another game's yaw to keep its sensitivity number.",
-            keywords: "m_yaw yaw myaw mouse yaw factor degrees per count valorant 0.07 overwatch 0.0066",
+          toggle("Own sensitivity for this style", () => P().styleSens[style] > 0, (v) => up((p) => (p.styleSens[style] = v ? p.sensitivity : 0)), {
+            hint: `Your style now: ${styleLabel(style)}`,
+            desc: "A sensitivity only for the style you're playing. It comes on when you switch to the style and goes back when you leave it. Off: the style uses Sensitivity.",
+            keywords: "sens per style w-only wonly hsw half-sideways sideways scroll different separate",
           }),
-          numberRow("m_pitch", () => P().mPitch, (v) => up((p) => (p.mPitch = v)), {
-            range: M_YAW_RANGE,
-            desc: "The same for looking up and down (default 0.022). Invert mouse Y below flips it.",
-            keywords: "m_pitch pitch mouse pitch factor vertical",
+          range("Style sensitivity", () => P().styleSens[style] || P().sensitivity, (v) => up((p) => (p.styleSens[style] = clampSens(Math.round(v * 1000) / 1000, p.mYaw))), {
+            min: 0.1, max: 10, step: 0.01, inputRange: [0.01, 100],
+            when: () => P().styleSens[style] > 0, needs: "Own sensitivity for this style",
+            own: false,
+            hint: `Only in ${styleLabel(style)}`,
+            desc: "Same CS:S units as Sensitivity.",
+            keywords: "sens per style w-only hsw sideways",
           }),
           range("Mouse DPI", () => P().dpi, (v) => (up((p) => (p.dpi = Math.round(v), p.dpiConfirmed = true)), paint()), { min: 100, max: 6400, step: 50, inputRange: [50, 32000], desc: "Your mouse's DPI (CPI). The browser can't detect it. Used for the eDPI and cm/360 readouts.", keywords: "cpi edpi" }),
           api.available()
             ? toggle("Show DPI on profile", () => mouseFromPrefs(P()).dpi !== null, (v) => up((p) => (v ? ((p.dpiHidden = false), (p.dpiConfirmed = true)) : (p.dpiHidden = true))), {
                 desc: `Your profile always shows your sensitivity. Off: it shows ${DEFAULT_PREFS.dpi} DPI, the default, instead of yours.`,
                 keywords: "profile dpi sensitivity edpi mouse public share hide",
+                own: false,
               })
             : null,
-          toggle("Separate vertical sensitivity", () => P().verticalSensitivityEnabled, (v) => up((p) => (p.verticalSensitivityEnabled = v)), { desc: "Use a separate sensitivity for looking up and down. Off: Sensitivity controls both axes.", keywords: "mouse pitch y axis vertical sensitivity" }),
-          range("Vertical sensitivity", () => P().verticalSensitivity, (v) => up((p) => (p.verticalSensitivity = Math.round(v * 1000) / 1000)), { min: 0.1, max: 10, step: 0.01, inputRange: [0.01, 100], when: () => P().verticalSensitivityEnabled, desc: "Same CS:S units as Sensitivity. Invert mouse Y still applies.", keywords: "mouse pitch y axis vertical sensitivity" }),
           toggle("Invert mouse Y", () => P().invertY, (v) => up((p) => (p.invertY = v)), { desc: "Moving the mouse up looks down.", keywords: "pitch invert flip" }),
           toggle("Raw input", () => P().rawInput, (v) => up((p) => (p.rawInput = v)), { desc: "Pointer lock with unadjusted movement (Chromium browsers): the OS pointer speed and acceleration don't touch your aim. Applies the next time you click into the game.", keywords: "acceleration accel unadjusted", readout: lockPathText() ? h("small.set-readout", null, lockPathText()) : undefined }),
           ui.actions("Input check", [button("Start", () => void openInputCheck())], {
@@ -269,6 +271,19 @@ function mouseSection(): SettingsContent {
     advanced: [
       group(
         "Mouse input",
+        numberRow("m_yaw", () => P().mYaw, (v) => (up((p) => (p.mYaw = v)), paint()), {
+          range: M_YAW_RANGE,
+          check: (v) => sensProblem(P().sensitivity, v),
+          desc: "Degrees per count at sensitivity 1. CS:S and CS2 use 0.022. Set another game's yaw to keep its sensitivity number.",
+          keywords: "m_yaw yaw myaw mouse yaw factor degrees per count valorant 0.07 overwatch 0.0066",
+        }),
+        numberRow("m_pitch", () => P().mPitch, (v) => up((p) => (p.mPitch = v)), {
+          range: M_YAW_RANGE,
+          desc: "The same for looking up and down (default 0.022). Invert mouse Y flips it.",
+          keywords: "m_pitch pitch mouse pitch factor vertical",
+        }),
+        toggle("Separate vertical sensitivity", () => P().verticalSensitivityEnabled, (v) => up((p) => (p.verticalSensitivityEnabled = v)), { desc: "Use a separate sensitivity for looking up and down. Off: Sensitivity controls both axes.", keywords: "mouse pitch y axis vertical sensitivity" }),
+        range("Vertical sensitivity", () => P().verticalSensitivity, (v) => up((p) => (p.verticalSensitivity = Math.round(v * 1000) / 1000)), { min: 0.1, max: 10, step: 0.01, inputRange: [0.01, 100], when: () => P().verticalSensitivityEnabled, needs: "Separate vertical sensitivity", desc: "Same CS:S units as Sensitivity. Invert mouse Y still applies.", keywords: "mouse pitch y axis vertical sensitivity" }),
         toggle("Spike filter", () => P().spikeFilter, (v) => up((p) => (p.spikeFilter = v)), { desc: "Some browsers now and then report a mouse jump you never made, mostly with a 1000 Hz or faster mouse when raw input is off or unsupported, and right after you click into the game. The filter drops a single mouse report only when it is far bigger than the ones around it, which no real flick is. Turn it off if your aim ever feels like it skips.", keywords: "flick flicks jump snap polling hz spike spikes skip skipping filter jitter" }),
         toggle("Timestamped input", () => P().timedInput, (v) => up((p) => (p.timedInput = v)), { desc: TIMED_PRESSES ? "Each tick takes exactly the mouse movement, keys and scroll notches you made before it, like CS:S at a high frame rate, instead of whatever the last frame had. Strafe gain, !ssj and scroll jumps match CS:S at any monitor refresh rate. The view on screen is the same either way." : "Each tick takes exactly the mouse movement and strafe keys you made before it, like CS:S at a high frame rate, instead of whatever the last frame had. Strafe gain and !ssj match CS:S at any monitor refresh rate. The view on screen is the same either way.", keywords: "timing timestamp gain ssj sync strafe tick subtick refresh fps aliasing source accurate" }),
         toggle("Show input stats", () => P().inputStats, (v) => up((p) => (p.inputStats = v)), { desc: "While you play: mouse events and reports per second, the size of each movement, spikes the filter dropped, frame times and stutters (also ?inputdebug=1 in the address). Screenshot it when you report flicks or freezes.", keywords: "debug diagnostics polling hz rate stutter freeze frame time input stats overlay lag" }),
@@ -290,7 +305,7 @@ const XH_STYLES: [CrosshairStyle, string][] = [
 ];
 const XH_BACKDROPS = ["sky", "dark", "bright"] as const;
 
-function crosshairSection(): SettingsContent {
+function crosshairSection(ctx: Ctx): SettingsContent {
   const anchor = h("span.xh-anchor");
   const preview = h("div.xhair-preview", { "data-bg": sessionStorage.getItem("bunnyhop:xh-bg") ?? "sky", "aria-hidden": "true" }, anchor);
   // (The tiles' anchors are kept, not looked up: renderCrosshair rewrites their xh-* classes, xh-anchor included.)
@@ -333,11 +348,27 @@ function crosshairSection(): SettingsContent {
       }, b[0].toUpperCase() + b.slice(1)),
     ),
   );
+  const styleRow = valued(row("Style", styleGrid, { desc: "Crosshair shape. None hides it.", keywords: "shape cross dot circle t none crosshair style hide" }), () => P().crosshair.style, (v) => c("style", v), paint, (v) => XH_STYLES.find(([s]) => s === v)![1]);
+  // A code from CS2 or CS:GO, or a friend's line of cl_crosshair settings.
+  const code = h("input.text-input.share-code", { type: "text", placeholder: "CS2 code", "aria-label": "Crosshair code", spellcheck: "false", autocomplete: "off" });
+  const use = button("Use it", () => {
+    const x = crosshairFromCode(code.value, innerHeight) ?? (hasCrosshairLines(code.value) ? importConfig(code.value, P()).prefs.crosshair : null);
+    if (!x) return flash(use, "Not a code");
+    up((p) => (p.crosshair = x));
+    code.value = "";
+    ctx.refresh();
+  });
+  const copy = button("Copy mine", () => {
+    code.value = crosshairLines(P().crosshair);
+    code.select();
+    void navigator.clipboard?.writeText(code.value).then(() => flash(copy, "Copied"), () => flash(copy, "Select + copy"));
+  });
+  code.addEventListener("keydown", (e) => (e as KeyboardEvent).key === "Enter" && (e.preventDefault(), use.click()));
   paint();
   return {
     columns: [
       [
-        group("Style", h("div.xh-stage", null, preview, h("div.xh-stage-bar", null, h("small.dim", null, "Backdrop"), bg)), row("Style", styleGrid, { desc: "Crosshair shape. None hides it.", keywords: "shape cross dot circle t none crosshair style hide" })),
+        group("Style", h("div.xh-stage", null, preview, h("div.xh-stage-bar", null, h("small.dim", null, "Backdrop"), bg)), styleRow),
       ],
       [
         group(
@@ -349,6 +380,13 @@ function crosshairSection(): SettingsContent {
           range("Opacity", () => P().crosshair.alpha, (v) => c("alpha", v), { min: 0.2, max: 1, step: 0.05, scale: 100, unit: "%", peek: true, desc: "How see-through the crosshair is.", keywords: "alpha transparency transparent crosshair" }),
           toggle("Outline", () => P().crosshair.outline, (v) => c("outline", v), { desc: "Thin dark outline: readable on bright walls.", keywords: "border stroke crosshair" }),
         ),
+        group(
+          "Share",
+          row("Crosshair code", h("div.share-row", null, code, use, copy), {
+            desc: "Paste a crosshair code from CS2 or CS:GO: shape, colour, size, gap and outline carry over, fitted to your screen. Copy mine gives a line for a friend to paste here or in the console.",
+            keywords: "crosshair code share import export copy paste cs2 csgo cs:go friend pro",
+          }),
+        ),
       ],
     ],
   };
@@ -357,11 +395,8 @@ function crosshairSection(): SettingsContent {
 // ---------------------------------------------------------------------------------------------
 // HUD
 
-/**
- * HUD elements in the Show on screen picture (quick-toggles.ts) or in their own group (Jump stats); the rest are under
- * Advanced → More elements.
- */
-const QUICK_ELEMENTS = new Set<HudElId>(["keys", "speed", "timer", "split", "stats", "sync", "fps", "chat", "jumpStats", "jhud", "ghostSpeed", "strafeTrainer", "strafeOffsets", "firstJump", "longJump", "spectators", "practice"]);
+/** HUD elements with a switch of their own (the picture, a row, or Trainer & stats); the rest are under Advanced → More elements. */
+const OWN_ROW = new Set<HudElId>(["keys", "speed", "timer", "split", "stats", "sync", "fps", "chat", "jumpStats", "jhud", "ghostSpeed", "strafeTrainer", "strafeOffsets", "firstJump", "longJump", "startPre", "spectators", "practice", "pb", "wr"]);
 const ELEMENT_NOTES: Partial<Record<HudElId, string>> = {
   track: "Which bonus you're running (hidden on the main track).",
   stage: "Stage / checkpoint progress on staged maps.",
@@ -409,37 +444,20 @@ function hudSection(ctx: Ctx): SettingsContent {
   };
   repaintPreview();
   const kp = (fn: (k: Prefs["hud"]["keys"]) => void) => (up((p) => fn(p.hud.keys)), repaintPreview());
-  const rowsChip = (label: string, key: keyof Prefs["hud"]["keys"]["rows"]) => {
-    const b = h(`button.chip-btn${P().hud.keys.rows[key] ? ".on" : ""}`, { type: "button", "aria-pressed": String(P().hud.keys.rows[key]) }, label);
-    b.addEventListener("click", () => {
-      kp((k) => (k.rows[key] = !k.rows[key]));
-      b.classList.toggle("on", P().hud.keys.rows[key]);
-      b.setAttribute("aria-pressed", String(P().hud.keys.rows[key]));
-    });
+  const ROW_KEYS = ["wasd", "actions", "mouse"] as const;
+  const paintChip = (b: HTMLElement, key: (typeof ROW_KEYS)[number]) => {
+    b.classList.toggle("on", P().hud.keys.rows[key]);
+    b.setAttribute("aria-pressed", String(P().hud.keys.rows[key]));
+  };
+  const rowChips = (["W A S D", "Duck · Jump", "Mouse"] as const).map((label, i) => {
+    const b = h("button.chip-btn", { type: "button" }, label);
+    paintChip(b, ROW_KEYS[i]);
+    b.addEventListener("click", () => (kp((k) => (k.rows[ROW_KEYS[i]] = !k.rows[ROW_KEYS[i]])), paintChip(b, ROW_KEYS[i])));
     return b;
-  };
+  });
 
-  // The trainer's preview: a made-up reading swinging through the zones, switching strafe side, so the look and
-  // Follow the turn can be judged without a map. Stops once the settings close.
-  const trainerPrev = new StrafeTrainerView();
-  const trainerBox = h("div.keys-preview.st-preview", { "aria-hidden": "true" }, trainerPrev.el);
-  const repaintTrainer = () => {
-    trainerPrev.configure(P().hud.strafeTrainer);
-    trainerBox.style.setProperty("--s", String(P().hud.layout.strafeTrainer.s));
-  };
-  repaintTrainer();
-  const t0 = performance.now();
-  const swing = (now: number) => {
-    const t = (now - t0) / 1000;
-    const side = Math.floor(t / 1.6) % 2 ? -1 : 1;
-    const pace = reducedMotion() ? 108 : 100 + 38 * Math.sin(t * 2.3) + 22 * Math.sin(t * 0.7);
-    const zone = trainerZone(pace, P().hud.strafeTrainer.zone);
-    trainerPrev.render({ cue: zone === "good" ? "good" : pace < 100 ? "slow" : "fast", pace, side, bar: pace, barSide: side, gain: 1 - (pace / 100 - 1) ** 2 }, pace);
-    if (trainerBox.isConnected || now - t0 < 2000) requestAnimationFrame(swing);
-  };
-  requestAnimationFrame(swing);
-  const tp = (fn: (t: Prefs["hud"]["strafeTrainer"]) => void) => (up((p) => fn(p.hud.strafeTrainer)), repaintTrainer());
-
+  const piece = (id: HudElId, label: string, keywords: string) =>
+    toggle(label, () => P().hud.layout[id].on, (v) => up((p) => (p.hud.layout[id].on = v)), { desc: ELEMENT_NOTES[id], keywords: `hud element show hide ${keywords}` });
   const presetRow = row("Preset", presetSeg, { desc: "Start from a ready-made layout. The switches above and under More elements follow it.", keywords: "classic minimal streamer layout" });
   // Any switch that shows / hides an element can make the layout match a preset or stop matching it.
   (presetRow as HTMLElement & { repaint?: () => void }).repaint = paintPresets;
@@ -454,23 +472,51 @@ function hudSection(ctx: Ctx): SettingsContent {
             desc: "The place your time would take on the leaderboard, beside the split.",
             keywords: "rank place position leaderboard board top percent percentile standing",
           }),
+          piece("pb", "Personal best", "personal best pb time record"),
+          piece("wr", "World record", "world record wr time"),
+          toggle("Ping", () => P().hud.netGraph, (v) => up((p) => ((p.hud.netGraph = v), v && (p.hud.layout.fps.on = true))), {
+            hint: () => (P().hud.netGraph && !P().hud.layout.fps.on ? "Needs the FPS counter" : undefined),
+            desc: "Your ping beside the FPS counter, on a server. Turns the FPS counter on too.",
+            keywords: "ping ms latency lag net_graph netgraph connection server fps hud element show hide",
+          }),
           toggle("Spectator list", () => P().hud.layout.spectators.on, (v) => up((p) => (p.hud.layout.spectators.on = v)), {
             desc: "Who is watching you in a room, on the left. While you spectate, who else is watching them. Edit layout moves it.",
             keywords: "spectator spectators spec specs speclist spec list watching viewers who is watching observers hud element",
           }),
-          toggle("Practice", () => P().hud.layout.practice.on, (v) => up((p) => (p.hud.layout.practice.on = v)), {
+          toggle("Practice reminder", () => P().hud.layout.practice.on, (v) => up((p) => (p.hud.layout.practice.on = v)), {
             desc: "Says Practice under the crosshair while your run won't count, after a checkpoint teleport or noclip. Edit layout moves it.",
-            keywords: "practice mode indicator banner label warning reminder noclip checkpoint teleport not counting unranked yellow hud element",
+            keywords: "practice practice mode indicator banner label warning reminder noclip checkpoint teleport not counting unranked yellow hud element",
           }),
         ),
-        group("Hide UI", hideUiSwitch(), hideUiKeeps()),
         group(
           "Colours",
           segmented<ColorBlindMode>("Colour blind", () => P().colorBlind, (v) => up((p) => (p.colorBlind = v)), [...COLOR_BLIND_MODES], {
             desc: "Swaps the red and green (or blue and yellow) of speed, splits, the strafe trainer, zones and triggers for colours that stay apart. Colours you picked yourself stay.",
             keywords: "colorblind colourblind color colour blind blindness deuteranopia protanopia tritanopia deutan protan tritan accessibility palette red green blue yellow",
           }),
+          toggle("Speed colours", () => P().hud.speedColors, (v) => up((p) => (p.hud.speedColors = v)), { desc: "Speed turns green while gaining, red while losing.", keywords: "speed colors gain loss color colour green red" }),
         ),
+        group(
+          "Chat",
+          toggle("Join and leave messages", () => P().hud.chat.joins, (v) => up((p) => (p.hud.chat.joins = v)), {
+            desc: "A line in chat, and a sound, when a player joins or leaves your server.",
+            keywords: "chat join leave joined left connect disconnect message messages server sound chat_joinleave",
+          }),
+          range("Chat lines stay", () => P().hud.chat.secs, (v) => up((p) => (p.hud.chat.secs = Math.round(v))), {
+            min: CHAT_SECS[0], max: CHAT_SECS[1], step: 1, unit: "s",
+            desc: "How long a new line shows before it fades. Opening the chat shows them all.",
+            keywords: "chat time fade seconds duration message lines hud_saytext_time",
+          }),
+        ),
+        group(
+          "Menu",
+          toggle("Lost records", () => P().lostRecords, (v) => up((p) => (p.lostRecords = v)), {
+            desc: "A notice in the menu when another player takes your world record. Never during a run.",
+            keywords: "lost record records notice notification notifications wr world record beaten taken menu alert hud_lostrecords",
+          }),
+        ),
+      ],
+      [
         group(
           "Layout",
           row("Edit layout", button(h("span.btn-inner", null, icon("hud"), "Edit layout"), () => openHudEditor(), { primary: true, disabled: !avail }), {
@@ -481,10 +527,7 @@ function hudSection(ctx: Ctx): SettingsContent {
           presetRow,
           range("HUD scale", () => P().hud.scale, (v) => up((p) => (p.hud.scale = v)), { ...HUD_SCALE, scale: 100, unit: "%", desc: "The whole HUD, chat included. The gaps between elements grow with it.", keywords: "hud size scale bigger smaller ultrawide 21:9 1440p 4k resolution small text" }),
         ),
-        group("Jump stats", ...ssjRows(), toggle("Start Pre", () => P().hud.layout.startPre.on, (v) => up((p) => (p.hud.layout.startPre.on = v)), { desc: "Speed just before your first takeoff from the start zone. Stays until the next start or restart. Edit layout moves it.", keywords: "prestrafe start pre first jump speed" })),
-        ...movementRows(),
-      ],
-      [
+        group("Hide UI", hideUiSwitch(), hideUiKeeps()),
         group(
           "Keys overlay",
           previewBox,
@@ -495,45 +538,13 @@ function hudSection(ctx: Ctx): SettingsContent {
           ], { keywords: "keys overlay look style" }),
           range("Size", () => P().hud.layout.keys.s, (v) => (up((p) => (p.hud.layout.keys.s = clampScale(v))), repaintPreview()), { min: 0.5, max: 2.5, step: 0.05, scale: 100, unit: "%", keywords: "keys overlay scale bigger smaller size" }),
           range("Opacity", () => P().hud.keys.opacity, (v) => kp((k) => (k.opacity = v)), { min: 0.2, max: 1, step: 0.05, scale: 100, unit: "%", keywords: "keys overlay alpha transparent opacity" }),
-          color("Pressed", () => P().hud.keys.pressed, (v) => kp((k) => (k.pressed = v)), { desc: "Colour of held keys.", keywords: "keys overlay colour color held" }),
-          color("Idle", () => P().hud.keys.idle, (v) => kp((k) => (k.idle = v)), { desc: "Colour of released keys.", keywords: "keys overlay colour color released" }),
-          row("Rows", h("div.btn-row", null, rowsChip("W A S D", "wasd"), rowsChip("Duck · Jump", "actions"), rowsChip("Mouse", "mouse")), {
+          color("Pressed keys", () => P().hud.keys.pressed, (v) => kp((k) => (k.pressed = v)), { desc: "Colour of held keys.", keywords: "pressed keys overlay colour color held" }),
+          color("Released keys", () => P().hud.keys.idle, (v) => kp((k) => (k.idle = v)), { desc: "Colour of released keys.", keywords: "idle keys overlay colour color released" }),
+          valued(row("Keys shown", h("div.btn-row", null, ...rowChips), {
             desc: "Jump flashes once per scroll notch; Mouse lights while the view turns.",
-            keywords: "keys overlay wasd duck jump mouse turn arrows rows",
-          }),
+            keywords: "rows keys overlay wasd duck jump mouse turn arrows rows",
+          }), () => ROW_KEYS.filter((k) => P().hud.keys.rows[k]).join(), (v) => kp((k) => ROW_KEYS.forEach((x) => (k.rows[x] = v.split(",").includes(x)))), () => rowChips.forEach((b, i) => paintChip(b, ROW_KEYS[i])), (v) => (v ? "All three" : "None")),
         ),
-        group(
-          "Strafe trainer",
-          trainerBox,
-          // Its own switch here too (the same one as in Show on screen): setting the trainer up here used to leave it off.
-          toggle("Show strafe trainer", () => P().hud.layout.strafeTrainer.on, (v) => (up((p) => (p.hud.layout.strafeTrainer.on = v)), ctx.refresh()), { desc: "On the HUD in every layout preset; !st toggles it in game. Move and resize it in Edit layout.", keywords: "strafetrainer strafe trainer show hide on off enable visible" }),
-          // Picking a preset is asking for the trainer: it turns on too.
-          segmented<TrainerPreset>("Preset", () => trainerPreset(P().hud.strafeTrainer) as TrainerPreset, (v) => (up((p) => (p.hud.layout.strafeTrainer.on = true)), tp((t) => applyTrainerPreset(t, v)), ctx.refresh()), [
-            ["beginner", "Beginner"],
-            ["standard", "Standard"],
-            ["strict", "Strict"],
-          ], { desc: "Beginner is wide and steady with hints. Strict is tight and quick. Colour, height, dimming and sound stay yours.", keywords: "strafetrainer strafe trainer preset new player beginner easy hard" }),
-          // The Gauge is a dial to read by its needle: picking it hides the number (Percentage brings it back), leaving it shows it again.
-          segmented<TrainerStyle>("Style", () => P().hud.strafeTrainer.style, (v) => (tp((t) => pickTrainerStyle(t, v)), ctx.refresh()), [
-            ["classic", "Classic"],
-            ["detailed", "Detailed"],
-            ["minimal", "Minimal"],
-            ["bar", "Bar"],
-            ["gauge", "Gauge"],
-            ["arc", "Arc"],
-          ], { desc: "Classic is the original thin gauge. Detailed is a thick bar with coloured zones. Minimal is a thin zoned line with a marker. Bar fills from the left when you turn right and from the right when you turn left: stopping short of the middle tick is too slow, passing it is too fast. Its colour is red for speed loss, white for no change, then orange, green and blue for better gain. Gauge is a blue, white and red half dial whose needle lies flat on the left when you don't turn, stands straight up on the green line at 100% and tips right when you turn too fast. On a strafe switch it flicks flat blue when your key changed too early and flat red when it changed with or after your mouse. Arc is the same dial drawn as a thin line in the zone colours.", keywords: "strafetrainer strafe trainer look style bar line fill momentum synchronizer gauge dial needle speedometer meter arc" }),
-          check("Follow the turn", () => P().hud.strafeTrainer.follow, (v) => tp((t) => (t.follow = v)), { when: () => !["bar", "gauge", "arc"].includes(P().hud.strafeTrainer.style), desc: "100% sits in the middle and turning faster moves the marker the way you turn. Off: 0% on the left, 200% on the right.", keywords: "strafetrainer strafe trainer centre center middle direction mirror left right" }),
-          range("Smoothing", () => P().hud.strafeTrainer.smoothing, (v) => tp((t) => (t.smoothing = v)), { min: 1, max: 20, step: 1, hint: "ticks", desc: "Averages pace over this many ticks. Bar colour always shows this tick's gain. 1 shows each pace tick as it is.", keywords: "strafetrainer strafe trainer smooth average jitter tickrate" }),
-          range("On-pace zone", () => P().hud.strafeTrainer.zone, (v) => tp((t) => (t.zone = v)), { when: () => P().hud.strafeTrainer.style !== "bar", min: 2, max: 30, step: 1, unit: "%", desc: "How close to 100% counts as on pace. Amber reaches three times as far.", keywords: "strafetrainer strafe trainer zone width green tolerance" }),
-          range("Height", () => P().hud.strafeTrainer.height, (v) => tp((t) => (t.height = v)), { min: 0.5, max: 3, step: 0.1, scale: 100, unit: "%", desc: "Thickness of the gauge, or of the Gauge look's needle. Edit layout changes the whole size.", keywords: "strafetrainer strafe trainer thick thickness bar size" }),
-          range("Dim below", () => P().hud.strafeTrainer.dimBelow, (v) => tp((t) => (t.dimBelow = v)), { min: 0, max: 90, step: 5, unit: "%", desc: "The trainer fades while your pace is under this, and between strafes. 0 never fades it.", keywords: "strafetrainer strafe trainer dim fade threshold opacity" }),
-          range("Hide above", () => P().hud.strafeTrainer.hideAbove, (v) => tp((t) => (t.hideAbove = v)), { min: 0, max: 2000, step: 10, unit: "u/s", inputRange: [0, HIDE_ABOVE_MAX], inputStep: 1, desc: "The trainer hides while you're faster than this and comes back when you slow down. 0 never hides it.", keywords: "strafetrainer strafe trainer hide max speed above fast velocity limit cutoff hud_trainer_hideabove" }),
-          color("Trainer colour", () => P().hud.strafeTrainer.color, (v) => tp((t) => (t.color = v)), { desc: "Colour of the marker or needle, percentage and hints. Bar fill uses fixed gain colours. Pick a preset or any colour.", keywords: "strafetrainer strafe trainer colour color" }),
-          check("Percentage", () => P().hud.strafeTrainer.showPace, (v) => tp((t) => (t.showPace = v)), { desc: "Show the pace number under the gauge. The Bar look shows your last jump's average instead of the live pace.", keywords: "strafetrainer strafe trainer number percent text" }),
-          check("Turn hints", () => P().hud.strafeTrainer.hints, (v) => tp((t) => (t.hints = v)), { desc: "Show small turn more and ease turn hints beside the percentage.", keywords: "strafetrainer strafe trainer coaching feedback hints" }),
-          check("Jump sound", () => P().hud.strafeTrainer.sound, (v) => tp((t) => (t.sound = v)), { desc: "A tick on every jump: high when that jump was on pace, low when it was far off.", keywords: "strafetrainer strafe trainer sound audio tick beep jump" }),
-        ),
-        group("JHUD", ...jhudRows()),
       ],
     ],
     advanced: [
@@ -542,71 +553,21 @@ function hudSection(ctx: Ctx): SettingsContent {
         h(
           "div.check-grid",
           null,
-          ...HUD_ELEMENTS.filter((e) => !QUICK_ELEMENTS.has(e.id)).map((e) => check(e.label, () => P().hud.layout[e.id].on, (v) => up((p) => (p.hud.layout[e.id].on = v)), { desc: ELEMENT_NOTES[e.id], keywords: "hud element show hide" })),
-          check("Speed colours", () => P().hud.speedColors, (v) => up((p) => (p.hud.speedColors = v)), { desc: "Speed turns green while gaining, red while losing.", keywords: "gain loss color colour" }),
+          ...HUD_ELEMENTS.filter((e) => !OWN_ROW.has(e.id)).map((e) => check(e.label, () => P().hud.layout[e.id].on, (v) => up((p) => (p.hud.layout[e.id].on = v)), { desc: ELEMENT_NOTES[e.id], keywords: "hud element show hide" })),
           check("Gain ticks", () => P().hud.gainTicks, (v) => up((p) => (p.hud.gainTicks = v)), { desc: "Each jump's speed gain floats off the speed.", keywords: "gain loss jump ssj speed tick" }),
           check("Edge glow", () => P().hud.edgeGlow, (v) => up((p) => (p.hud.edgeGlow = v)), { desc: "The edges of the screen glow at high speed.", keywords: "speed glow vignette edge effect" }),
-          check("Zones", () => P().showZones, (v) => up((p) => (p.showZones = v)), { desc: "Start (green) and end (red) zone boxes in the world.", keywords: "start end box show zones" }),
         ),
         select("Position readout", () => P().hud.showPos, (v) => up((p) => (p.hud.showPos = v)), [[0, "Off"], [1, "Eye and view"], [2, "Feet"]], {
           desc: "Position, angles and speed in the top-right corner, like cl_showpos 1 (eye) or 2 (feet) in CS:S. Also in replays.",
           keywords: "cl_showpos showpos position pos ang angles vel velocity coordinates origin xyz debug",
         }),
       ),
-      triggersGroup(),
-      landingGroup(),
       group(
         "Share layout",
         row("Layout code", h("div.share-row", null, code, exp, imp), { desc: "Export copies your HUD layout as a code; paste one and Import to use it. (Your whole setup: Export at the top of Settings.)", keywords: "share export import copy paste hud layout code" }),
       ),
     ],
   };
-}
-
-/** HUD → Advanced: the trigger and clip overlays (triggers/), on / off and their look. */
-function triggersGroup(): HTMLElement {
-  const t = () => P().triggers;
-  const ut = (fn: (t: Prefs["triggers"]) => void) => up((p) => fn(p.triggers));
-  return group(
-    "Triggers and clips",
-    toggle("Triggers", () => t().show, (v) => ut((x) => (x.show = v)), { desc: "Teleports, boosters and other map triggers in the world. !triggers picks which.", keywords: "show triggers teleport booster push gravity showtriggers" }),
-    toggle("Clips", () => t().clips, (v) => ut((x) => (x.clips = v)), { desc: "Player clips and invisible walls in the world.", keywords: "show clips playerclip invisible walls showclips" }),
-    segmented<TriggerStyle>("Style", () => t().style, (v) => ut((x) => (x.style = v)), [...TRIGGER_STYLES], {
-      desc: "Filled: see-through boxes. Outline: their edges. Bottom: only the edges of each floor.",
-      keywords: "trigger triggers clip clips style look outline wireframe edges bottom floor line filled transparent box",
-    }),
-    range("Line thickness", () => t().thickness, (v) => ut((x) => (x.thickness = v)), { min: TRIGGER_THICKNESS[0], max: TRIGGER_THICKNESS[1], step: 0.5, unit: "px", peek: true, desc: "Width of the edges.", keywords: "trigger triggers clip clips line lines width thick thin outline edges" }),
-    range("Fill opacity", () => t().opacity, (v) => ut((x) => (x.opacity = v)), { min: TRIGGER_OPACITY[0], max: TRIGGER_OPACITY[1], step: 0.01, scale: 100, unit: "%", peek: true, when: () => t().style === "filled", desc: "How solid the filled boxes look.", keywords: "trigger triggers clip clips fill alpha transparency transparent see-through opacity" }),
-    ...KINDS.map((k) => {
-      const def = DEFAULT_TRIGGER_PREFS.colors[k.id];
-      return color(k.label, () => t().colors[k.id], (v) => ut((x) => (x.colors[k.id] = v)), {
-        swatches: [def, ...SWATCHES.filter((s) => s !== def)],
-        peek: true,
-        desc: `Colour of ${k.label.toLowerCase()}.`,
-        keywords: `trigger triggers clip clips colour color ${k.id}`,
-      });
-    }),
-  );
-}
-
-/** HUD → Advanced: the landing spot (landing/), when it shows and its look. */
-function landingGroup(): HTMLElement {
-  const l = () => P().landing;
-  const ul = (fn: (l: Prefs["landing"]) => void) => up((p) => fn(p.landing));
-  return group(
-    "Landing spot",
-    segmented<LandingMode>("Landing spot", () => l().mode, (v) => ul((x) => (x.mode = v)), LANDING_MODES, {
-      desc: "While you're in the air, marks where you'd land if you stopped strafing. Practice shows it only in practice. !landing turns it on and off.",
-      keywords: "landing spot predict prediction land marker where route routing cylinder trajectory practice",
-    }),
-    check("Path", () => l().arc, (v) => ul((x) => (x.arc = v)), { when: () => l().mode !== "off", desc: "Dots along the way to the landing spot.", keywords: "landing arc path trajectory dots line" }),
-    color("Colour", () => l().color, (v) => ul((x) => (x.color = v)), {
-      when: () => l().mode !== "off",
-      swatches: [DEFAULT_LANDING_COLOR, ...SWATCHES.filter((s) => s !== DEFAULT_LANDING_COLOR)],
-      desc: "Colour of the landing spot. A path into a teleport shows red.",
-      keywords: "landing spot colour color",
-    }),
-  );
 }
 
 function flash(b: HTMLElement, text: string): void {
@@ -726,11 +687,12 @@ function captureKey(b: HTMLElement, done: (code: string | null) => void): void {
 const CHAT_EXAMPLES = ["gg", "nice run", "one more", "glhf", "wp"];
 
 /**
- * Keys → Chat and command keys: every key bound to a command line (console/bind-store.ts cmdBinds) as a row that reads
- * as what it does (a chat key as its message, a chain as its commands), its key (click to move it) and a remove button;
- * then "Chat message": type a line, pick a key. Chains and aliases are made in the console.
+ * Keys → Chat and command keys: `first` (the chat and voice keys), then every key bound to a command line
+ * (console/bind-store.ts cmdBinds) as a row that reads as what it does (a chat key as its message, a chain as its
+ * commands), its key (click to move it) and a remove button; then "Chat message": type a line, pick a key. Chains and
+ * aliases are made in the console.
  */
-function commandKeysGroup(refresh: () => void): HTMLElement {
+function commandKeysGroup(refresh: () => void, ...first: HTMLElement[]): HTMLElement {
   const rows = Object.entries(P().cmdBinds ?? {})
     .sort(([a], [b]) => keyLabel(a).localeCompare(keyLabel(b)))
     .map(([code, text]) => {
@@ -772,7 +734,7 @@ function commandKeysGroup(refresh: () => void): HTMLElement {
     desc: "Type a message or a chat command (!r), then pick the key that sends it. Servers' chat rules still apply.",
     keywords: "chat message say bind key gg nice run funny team chat command !r",
   });
-  return group("Chat and command keys", ...rows, add);
+  return group("Chat and command keys", ...first, ...rows, add);
 }
 
 /** The ghost's colour as a small square beside its switch (instead of naming the colour). */
@@ -781,16 +743,6 @@ function ghostDot(kind: GhostKind, r: HTMLElement): HTMLElement {
   return r;
 }
 
-const BIND_GROUPS: [string, Action[]][] = [
-  ["Movement", ["forward", "back", "left", "right", "jump", "jumpToggle", "crouchJump", "duck", "turnLeft", "turnRight", "turnFast"]],
-  ["Run", ["restart", "restartBonus", "restartMain", "setStart", "clearStart", "cycleStyle", "mainMenu", "chat"]],
-  ["Show / hide", ["keysOverlay", "hideUi", "viewmodel", "thirdPerson", "freecam", "flashlight", "mute", "nextTrack"]],
-  ["Carrot", ["attack", "attack2", "inspect"]],
-  ["Practice", ["practice", "noclip", "cpSave", "cpTeleport", "cpPrev", "cpNext"]],
-  ["Tools", ["console", "hudEditor", "measurePoint", "clearMeasure", "lastLj"]],
-  ["Weapons", ["slot1", "slot2", "slot3", "lastWeapon", "nextWeapon", "prevWeapon", "drop", "reload", "giveUsp", "giveGlock", "gunMenu"]],
-  ["Paint", ["paint", "paintOnce", "clearPaint"]],
-];
 /** The words players use for each action (search). */
 const BIND_KEYWORDS: Partial<Record<Action, string>> = {
   paint: "+paint hold draw color colour route landmark mouse4 mouse5 side button",
@@ -817,8 +769,8 @@ const BIND_KEYWORDS: Partial<Record<Action, string>> = {
   chat: "chat say say_team messagemode talk type message commands y u",
   thirdPerson: "third person thirdperson camera t",
   freecam: "freecam free cam freelook free look noclip camera fly scout spectate",
-  attack: "slash attack mouse1 carrot knife",
-  attack2: "stab attack2 mouse2 carrot knife",
+  attack: "slash swing attack mouse1 carrot knife",
+  attack2: "stab swing attack2 mouse2 carrot knife",
   inspect: "inspect carrot knife f",
   viewmodel: "viewmodel hands carrot hide show",
   keysOverlay: "keys overlay wasd input display hide show toggle hud",
@@ -888,15 +840,16 @@ function keysSection(ctx: Ctx): SettingsContent {
       keywords: `bind key rebind keybind ${BIND_KEYWORDS[a] ?? ""}`,
     });
     r.classList.add("bind-row");
+    (r as HTMLElement & { value?: RowValue }).value = { changed: () => !bindIsDefault(P().binds, a) }; // (bindReset is its way back)
     return r;
   };
-  const [move, run, toggles, carrot, practice, tools, weapons, paint] = BIND_GROUPS;
+  const binds = (title: string, ...of: Action[]) => group(title, ...of.map(bindRow));
   return {
     columns: [
       [
+        binds("Movement", "forward", "back", "left", "right", "jump", "jumpToggle", "crouchJump", "duck", "use", "turnLeft", "turnRight", "turnFast"),
         group(
-          move[0],
-          ...move[1].map(bindRow),
+          "Movement options",
           toggle("Null binds", () => P().nullBinds, (v) => up((p) => (p.nullBinds = v)), {
             info: "When you hold A and D together, the last one you pressed wins instead of both cancelling out. Same for W and S.",
             desc: "Letting go of the newer key goes back to the one still held. Works in every style except Legit Scroll, and always in practice.",
@@ -918,45 +871,26 @@ function keysSection(ctx: Ctx): SettingsContent {
             desc: "How fast Turn left and Turn right turn the view. CS:S cl_yawspeed (default 210), also !turnspeed. A change applies from your next restart. For a prestrafe, hold W, A and Turn left on the ground (or W, D and Turn right): about 120°/s gains the most speed.",
             keywords: "cl_yawspeed turnspeed !turnspeed turn speed yaw rate +left +right keyboard arrow prestrafe pre strafe turn bind",
           }),
-          range("Fast turn", () => P().angleSpeedKey, (v) => up((p) => (p.angleSpeedKey = Math.round(v * 20) / 20)), {
+          range("Fast turn speed", () => P().angleSpeedKey, (v) => up((p) => (p.angleSpeedKey = Math.round(v * 20) / 20)), {
             min: ANGLE_SPEED_KEY_RANGE[0], max: ANGLE_SPEED_KEY_RANGE[1], step: 0.05, unit: "×",
             desc: "Turn speed multiplier while Fast turn is held. CS:S cl_anglespeedkey.",
-            keywords: "cl_anglespeedkey +speed fast turn quick 180 multiplier",
+            keywords: "fast turn cl_anglespeedkey +speed fast turn quick 180 multiplier",
           }),
         ),
-        group(carrot[0], ...carrot[1].map(bindRow)),
-        group(paint[0], ...paint[1].map(bindRow)),
-        commandKeysGroup(ctx.refresh),
-        group(
-          practice[0],
-          ...practice[1].map(bindRow),
-          toggle("Teleport keeps speed", () => P().practice.keepVelocity, (v) => up((p) => (p.practice.keepVelocity = v)), {
-            desc: "On: a checkpoint teleport gives you back the speed you saved it with. Off: you arrive standing still.",
-            keywords: "checkpoint teleport velocity speed keep zero stop practice",
-          }),
-          toggle("No slide", () => P().practice.noSlide, (v) => up((p) => (p.practice.noSlide = v)), {
-            hint: "!noslide",
-            desc: "Practice mode only. Landing without a jump stops you dead, for small blocks and KZ jumps. Never in a run that counts.",
-            keywords: "noslide no slide stop dead landing kz block friction practice cl_noslide",
-          }),
-          toggle("Keep checkpoints", () => P().practice.keepCheckpoints, (v) => up((p) => (p.practice.keepCheckpoints = v)), {
-            desc: "On: your checkpoints stay on this device and come back when you return to the map. Doors and buttons reset. Not for Segmented.",
-            keywords: "checkpoint save keep persist remember reload leave map practice cl_cp_keep",
-          }),
-        ),
+        binds("Practice", "practice", "noclip", "cpSave", "cpTeleport", "cpPrev", "cpNext"),
+        commandKeysGroup(ctx.refresh, bindRow("chat"), pushToTalkRow(ui, true)),
         ctx.openControls ? h("div.set-aside", null, h("button.link-btn", { type: "button", onclick: ctx.openControls }, "How to bhop and every control", icon("chevronRight"))) : null,
       ].filter((x): x is HTMLElement => !!x),
       [
+        binds("Run", "restart", "restartBonus", "restartMain", "setStart", "clearStart", "cycleStyle", "mainMenu"),
         group(
-          run[0],
-          ...run[1].map(bindRow),
-          pushToTalkRow(ui, true),
+          "Restarting",
           toggle("Hold to restart", () => P().holdRestart, (v) => up((p) => (p.holdRestart = v)), {
             desc: "Restart, bonus and main track keys only act after a short hold (half a second); a quick tap does nothing. Off: they act on press. Chat !r / !b stay instant. On, everything a long run is protected from asks on any timed run.",
             keywords: "hold restart reset accident accidental confirm protect long run r",
           }),
           select<number>("Protect runs longer than", () => P().holdRestartAfter, (v) => up((p) => (p.holdRestartAfter = v)), holdAfterOptions(P().holdRestartAfter), {
-            when: () => !P().holdRestart,
+            when: () => !P().holdRestart, needs: "Hold to restart off",
             desc: "Once a timed run has gone this long, anything that would end it or make it practice asks first. Keys need the short hold, typed commands typing again, menus a yes or no.",
             keywords: "hold restart after minutes long run protect accidental threshold guard practice noclip style f3 z b m spectate cl_holdrestart_after",
           }),
@@ -965,19 +899,28 @@ function keysSection(ctx: Ctx): SettingsContent {
             keywords: "auto automatic restart reset pb wr world record ghost race custom slower behind short maps",
           }),
           segmented<AutoRestartAction>("When it passes", () => P().autoRestart.action, (v) => up((p) => (p.autoRestart.action = v)), [["restart", "Restart"], ["sound", "Sound only"]], {
-            when: () => P().autoRestart.when !== "off",
+            when: () => P().autoRestart.when !== "off", needs: "Auto restart",
             desc: "Sound only plays a low beep and lets the run go on.",
             keywords: "auto restart sound beep cue warning",
           }),
         ),
-        group(toggles[0], ...toggles[1].map(bindRow)),
-        group(weapons[0], ...weapons[1].map(bindRow)),
+        binds("Show / hide", "keysOverlay", "hideUi", "viewmodel", "thirdPerson", "freecam", "flashlight", "mute", "nextTrack"),
+        binds("Carrot", "attack", "attack2", "inspect"),
+        binds("Paint", "paint", "paintOnce", "clearPaint"),
       ],
     ],
-    advanced: [group(tools[0], ...tools[1].map(bindRow), row("Console and configs", h("div.btn-row", null, button("Open console", () => openConsole()), button("Import a CS:S config…", () => openConfigImport(ctx.refresh))), {
-      desc: "The console takes Source commands: bind, sensitivity, fps_max, toggle. Import reads the binds and settings from a config.cfg or autoexec.cfg and lists the lines it can't use.",
-      keywords: "console config cfg autoexec import paste cs:s csgo binds commands cvars exec",
-    }), row("Pause / menu", h("div.bind-line", null, h("div.bind-pair", null, h("span.bind.fixed", null, "Esc")), h("span.bind-reset", { "aria-hidden": "true" })), { desc: "Fixed: Esc always opens the menu.", keywords: "escape esc pause menu" }))],
+    advanced: [
+      binds("Weapons", "slot1", "slot2", "slot3", "lastWeapon", "nextWeapon", "prevWeapon", "drop", "reload", "giveUsp", "giveGlock", "gunMenu"),
+      group(
+        "Tools",
+        ...(["console", "hudEditor", "measurePoint", "clearMeasure", "lastLj"] as const).map(bindRow),
+        row("Console and configs", h("div.btn-row", null, button("Open console", () => openConsole()), button("Import a CS:S config…", () => openConfigImport(ctx.refresh))), {
+          desc: "The console takes Source commands: bind, sensitivity, fps_max, toggle. Import reads the binds and settings from a config.cfg or autoexec.cfg and lists the lines it can't use.",
+          keywords: "console config cfg autoexec import paste cs:s csgo binds commands cvars exec",
+        }),
+        row("Pause / menu", h("div.bind-line", null, h("div.bind-pair", null, h("span.bind.fixed", null, "Esc")), h("span.bind-reset", { "aria-hidden": "true" })), { desc: "Fixed: Esc always opens the menu.", keywords: "escape esc pause menu" }),
+      ),
+    ],
   };
 }
 
@@ -1001,17 +944,30 @@ function ghostSection(): SettingsContent {
         group(
           "Race",
           toggle("Show ghosts", () => P().showGhost, (v) => up((p) => (p.showGhost = v)), { desc: "Ghosts start with your timer when you leave the start zone. The switches below pick which ones.", keywords: "race ghost ghosts" }),
-          ghostDot("pb", toggle("Your PB", () => P().ghost.pb, g("pb"), { desc: "Your fastest run on this map and track.", keywords: "personal best gold pb ghost" })),
-          ghostDot("wr", toggle("World record", () => P().ghost.wr, g("wr"), { desc: "The #1 run on the leaderboard.", keywords: "wr blue world record ghost" })),
-          ghostDot("custom", toggle("Custom ghost", () => P().ghost.custom, g("custom"), { desc: "A loaded replay file or a leaderboard run you chose to race.", keywords: "white custom ghost" })),
+          ghostDot("pb", toggle("Your PB", () => P().ghost.pb, g("pb"), { hint: () => (P().showGhost ? undefined : "Needs Show ghosts"), desc: "Your fastest run on this map and track.", keywords: "personal best gold pb ghost" })),
+          ghostDot("wr", toggle("World record", () => P().ghost.wr, g("wr"), { hint: () => (P().showGhost ? undefined : "Needs Show ghosts"), desc: "The #1 run on the leaderboard.", keywords: "wr blue world record ghost" })),
+          ghostDot("custom", toggle("Custom ghost", () => P().ghost.custom, g("custom"), { hint: () => (P().showGhost ? undefined : "Needs Show ghosts"), desc: "A loaded replay file or a leaderboard run you chose to race.", keywords: "white custom ghost" })),
+          row("Replay file", h("div.btn-row", null, load, button("Clear", () => (requestRace({ kind: "clear" }), flash(load, "Cleared"))), file), {
+            desc: "Race any .bhr replay: it appears when you run its map and track.",
+            keywords: "bhr load race custom replay file",
+          }),
         ),
         group(
-          "Players and name tags",
-          toggle("Ghost tags", () => P().ghost.tag, g("tag"), { hint: "Name, time and live +/-", keywords: "name tag label delta ghost" }),
-          toggle("Player glow", () => P().showPlayerGlow, (v) => up((p) => (p.showPlayerGlow = v)), { desc: "Show supporters’ coloured outline and aura on players and replays.", keywords: "supporter glow outline aura players" }),
-          toggle("First-person glow", () => P().firstPersonGlow, (v) => up((p) => (p.firstPersonGlow = v)), { desc: "Your own supporter glow on your hands and knife.", keywords: "supporter glow first person viewmodel hands knife" }),
-          toggle("Robe sleeves in first person", () => P().firstPersonRobe, (v) => up((p) => (p.firstPersonRobe = v)), { desc: "Your Robe’s sleeves on your arms while you wear it.", keywords: "robe sleeves first person viewmodel hands arms haori back cosmetic" }),
-          toggle("Hop effects", () => P().showHopFx, (v) => up((p) => (p.showHopFx = v)), { desc: "Show other players’ hop effects on servers, ghosts and replays.", keywords: "hop effect effects burst particles jump landing cosmetic players ghosts replays" }),
+          "Compare",
+          select<GhostRouteSource>("Compare with", () => P().ghost.compare, g("compare"), [["auto", "Auto (PB, WR, custom)"], ["pb", "Your PB"], ["wr", "World record"], ["custom", "Custom ghost"]], { desc: "The ghost the HUD's split and speed difference are against. A specific one shows nothing until that ghost is loaded and enabled.", keywords: "ghost compare split delta closest position replay pb wr custom selected" }),
+          toggle("Speed difference", () => P().hud.layout.ghostSpeed.on, (v) => up((p) => (p.hud.layout.ghostSpeed.on = v)), { desc: "Your speed against the ghost's at the same point on the route, beside your speed. Edit layout moves it. Nothing shows without a ghost.", keywords: "ghost velocity speed difference closest position u/s" }),
+        ),
+        group(
+          "Route guide",
+          toggle("Ghost route", () => P().ghost.route, g("route"), { hint: () => (P().showGhost ? undefined : "Needs Show ghosts"), desc: "A persistent path with white boxes at each takeoff, visible before and during your run. Only you see it. Show ghosts and the chosen source must be on.", keywords: "route ghost path line jump jumps takeoff marker box beam trace practice racing optimize" }),
+          select<GhostRouteSource>("Route ghost", () => P().ghost.routeSource, g("routeSource"), [["auto", "Auto (custom, PB, WR)"], ["pb", "Your PB"], ["wr", "World record"], ["custom", "Custom ghost"]], { when: () => P().ghost.route, needs: "Ghost route", desc: "Auto follows the custom ghost you chose to race, or your PB, then the WR. A specific source shows a route only when that ghost is loaded and enabled.", keywords: "route ghost choose source race replay leaderboard pb wr custom" }),
+          toggle("Route only", () => P().ghost.routeOnly, g("routeOnly"), { when: () => P().ghost.route, needs: "Ghost route", desc: "Hides the route ghost but keeps its route. Other ghosts still show. The HUD split works as before.", keywords: "route only hide ghost model invisible path line no ghost bot practice" }),
+          segmented<GhostRouteMode>("Route path", () => P().ghost.routeMode, g("routeMode"), [["jumps", "Jump to jump"], ["path", "Recorded path"]], { when: () => P().ghost.route, needs: "Ghost route", desc: "Jump to jump draws straight links between takeoffs. Recorded path follows every movement tick, including turns and air arcs. Both break at teleports and mark the same takeoffs.", keywords: "route straight line path exact full curved jump jumps" }),
+        ),
+      ],
+      [
+        group(
+          "Players",
           toggle("Show other players", () => P().showPlayers, (v) => up((p) => (p.showPlayers = v)), { desc: "On a server. Off hides everyone else for you. !hide does the same.", keywords: "hide players others multiplayer room server practice invisible" }),
           toggle("Player tags", () => P().tags.players, (v) => up((p) => (p.tags.players = v)), { desc: "Name and run time above other players on a server.", keywords: "name names tag tags nametag label players multiplayer room server mp_playerid" }),
           toggle("Names through walls", () => P().tags.throughWalls, (v) => up((p) => (p.tags.throughWalls = v)), {
@@ -1019,37 +975,17 @@ function ghostSection(): SettingsContent {
             desc: "Ghost and player tags stay visible behind walls. Off: like CS:S, a tag only shows while you can see who it belongs to.",
             keywords: "name tag nametag label wallhack wall occlusion players multiplayer mp_playerid",
           }),
-        ),
-      ],
-      [
-        group(
-          "Compare",
-          select<GhostRouteSource>("Compare with", () => P().ghost.compare, g("compare"), [["auto", "Auto (PB, WR, custom)"], ["pb", "Your PB"], ["wr", "World record"], ["custom", "Custom ghost"]], { desc: "The ghost the HUD's split and speed difference are against. A specific one shows nothing until that ghost is loaded and enabled.", keywords: "ghost compare split delta closest position replay pb wr custom selected" }),
-          toggle("Speed difference", () => P().hud.layout.ghostSpeed.on, (v) => up((p) => (p.hud.layout.ghostSpeed.on = v)), { desc: "Your speed against the ghost's at the same point on the route, beside your speed. Edit layout moves it. Nothing shows without a ghost.", keywords: "ghost velocity speed difference closest position u/s" }),
+          toggle("Player glow", () => P().showPlayerGlow, (v) => up((p) => (p.showPlayerGlow = v)), { desc: "Show supporters’ coloured outline and aura on players and replays.", keywords: "supporter glow outline aura players" }),
+          toggle("Hop effects", () => P().showHopFx, (v) => up((p) => (p.showHopFx = v)), { desc: "Show other players’ hop effects on servers, ghosts and replays.", keywords: "hop effect effects burst particles jump landing cosmetic players ghosts replays" }),
         ),
         group(
-          "Look",
+          "Ghost look",
           range("Opacity", () => P().ghost.opacity, g("opacity"), { min: 0.15, max: 1, step: 0.05, scale: 100, unit: "%", desc: "How solid ghosts look.", keywords: "alpha transparent ghost opacity" }),
           toggle("Trail", () => P().ghost.trail, g("trail"), { desc: "Fading path of the ghost's last few seconds.", keywords: "path line ghost trail" }),
-        ),
-        group(
-          "Route guide",
-          toggle("Ghost route", () => P().ghost.route, g("route"), { desc: "A persistent path with white boxes at each takeoff, visible before and during your run. Only you see it. Show ghosts and the chosen source must be on.", keywords: "route ghost path line jump jumps takeoff marker box beam trace practice racing optimize" }),
-          select<GhostRouteSource>("Route ghost", () => P().ghost.routeSource, g("routeSource"), [["auto", "Auto (custom, PB, WR)"], ["pb", "Your PB"], ["wr", "World record"], ["custom", "Custom ghost"]], { when: () => P().ghost.route, desc: "Auto follows the custom ghost you chose to race, or your PB, then the WR. A specific source shows a route only when that ghost is loaded and enabled.", keywords: "route ghost choose source race replay leaderboard pb wr custom" }),
-          toggle("Route only", () => P().ghost.routeOnly, g("routeOnly"), { when: () => P().ghost.route, desc: "Hides the route ghost but keeps its route. Other ghosts still show. The HUD split works as before.", keywords: "route only hide ghost model invisible path line no ghost bot practice" }),
-          segmented<GhostRouteMode>("Route path", () => P().ghost.routeMode, g("routeMode"), [["jumps", "Jump to jump"], ["path", "Recorded path"]], { when: () => P().ghost.route, desc: "Jump to jump draws straight links between takeoffs. Recorded path follows every movement tick, including turns and air arcs. Both break at teleports and mark the same takeoffs.", keywords: "route straight line path exact full curved jump jumps" }),
+          toggle("Ghost tags", () => P().ghost.tag, g("tag"), { hint: "Name, time and live +/-", keywords: "name tag label delta ghost" }),
+          toggle("Fade when close", () => P().ghost.nearFade, g("nearFade"), { desc: "Ghosts fade out when you run through them, so they never block your view.", keywords: "fade near close ghost" }),
         ),
       ],
-    ],
-    advanced: [
-      group(
-        "More",
-        toggle("Fade when close", () => P().ghost.nearFade, g("nearFade"), { desc: "Ghosts fade out when you run through them, so they never block your view.", keywords: "fade near close ghost" }),
-        row("Replay file", h("div.btn-row", null, load, button("Clear", () => (requestRace({ kind: "clear" }), flash(load, "Cleared"))), file), {
-          desc: "Race any .bhr replay: it appears when you run its map and track.",
-          keywords: "bhr load race custom replay file",
-        }),
-      ),
     ],
   };
 }
@@ -1069,7 +1005,7 @@ let cinematicRestore:(()=>Promise<void>)|null=null;
 /** One line under Look while Cinematic downloads or switches back; empty (hidden) otherwise. */
 let cinematicStatus="";
 const cinematicNodes=new Set<HTMLElement>();
-function cinematicStatusNode(){const node=h("p.set-note",{role:"status",hidden:!cinematicStatus},cinematicStatus);cinematicNodes.add(node);return node;}
+function cinematicStatusNode(){const node=h("p.set-note",{role:"status",hidden:!cinematicStatus},cinematicStatus);cinematicNodes.add(node);ui.whenGone(node,()=>cinematicNodes.delete(node));return node;}
 function paintCinematicStatus(){for(const node of cinematicNodes){if(node.isConnected){node.textContent=cinematicStatus;node.hidden=!cinematicStatus;}else cinematicNodes.delete(node);}}
 async function chooseGraphicsPreset(value:Prefs["graphics"]["preset"]){
  const generation=++cinematicGeneration;cinematicController?.abort();cinematicController=null;
@@ -1100,11 +1036,35 @@ function graphicsSection(ctx: Ctx): SettingsContent {
   };
   paintRes();
   const G = () => P().graphics;
-  const fitRow = segmented<AspectFit>("Fit", () => G().aspectFit, (v) => (up((p) => (p.graphics.aspectFit = v)), paintRes()), [
+  // 4:3 stretched is what CS players look for, so it's a choice of its own; the Fit row under it sets the same thing.
+  const aspectNow = () => (G().aspect === "4:3" ? (G().aspectFit === "bars" ? "4:3 bars" : "4:3 stretch") : G().aspect);
+  const aspectRow: HTMLElement = select<string>("Aspect ratio", aspectNow, (v) => {
+    const [aspect, fit] = v.split(" ") as [AspectRatio, AspectFit | undefined];
+    up((p) => {
+      p.graphics.aspect = aspect;
+      if (fit) p.graphics.aspectFit = fit;
+    });
+    paintRes();
+    fitRow.repaint?.();
+  }, [
+    ["native", "Screen"],
+    ["4:3 stretch", "4:3 stretched"],
+    ["4:3 bars", "4:3 with black bars"],
+    ["5:4", "5:4"],
+    ["16:10", "16:10"],
+    ["16:9", "16:9"],
+  ], {
+    desc: "Draw the game at a fixed aspect ratio instead of your screen's. Stretched fills the screen, so everything looks wider (CS players' 4:3 stretched); black bars keeps the shape. Your FOV stays horizontal at 4:3, as in CS:S. In game only.",
+    keywords: "aspect ratio stretched stretch 4:3 5:4 16:10 black bars letterbox res resolution cs krunker",
+  });
+  const fitRow: HTMLElement & { repaint?: () => void } = segmented<AspectFit>("Fit", () => G().aspectFit, (v) => {
+    up((p) => (p.graphics.aspectFit = v));
+    paintRes();
+    aspectRow.querySelector("select")!.value = aspectNow();
+  }, [
     ["stretch", "Stretched"],
     ["bars", "Black bars"],
-  ], { desc: "Stretched fills your screen with the fixed aspect ratio. Black bars keeps its shape.", keywords: "stretched black bars letterbox pillarbox fit aspect" });
-  fitRow.hidden = G().aspect === "native";
+  ], { when: () => G().aspect !== "native", needs: "an Aspect ratio", desc: "Stretched fills your screen with the fixed aspect ratio. Black bars keeps its shape.", keywords: "stretched black bars letterbox pillarbox fit aspect" });
   // Quality presets set Potato mode, antialiasing, anisotropic filtering, resolution and water reflections together;
   // changing any of them by hand shows no preset lit (custom). They also set snow, frost and pixel density, which can
   // change without unlighting it.
@@ -1116,11 +1076,14 @@ function graphicsSection(ctx: Ctx): SettingsContent {
   ], {
     desc: "Lowest: Potato mode at half resolution, for PCs without a real graphics card. Low: Potato mode. Medium: full textures without antialiasing or water reflections, at 1× pixel density. High: everything on. Antialiasing changes apply after a reload.",
     keywords: "preset quality low medium high lowest potato performance fps lag laptop school chromebook integrated",
+    own: false,
   });
   const repaintPreset = () => (presetRow as HTMLElement & { repaint?: () => void }).repaint?.();
   // A setting under a switch that's off (shadow strength under Sun shadows off) hides until it applies.
   const profiled = () => G().lightingProfile !== "map" || G().ambienceShowcase || G().lightingSource === "pack";
   const giOn = () => G().dynamicGI || G().tracedGI;
+  const tracedStatus = hybridStatusNode();
+  ui.whenGone(tracedStatus, () => dropHybridStatusNode(tracedStatus));
   return {
     columns: [
       [
@@ -1133,36 +1096,84 @@ function graphicsSection(ctx: Ctx): SettingsContent {
           }),
           select("Look", () => G().preset, (v) => void chooseGraphicsPreset(v), [
             ["source", "Source"], ["classic", "Plain"], ["enhanced", "Enhanced"], ["cinematic", "Cinematic · experimental"],
-          ], { hint: G().potato ? "Potato mode overrides this" : undefined, desc: "Source draws maps the way CS:S does: reflective water, and auto exposure and bloom on maps with HDR lighting. Plain is the fastest. Enhanced and Cinematic add effects CS:S doesn't have (their settings are under Advanced); Cinematic downloads its sky and materials once (about 23 MB).", keywords: "look source css cs:s hdr bloom exposure water reflections plain classic enhanced cinematic graphics" }),
+          ], { hint: () => (G().potato ? "Potato mode overrides this" : undefined), desc: "Source draws maps the way CS:S does: reflective water, and auto exposure and bloom on maps with HDR lighting. Plain is the fastest. Enhanced and Cinematic add effects CS:S doesn't have (their settings are under Advanced); Cinematic downloads its sky and materials once (about 23 MB).", keywords: "look source css cs:s hdr bloom exposure water reflections plain classic enhanced cinematic graphics" }),
           cinematicStatusNode(),
           toggle("Potato mode", () => G().potato, (v) => (up((p) => (p.graphics.potato = v)), paintRes(), repaintPreset()), {
             hint: "Flat colours, fewer effects",
             desc: "For slow GPUs and laptops: flat colours like dev textures, plain water and sky, no 3D skybox, no HiDPI.",
-            keywords: "potato low performance fps lag laptop slow graphics quality textures dev flat",
+            own: () => graphicsDefault(G(), "potato"), keywords: "potato low performance fps lag laptop slow graphics quality textures dev flat",
           }),
           toggle("Antialiasing", () => G().antialias, (v) => (up((p) => (p.graphics.antialias = v)), repaintPreset()), {
             hint: "Applies after a reload",
             desc: "Smooths jagged edges (MSAA). Turning it off is one of the biggest FPS gains on integrated graphics and slow PCs.",
-            keywords: "antialiasing anti-aliasing aa msaa jagged edges smooth performance fps",
+            own: () => graphicsDefault(G(), "antialias"), keywords: "antialiasing anti-aliasing aa msaa jagged edges smooth performance fps",
           }),
-          select("HDR antialiasing", () => G().hdrMsaa, (v) => up((p) => (p.graphics.hdrMsaa = v)), HDR_MSAA_LEVELS.map((n) => [n, n ? `${n}×` : "Off"] as [number, string]), {
-            hint: G().antialias ? undefined : "Needs Antialiasing on",
-            desc: "On maps with HDR lighting the Source look draws the scene into its own target first, and antialiasing it costs the most there: 4× takes about half the GPU time of those frames, 2× less, Off none (jagged edges). Other maps and the HUD keep the browser's antialiasing. The Medium preset sets 2×, High 4×.",
-            keywords: "hdr antialiasing anti-aliasing aa msaa 2x 4x samples jagged edges performance fps gpu",
-          }),
-          toggle("Water reflections", () => G().waterReflections, (v) => (up((p) => (p.graphics.waterReflections = v)), repaintPreset()), {
-            desc: "Water reflects the map, like CS:S. Draws the scene again wherever water is in view, so it costs FPS near water. Source look only.",
-            keywords: "water reflections reflect expensive performance fps",
-          }),
-          select("Anisotropic filtering", () => G().anisotropy, (v) => (up((p) => (p.graphics.anisotropy = v)), repaintPreset()), [
-            [1, "Off"],
-            [2, "2×"],
-            [4, "4×"],
-            [8, "8×"],
-            [16, "16×"],
-          ], { desc: "Sharper textures on floors and walls seen at an angle. Costs a little GPU time, and a lot on PCs drawing without a graphics card.", keywords: "af texture filtering quality" }),
         ),
-        skyGroup(ui, ctx),
+        group(
+          "Display",
+          toggle("Fullscreen when playing", () => G().fullscreen, (v) => up((p) => (p.graphics.fullscreen = v)), {
+            hint: keyboardLockSupported ? "Also keeps Ctrl+W from closing the tab" : "Clicking into the game goes fullscreen",
+            desc: keyboardLockSupported
+              ? "Clicking into the game goes fullscreen and takes the keyboard: Ctrl+W (crouch + forward) can't close the tab, Esc pauses and resumes. Hold Esc to leave fullscreen."
+              : "Clicking into the game goes fullscreen. This browser can't take the keyboard in fullscreen, so Esc also leaves fullscreen and Ctrl+W can still close the tab (you get a \"Leave site?\" prompt mid-run).",
+            keywords: "fullscreen full screen keyboard lock ctrl+w close tab esc",
+          }),
+          range("Resolution", () => G().resolutionScale, (v) => (up((p) => (p.graphics.resolutionScale = v)), paintRes(), repaintPreset()), {
+            min: 0.25, max: 2, step: 0.05, scale: 100, unit: "%", readout: res, peek: true,
+            desc: "The game's render resolution. Lower it for more FPS on slow GPUs and laptops; above 100% sharpens edges and costs a lot. 100% = your screen, up to the Pixel density below.",
+            own: () => graphicsDefault(G(), "resolutionScale"), keywords: "fps performance render quality resolution scale scaling low res upscale downscale",
+          }),
+          select("Pixel density", () => G().maxPixelRatio, (v) => (up((p) => (p.graphics.maxPixelRatio = v)), paintRes()), MAX_PIXEL_RATIOS.map((r) => [r, `${r}×`] as [number, string]), {
+            hint: () => (G().potato ? "Potato mode draws 1×" : undefined),
+            desc: "On a HiDPI screen, or a laptop scaled above 100%, the game can draw more than one pixel per point of the screen. 1× is the fastest and 2× the sharpest; the HUD and menus stay sharp either way. Medium, Low and Lowest set 1×, High 2×.",
+            own: () => graphicsDefault(G(), "maxPixelRatio"), keywords: "pixel density dpi hidpi retina scaling 125% 150% device pixel ratio dpr resolution sharp blurry fps performance laptop integrated",
+          }),
+          aspectRow,
+          fitRow,
+        ),
+        group(
+          "Frame rate",
+          fpsSelect("FPS limit", () => G().fpsLimit, (v) => up((p) => (p.graphics.fpsLimit = v)), [
+            [60, "60"],
+            [100, "100"],
+            [144, "144"],
+            [240, "240"],
+            [360, "360"],
+            [480, "480"],
+            [720, "720"],
+            [1000, "1000"],
+            [0, "Unlimited"],
+          ], FPS_MAX_RANGE, {
+            zero: true,
+            desc: "Custom… takes any number from 30 to 1000. Above your refresh rate needs Exceed monitor FPS.",
+            keywords: "fps cap limit max frame rate frames framerate unlimited uncapped vsync 1000 custom typed number fps_max",
+          }),
+          fpsSelect("FPS limit in menus", () => G().menuFps, (v) => up((p) => (p.graphics.menuFps = v)), [
+            [0, "Same as playing"],
+            [30, "30"],
+            [60, "60"],
+            [120, "120"],
+          ], FPS_MENU_RANGE, { zero: true, desc: "Custom… takes any number from 10 to 1000. Replays play at the FPS limit above.", keywords: "menu fps cap battery power pause replay custom fps_max_menu" }),
+          toggle("Exceed monitor FPS", () => G().uncapped, (v) => up((p) => (p.graphics.uncapped = v)), {
+            hint: () => (G().uncapped && !G().lowLatency ? "Needs Low-latency canvas in most browsers" : undefined),
+            desc: "Needs Low-latency canvas, or a browser started with --disable-gpu-vsync --disable-frame-rate-limit.",
+            keywords: "uncapped unlimited fps vsync latency frame rate exceed refresh",
+          }),
+          toggle("Low-latency canvas", () => G().lowLatency, (v) => up((p) => (p.graphics.lowLatency = v)), {
+            desc: "Applies after a reload.",
+            keywords: "low latency desynchronized canvas vsync fps tearing uncapped",
+          }),
+        ),
+        group(
+          "Benchmark",
+          actions("Benchmark", [
+            button("Run benchmark", () => void import("../bench/view").then((m) => m.openBenchmark()), { primary: true }),
+            button("Results", () => void import("../bench/view").then((m) => { const last = m.benchRuns()[0]; if (last) m.showResults(last); }), { disabled: !loadRuns().length }),
+          ], {
+            desc: "Plays fixed scenes on the game's own maps at your settings and shows average FPS, 1% and 0.1% lows, stutters and a frame-time graph. Results stay in this browser, so you can compare before and after a change.",
+            keywords: "benchmark test fps performance 1% low stutter frame time graph compare gpu",
+          }),
+        ),
       ],
       [
         group(
@@ -1187,10 +1198,15 @@ function graphicsSection(ctx: Ctx): SettingsContent {
             desc: "Remove baked lighting from map surfaces and props to make dark platforms easier to see. Keeps textures, fog and transparency. Works in Potato mode. Local view only.",
             keywords: "fullbright full bright lighting dark map shadows visibility video",
           }),
+          toggle("Flashlight", () => G().flashlight, (v) => up((p) => (p.graphics.flashlight = v)), { hint: P().binds.flashlight?.[0] ? `${keyLabel(P().binds.flashlight[0])} in game` : undefined, desc: "Light up dark platforms where you look. Works in Potato mode and starts off on each map. Local view only; its state is not recorded in replays.", keywords: "flashlight torch dark lighting visibility lamp" }),
+          mapLooksSettingsRow(),
+        ),
+        group(
+          "Map and weather",
           select("Model lighting", () => G().modelLighting, (v) => up((p) => (p.graphics.modelLighting = v)), [
             ["off", "Off"], ["subtle", "Subtle"], ["full", "Full"],
           ], {
-            hint: G().potato ? "Off in Potato mode" : undefined,
+            hint: () => (G().potato ? "Off in Potato mode" : undefined),
             desc: "Hands, weapons and bunnies take the map's light, so they sit in dark and coloured rooms instead of glowing. Subtle keeps other players easy to see. Full follows the map further.",
             keywords: "model lighting light dark players bunny hands viewmodel knife ambient glow map",
           }),
@@ -1199,121 +1215,72 @@ function graphicsSection(ctx: Ctx): SettingsContent {
             keywords: "prop props lighting light dark bright map models static trees platforms visibility",
           }),
           toggle("Map fog", () => G().mapFog, (v) => up((p) => (p.graphics.mapFog = v)), {
-            hint: G().potato ? "Off in Potato mode" : undefined,
+            hint: () => (G().potato ? "Off in Potato mode" : undefined),
             desc: "Fog the map was built with, drawn as in CS:S. It limits how far you can see on the maps that have it.",
             keywords: "fog haze distance visibility map env_fog_controller far see",
           }),
           toggle("Map details", () => G().mapDetails, (v) => up((p) => (p.graphics.mapDetails = v)), {
-            hint: G().potato ? "Off in Potato mode" : undefined,
+            hint: () => (G().potato ? "Off in Potato mode" : undefined),
             desc: "Signs, arrows, stains, glows and light beams the map was built with, drawn as in CS:S.",
             keywords: "overlays decals sprites glows light beams spotlights signs arrows details map info_overlay infodecal env_sprite",
+          }),
+          toggle("Water reflections", () => G().waterReflections, (v) => (up((p) => (p.graphics.waterReflections = v)), repaintPreset()), {
+            hint: () => (G().potato ? "Off in Potato mode" : G().preset === "source" ? undefined : "Needs the Source look"),
+            desc: "Water reflects the map, like CS:S. Draws the scene again wherever water is in view, so it costs FPS near water. Source look only.",
+            own: () => graphicsDefault(G(), "waterReflections"), keywords: "water reflections reflect expensive performance fps",
           }),
           select<PrecipitationLevel>("Snow and rain", () => G().precipitation, (v) => up((p) => (p.graphics.precipitation = v)), [
             ["off", "Off"], ["light", "Light"], ["full", "Full"],
           ], {
-            hint: G().potato ? "Off in Potato mode" : undefined,
+            hint: () => (G().potato ? "Off in Potato mode" : undefined),
             desc: "Snow and rain falling on the maps built with weather, as in CS:S. Light draws half as many flakes and drops. The Quality presets set it: off on Lowest and Low, Light on Medium, Full on High.",
-            keywords: "snow rain weather precipitation snowfall flakes drops christmas winter storm func_precipitation particles",
+            own: () => graphicsDefault(G(), "precipitation"), keywords: "snow rain weather precipitation snowfall flakes drops christmas winter storm func_precipitation particles",
           }),
           toggle("Frost on players", () => G().frost, (v) => up((p) => (p.graphics.frost = v)), {
-            hint: G().potato ? "Off in Potato mode" : undefined,
-            desc: "Bunnies and ghosts in falling snow slowly frost over, and thaw after they leave it. Needs Snow and rain on. Off on the Lowest and Low presets.",
-            keywords: "frost ice snow winter christmas rime cold players bunny ghost",
+            hint: () => (G().potato ? "Off in Potato mode" : G().precipitation === "off" ? "Needs Snow and rain" : undefined),
+            desc: "Bunnies and ghosts in falling snow slowly frost over, and thaw after they leave it. Off on the Lowest and Low presets.",
+            own: () => graphicsDefault(G(), "frost"), keywords: "frost ice snow winter christmas rime cold players bunny ghost",
           }),
-          toggle("Flashlight", () => G().flashlight, (v) => up((p) => (p.graphics.flashlight = v)), { hint: P().binds.flashlight?.[0] ? `${keyLabel(P().binds.flashlight[0])} in game` : undefined, desc: "Light up dark platforms where you look. Works in Potato mode and starts off on each map. Local view only; its state is not recorded in replays.", keywords: "flashlight torch dark lighting visibility lamp" }),
-          mapLooksSettingsRow(),
         ),
+        skyGroup(ui, ctx),
         group(
-          "Display",
-          toggle("Fullscreen when playing", () => G().fullscreen, (v) => up((p) => (p.graphics.fullscreen = v)), {
-            hint: keyboardLockSupported ? "Also keeps Ctrl+W from closing the tab" : "Clicking into the game goes fullscreen",
-            desc: keyboardLockSupported
-              ? "Clicking into the game goes fullscreen and takes the keyboard: Ctrl+W (crouch + forward) can't close the tab, Esc pauses and resumes. Hold Esc to leave fullscreen."
-              : "Clicking into the game goes fullscreen. This browser can't take the keyboard in fullscreen, so Esc also leaves fullscreen and Ctrl+W can still close the tab (you get a \"Leave site?\" prompt mid-run).",
-            keywords: "fullscreen full screen keyboard lock ctrl+w close tab esc",
-          }),
-          range("Resolution", () => G().resolutionScale, (v) => (up((p) => (p.graphics.resolutionScale = v)), paintRes(), repaintPreset()), {
-            min: 0.25, max: 2, step: 0.05, scale: 100, unit: "%", readout: res, peek: true,
-            desc: "The game's render resolution. Lower it for more FPS on slow GPUs and laptops; above 100% sharpens edges and costs a lot. 100% = your screen, up to the Pixel density below.",
-            keywords: "fps performance render quality resolution scale scaling low res upscale downscale",
-          }),
-          select("Pixel density", () => G().maxPixelRatio, (v) => (up((p) => (p.graphics.maxPixelRatio = v)), paintRes()), MAX_PIXEL_RATIOS.map((r) => [r, `${r}×`] as [number, string]), {
-            hint: G().potato ? "Potato mode draws 1×" : undefined,
-            desc: "On a HiDPI screen, or a laptop scaled above 100%, the game can draw more than one pixel per point of the screen. 1× is the fastest and 2× the sharpest; the HUD and menus stay sharp either way. Medium, Low and Lowest set 1×, High 2×.",
-            keywords: "pixel density dpi hidpi retina scaling 125% 150% device pixel ratio dpr resolution sharp blurry fps performance laptop integrated",
-          }),
-          select<AspectRatio>("Aspect ratio", () => G().aspect, (v) => (up((p) => (p.graphics.aspect = v)), paintRes(), fitRow.hidden = v === "native"), [
-            ["native", "Screen"],
-            ["4:3", "4:3"],
-            ["5:4", "5:4"],
-            ["16:10", "16:10"],
-            ["16:9", "16:9"],
-          ], {
-            desc: "Draw the game at a fixed aspect ratio instead of your screen's. Stretched fills the screen, so everything looks wider (CS players' 4:3 stretched); black bars keeps the shape. Your FOV stays horizontal at 4:3, as in CS:S. In game only.",
-            keywords: "aspect ratio stretched stretch 4:3 5:4 16:10 black bars letterbox res resolution cs krunker",
-          }),
-          fitRow,
-          toggle("Sharp pixels", () => G().pixelated, (v) => up((p) => (p.graphics.pixelated = v)), {
-            desc: "Scale a lowered resolution up with crisp square pixels instead of smoothing it.",
-            keywords: "pixelated pixel nearest sharp crisp retro upscale filter blurry",
-          }),
+          "Menus",
           segmented<MenuBackground>("Menu background", () => G().menuBackground, (v) => up((p) => (p.graphics.menuBackground = v)), [
             ["live", "Live map"],
             ["still", "Still"],
             ["off", "Off"],
           ], { desc: "A live map flythrough (or your PB ghost) behind the main menu. It drops to a still frame by itself if your GPU can't keep up.", keywords: "attract menu background main menu performance" }),
+          menuMapsRow(),
           segmented<LoadoutPreviews>("Loadout previews", () => G().loadoutPreviews, (v) => up((p) => (p.graphics.loadoutPreviews = v)), [
             ["live", "Live"],
             ["still", "Still"],
-          ], { desc: "Still draws the Loadout's 3D view only when what it shows changes, instead of keeping it moving. Easier on a slow PC. Low and Lowest pick Still.", keywords: "loadout preview 3d still live cosmetics knife bunny performance lag stutter slow" }),
-        ),
-        group(
-          "Frame rate",
-          fpsSelect("FPS limit", () => G().fpsLimit, (v) => up((p) => (p.graphics.fpsLimit = v)), [
-            [60, "60"],
-            [100, "100"],
-            [144, "144"],
-            [240, "240"],
-            [360, "360"],
-            [480, "480"],
-            [720, "720"],
-            [1000, "1000"],
-            [0, "Unlimited"],
-          ], FPS_MAX_RANGE, {
-            zero: true,
-            desc: "Custom… takes any number from 30 to 1000. Above your refresh rate needs Exceed monitor FPS.",
-            keywords: "fps cap limit max frame rate frames framerate unlimited uncapped vsync 1000 custom typed number fps_max",
-          }),
-          toggle("Exceed monitor FPS", () => G().uncapped, (v) => up((p) => (p.graphics.uncapped = v)), {
-            desc: "Needs Low-latency canvas, or a browser started with --disable-gpu-vsync --disable-frame-rate-limit.",
-            keywords: "uncapped unlimited fps vsync latency frame rate exceed refresh",
-          }),
-          toggle("Low-latency canvas", () => G().lowLatency, (v) => up((p) => (p.graphics.lowLatency = v)), {
-            desc: "Applies after a reload.",
-            keywords: "low latency desynchronized canvas vsync fps tearing uncapped",
-          }),
-          fpsSelect("FPS limit in menus", () => G().menuFps, (v) => up((p) => (p.graphics.menuFps = v)), [
-            [0, "Same as playing"],
-            [30, "30"],
-            [60, "60"],
-            [120, "120"],
-          ], FPS_MENU_RANGE, { zero: true, desc: "Custom… takes any number from 10 to 1000. Replays play at the FPS limit above.", keywords: "menu fps cap battery power pause replay custom fps_max_menu" }),
-        ),
-        group(
-          "Benchmark",
-          actions("Benchmark", [
-            button("Run benchmark", () => void import("../bench/view").then((m) => m.openBenchmark()), { primary: true }),
-            button("Results", () => void import("../bench/view").then((m) => { const last = m.benchRuns()[0]; if (last) m.showResults(last); }), { disabled: !loadRuns().length }),
-          ], {
-            desc: "Plays fixed scenes on the game's own maps at your settings and shows average FPS, 1% and 0.1% lows, stutters and a frame-time graph. Results stay in this browser, so you can compare before and after a change.",
-            keywords: "benchmark test fps performance 1% low stutter frame time graph compare gpu",
-          }),
+          ], { desc: "Still draws the Loadout's 3D view only when what it shows changes, instead of keeping it moving. Easier on a slow PC. Low and Lowest pick Still.", own: () => graphicsDefault(G(), "loadoutPreviews"), keywords: "loadout preview 3d still live cosmetics knife bunny performance lag stutter slow" }),
         ),
       ],
     ],
     advanced: [
       group(
+        "Sharpness",
+        select("HDR antialiasing", () => G().hdrMsaa, (v) => up((p) => (p.graphics.hdrMsaa = v)), HDR_MSAA_LEVELS.map((n) => [n, n ? `${n}×` : "Off"] as [number, string]), {
+          hint: () => (G().antialias ? undefined : "Needs Antialiasing"),
+          desc: "On maps with HDR lighting the Source look draws the scene into its own target first, and antialiasing it costs the most there: 4× takes about half the GPU time of those frames, 2× less, Off none (jagged edges). Other maps and the HUD keep the browser's antialiasing. The Medium preset sets 2×, High 4×.",
+          own: () => graphicsDefault(G(), "hdrMsaa"), keywords: "hdr antialiasing anti-aliasing aa msaa 2x 4x samples jagged edges performance fps gpu",
+        }),
+        select("Anisotropic filtering", () => G().anisotropy, (v) => (up((p) => (p.graphics.anisotropy = v)), repaintPreset()), [
+          [1, "Off"],
+          [2, "2×"],
+          [4, "4×"],
+          [8, "8×"],
+          [16, "16×"],
+        ], { desc: "Sharper textures on floors and walls seen at an angle. Costs a little GPU time, and a lot on PCs drawing without a graphics card.", own: () => graphicsDefault(G(), "anisotropy"), keywords: "af texture filtering quality" }),
+        toggle("Sharp pixels", () => G().pixelated, (v) => up((p) => (p.graphics.pixelated = v)), {
+          desc: "Scale a lowered resolution up with crisp square pixels instead of smoothing it.",
+          keywords: "pixelated pixel nearest sharp crisp retro upscale filter blurry",
+        }),
+      ),
+      group(
         "Effects",
+        ui.dependsOn(h("p.set-note", null, "These need the Enhanced or Cinematic look."), () => G().preset === "source" || G().preset === "classic"),
         toggle("Bloom", () => G().bloom, (v) => up((p) => (p.graphics.bloom = v)), { desc: "Glow around bright surfaces. Source look: CS:S's bloom, on maps with HDR lighting only (as in CS:S). Enhanced and Cinematic: their own, softer glow.", keywords: "glow bloom hdr" }),
         toggle("Map visual profiles", () => G().mapProfiles, (v) => up((p) => (p.graphics.mapProfiles = v)), { desc: "Gentle bloom and haze tuning made for a few maps. Other maps look as they do without it. Enhanced and Cinematic only.", keywords: "map visual profile" }),
         toggle("Material detail", () => G().materialResponse, (v) => up((p) => (p.graphics.materialResponse = v)), { desc: "Roughness and normal detail lit by the map's own sun, on top of its baked lighting. Enhanced and Cinematic only.", keywords: "normal roughness material detail pbr" }),
@@ -1326,26 +1293,26 @@ function graphicsSection(ctx: Ctx): SettingsContent {
       group(
         "Lighting",
         select("Lighting profile", () => G().ambienceShowcase && G().lightingProfile === "map" ? "ambience" : G().lightingProfile, (v) => up((p) => { p.graphics.lightingProfile = v; p.graphics.ambienceShowcase = v === "ambience"; if (v !== "map") { p.graphics.preset = composerPreset(p.graphics.preset); p.graphics.dynamicShadows = true; } if (v === "ambience") p.graphics.skyMode = "procedural"; }), [["map", "Map's own"], ["auto", "Automatic"], ["balanced", "Balanced"], ["daylight", "Daylight"], ["indoor", "Indoor / night"], ["ambience", "Ambience showcase"]], { desc: "Extra light over the map's baked lighting. Anything but the map's own switches Source or Plain to Enhanced and turns on sun shadows. Automatic picks daylight on maps with a sun, indoor on the rest. Ambience showcase is made for one map.", keywords: "lighting profile ambience cinematic sun indoor night daylight" }),
-        range("Sun strength", () => G().directContribution, (v) => up((p) => (p.graphics.directContribution = v)), { min: 0, max: 2, step: 0.05, scale: 100, unit: "%", when: profiled, desc: "How strong the profile's sun light is, over the baked lighting.", keywords: "direct light contribution sun strength" }),
-        range("Ambient strength", () => G().ambientContribution, (v) => up((p) => (p.graphics.ambientContribution = v)), { min: 0, max: 2, step: 0.05, scale: 100, unit: "%", when: profiled, desc: "How much fill light the profile (or the sky pack) adds.", keywords: "sky ambient contribution fill" }),
+        range("Sun strength", () => G().directContribution, (v) => up((p) => (p.graphics.directContribution = v)), { min: 0, max: 2, step: 0.05, scale: 100, unit: "%", when: profiled, needs: "a Lighting profile", desc: "How strong the profile's sun light is, over the baked lighting.", keywords: "direct light contribution sun strength" }),
+        range("Ambient strength", () => G().ambientContribution, (v) => up((p) => (p.graphics.ambientContribution = v)), { min: 0, max: 2, step: 0.05, scale: 100, unit: "%", when: profiled, needs: "a Lighting profile", desc: "How much fill light the profile (or the sky pack) adds.", keywords: "sky ambient contribution fill" }),
         select("Sun shadows", () => G().dynamicShadows ? G().shadowQuality : "off", (v) => up((p) => { p.graphics.dynamicShadows = v !== "off"; if (v !== "off") p.graphics.shadowQuality = v; }), [["off", "Off"], ["low", "Low · 512"], ["medium", "Medium · 1024"], ["high", "High · 2048"]], { desc: "Real sun shadows from moving things and players, over the baked lighting. Maps with a sun, Enhanced and Cinematic only.", keywords: "dynamic sun shadow map moving players quality" }),
-        range("Shadow strength", () => G().shadowStrength, (v) => up((p) => (p.graphics.shadowStrength = v)), { min: 0, max: .4, step: .01, scale: 100, unit: "%", when: () => G().dynamicShadows, desc: "How dark the extra shadows are. Dark rooms keep their detail.", keywords: "shadow contribution strength" }),
-        range("Shadow range", () => G().shadowDistance, (v) => up((p) => (p.graphics.shadowDistance = v)), { min: 256, max: 4096, step: 128, unit: " units", when: () => G().dynamicShadows, desc: "How far around you shadows reach. Smaller is sharper.", keywords: "shadow range distance" }),
+        range("Shadow strength", () => G().shadowStrength, (v) => up((p) => (p.graphics.shadowStrength = v)), { min: 0, max: .4, step: .01, scale: 100, unit: "%", when: () => G().dynamicShadows, needs: "Sun shadows", desc: "How dark the extra shadows are. Dark rooms keep their detail.", keywords: "shadow contribution strength" }),
+        range("Shadow range", () => G().shadowDistance, (v) => up((p) => (p.graphics.shadowDistance = v)), { min: 256, max: 4096, step: 128, unit: " units", when: () => G().dynamicShadows, needs: "Sun shadows", desc: "How far around you shadows reach. Smaller is sharper.", keywords: "shadow range distance" }),
         select("Nearby light shadows", () => G().localLights ? G().localQuality : "off", (v) => up((p) => { p.graphics.localLights = v !== "off"; if (v !== "off") p.graphics.localQuality = v; }), [["off", "Off"], ["low", "Low · 128"], ["medium", "Medium · 256"], ["high", "High · 512"]], { desc: "Coloured light and shadows from the map's lamps near you. Can be expensive. Enhanced and Cinematic only.", keywords: "point spot local light shadows lamps" }),
-        select("Nearby lights", () => G().localBudget, (v) => up((p) => (p.graphics.localBudget = v)), [[1, "One"], [2, "Two"]], { when: () => G().localLights, desc: "How many lamps at once. Only lamps in view count.", keywords: "local light budget" }),
-        range("Nearby light strength", () => G().localStrength, (v) => up((p) => (p.graphics.localStrength = v)), { min: 0, max: .5, step: .01, scale: 100, unit: "%", when: () => G().localLights, desc: "How much the lamps add over the baked lighting.", keywords: "local light contribution strength" }),
+        select("Nearby lights", () => G().localBudget, (v) => up((p) => (p.graphics.localBudget = v)), [[1, "One"], [2, "Two"]], { when: () => G().localLights, needs: "Nearby light shadows", desc: "How many lamps at once. Only lamps in view count.", keywords: "local light budget" }),
+        range("Nearby light strength", () => G().localStrength, (v) => up((p) => (p.graphics.localStrength = v)), { min: 0, max: .5, step: .01, scale: 100, unit: "%", when: () => G().localLights, needs: "Nearby light shadows", desc: "How much the lamps add over the baked lighting.", keywords: "local light contribution strength" }),
         select("Bounce light", () => G().tracedGI ? "traced" : G().dynamicGI ? "screen" : "off", (v) => up((p) => { p.graphics.tracedGI = v === "traced"; p.graphics.dynamicGI = v === "screen"; }), [["off", "Off"], ["screen", "Screen-space"], ["traced", "Traced · experimental"]], { desc: "Light bouncing off surfaces, over the baked lighting. Traced follows one bounce through the whole map and loads only when picked; it can be slow. Enhanced and Cinematic only.", keywords: "ray tracing world gi indirect bounce global illumination experimental" }),
-        ui.dependsOn(hybridStatusNode(), () => G().tracedGI),
-        select("Bounce quality", () => G().giQuality, (v) => up((p) => (p.graphics.giQuality = v)), [["low", "Low"], ["medium", "Medium"]], { when: () => G().dynamicGI, desc: "Screen-space bounce quality." , keywords: "indirect gi quality" }),
-        range("Bounce strength", () => G().giStrength, (v) => up((p) => (p.graphics.giStrength = v)), { min: 0, max: .5, step: .01, scale: 100, unit: "%", when: giOn, desc: "How much bounced light is added.", keywords: "indirect contribution gi strength" }),
-        range("Bounce range", () => G().giRange, (v) => up((p) => (p.graphics.giRange = v)), { min: 32, max: 512, step: 32, unit: " units", when: giOn, desc: "How far light travels in a bounce.", keywords: "indirect range gi distance" }),
+        ui.dependsOn(tracedStatus, () => G().tracedGI),
+        select("Bounce quality", () => G().giQuality, (v) => up((p) => (p.graphics.giQuality = v)), [["low", "Low"], ["medium", "Medium"]], { when: () => G().dynamicGI, needs: "Bounce light on Screen-space", desc: "Screen-space bounce quality." , keywords: "indirect gi quality" }),
+        range("Bounce strength", () => G().giStrength, (v) => up((p) => (p.graphics.giStrength = v)), { min: 0, max: .5, step: .01, scale: 100, unit: "%", when: giOn, needs: "Bounce light", desc: "How much bounced light is added.", keywords: "indirect contribution gi strength" }),
+        range("Bounce range", () => G().giRange, (v) => up((p) => (p.graphics.giRange = v)), { min: 32, max: 512, step: 32, unit: " units", when: giOn, needs: "Bounce light", desc: "How far light travels in a bounce.", keywords: "indirect range gi distance" }),
       ),
       group(
         "Clouds",
         toggle("Volumetric clouds", () => G().clouds, (v) => up((p) => { p.graphics.clouds = v; if (v) p.graphics.preset = composerPreset(p.graphics.preset); }), { desc: "Moving 3D clouds (switches Source or Plain to Enhanced). Best with a clear sky; photographed skies have their own clouds. Costs GPU time.", keywords: "clouds weather volumetric" }),
-        select("Cloud quality", () => G().cloudQuality, (v) => up((p) => (p.graphics.cloudQuality = v)), [["low", "Low · 320×180"], ["medium", "Medium · 480×270"], ["high", "High · 640×360"]], { when: () => G().clouds, desc: "The resolution clouds are drawn at.", keywords: "cloud quality" }),
-        range("Cloud coverage", () => G().cloudCoverage, (v) => up((p) => (p.graphics.cloudCoverage = v)), { min: 0, max: 1, step: .01, scale: 100, unit: "%", when: () => G().clouds, keywords: "cloud coverage amount" }),
-        range("Cloud density", () => G().cloudDensity, (v) => up((p) => (p.graphics.cloudDensity = v)), { min: 0, max: 2, step: .05, scale: 100, unit: "%", when: () => G().clouds, keywords: "cloud density thickness" }),
+        select("Cloud quality", () => G().cloudQuality, (v) => up((p) => (p.graphics.cloudQuality = v)), [["low", "Low · 320×180"], ["medium", "Medium · 480×270"], ["high", "High · 640×360"]], { when: () => G().clouds, needs: "Volumetric clouds", desc: "The resolution clouds are drawn at.", keywords: "cloud quality" }),
+        range("Cloud coverage", () => G().cloudCoverage, (v) => up((p) => (p.graphics.cloudCoverage = v)), { min: 0, max: 1, step: .01, scale: 100, unit: "%", when: () => G().clouds, needs: "Volumetric clouds", keywords: "cloud coverage amount" }),
+        range("Cloud density", () => G().cloudDensity, (v) => up((p) => (p.graphics.cloudDensity = v)), { min: 0, max: 2, step: .05, scale: 100, unit: "%", when: () => G().clouds, needs: "Volumetric clouds", keywords: "cloud density thickness" }),
       ),
     ],
   };
@@ -1365,21 +1332,35 @@ function audioSection(): SettingsContent {
 
 // ---------------------------------------------------------------------------------------------
 
+/** Which maps play behind the main menu (menu-maps.ts), with the way into their picker. */
+function menuMapsRow(): HTMLElement {
+  const now = h("span.set-menu-maps");
+  const r = row("Main menu maps", h("div.btn-row", null, now, button("Choose", () => void import("./menu-map-picker").then((m) => m.openMenuMapPicker()))), {
+    desc: "The map behind the main menu: Automatic (your latest PB, or a map picked for the day), or your own. With several, they take turns.",
+    keywords: "menu background main menu map maps rotation rotate shuffle playlist own custom choose select home screen wallpaper loading screen attract scene",
+  });
+  whileShown(now, () => (now.textContent = menuMapsText(P().menuMaps)));
+  return valued(r, () => JSON.stringify(P().menuMaps), () => up((p) => (p.menuMaps = clone(DEFAULT_PREFS.menuMaps))), () => {}, () => "Automatic");
+}
+
+const reset = (id: keyof typeof RESETS) => () => up(RESETS[id]);
 const BUILTIN: Section[] = [
-  { id: "mouse", label: "Mouse & view", blurb: "", order: 10, render: mouseSection, reset: resetKeys("sensitivity", "mYaw", "mPitch", "verticalSensitivityEnabled", "verticalSensitivity", "dpi", "dpiConfirmed", "dpiHidden", "invertY", "rawInput", "spikeFilter", "timedInput", "inputStats", "fov") },
-  { id: "crosshair", label: "Crosshair", blurb: "", order: 20, render: crosshairSection, reset: resetKeys("crosshair") },
-  { id: "hud", label: "HUD", blurb: "", order: 30, render: hudSection, reset: resetKeys("hud", "showZones", "triggers", "landing") },
-  { id: "keys", label: "Keys", blurb: "Click a slot, then press a key. Backspace clears.", order: 40, render: keysSection, reset: resetKeys("binds", "holdRestart", "holdRestartAfter", "autoRestart", "practice", "landfix", "nullBinds", "wRelease", "yawSpeed", "angleSpeedKey") },
-  { id: "ghost", label: "Ghosts & players", blurb: "", order: 50, render: ghostSection, reset: resetKeys("showGhost", "ghost", "tags", "showPlayerGlow", "showHopFx", "showPlayers", "firstPersonGlow") },
-  { id: "graphics", label: "Graphics", blurb: "", order: 60, render: graphicsSection, reset: () => void chooseGraphicsPreset("source").then(() => { resetKeys("graphics")(); }) },
-  { id: "audio", label: "Audio", blurb: "", order: 70, render: audioSection, reset: resetKeys("volume") },
+  { id: "mouse", label: "Mouse & view", blurb: "", order: 10, render: mouseSection, reset: reset("mouse") },
+  { id: "keys", label: "Keys", blurb: "Click a slot, then press a key. Backspace clears.", order: 20, render: keysSection, reset: reset("keys") },
+  { id: "crosshair", label: "Crosshair", blurb: "", order: 25, render: crosshairSection, reset: reset("crosshair") },
+  { id: "hud", label: "HUD", blurb: "", order: 30, render: hudSection, reset: reset("hud") },
+  { id: "stats", label: "Trainer & stats", blurb: "", order: 35, render: statsSection, reset: reset("stats") },
+  { id: "practice", label: "Practice", blurb: "", order: 40, render: practiceSection, reset: reset("practice") },
+  { id: "ghost", label: "Ghosts & players", blurb: "", order: 50, render: ghostSection, reset: reset("ghost") },
+  { id: "graphics", label: "Graphics", blurb: "", order: 60, render: graphicsSection, reset: () => void chooseGraphicsPreset("source").then(() => up(RESETS.graphics)) },
+  { id: "audio", label: "Audio", blurb: "", order: 70, render: audioSection, reset: reset("audio") },
 ];
 
 /** Built-ins with registered sections merged in (same id replaces the content; new ids add sections). */
 function sections(): Section[] {
   const out = BUILTIN.map((s) => ({ ...s }));
-  const nested = registeredSections().filter(r => r.advancedUnder);
-  for (const r of registeredSections().filter(r => !r.advancedUnder)) {
+  const nested = registeredSections().filter((r) => r.advancedUnder || r.under);
+  for (const r of registeredSections().filter((r) => !r.advancedUnder && !r.under)) {
     const base = out.find((s) => s.id === r.id);
     const entry: Section = {
       id: r.id,
@@ -1394,11 +1375,22 @@ function sections(): Section[] {
     else out.push(entry);
   }
   for (const parent of out) {
-    const children=nested.filter(r=>r.advancedUnder===parent.id).sort((a,b)=>(a.order??100)-(b.order??100));
-    if(!children.length)continue;
-    const render=parent.render;
-    parent.render=ctx=>{const content=render(ctx);const base=Array.isArray(content)?{columns:[content],advanced:[]}:content;
-      return {...base,advanced:[...(base.advanced??[]),...children.flatMap(child=>{const content=child.render(ui,ctx);return Array.isArray(content)?content:[...content.columns.flat(),...(content.advanced??[])];})]};};
+    const children = nested.filter((r) => (r.advancedUnder ?? r.under) === parent.id).sort((a, b) => (a.order ?? 100) - (b.order ?? 100));
+    if (!children.length) continue;
+    const { render, reset } = parent;
+    const groups = (of: typeof children, ctx: Ctx) => of.flatMap((child) => {
+      const content = child.render(ui, ctx);
+      return Array.isArray(content) ? content : [...content.columns.flat(), ...(content.advanced ?? [])];
+    });
+    const page = children.filter((r) => r.under);
+    parent.render = (ctx) => {
+      const content = render(ctx);
+      const base = Array.isArray(content) ? { columns: [content], advanced: [] } : content;
+      const columns = [...base.columns];
+      columns.push([...(columns.pop() ?? []), ...groups(page, ctx)]);
+      return { columns, advanced: [...(base.advanced ?? []), ...groups(children.filter((r) => r.advancedUnder), ctx)] };
+    };
+    if (reset) parent.reset = () => (reset(), page.forEach((r) => r.reset?.()));
   }
   return out.sort((a, b) => a.order - b.order);
 }
@@ -1447,8 +1439,19 @@ function advancedBlock(id: string, groups: HTMLElement[]): HTMLElement | null {
 const LAST_SECTION = "bunnyhop:settings-tab";
 const FOCUSABLE = "button:not([disabled]), input:not([hidden]):not([type=hidden]), select, textarea, [tabindex]:not([tabindex='-1'])";
 /** Sections whose rows print current binds (re-rendered when Keys changes). */
-const BIND_READERS = ["viewmodel", "audio", "hud"];
+const BIND_READERS = ["viewmodel", "audio", "hud", "practice"];
 const SUGGESTIONS = ["sens", "fov", "crosshair", "keys overlay", "keybinds", "volume"];
+
+/** How long a Reset button offers the way back. */
+const UNDO_MS = 12_000;
+/** Puts back every setting that differs from `before` (whole top-level keys: `hud`, `binds`...). */
+function restorePrefs(before: Prefs): void {
+  prefs.update((p) => {
+    for (const k of Object.keys(before) as (keyof Prefs)[]) if (JSON.stringify(p[k]) !== JSON.stringify(before[k])) (p as unknown as Record<string, unknown>)[k] = clone(before[k]);
+  });
+}
+/** A row across re-renders (section / group / label). */
+const rowKey = (r: HTMLElement) => `${r.closest<HTMLElement>(".set-sec")?.dataset.sec}/${r.closest<HTMLElement>(".set-group")?.dataset.group}/${r.dataset.label}`;
 
 export interface SettingsPanelOpts {
   /** "How to bhop" (Keys section). */
@@ -1462,7 +1465,16 @@ interface SecDom {
   head: HTMLElement;
   rail: HTMLButtonElement;
   reset: HTMLButtonElement | null;
+  /** Its rows are made (until then the section takes no space: settings.css .pending). */
+  built: boolean;
 }
+
+/** One open settings screen, as its sections reach it: cut when the screen closes. */
+interface ScreenLink {
+  refresh: ((id: string) => void) | null;
+}
+/** (Out here so it holds `link` and nothing else: sky packs and custom CSS keep their last ctx for good.) */
+const sectionCtx = (link: ScreenLink, id: string, openControls?: () => void): Ctx => ({ refresh: () => link.refresh?.(id), openControls });
 
 export function settingsPanel(o: SettingsPanelOpts = {}): HTMLElement {
   let all = sections();
@@ -1470,9 +1482,12 @@ export function settingsPanel(o: SettingsPanelOpts = {}): HTMLElement {
   let index: IndexedEntry<HTMLElement>[] | null = null;
   /** "Did you mean" for a query with no matches (Enter takes it). */
   let suggestion: string | null = null;
+  /** The Changed button: only rows that weren't at their default when it was pressed (a row put back stays in view). */
+  let onlyChanged: Set<string> | null = null;
   const dom = new Map<string, SecDom>();
   let current = sessionStorage.getItem(LAST_SECTION) ?? "";
   if (current === "controls") current = "keys";
+  if (current === "paint" || current === "measure") current = "practice"; // (sections until v0.1.0)
 
   // ---- chrome
   const search = h("input.set-q", { type: "search", placeholder: "Search settings: sens, fov, keys overlay, crosshair…", "aria-label": "Search settings", spellcheck: "false", autocomplete: "off", "aria-controls": "set-scroll" });
@@ -1484,7 +1499,9 @@ export function settingsPanel(o: SettingsPanelOpts = {}): HTMLElement {
   const rerenderAll = () => paintAll(false);
   const exportBtn = actBtn("export", "Export", "", () => openSettingsTransfer("export", { onApplied: rerenderAll }), "Copy your settings as a code or save them as a file");
   const importBtn = actBtn("import", "Import", "", () => openSettingsTransfer("import", { onApplied: rerenderAll }), "Paste a settings code or load a settings file");
-  const resetAllBtn = actBtn("reset", "Reset all", ".set-reset-all", () => void resetAll(), "Put every setting back to its default");
+  const resetAllBtn = actBtn("reset", "Reset all", ".set-reset-all", () => void (undoAll ? undoAll() : resetAll()), "Put every setting back to its default");
+  const changedBtn = actBtn("tune", "Changed", ".set-changed", () => showChanged(!onlyChanged), "Show only the settings you changed");
+  changedBtn.setAttribute("aria-pressed", "false");
   const rail = h("nav.set-rail", { "aria-label": "Settings sections" });
   const list = h("div.set-sections");
   const empty = h("div.set-empty", { hidden: true });
@@ -1496,7 +1513,7 @@ export function settingsPanel(o: SettingsPanelOpts = {}): HTMLElement {
   const root = h(
     "div.settings",
     null,
-    h("div.set-top", null, searchBox, h("div.set-actions", null, profileMenu({ onApplied: rerenderAll }), exportBtn, importBtn, resetAllBtn, nativeClient()?.openSettings ? actBtn("settings", "Desktop", "", openClientSettings, "Open desktop client settings") : null)),
+    h("div.set-top", null, searchBox, h("div.set-actions", null, profileMenu({ onApplied: rerenderAll }), changedBtn, exportBtn, importBtn, resetAllBtn, nativeClient()?.openSettings ? actBtn("settings", "Desktop", "", openClientSettings, "Open desktop client settings") : null)),
     h("aside.set-side", null, rail, saved),
     scroller,
     help,
@@ -1539,33 +1556,68 @@ export function settingsPanel(o: SettingsPanelOpts = {}): HTMLElement {
         resetBtn,
       );
       const body = h("div.set-sec-body");
-      const el = h("section.set-sec", { id, "data-sec": s.id, "aria-labelledby": `${id}-h` }, head, body);
+      const el = h("section.set-sec.pending", { id, "data-sec": s.id, "aria-labelledby": `${id}-h` }, head, body);
       const item = h("button.set-rail-item", { type: "button", "data-sec": s.id, "aria-controls": id }, h("span.set-rail-icon", { "aria-hidden": "true" }, sectionIcon(s.id, s.icon)), h("span.set-rail-label", null, s.label)) as HTMLButtonElement;
       item.addEventListener("click", () => jump(s.id));
       item.addEventListener("focus", () => item.matches(":focus-visible") && s.id !== current && jump(s.id));
       rail.append(item);
       list.append(el);
-      const d: SecDom = { s, el, body, head, rail: item, reset: resetBtn };
+      const d: SecDom = { s, el, body, head, rail: item, reset: resetBtn, built: false };
       dom.set(s.id, d);
       if (resetBtn) armReset(resetBtn, s);
-      paintSection(d, false);
     }
     if (!dom.has(current)) current = all[0]?.id ?? "";
     mark(current);
+    if (current) ensure(dom.get(current)!);
+    fillSoon();
   }
 
-  function ctxFor(d: SecDom): Ctx {
-    return {
-      refresh: () => {
-        paintSection(d, true);
-        if (d.s.id === "keys") for (const id of BIND_READERS) dom.get(id) && paintSection(dom.get(id)!, false);
-      },
-      openControls: o.openControls,
-    };
+  /** Makes a section's rows if they aren't there yet. The section you're in stays where it is on screen. */
+  function ensure(d: SecDom): void {
+    if (d.built) return;
+    const here = scroller.clientHeight > 0 && d.s.id !== current ? dom.get(current) : undefined;
+    const top = here?.built ? here.el.getBoundingClientRect().top : null;
+    d.built = true;
+    paintSection(d, false);
+    d.el.classList.remove("pending");
+    if (top === null) return;
+    if (d.el.compareDocumentPosition(here!.el) & Node.DOCUMENT_POSITION_FOLLOWING) list.style.removeProperty("padding-top"); // (jump)
+    scroller.scrollTop += here!.el.getBoundingClientRect().top - top;
   }
+  const ensureAll = () => dom.forEach(ensure);
+
+  let filling = false;
+  /** The sections not made yet, one per idle moment: those after the one you're in first, then those before it. */
+  function fillSoon(): void {
+    if (filling) return;
+    filling = true;
+    scroller.style.overflowAnchor = "none"; // (ensure keeps the place itself)
+    const done = () => ((filling = false), scroller.style.removeProperty("overflow-anchor"));
+    const idle = (fn: () => void) => ("requestIdleCallback" in window ? requestIdleCallback(fn, { timeout: 250 }) : setTimeout(fn, 30));
+    const step = () => {
+      const secs = [...dom.values()];
+      const at = secs.findIndex((d) => d.s.id === current);
+      const next = [...secs.slice(at), ...secs.slice(0, at).reverse()].find((d) => !d.built);
+      if (!next || (placed && !root.isConnected)) return done();
+      if (capturing) return void setTimeout(step, 250); // (painting ends a key capture)
+      ensure(next);
+      idle(step);
+    };
+    idle(step);
+  }
+
+  const link: ScreenLink = {
+    refresh: (id) => {
+      const d = dom.get(id);
+      if (d) paintSection(d, true);
+      if (id === "keys") for (const r of BIND_READERS) dom.get(r) && paintSection(dom.get(r)!, false);
+    },
+  };
+  const ctxFor = (d: SecDom): Ctx => sectionCtx(link, d.s.id, o.openControls);
 
   /** Renders one section's body. keepFocus: re-rendered in place (the focused control keeps focus). */
   function paintSection(d: SecDom, keepFocus: boolean): void {
+    if (!d.built) return; // (made with the values of then)
     capturing?.();
     const focusIdx = keepFocus ? [...d.body.querySelectorAll<HTMLElement>(FOCUSABLE)].indexOf(document.activeElement as HTMLElement) : -1;
     let content: SettingsContent;
@@ -1579,7 +1631,8 @@ export function settingsPanel(o: SettingsPanelOpts = {}): HTMLElement {
     // A section of one group doesn't say its name twice (Account > Account).
     for (const t of d.body.querySelectorAll<HTMLElement>(":scope > .set-cols > .set-col:only-child > .set-group > .set-group-title, :scope > .set-cols > .set-group > .set-group-title")) t.hidden = t.textContent === d.s.label;
     index = null;
-    if (query) applySearch(false);
+    markChanged(d.body);
+    if ((query || onlyChanged) && !d.el.classList.contains("pending")) applySearch(false);
     if (focusIdx >= 0) d.body.querySelectorAll<HTMLElement>(FOCUSABLE)[focusIdx]?.focus({ preventScroll: true });
     queueTail();
   }
@@ -1591,8 +1644,22 @@ export function settingsPanel(o: SettingsPanelOpts = {}): HTMLElement {
   }
 
   // ---- reset
+  /** After a reset: the way back to `before` for UNDO_MS, then `end`. Only what differs now is put back. */
+  function offerUndo(before: Prefs, end: () => void): { undo: () => void } {
+    const timer = window.setTimeout(end, UNDO_MS);
+    return {
+      undo: () => {
+        clearTimeout(timer);
+        restorePrefs(before);
+        paintAll();
+        end();
+      },
+    };
+  }
+
   function armReset(btn: HTMLButtonElement, s: Section): void {
     let armed = 0;
+    let back: { undo: () => void } | null = null;
     const label = btn.querySelector("span")!;
     const disarm = () => {
       clearTimeout(armed);
@@ -1603,6 +1670,7 @@ export function settingsPanel(o: SettingsPanelOpts = {}): HTMLElement {
     };
     btn.addEventListener("blur", () => armed && setTimeout(() => document.activeElement !== btn && disarm(), 0));
     btn.addEventListener("click", () => {
+      if (back) return back.undo();
       if (!armed) {
         armed = window.setTimeout(disarm, 3500);
         btn.classList.add("armed");
@@ -1611,12 +1679,14 @@ export function settingsPanel(o: SettingsPanelOpts = {}): HTMLElement {
         return;
       }
       disarm();
+      const before = clone(P());
       s.reset?.();
       // Other sections can show what a reset changed: re-render them all.
       paintAll();
-      label.textContent = "Done";
-      btn.classList.add("done");
-      setTimeout(() => (btn.isConnected && !armed ? ((label.textContent = "Reset"), btn.classList.remove("done")) : undefined), 1400);
+      label.textContent = "Undo";
+      btn.setAttribute("aria-label", `Undo the reset of ${s.label}`);
+      btn.classList.add("undo");
+      back = offerUndo(before, () => ((back = null), btn.classList.remove("undo"), disarm()));
     });
   }
 
@@ -1628,11 +1698,15 @@ export function settingsPanel(o: SettingsPanelOpts = {}): HTMLElement {
       danger: true,
     });
     if (!ok || !root.isConnected) return;
+    const before = clone(P());
     prefs.reset();
     paintAll();
-    flash(resetAllBtn.querySelector("span")!, "Done");
+    const label = resetAllBtn.querySelector("span")!;
+    label.textContent = "Undo reset";
+    undoAll = offerUndo(before, () => ((undoAll = null), (label.textContent = "Reset all"))).undo;
     resetAllBtn.focus({ preventScroll: true });
   }
+  let undoAll: (() => void) | null = null;
 
   // ---- rail: which section you're in, jumping
   function mark(id: string): void {
@@ -1654,12 +1728,21 @@ export function settingsPanel(o: SettingsPanelOpts = {}): HTMLElement {
   function jump(id: string): void {
     const d = dom.get(id);
     if (!d) return;
+    if (!d.built) {
+      mark(id);
+      ensure(d);
+      if (scroller.clientHeight) fitTail(); // (room below it to scroll to)
+    }
     jumpedAt = performance.now();
     mark(id);
     if (!scroller.isConnected) return;
     // Clear of the scroller's top fade (settings.css: 0.6rem).
     const fade = 0.6 * parseFloat(getComputedStyle(document.documentElement).fontSize);
-    scroller.scrollTop += d.el.getBoundingClientRect().top - scroller.getBoundingClientRect().top - fade;
+    const off = () => d.el.getBoundingClientRect().top - scroller.getBoundingClientRect().top - fade;
+    scroller.scrollTop += off();
+    // Nothing above it is made yet, so nothing to scroll clear of the fade: padding, until something is (ensure).
+    const secs = [...dom.values()];
+    if (secs[0] !== d && secs.find((x) => x.built) === d) list.style.paddingTop = `${Math.max(0, -off())}px`;
     if (!reducedMotion()) {
       d.head.classList.remove("arrive");
       void d.head.offsetWidth;
@@ -1670,7 +1753,7 @@ export function settingsPanel(o: SettingsPanelOpts = {}): HTMLElement {
   const visibleSecs = () => [...dom.values()].filter((d) => !d.el.classList.contains("s-miss"));
   function spy(): void {
     if (performance.now() - jumpedAt < 250 || !scroller.clientHeight) return;
-    const secs = visibleSecs();
+    const secs = visibleSecs().filter((d) => d.built);
     if (!secs.length) return;
     // The end of the scroll is the last section, by fiat (its top may never reach the band on a tall screen).
     const max = scroller.scrollHeight - scroller.clientHeight;
@@ -1699,11 +1782,12 @@ export function settingsPanel(o: SettingsPanelOpts = {}): HTMLElement {
     requestAnimationFrame(() => ((tailQueued = false), fitTail()));
   }
   function fitTail(): void {
-    const secs = visibleSecs();
+    const secs = visibleSecs().filter((d) => d.built);
     const last = secs[secs.length - 1]?.el;
-    list.style.setProperty("--set-tail", "0px");
-    if (!last || !scroller.clientHeight) return;
-    const below = list.getBoundingClientRect().bottom - last.getBoundingClientRect().top;
+    if (!last || !scroller.clientHeight) return void list.style.setProperty("--set-tail", "0px");
+    // (Measured with the tail that is there: taking it away first would move a page scrolled to its end.)
+    const tail = parseFloat(list.style.getPropertyValue("--set-tail")) || 0;
+    const below = list.getBoundingClientRect().bottom - tail - last.getBoundingClientRect().top;
     if (below <= 0) return;
     list.style.setProperty("--set-tail", `${Math.max(0, Math.round(scroller.clientHeight - below))}px`);
   }
@@ -1713,7 +1797,7 @@ export function settingsPanel(o: SettingsPanelOpts = {}): HTMLElement {
   const ro = new ResizeObserver(() => {
     // (Built before it's attached: the first callback can come while it's still detached. Only a panel that was on
     // the page and left it is done.)
-    if (!root.isConnected) return placed ? ro.disconnect() : undefined;
+    if (!root.isConnected) return placed ? cleanup() : undefined;
     if (!scroller.clientHeight) return;
     fitTail();
     if (!placed) {
@@ -1749,6 +1833,9 @@ export function settingsPanel(o: SettingsPanelOpts = {}): HTMLElement {
     return out;
   }
 
+  /** A row the results can show: a row waiting for another setting too, when it says which (RowOpts.needs). */
+  const reachable = (r: HTMLElement) => !r.hidden || r.dataset.needs !== undefined;
+
   function markName(r: HTMLElement, q: string): void {
     const name = r.querySelector<HTMLElement>(".set-name");
     const text = name?.dataset.orig;
@@ -1770,11 +1857,14 @@ export function settingsPanel(o: SettingsPanelOpts = {}): HTMLElement {
 
   /** Filters every row in place. toTop: scroll the results to the top (a new query). */
   function applySearch(toTop: boolean): void {
-    const active = tokenize(query).length > 0;
+    const words = tokenize(query).length > 0;
+    const active = words || !!onlyChanged;
+    if (active) ensureAll();
     if (!index) index = buildIndex();
-    const results = active ? searchSettings(index, query).filter((r) => !r.entry.node!.hidden) : [];
+    const found = words ? searchSettings(index, query) : active ? index : [];
+    const results = found.filter((r) => reachable(r.entry.node!) && (!onlyChanged || onlyChanged.has(rowKey(r.entry.node!))));
     const hit = new Set(results.map((r) => r.entry.node!));
-    const best = results[0]?.entry.node ?? null;
+    const best = words ? results[0]?.entry.node ?? null : null;
     root.classList.toggle("is-searching", active);
     for (const d of dom.values()) {
       let any = false;
@@ -1783,14 +1873,15 @@ export function settingsPanel(o: SettingsPanelOpts = {}): HTMLElement {
         for (const r of g.querySelectorAll<HTMLElement>(".set-row")) {
           const show = !active || hit.has(r);
           r.classList.toggle("s-miss", !show);
+          r.classList.toggle("s-needs", active && show && r.dataset.needs !== undefined);
           r.classList.toggle("is-top", active && r === best);
           markName(r, active ? query : "");
-          if (show && !r.hidden) gAny = true;
+          if (show && (active ? reachable(r) : !r.hidden)) gAny = true;
         }
         // Furniture (previews, readouts) goes with the query; wrappers of rows go when all their rows did.
         for (const c of g.querySelectorAll<HTMLElement>(".set-group-rows > :not(.set-row)")) {
           const rows = [...c.querySelectorAll<HTMLElement>(".set-row")];
-          c.classList.toggle("s-miss", active && (!rows.length || rows.every((r) => r.classList.contains("s-miss") || r.hidden)));
+          c.classList.toggle("s-miss", active && (!rows.length || rows.every((r) => r.classList.contains("s-miss") || !reachable(r))));
         }
         g.classList.toggle("s-miss", active && !gAny);
         any ||= gAny;
@@ -1812,13 +1903,14 @@ export function settingsPanel(o: SettingsPanelOpts = {}): HTMLElement {
       d.rail.classList.toggle("s-miss", active && !any);
     }
     const n = results.length;
-    count.textContent = active ? (n ? `${n} ${n === 1 ? "match" : "matches"}` : "") : "";
-    status.textContent = active ? (n ? `${n} ${n === 1 ? "setting matches" : "settings match"}. Enter goes to the first.` : `No settings match ${query.trim()}. Try sens, fov, keys overlay or volume.`) : "";
+    count.textContent = active ? (n ? (onlyChanged ? `${n} changed` : `${n} ${n === 1 ? "match" : "matches"}`) : "") : "";
+    status.textContent = onlyChanged ? (n ? `${n} changed ${n === 1 ? "setting" : "settings"}.` : "No changed settings here.") : active ? (n ? `${n} ${n === 1 ? "setting matches" : "settings match"}. Enter goes to the first.` : `No settings match ${query.trim()}. Try sens, fov, keys overlay or volume.`) : "";
     clearBtn.hidden = !search.value;
     empty.hidden = !active || n > 0;
     list.hidden = active && !n;
-    suggestion = active && !n ? didYouMean(index, query) : null;
-    if (active && !n) {
+    suggestion = words && !n && !onlyChanged ? didYouMean(index, query) : null;
+    if (onlyChanged && !n) empty.replaceChildren(h("strong", null, words ? "None of your changed settings match" : "Everything is at its default"), button("Show all settings", () => showChanged(false)));
+    else if (active && !n) {
       empty.replaceChildren(
         h("span.set-empty-icon", { "aria-hidden": "true" }, icon("search")),
         h("strong", null, `No settings match “${query.trim()}”`),
@@ -1833,6 +1925,16 @@ export function settingsPanel(o: SettingsPanelOpts = {}): HTMLElement {
       const sec = best.closest<HTMLElement>(".set-sec")?.dataset.sec;
       if (sec) mark(sec);
     } else if (!active) requestAnimationFrame(spy);
+  }
+
+  function showChanged(on: boolean): void {
+    if (on) {
+      ensureAll();
+      onlyChanged = new Set([...list.querySelectorAll<HTMLElement>(".set-row")].filter(rowChanged).map(rowKey));
+    } else onlyChanged = null;
+    changedBtn.classList.toggle("on", on);
+    changedBtn.setAttribute("aria-pressed", String(on));
+    applySearch(true);
   }
 
   function setQuery(q: string, focus = false): void {
@@ -1851,7 +1953,11 @@ export function settingsPanel(o: SettingsPanelOpts = {}): HTMLElement {
     setQuery("", true);
   });
   search.addEventListener("keydown", (e) => {
-    if (e.key === "Escape" && search.value) {
+    if (e.key === "Escape" && !search.value && onlyChanged) {
+      e.preventDefault();
+      e.stopPropagation();
+      showChanged(false);
+    } else if (e.key === "Escape" && search.value) {
       // Esc clears the search before it means anything else (Back).
       e.preventDefault();
       e.stopPropagation();
@@ -1860,7 +1966,7 @@ export function settingsPanel(o: SettingsPanelOpts = {}): HTMLElement {
       e.preventDefault();
       setQuery(suggestion);
     } else if (e.key === "Enter" || e.key === "ArrowDown") {
-      const best = query ? list.querySelector<HTMLElement>(".set-row.is-top") ?? list.querySelector<HTMLElement>(".set-row:not(.s-miss):not([hidden])") : null;
+      const best = query ? list.querySelector<HTMLElement>(".set-row.is-top") ?? list.querySelector<HTMLElement>(".set-row:not(.s-miss):is(:not([hidden]), .s-needs)") : null;
       const target = best ? best.querySelector<HTMLElement>(`${FOCUSABLE}:not([tabindex="-1"])`) ?? best.querySelector<HTMLElement>(FOCUSABLE) : rail.querySelector<HTMLElement>(".set-rail-item.on");
       if (!target) return;
       e.preventDefault();
@@ -1870,9 +1976,9 @@ export function settingsPanel(o: SettingsPanelOpts = {}): HTMLElement {
     }
   });
 
-  // The same pref can have a switch in two places (HUD → Show on screen and its own section), and a switch can change
-  // what another row reads (a HUD element vs the layout presets): after any change, every switch and segmented row
-  // re-reads its value. (Cheap: a hundred-odd rows, on a click.)
+  // The same pref can have a row in two places (HUD → Show on screen and its own section), and a row can change what
+  // another one reads (a HUD element vs the layout presets): after any change, every row re-reads its value. (Cheap: a
+  // few hundred reads, on a click.)
   root.addEventListener("change", (e) => {
     if (e.target === search) return;
     syncSwitches(list);
@@ -1884,7 +1990,7 @@ export function settingsPanel(o: SettingsPanelOpts = {}): HTMLElement {
   rail.addEventListener("keydown", (e) => {
     if (e.key !== "ArrowRight") return;
     const d = dom.get(current);
-    const first = d?.body.querySelector<HTMLElement>(`.set-row:not(.s-miss):not([hidden]) :is(${FOCUSABLE})`);
+    const first = d?.body.querySelector<HTMLElement>(`.set-row:not(.s-miss):is(:not([hidden]), .s-needs) :is(${FOCUSABLE})`);
     if (first) (e.preventDefault(), e.stopPropagation(), first.focus({ preventScroll: true }), first.scrollIntoView({ block: "nearest" }));
   });
   // Content: ↑ / ↓ move between rows (sliders, selects and number boxes adjust with ← / → instead).
@@ -1944,10 +2050,16 @@ export function settingsPanel(o: SettingsPanelOpts = {}): HTMLElement {
     all = sections();
     const top = scroller.scrollTop;
     buildSections();
+    ensureAll(); // (the page keeps its place)
     scroller.scrollTop = top;
     if (query) applySearch(false);
   });
+  // Another tab changed settings: the rows show the new values.
+  const unReplaced = prefs.onReplaced(() => (root.isConnected ? paintAll() : cleanup()));
   function cleanup(): void {
+    link.refresh = null;
+    sweepLive();
+    unReplaced();
     stopMouseGuard();
     removeEventListener("keydown", onKey);
     removeEventListener(EDITOR_CLOSED, onEditorClosed);
@@ -1980,10 +2092,19 @@ export function settingsPanel(o: SettingsPanelOpts = {}): HTMLElement {
   let first = true;
   let savedTimer = 0;
   let attached = false;
+  let marking = false;
+  let syncTimer = 0;
   const unwatch = prefs.watch(() => {
     if (first) return void (first = false);
     if (!root.isConnected) return void (attached && unwatch());
     attached = true;
+    if (!marking) {
+      marking = true;
+      requestAnimationFrame(() => ((marking = false), markChanged(list)));
+    }
+    // Changed somewhere else (the console, a key, another row): the controls follow once it settles.
+    clearTimeout(syncTimer);
+    syncTimer = window.setTimeout(() => syncSwitches(list), 150);
     saved.classList.remove("on");
     void saved.offsetWidth;
     saved.classList.add("on");

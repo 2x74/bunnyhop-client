@@ -7,6 +7,7 @@
 import { h } from "./dom";
 import { icon } from "./icons";
 import { prefs } from "./settings";
+import { whileShown } from "./controls";
 import { confirmDialog, textDialog } from "./settings-transfer";
 import { deleteProfile, findProfile, loadProfiles, nameProblem, PROFILE_NAME_MAX, profileModified, profilePlan, renameProfile, saveProfile, storeProfiles, type ProfileStore } from "./settings-profiles";
 
@@ -119,11 +120,6 @@ export function profileMenu(o: { onApplied: () => void }): HTMLElement {
   });
 
   // Follows every change (a modified profile shows at once) while the screen is open.
-  let shown = false;
-  const stop = prefs.watch(() => {
-    if (wrap.isConnected) shown = true;
-    else if (shown) return void queueMicrotask(stop);
-    paint();
-  });
+  whileShown(wrap, paint);
   return wrap;
 }

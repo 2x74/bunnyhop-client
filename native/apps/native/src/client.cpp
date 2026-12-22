@@ -11,6 +11,7 @@
 #include "run_length.hpp"
 #include "run_session.hpp"
 #include "run_history.hpp"
+#include "split_book.hpp"
 #include "game_session.hpp"
 #include "base64.hpp"
 #include "replay_practice.hpp"
@@ -25,6 +26,7 @@
 #include "still_encoder.hpp"
 #include "native_math.hpp"
 #include "menu_webview.hpp"
+#include "menu_reload.hpp"
 #include "online.hpp"
 #include "renderer.hpp"
 #include "console_bind_host.hpp"
@@ -109,6 +111,9 @@
 #include "pending_uploads.hpp"
 #include "sky_library.hpp"
 #include "menu_messages.hpp"
+#include "budget_script.hpp"
+#include "process_memory.hpp"
+#include "idle_redraw.hpp"
 #include "free_cameras.hpp"
 #include "menu_cursor.hpp"
 #include "numbered_menus.hpp"
@@ -190,6 +195,14 @@ int run(const native::Options &opt) {
     native::Input input;
     input.set_sensitivity(opt.sensitivity);
     native::SdlSession sdl;
+    const auto assets = native::resource("native-assets", BUNNYHOP_NATIVE_ASSET_ROOT);
+    const auto menu_path = opt.menu_html == BUNNYHOP_MENU_HTML ? native::resource("menu.html", opt.menu_html)
+                                                               : native::data_location::from_utf8(opt.menu_html);
+    const auto manifest_path = native::resource("native-manifest.json", BUNNYHOP_NATIVE_MANIFEST);
+    // Hashes 150 MB, which fits beside opening the window.
+    auto checked_identity = std::async(std::launch::async, [&] {
+        return native::load_release_identity(manifest_path, menu_path, assets);
+    });
     auto window_and_gl = native::create_window_and_gl(opt);
     auto &window = window_and_gl.window;
     native::Gl gl;
@@ -200,10 +213,6 @@ int run(const native::Options &opt) {
         const auto *name = gl.GetString(GL_RENDERER);
         return name ? std::string(reinterpret_cast<const char *>(name)) : std::string();
     }();
-    const auto assets = native::resource("native-assets", BUNNYHOP_NATIVE_ASSET_ROOT);
-    const auto menu_path = opt.menu_html == BUNNYHOP_MENU_HTML ? native::resource("menu.html", opt.menu_html)
-                                                               : native::data_location::from_utf8(opt.menu_html);
-    const auto manifest_path = native::resource("native-manifest.json", BUNNYHOP_NATIVE_MANIFEST);
     native::NativeHud hud(gl, assets);
     native::HudLayoutEditor hud_editor;
     native::HudDemoState hud_demo;
@@ -232,7 +241,7 @@ int run(const native::Options &opt) {
     std::optional<data_location::Choice> data_choice;
     std::string data_notice, last_data_state;
     const auto startup_data = native::initialize_data_directory(cache);
-    const auto identity = native::load_release_identity(manifest_path, menu_path, assets);
+    const auto identity = checked_identity.get();
     const auto *gl_version = gl.GetString(GL_VERSION);
     native::log::open(
             cache,
@@ -407,7 +416,9 @@ int run(const native::Options &opt) {
     auto &replay_timeline = game.replay_timeline;
     auto &replay_compare_import = game.replay_compare_import;
     native::GraphicsMenuPacer graphics_menu_pacer;
+    native::IdleRedraw idle_redraw;
     native::GlErrorCheck gl_error_check;
+    native::GraphicsFailures graphics_failures;
     auto &video = game.video;
     native::ReplayCamera third_camera;
     auto &video_music_catalog = video.music_catalog;
@@ -439,6 +450,7 @@ int run(const native::Options &opt) {
     native::FrameDiagnostics frame_diagnostics;
     native::TurnSettings configured_turns;
     native::RunRecorder recorder;
+    native::MenuHandover menu_handover;
     native::PracticeSegmented practice_segmented;
     native::RunLength run_length(bh_record_ranked_commands());
     auto &discord_settings = room_bridge.discord_settings;
@@ -450,6 +462,7 @@ int run(const native::Options &opt) {
     native::AskAgain spectate_again;
     native::WatchedHud watched_hud;
     native::AutoRestart auto_restart;
+    native::LaterCard later_card;
     native::RacePicker race_picker;
     native::StartPoints start_points;
     native::KeptCheckpoints kept_checkpoints;
@@ -466,7 +479,7 @@ int run(const native::Options &opt) {
     native::NativeTriggerMenu trigger_menu;
     native::FreeCameras free_cameras;
     const native::FreeLookInput free_look_input{input_timeline, input, held_codes};
-    bool third_person = false, flashlight = false, hide_players = false, show_scores = false;
+    bool third_person = false, flashlight = false, show_scores = false;
     try {
         const auto path = cache / "start-points.json";
         if (std::filesystem::exists(path) && std::filesystem::file_size(path) <= 1024 * 1024)
@@ -479,6 +492,12 @@ int run(const native::Options &opt) {
     // cl_smoothstairs, same section: the eye glides over walked steps (live play only).
     native::StairCamera stair_camera;
     native::SpectateStairs spectate_stairs;
+    // The style being played may have a sensitivity of its own: it comes with the restart into the style, never during
+    // a run.
+    const auto apply_sensitivity = [&]() {
+        input_timeline.set_sensitivity(input, prefs.sensitivity_in(active_style));
+        camera_controls.set_sensitivity(input.sensitivity);
+    };
     auto apply_preferences = [&]() {
         prefs = native::Preferences::from_settings(preferences);
         eye_camera.configure(
@@ -494,7 +513,7 @@ int run(const native::Options &opt) {
         flashlight = preferences.value("graphicsFlashlight", false);
         if (backdrop) backdrop->graphics_settings(preferences);
         hud_layout.clear();
-        input_timeline.set_sensitivity(input, prefs.sensitivity);
+        apply_sensitivity();
         input_timeline.set_mouse_scales(input, prefs.m_yaw, prefs.m_pitch);
         input.vertical_sensitivity = prefs.vertical_sensitivity;
         input.separate_vertical = prefs.separate_vertical;
@@ -504,11 +523,11 @@ int run(const native::Options &opt) {
         configured_turns = native::TurnSettings::from_settings(preferences);
         const bool timed_input = !opt.legacy_input && prefs.timed_input;
         input_timeline.set_timed(timed_input, input, held_codes);
-        camera_controls.set_sensitivity(input.sensitivity);
         camera_controls.vertical_sensitivity = input.vertical_sensitivity;
         camera_controls.separate_vertical = input.separate_vertical;
         camera_controls.invert_y = input.invert_y;
         hud.preferences(preferences);
+        chat.line_seconds = preferences.at("hudChatSecs").get<double>();
         look_menu.refresh(preferences);
         audio.preferences(preferences);
         map_audio.preferences(preferences.at("mapVolume").get<float>(), preferences.at("muteMap").get<bool>());
@@ -629,6 +648,8 @@ int run(const native::Options &opt) {
     constexpr double run_second_ns = 1'000'000'000;
     native::RunHistory run_history;
     run_history.load(cache / "run-history.json");
+    native::SplitBook split_book;
+    split_book.load(cache / "run-splits.json");
     activity.input(std::chrono::duration<double>(Clock::now().time_since_epoch()).count());
     auto activity_time = Clock::now();
     native::InputClock input_clock;
@@ -741,13 +762,16 @@ int run(const native::Options &opt) {
         if (!native::practice_allows_event(practice.active, event.value("type", std::string()))
             || !turn_admission.allows_event(event.value("type", std::string())))
             return;
-        if (!menu || !menu_ready || opt.frames || !opt.menu_smoke.empty()) return;
+        if (!menu || opt.frames || !opt.menu_smoke.empty()) return;
         event["generation"] = heartbeat.generation;
         event["map"] = map_id;
         event["style"] = active_style;
         event["build"] = identity.value("build", std::string("bunnyhop-native/local"));
         event["wasm"] = identity.value("wasm", std::string());
-        menu->evaluate_js("window.bunnyhopNativeMenu?.onRunEvent?.(" + event.dump() + ")");
+        if (menu_ready)
+            menu->evaluate_js("window.bunnyhopNativeMenu?.onRunEvent?.(" + event.dump() + ")");
+        else
+            menu_handover.hold(std::move(event));
     };
     auto tutorial_practice = [&]() {
         return tutorial_runner.practice(map_id);
@@ -798,6 +822,10 @@ int run(const native::Options &opt) {
         trigger_menu.close();
         eye_camera.reset();
         stair_camera.reset();
+        // Restarting with time on the clock has its own sound; from the start zone it is silent.
+        BhRunState before{};
+        const bool had_time =
+                !viewer.active && !room.spectator_target && bh_run_state(core.get(), &before) && before.status != 0;
         bh_record_end(core.get());
         room_events |= 8;
         practice.restart();
@@ -815,6 +843,7 @@ int run(const native::Options &opt) {
         if (tutorial_runner.lesson && tutorial_runner.lesson->is_active() && active_style != "legit"
             && active_style != "scroll")
             active_style = "autohop";
+        apply_sensitivity();
         hud.context(replay_list, map_id, active_style, active_track);
         room.solo_display(map_id, replay_player, active_style);
         game.restart(active_style);
@@ -842,6 +871,7 @@ int run(const native::Options &opt) {
             renderer->set_cosmetics(outfit, held_knife.loadout(), charm_loadout);
         }
         audio.reset();
+        if (had_time) audio.restarted();
         hud.reset_history(true);
         viewer.camera.reset();
         prev = curr;
@@ -1037,6 +1067,7 @@ int run(const native::Options &opt) {
                 const bool placed =
                         practice.teleport_kept(core.get(), active_style, prefs.practice_keep_velocity, curr, prev);
                 active_style = cp.style;
+                apply_sensitivity();
                 active_track = cp.track;
                 stair_camera.reset();
                 input.set_angles(float(cp.pitch), float(cp.yaw), native::yaw_set_spawn);
@@ -1068,6 +1099,7 @@ int run(const native::Options &opt) {
                 const bool load = practice.segmented || restored.followed;
                 practice.noclip = false;
                 active_style = cp.style;
+                apply_sensitivity();
                 active_track = cp.track;
                 curr = practice.restore_velocity(core.get(), prefs.practice_keep_velocity || load);
                 prev = curr;
@@ -1197,6 +1229,7 @@ int run(const native::Options &opt) {
         auto next_renderer = map_preparation.renderer ? std::move(map_preparation.renderer)
                                                       : std::make_unique<native::Renderer>(gl, next.core.get(), assets);
         next_renderer->set_map_identity(id, detail.is_object() ? detail.value("sha256", std::string()) : std::string());
+        split_book.set_map(id, detail.is_object() ? detail.value("sha256", std::string()) : std::string());
         next_renderer->load_map_volumes(data_location::from_utf8(path));
         if (renderer) paint_store.flush(renderer->paint_marks(), json_writer);
         game.install(std::move(next.core), std::move(next_renderer), practice, audio);
@@ -1245,6 +1278,7 @@ int run(const native::Options &opt) {
         renderer->set_ghost_cosmetics(ghost_cosmetic, trail_cosmetic, shape_cosmetic);
         renderer->prewarm_hop_layer();
         apply_room_mode(room_modes.map_loaded(map_id, room.spectator_target.has_value(), epoch_ms()));
+        native::release_unused_memory();
     };
     auto request_map = [&](const std::string &id) {
         copy_starts.reset();
@@ -1674,8 +1708,11 @@ int run(const native::Options &opt) {
                     }
                     third_person = !third_person;
                     if (third_person) {
+                        const bool counted = !practice.active;
                         practice_use("camera");
-                        toast("Third person. This run is practice.");
+                        const auto &codes = preferences.at("binds").at("thirdPerson");
+                        const auto key = codes.empty() ? "" : native::hud_key_label(codes[0].get<std::string>());
+                        toast(native::third_person_line(key, counted), 4000);
                     } else {
                         if (timing.status == 0 && practice.tool == "camera" && !practice.mode) reset();
                         toast("First person");
@@ -1875,6 +1912,12 @@ int run(const native::Options &opt) {
                 if (input_timeline.released_until_keyup(code, down, repeat)) return;
                 // In a room with voice the push to talk key talks, even where it shares a key (X: teleport).
                 if (room_bridge.voice().key(code, down, repeat)) return;
+                // On a finish: Enter goes to the next map, and the item a run unlocked has a key of its own.
+                if (down && !repeat && prefs.hud && !viewer.active && !hud_editor.active())
+                    if (const auto press = hud.result.press(code, double(SDL_GetTicksNS()) / 1e9)) {
+                        if (menu && menu_ready) menu->evaluate_js(native::result_press_script(*press));
+                        return;
+                    }
                 std::string command_bind;
                 if (down && !repeat) {
                     const auto binds = preferences.find("cmdBinds");
@@ -2136,6 +2179,14 @@ int run(const native::Options &opt) {
     if (!opt.presentation_smoke.empty()) {
         return native::run_presentation_smoke(opt, window.get(), gl, game, hud);
     }
+    std::unique_ptr<native::BudgetScript> budget_script;
+    if (!opt.budget_script.empty())
+        budget_script = std::make_unique<native::BudgetScript>(
+                data_location::from_utf8(opt.budget_script), data_location::from_utf8(opt.budget_output)
+        );
+    const std::function<void()> open_menu = [&] {
+        show_menu(true);
+    };
     native::VideoSmoke video_smoke({opt, game, viewer, curr, prev, camera_controls, preferences});
     video_smoke.begin();
     while (running) {
@@ -2220,12 +2271,10 @@ int run(const native::Options &opt) {
                     ++frame_diagnostics.focus_losses;
                     if (!menu || !menu->visible()) window_controller.focus_lost(preferences);
                     focused = false;
-                    audio.focus(false);
                     window_modes.focus_lost(SDL_GetWindowFlags(window.get()) & SDL_WINDOW_MINIMIZED);
                     show_menu(true, true);
                     break;
                 case SDL_EVENT_WINDOW_FOCUS_GAINED:
-                    audio.focus(true);
                     focused = true;
                     window_modes.resumed(preferences);
                     // Keyboard focus back to the open menu.
@@ -2235,6 +2284,9 @@ int run(const native::Options &opt) {
                     break;
                 case SDL_EVENT_WINDOW_MINIMIZED:
                     window_modes.minimized();
+                    break;
+                case SDL_EVENT_WINDOW_EXPOSED:
+                    idle_redraw.exposed();
                     break;
                 case SDL_EVENT_WINDOW_DISPLAY_CHANGED:
                 case SDL_EVENT_WINDOW_DISPLAY_SCALE_CHANGED:
@@ -2631,7 +2683,8 @@ int run(const native::Options &opt) {
         }
         if (had_input_activity) activity.input(std::chrono::duration<double>(Clock::now().time_since_epoch()).count());
         if (menu)
-            for (const auto &raw : menu->drain_messages()) {
+            for (const auto &raw :
+                 budget_script ? budget_script->messages(menu->drain_messages()) : menu->drain_messages()) {
                 try {
                     if (raw.size() > 12 * 1024 * 1024) throw std::runtime_error("Menu command too large");
                     auto message = nlohmann::json::parse(raw);
@@ -2689,7 +2742,14 @@ int run(const native::Options &opt) {
                         backdrop_failed.clear();
                         backdrop_cut = false;
                         gameplay_backdrop_due = bool(core);
+                        for (const auto &held : menu_handover.take_finishes())
+                            menu->evaluate_js("window.bunnyhopNativeMenu?.onRunEvent?.(" + held.dump() + ")");
                         run_event({{"type", "reset"}});
+                        if (!menu_handover.room.empty())
+                            menu->evaluate_js(
+                                    "window.bunnyhopNativeMenu?.joinRoom?.("
+                                    + nlohmann::json(std::exchange(menu_handover.room, {})).dump() + ")"
+                            );
                         std::cout << "Native menu ready: " << raw << '\n';
                         menu_script.ready(menu.get());
                         menu_files.menu_ready();
@@ -2769,7 +2829,7 @@ int run(const native::Options &opt) {
                                 label("name"),
                                 label("kind"),
                                 epoch_ms() / 1000.,
-                                std::clamp(message.value("ms", 12000.), 1000., 60000.) / 1000.,
+                                std::clamp(message.value("ms", 0.), 0., 60000.) / 1000.,
                                 decoration
                         );
                     } else if (type == "roomScoreboard" || type == "scoreboard")
@@ -2791,7 +2851,9 @@ int run(const native::Options &opt) {
                                 if (value.is_string())
                                     chat.suggestions.push_back(native::Chat::clean(value.get<std::string>(), 512));
                             }
-                    } else if (type == "chatAction") {
+                    } else if (type == "chatKeyLine")
+                        chat.key_line = native::Chat::clean(message.at("text").get<std::string>(), 128);
+                    else if (type == "chatAction") {
                         const auto action = message.at("action").get<std::string>();
                         if (native::surface_chat_action(action)) {
                             native::reply_surface_chat(
@@ -2875,9 +2937,7 @@ int run(const native::Options &opt) {
                             apply_preferences();
                             toast(std::string(action == "showTriggers" ? "Triggers" : "Player clips")
                                   + (on ? " shown" : " hidden"));
-                        } else if (action == "hidePlayers")
-                            hide_players = message.value("hidden", !hide_players);
-                        else if (action == "openRoom") {
+                        } else if (action == "openRoom") {
                             show_menu(true);
                             menu->evaluate_js("window.bunnyhopNativeMenu?.open?.('room')");
                         } else if (core && !download.valid()) {
@@ -2962,6 +3022,7 @@ int run(const native::Options &opt) {
                             takeover.resume(practice, input_timeline, input, held_codes);
                             curr = prev = takeover.snapshot.player;
                             active_style = takeover.style;
+                            apply_sensitivity();
                             active_track = takeover.track;
                             viewer.active = false;
                             viewer.id.clear();
@@ -3489,6 +3550,17 @@ int run(const native::Options &opt) {
                     else if (type == "menuError") {
                         error = message.value("error", std::string("Menu failed"));
                         std::cerr << "Menu: " << error << '\n';
+                    } else if (type == "menuReloading") {
+                        std::cerr << "Menu page lost; loading it again\n";
+                        menu_ready = false;
+                        if (!room.id.empty()) {
+                            menu_handover.room = room.id;
+                            apply_room_event(
+                                    {{"id", room.id},
+                                     {"generation", room.generation},
+                                     {"event", {{"t", "nativeLeave"}}}}
+                            );
+                        }
                     } else if (type == "menuLog") {
                         std::cerr << "Menu: " << message.value("text", std::string()) << '\n';
                     } else if (type == "worldRecord") {
@@ -3506,6 +3578,7 @@ int run(const native::Options &opt) {
                                 throw std::runtime_error("Invalid world record time");
                             }
                             known_world_record = native::score_seconds(ms);
+                            hud.extras.show_world_record(*known_world_record);
                         }
                     } else if (type == "hudLeaderboard") {
                         if (message.value("generation", ~uint64_t(0)) != heartbeat.generation
@@ -3514,12 +3587,24 @@ int run(const native::Options &opt) {
                             || message.value("track", ~0u) != active_track)
                             continue;
                         hud.extras.leaderboard(message.value("place", 0u), message.value("topPercent", 0.));
+                    } else if (type == "runEarned" || type == "runStanding" || type == "runNext" || type == "runWorn") {
+                        const double seconds = double(SDL_GetTicksNS()) / 1e9;
+                        hud.result.earned_message(type, message, seconds, prefs.hud && !viewer.active);
+                    } else if (type == "runLater") {
+                        later_card.set(message);
                     } else if (type == "runService") {
                         updater.service_status(
                                 message.value("generation", uint64_t(-1)), message.value("status", std::string())
                         );
-                        if (message.value("generation", uint64_t(-1)) != heartbeat.generation) continue;
-                        hud.result.service(message, heartbeat.generation, double(SDL_GetTicksNS()) / 1e9);
+                        // Logged whichever run it is about: this line is what a "my run isn't showing" report has.
+                        std::cout << "Score service: " << message.dump() << '\n';
+                        const double seconds = double(SDL_GetTicksNS()) / 1e9;
+                        hud.result.service(message, seconds);
+                        if (message.value("generation", uint64_t(-1)) != heartbeat.generation) {
+                            if (const auto line = native::earlier_run_toast(hud.result, message, seconds))
+                                toast(*line, 8000);
+                            continue;
+                        }
                         if (message.value("status", std::string()) == "verified" && message.contains("rank"))
                             hud.extras.leaderboard(message.value("rank", 0u), message.value("topPercent", 0.));
                         if (message.value("status", std::string()) == "verified" && !practice.active
@@ -3532,7 +3617,6 @@ int run(const native::Options &opt) {
                         }
                         if (!practice.active && !turn_admission.local_only)
                             score_notice = message.value("message", std::string());
-                        std::cout << "Score service: " << message.dump() << '\n';
                     } else if (type == "quit")
                         running = false;
                     else if (type == "smoke" && !opt.menu_smoke.empty()) {
@@ -3596,7 +3680,7 @@ int run(const native::Options &opt) {
                 update = {{"loading", loading}, {"loadProgress", load_progress}, {"error", ""}};
             }
             if (menu && menu_ready) menu->evaluate_js(menu_state.publish_now(update));
-        } else if (map_preparing && map_preparation.poll(gl, assets)) {
+        } else if (map_preparing && map_preparation.poll(gl, assets, !captured)) {
             map_preparing = false;
             try {
                 auto &result = map_preparation.download;
@@ -3633,6 +3717,8 @@ int run(const native::Options &opt) {
                 }
             } else
                 map_download.note_loaded();
+            // The menu starts play once it hears of the map, so it hears now and not up to 200 ms later.
+            ui_time = {};
             {
                 std::lock_guard lock(progress_mutex);
                 loading.clear();
@@ -3873,11 +3959,8 @@ int run(const native::Options &opt) {
                     run_event(heartbeat.invalidate(native::RunHeartbeat::Reset::start));
                     score_notice = "Practice turn controls: local replay only";
                 }
-                if (!recorder.path.empty() && (!recorder.ended || practice.segmented)) {
-                    require(recorder.input.mark_timed(core.get(), input_timeline.tick_contributed()),
-                            core.get(),
-                            "Marking timed input recording");
-                }
+                native::InputMarks marks;
+                marks.timed = input_timeline.tick_contributed();
                 const bool freecam_on = free_cameras.freecam.active();
                 if (!freecam_on && !(input.pulse & native::give_mask)) {
                     if (const auto give = kept_weapons.next()) {
@@ -3888,11 +3971,9 @@ int run(const native::Options &opt) {
                 // keeps this attempt off the Segmented board.
                 const uint32_t given = (input.pulse & native::give_mask) >> native::give_shift;
                 if (given && !native::ranked_command_weapon(given)) practice.gun_used = true;
-                if (native::apply_null_binds(
-                            input, input_timeline, hud.preferences().null_binds, active_style, practice.active
-                    )) {
-                    require(recorder.input.mark_null_binds(core.get()), core.get(), "Marking null binds recording");
-                }
+                marks.null_binds = native::apply_null_binds(
+                        input, input_timeline, hud.preferences().null_binds, active_style, practice.active
+                );
                 std::optional<native::WReleaseContext> w_release;
                 if (hud.preferences().w_release) {
                     BhSettings style_settings{};
@@ -3905,9 +3986,8 @@ int run(const native::Options &opt) {
                             style_settings.autohop != 0
                     );
                 }
-                if (w_release) {
-                    require(recorder.input.mark_w_release(core.get()), core.get(), "Marking Release W recording");
-                }
+                marks.w_release = w_release.has_value();
+                recorder.mark_input(core.get(), timing_before, marks);
                 // R1: while freecam flies, the body gets the command of a player who let go of everything.
                 cmd = freecam_on ? native::neutral_command(input) : input.command(w_release);
                 native::apply_landfix(cmd, hud.preferences().landfix);
@@ -4002,6 +4082,13 @@ int run(const native::Options &opt) {
                 );
             }
             BhAttackReport attack{};
+            if (!viewer.active && recorder.started_over(timing)) {
+                recorder.next_attempt();
+                run_event(heartbeat.invalidate());
+                heartbeat.restart();
+            } else if ((timing.update_flags & 1) && recorder.unrecorded(timing)) {
+                toast("This run isn't being recorded. Press R to restart.", 5000);
+            }
             if (!viewer.active && !practice.active && !tutorial_practice() && !opt.frames
                 && opt.runtime_smoke.empty()) {
                 if (curr.events & 2) activity.jump(map_id);
@@ -4122,6 +4209,16 @@ int run(const native::Options &opt) {
             if (const auto pitch =
                         native::trainer_jump_sound(hud.preferences(), feedback.strafe_trainer.take_landing()))
                 audio.play("count_tick", 1.6f, *pitch);
+            std::optional<double> split_delta;
+            if (!viewer.active) {
+                if (timing.update_flags & (1 | 4)) split_book.start();
+                if (timing.update_flags & 16)
+                    split_delta = split_book.reach(
+                            active_style, timing.track, timing.split_count, timing.seconds, hud.extras.personal_best
+                    );
+                if (!room.spectator_target)
+                    audio.run_speed(timing.status == 1, std::hypot(curr.velocity[0], curr.velocity[1]));
+            }
             audio.tick(
                     state,
                     timing,
@@ -4130,12 +4227,11 @@ int run(const native::Options &opt) {
                     step_dt,
                     surfaces[std::clamp(surface.surface, 0, 5)],
                     water_depth,
-                    observed_jump ? &jump_observation : nullptr
+                    observed_jump ? &jump_observation : nullptr,
+                    split_delta
             );
             if (timing.update_flags & 16) {
-                char split[100];
-                std::snprintf(split, sizeof(split), "Split %u  %.3fs", timing.split_count, timing.seconds);
-                hud.set_run_comparison(split, "");
+                hud.split_reached(timing.split_count, timing.seconds, split_delta);
             }
             if (!viewer.active) kept_weapons.observe(weapon);
             const uint32_t slot = weapon.active == weapon.primary ? 1 : weapon.active == weapon.secondary ? 2 : 3;
@@ -4238,7 +4334,10 @@ int run(const native::Options &opt) {
                 run_event(heartbeat.invalidate(native::RunHeartbeat::Reset::start));
             }
             const bool run_too_short = run_state.status == 2 && native::too_short(run_state);
-            if (!viewer.active && run_state.status == 2 && !recorder.ended) {
+            const bool just_finished = !viewer.active && run_state.status == 2 && !recorder.ended;
+            if (just_finished) {
+                // A run started over in another track's start zone is compared with that track's best.
+                if (run_state.track != active_track) hud.context(replay_list, map_id, active_style, run_state.track);
                 hud.result.finish(
                         heartbeat.generation,
                         run_state.seconds,
@@ -4247,10 +4346,14 @@ int run(const native::Options &opt) {
                         practice.counts() && !turn_admission.local_only && !run_too_short
                 );
                 if (run_too_short && practice.counts()) hud.result.too_short(native::too_short_line);
+                const bool best_here =
+                        practice.counts() && !turn_admission.local_only && !run_too_short
+                        && split_book.finish(active_style, run_state.track, run_state.seconds, epoch_ms());
+                if (best_here) json_writer.write(cache / "run-splits.json", split_book.snapshot());
             }
             const bool practice_attempt = !practice.counts();
-            if (practice_attempt && !viewer.active && run_state.status == 2 && !recorder.ended) {
-                recorder.ended = true;
+            if (just_finished) recorder.finish();
+            if (practice_attempt && just_finished) {
                 const native::SegmentedReasons reasons{
                         active_style,
                         map_id == native::TutorialRunner::map_id,
@@ -4281,13 +4384,12 @@ int run(const native::Options &opt) {
                          {"client", identity.value("build", std::string("local"))},
                          {"eligible", true},
                          {"rankedTooLong", false}},
-                        {{"sensitivity", prefs.sensitivity * prefs.m_yaw / native::kDegreesPerCount}}
+                        {{"sensitivity", input.sensitivity * prefs.m_yaw / native::kDegreesPerCount}}
                 };
                 if (const auto line = practice_segmented.finish(core.get(), reasons, std::move(details)))
                     toast(std::string(*line), 8000);
             }
-            if (!practice_attempt && !viewer.active && run_state.status == 2 && !recorder.ended) {
-                recorder.ended = true;
+            if (!practice_attempt && just_finished) {
                 practice_segmented.replaced();
                 if (!recorder.path.empty()) {
                     try {
@@ -4302,28 +4404,31 @@ int run(const native::Options &opt) {
                         );
                         // Local vault failures cannot withhold an otherwise valid replay submission.
                         const auto id = data_location::utf8(data_location::from_utf8(recorder.path).filename());
-                        replay_library.archive(
-                                id,
-                                {{"map", map_id},
-                                 {"style", active_style},
-                                 {"track", run_state.track},
-                                 {"time", run_state.seconds},
-                                 {"timeMs", native::score_ms(run_state.seconds)},
-                                 {"timingPolicy", native::timing_policy},
-                                 {"jumps", run_state.jumps},
-                                 {"strafes", run_state.strafes},
-                                 {"sync", run_state.sync_percent},
-                                 {"finishedAt", epoch_ms()},
-                                 {"client", identity.value("build", std::string("local"))},
-                                 {"view", runner_view},
-                                 {"eligible",
-                                  !turn_admission.local_only && bool(run_state.recording_valid)
-                                          && !run_length.too_long(run_state) && !run_too_short},
-                                 {"rankedTooLong", run_length.too_long(run_state)}},
-                                prefs.capture_pb_screenshots
-                        );
+                        if (recorder.saved)
+                            replay_library.archive(
+                                    id,
+                                    {{"map", map_id},
+                                     {"style", active_style},
+                                     {"track", run_state.track},
+                                     {"time", run_state.seconds},
+                                     {"timeMs", native::score_ms(run_state.seconds)},
+                                     {"timingPolicy", native::timing_policy},
+                                     {"jumps", run_state.jumps},
+                                     {"strafes", run_state.strafes},
+                                     {"sync", run_state.sync_percent},
+                                     {"finishedAt", epoch_ms()},
+                                     {"client", identity.value("build", std::string("local"))},
+                                     {"view", runner_view},
+                                     {"eligible",
+                                      !turn_admission.local_only && bool(run_state.recording_valid)
+                                              && !run_length.too_long(run_state) && !run_too_short},
+                                     {"rankedTooLong", run_length.too_long(run_state)}},
+                                    prefs.capture_pb_screenshots
+                            );
+                        else
+                            toast("This run's replay couldn't be saved on this device.", 8000);
                         refresh_replays();
-                        if (!turn_admission.local_only && !run_too_short && active_style == "autohop"
+                        if (recorder.saved && !turn_admission.local_only && !run_too_short && active_style == "autohop"
                             && run_state.track == 0) {
                             const auto old = backdrop_pbs.find(map_id);
                             if (old == backdrop_pbs.end() || !old->is_object()
@@ -4351,16 +4456,18 @@ int run(const native::Options &opt) {
                                     run_state.seconds,
                                     replay_bytes,
                                     play,
-                                    {{"sensitivity", prefs.sensitivity * prefs.m_yaw / .022}}
+                                    {{"sensitivity", input.sensitivity * prefs.m_yaw / .022}}
                             ));
                         std::cout << "Native finish " << run_state.seconds << " seconds; replay " << recorder.path
                                   << '\n';
                     } catch (const std::exception &e) {
+                        hud.result.failed("Not submitted: this run's replay couldn't be made.");
                         error = std::string("Replay was not submitted: ") + e.what();
                         std::cerr << error << '\n';
                     }
                 }
             }
+            if (just_finished) recorder.carry_on(core.get());
             if (hud.auto_restart_due(
                         auto_restart,
                         heartbeat.generation,
@@ -4378,8 +4485,44 @@ int run(const native::Options &opt) {
                     act("restart", false, true);
             }
         }
+        // The result stays up until the next attempt; what the run earned lands on it one after another.
+        {
+            const double seconds = double(SDL_GetTicksNS()) / 1e9;
+            const bool menu_shown = menu && menu->visible();
+            const auto play_cue = [&](std::string_view id, float gain, float rate) {
+                audio.play(std::string(id), gain, rate);
+            };
+            if (hud.result.visible(seconds) && (!core || run_state.status != 2 || room.spectator_target))
+                hud.result.reset();
+            hud.result.earned.tick(seconds, menu_shown, menu_reduced_motion, play_cue);
+            if (const auto left = hud.result.earned.take_left(); left && menu && menu_ready)
+                menu->evaluate_js(native::earned_left_script(*left));
+            const bool run_going = core && run_state.status == 1;
+            if (later_card.take(seconds, core && !run_going && !menu_shown && !viewer.active && prefs.hud)) {
+                hud.toasts.push(later_card.text.view(), seconds, 5, native::ToastTone::unlock, later_card.title.view());
+                play_cue(later_card.cue.id.view(), later_card.cue.gain, later_card.cue.rate);
+                if (menu && menu_ready) menu->evaluate_js("window.bunnyhopNativeMenu?.onLaterTold?.()");
+            }
+        }
         int width = 0, height = 0;
         SDL_GetWindowSizeInPixels(window.get(), &width, &height);
+        const bool window_on_screen = native::window_on_screen(window.get(), focused);
+        const bool backdrop_new = !renderer && backdrop && backdrop->drawable() && backdrop_shown != backdrop->map();
+        const bool backdrop_moving = menu && menu->supports_backdrop() && focused && !menu_reduced_motion;
+        // Scripted runs count and capture frames, and the low latency swapchain's waits expect one present a frame.
+        const bool draw_frame =
+                opt.frames || opt.hidden || !opt.menu_smoke.empty() || !opt.runtime_smoke.empty()
+                || low_latency.active()
+                || idle_redraw.due(
+                        {.on_screen = window_on_screen,
+                         .covered = menu && menu->visible() && menu->covers_window() && !simulation_active,
+                         .moving = renderer ? true : backdrop_moving,
+                         .wanted = backdrop_new || recorder.pending_capture || display_guard.checking()
+                                   || display_tryout.active() || (gameplay_backdrop_due && menu && menu->visible()),
+                         .width = width,
+                         .height = height},
+                        SDL_GetTicksNS()
+                );
         low_latency.render_start(width, height);
         if (renderer && !video.preparing()) {
             const float blend = (opt.frames || !simulation_active) ? 1.0f : float(input_scheduler.seconds() / step_dt);
@@ -4544,7 +4687,7 @@ int run(const native::Options &opt) {
             } else
                 eye_camera.skip_frame();
             if (spectator) room.spectator_run(display_run, display_style, *spectator, steady_seconds, epoch_ms());
-            if (hide_players) actors.clear();
+            if (!prefs.show_players) actors.clear();
             // The selected route also decides which actor route-only hides on this first frame.
             renderer->route_context(active_track, active_style, !viewer.active && !spectator && !tutorial_runner.demo);
             native::PrimaryGhost primary_ghost;
@@ -4556,6 +4699,7 @@ int run(const native::Options &opt) {
                 primary_ghost = native::append_ghost_actors(ghosts, *renderer, ghost_context, actors);
                 racing_ghosts = native::racing_ghost_paths(ghosts, *renderer, ghost_context);
             }
+            hud.extras.ping = room.ping;
             hud.extras.ghost_keys(primary_ghost.shown ? &primary_ghost.command : nullptr);
             ghost_compare.frame(
                     racing_ghosts, prefs.ghost_compare, native::ghost_compare_frame(run_state, prev, curr, step_dt)
@@ -4582,6 +4726,7 @@ int run(const native::Options &opt) {
                 if (bh_last_command(core.get(), &last_command)) self.sidemove = last_command.side;
                 self.outfit = viewer.active ? viewer.runner_outfit : outfit;
                 self.loadout = viewer.active ? viewer.runner_loadout : held_knife.loadout();
+                self.charm = viewer.active ? viewer.runner_charm : charm_loadout;
                 self.emptyHand = viewer.active && !viewer.weapon_third;
                 self.playerGlow = player_glow;
                 third_person_events.apply(self);
@@ -4645,17 +4790,13 @@ int run(const native::Options &opt) {
                     viewer.active,
                     steady_seconds
             );
+            if (!room.id.empty() || ghosts.enabled) renderer->expect_room_actors();
             renderer->set_room_actors(actors);
             renderer->set_world_time(native::world_visual_seconds(prev.tick, curr.tick, blend, step_dt, viewer.active));
-            renderer->draw(
-                    width,
-                    height,
-                    eye,
-                    camera_input,
-                    &state,
-                    (viewer.active || opt.frames) ? curr.tick * step_dt
-                                                  : std::chrono::duration<double>(now - started).count()
-            );
+            const double render_seconds = (viewer.active || opt.frames)
+                                                  ? curr.tick * step_dt
+                                                  : std::chrono::duration<double>(now - started).count();
+            if (draw_frame) renderer->draw(width, height, eye, camera_input, &state, render_seconds);
             for (const auto cue : renderer->inspect_cues())
                 audio.inspect_cue(cue);
             renderer->clear_inspect_cues();
@@ -4829,9 +4970,9 @@ int run(const native::Options &opt) {
         bool backdrop_drawn = false;
         if (backdrop && !renderer) {
             backdrop->poll(!download.valid());
-            backdrop_drawn = backdrop->draw(width, height, backdrop_dt, backdrop_still);
+            if (draw_frame) backdrop_drawn = backdrop->draw(width, height, backdrop_dt, backdrop_still);
         }
-        if (!renderer && !backdrop_drawn) {
+        if (!renderer && !backdrop_drawn && draw_frame) {
             gl.Viewport(0, 0, width, height);
             gl.ClearColor(.03f, .04f, .06f, 1);
             gl.Clear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
@@ -4894,27 +5035,40 @@ int run(const native::Options &opt) {
         ++title_frames;
         if (simulation_active && !viewer.active) input.frame();
         audio.set_music_scene(bool(core) && (!menu || !menu->visible()));
+        constexpr SDL_WindowFlags out_of_sight = SDL_WINDOW_MINIMIZED | SDL_WINDOW_HIDDEN | SDL_WINDOW_OCCLUDED;
+        audio.window(focused, SDL_GetWindowFlags(window.get()) & out_of_sight);
         audio.pump();  // advances the music playlist; decoding cannot run on the audio thread
         if (opt.frames && renderer && !opt.screenshot.empty()
             && (curr.tick >= opt.frames || (viewer.active && viewer.paused && curr.tick >= viewer.session.range.to))) {
             renderer->screenshot(opt.screenshot, width, height);
         }
         display_tryout.draw(hud, width, height, SDL_GetTicksNS());
-        if (gl_error_check.due(opt.frames || !opt.runtime_smoke.empty())) {
+        // Scripted runs and smoke modes fail on the first one.
+        const bool strict_graphics = opt.frames || !opt.runtime_smoke.empty();
+        if (gl_error_check.due(strict_graphics)) {
             const GLenum gl_error = gl.GetError();
-            if (gl_error != GL_NO_ERROR) throw std::runtime_error("OpenGL error " + std::to_string(gl_error));
+            const auto action = graphics_failures.gl(gl_error, SDL_GetTicksNS());
+            if (action == native::GraphicsFailures::Action::stop || (strict_graphics && gl_error != GL_NO_ERROR))
+                throw std::runtime_error("OpenGL error " + std::to_string(gl_error));
+            if (action == native::GraphicsFailures::Action::report)
+                std::cerr << "OpenGL error " << gl_error << "; carrying on\n";
         }
         const uint64_t swap_start_ns = SDL_GetTicksNS();
         frame_diagnostics.mark(native::FrameDiagnostics::kRender, swap_start_ns);
         bool swapped = true;
         if (low_latency.active())
             low_latency.present(prefs.vsync);
-        else
+        else if (draw_frame)
             swapped = SDL_GL_SwapWindow(window.get());
         const uint64_t swap_end_ns = SDL_GetTicksNS();
         // Right after a display mode switch a failed swap means the mode doesn't show: windowed instead (below).
-        if (!swapped && !display_guard.checking())
-            throw std::runtime_error(std::string("Swapping framebuffer failed: ") + SDL_GetError());
+        if (!display_guard.checking()) {
+            const auto action = graphics_failures.swap(swapped, swap_end_ns);
+            if (action == native::GraphicsFailures::Action::stop || (strict_graphics && !swapped))
+                throw std::runtime_error(std::string("Swapping framebuffer failed: ") + SDL_GetError());
+            if (action == native::GraphicsFailures::Action::report)
+                std::cerr << "Swapping framebuffer failed: " << SDL_GetError() << "; carrying on\n";
+        }
         frame_diagnostics.mark(native::FrameDiagnostics::kSwap, swap_end_ns);
         window_controller.settle(swap_end_ns);
         const bool window_visible = focused && native::window_can_show(window.get());
@@ -4933,7 +5087,7 @@ int run(const native::Options &opt) {
             case native::DisplayOutcome::none:
                 break;
         }
-        frame_pacer.after_swap(gl, prefs.limit_queued_frames && !opt.frames);
+        if (draw_frame) frame_pacer.after_swap(gl, prefs.limit_queued_frames && !opt.frames);
         frame_diagnostics.mark(native::FrameDiagnostics::kGpuWait, SDL_GetTicksNS());
         sky_library.frame(menu && menu->visible());
         if (renderer) renderer->use_sky(sky_library.current_id(), sky_library.current());
@@ -5165,6 +5319,7 @@ int run(const native::Options &opt) {
             }
             if (!state.is_null()) {
                 state["bonusTracks"] = bonus_tracks;
+                state["startPoint"] = start_points.has(map_id, active_track);
                 state["stages"] = stage_zones;
                 const auto script = menu_state.publish(std::move(state), visible, preferences, replay_list);
                 if (!script.empty()) menu->evaluate_js(script);
@@ -5179,6 +5334,11 @@ int run(const native::Options &opt) {
         }
         frame_diagnostics.mark(native::FrameDiagnostics::kMenu, SDL_GetTicksNS());
         menu_smoke.frame(now, started);
+        if (budget_script) {
+            static const std::string no_map;
+            const bool map_up = core && !download.valid() && !map_preparing;
+            budget_script->frame({menu.get(), window.get(), menu_ready, map_up ? map_id : no_map, running, open_menu});
+        }
         const double elapsed = std::chrono::duration<double>(now - title_time).count();
         if (elapsed >= .5) {
             display_fps = title_frames / elapsed;
@@ -5203,6 +5363,9 @@ int run(const native::Options &opt) {
             running = false;
         }
         frame_diagnostics.mark(native::FrameDiagnostics::kOther, SDL_GetTicksNS());
+        graphics_menu_pacer.preparing_map = map_preparing;
+        graphics_menu_pacer.background = !window_on_screen && room.id.empty();
+        graphics_menu_pacer.menu_in_own_window = menu && menu->own_window();
         graphics_menu_pacer.frame(
                 bool(core),
                 backdrop_drawn && !backdrop_still,
@@ -5234,6 +5397,7 @@ int run(const native::Options &opt) {
 }  // namespace
 
 int main(int argc, char **argv) {
+    native::configure_allocator();
     native::console::connect(argc, argv);
     if (const auto plan = native::update_helper::plan_argument(argc, argv)) return native::update_helper::run(*plan);
     if (const auto spec = native::video_worker::argument(argc, argv)) return native::video_worker::run(*spec);
@@ -5249,7 +5413,8 @@ int main(int argc, char **argv) {
     // flags before parsing so malformed smoke invocations cannot wait for input.
     for (int i = 1; i < argc; ++i)
         if (std::string(argv[i]) == "--hidden" || std::string(argv[i]) == "--menu-smoke"
-            || std::string(argv[i]) == "--menu-home-smoke" || std::string(argv[i]) == "--runtime-smoke")
+            || std::string(argv[i]) == "--menu-home-smoke" || std::string(argv[i]) == "--runtime-smoke"
+            || std::string(argv[i]) == "--budget-script")
             interactive_errors = false;
     try {
         native::Options opt = native::options(argc, argv);

@@ -1,5 +1,5 @@
 // The map list's rules (ui/maps.ts draws the list): which maps a search, tier and set leave on it, the die's random
-// pick from them, and the set menu's "done" counts per tier. DOM-free.
+// pick from them, their order, and the "done" counts per tier. DOM-free.
 
 export interface ListFilter {
   /** The search, lower case and trimmed ("" = none). */
@@ -33,12 +33,12 @@ export function randomMap(names: readonly string[], selected: string | null, ran
   return pool.length ? pool[Math.min(pool.length - 1, Math.floor(rand() * pool.length))] : null;
 }
 
-/** A tier key's place in the set menu: T1 to T10, then unrated. */
+/** A tier key's place: T1 to T10, then unrated. */
 const TIER_ORDER = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "x"];
 
 /**
- * The set's maps done per tier, for the set menu's "T2 · 34 of 120" lines: tiers with maps in the set only, easiest
- * first, unrated last. `done` is the menu's own "N of M done" rule (a PB in the page's style).
+ * Maps done per tier, for the list's tier headings ("Tier 2, Easy  34 of 120 done") and the tier buttons' tooltips:
+ * tiers with maps only, easiest first, unrated last. `done`: a PB in the page's style.
  */
 export function doneByTier(names: readonly string[], tierKey: (name: string) => string, done: (name: string) => boolean): { tier: string; done: number; total: number }[] {
   const by = new Map<string, { tier: string; done: number; total: number }>();
@@ -61,7 +61,20 @@ export function nobodyFinished(m: { ranked?: boolean; runners?: number; wr?: unk
   return !!m && !!m.ranked && m.runners === 0 && !m.wr;
 }
 
-/** "Hardest first": the highest tier down, unrated maps (null) last, A to Z inside a tier. */
-export function hardestFirst(a: { name: string; tier: number | null }, b: { name: string; tier: number | null }): number {
-  return (b.tier ?? 0) - (a.tier ?? 0) || a.name.localeCompare(b.name);
+export interface OrderedMap {
+  name: string;
+  tier: number | null;
+  /** Players on its board. */
+  players: number;
+}
+const mostPlayed = (a: OrderedMap, b: OrderedMap) => b.players - a.players || a.name.localeCompare(b.name);
+
+/** "Easiest first": tier by tier, unrated maps (null) last; inside a tier the most played first. */
+export function easiestFirst(a: OrderedMap, b: OrderedMap): number {
+  return (a.tier ?? 99) - (b.tier ?? 99) || mostPlayed(a, b);
+}
+
+/** "Hardest first": the highest tier down, unrated maps (null) last; inside a tier the most played first. */
+export function hardestFirst(a: OrderedMap, b: OrderedMap): number {
+  return (b.tier ?? 0) - (a.tier ?? 0) || mostPlayed(a, b);
 }

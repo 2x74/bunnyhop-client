@@ -17,13 +17,14 @@
 
 import { arrowNav, h } from "./dom";
 import { prefs } from "./settings";
+import { icon } from "./icons";
 import { uiSound } from "../audio/ui";
 
 export interface RowOpts {
   /** What the row does, in a sentence or two (the help line, screen readers, search). A function is re-read each time. */
   desc?: string | (() => string);
-  /** Short line shown under the label: only for something the label can't say (a unit, a key), never a restatement. */
-  hint?: string;
+  /** Short line shown under the label: only for something the label can't say (a unit, a key), never a restatement. A function follows the prefs. */
+  hint?: string | (() => string | undefined);
   /** Extra search terms (not shown): the words players use for this setting. */
   keywords?: string;
   /**
@@ -40,6 +41,67 @@ export interface RowOpts {
   peek?: boolean;
   /** Only shown while this is true (a row that depends on another setting, e.g. a switch above it). Re-read on every pref change. */
   when?: () => boolean;
+  /** With `when`: what it waits for ("Sun shadows"). The search then still finds the hidden row and says "Needs Sun shadows". */
+  needs?: string;
+  /**
+   * Not a value of its own (a preset that sets other rows, a readout): never marked as changed. Otherwise a function
+   * that gives its default where that isn't the default prefs' (a graphics row under a Quality preset).
+   */
+  own?: false | (() => unknown);
+}
+
+/** What a row knows about its value: whether it differs from its default, and the way back (the mark beside the control). */
+export interface RowValue {
+  changed: () => boolean;
+  /** Puts the default back. Absent where the row has its own way (a bind's keys). */
+  reset?: () => void;
+  /** The default, for people ("Off", "90°"). */
+  def?: () => string;
+}
+type ValueRow = HTMLElement & { value?: RowValue; sync?: () => void };
+
+const sameValue = (a: unknown, b: unknown): boolean =>
+  typeof a === "number" && typeof b === "number" ? Math.abs(a - b) < 1e-6 : typeof a === "string" && typeof b === "string" ? a.toLowerCase() === b.toLowerCase() : a === b;
+
+/** Gives `r` its value: `get` / `set` as the control uses them, `sync` re-reads the control, `text` names a value. */
+export function valued<T>(r: HTMLElement, get: () => T, set: (v: T) => void, sync: () => void, text: (v: T) => string, own: RowOpts["own"] = undefined): HTMLElement {
+  (r as ValueRow).sync = sync;
+  r.classList.add("is-syncable");
+  if (own === false) return r;
+  const def = () => (own ? (own() as T) : prefs.atDefaults(get));
+  (r as ValueRow).value = {
+    changed: () => !sameValue(get(), def()),
+    reset: () => (set(def()), sync(), r.dispatchEvent(new Event("change", { bubbles: true }))),
+    def: () => text(def()),
+  };
+  return r;
+}
+
+export const rowValue = (r: Element): RowValue | undefined => (r as ValueRow).value;
+export const rowChanged = (r: Element): boolean => !!rowValue(r)?.changed();
+
+/** Marks every row under `root` that isn't at its default, with a button that puts it back; takes the others' marks away. */
+export function markChanged(root: ParentNode): void {
+  for (const r of root.querySelectorAll<HTMLElement>(".set-row")) {
+    const v = rowValue(r);
+    if (!v?.reset) continue;
+    const has = r.querySelector<HTMLElement>(":scope > .set-control > .set-back");
+    if (v.changed()) {
+      const say = `Default: ${v.def?.() ?? ""}`;
+      if (has) {
+        if (has.title !== say) has.title = say;
+        continue;
+      }
+      const name = r.dataset.label ?? "";
+      const b = h("button.set-back", { type: "button", title: say, "aria-label": `Put ${name} back to its default` }, icon("reset"));
+      b.addEventListener("click", () => {
+        v.reset!();
+        // (The button goes: focus stays on the row.)
+        r.querySelector<HTMLElement>(":is(input, select, button):not([tabindex='-1']):not(.set-back)")?.focus({ preventScroll: true });
+      });
+      r.querySelector(":scope > .set-control")?.prepend(b);
+    } else has?.remove();
+  }
 }
 
 let uid = 0;
@@ -56,12 +118,13 @@ export function row(label: string, control: HTMLElement, o: RowOpts = {}, forId?
   const el = h(
     "div.set-row",
     { "data-label": label, "data-keywords": o.keywords ?? "" },
-    h("div.set-label", null, name, o.hint ? h("small.set-hint", null, o.hint) : null, o.readout ?? null),
+    h("div.set-label", null, name, typeof o.hint === "function" ? liveHint(o.hint) : o.hint ? h("small.set-hint", null, o.hint) : null, o.needs ? h("small.set-hint.set-needs", null, `Needs ${o.needs}`) : null, o.readout ?? null),
     h("div.set-control", null, control),
     desc ? h("span.sr-only", { id: descId }, desc) : null,
   );
   if (o.peek) peek(el);
   if (o.when) dependsOn(el, o.when);
+  if (o.needs) el.dataset.needs = "";
   if (descFn) {
     (el as HTMLElement & { descFn?: () => string }).descFn = descFn;
     const target = forId ? control.querySelector(`#${CSS.escape(forId)}`) ?? control : control;
@@ -70,14 +133,66 @@ export function row(label: string, control: HTMLElement, o: RowOpts = {}, forId?
   return el;
 }
 
+/** A hint that comes and goes with the prefs ("Needs Show ghosts" while they're off). */
+function liveHint(text: () => string | undefined): HTMLElement {
+  const el = h("small.set-hint");
+  whileShown(el, () => ((el.textContent = text() ?? ""), (el.hidden = !el.textContent)));
+  return el;
+}
+
+interface Live {
+  el: HTMLElement;
+  run?: () => void;
+  gone?: () => void;
+  shown: boolean;
+}
+/** What follows the prefs for as long as its element is on the page (whileShown), and what ends with one (whenGone). */
+const live = new Set<Live>();
+let stopLive: (() => void) | null = null;
+let sweepQueued = false;
+
+/** Lets go of everything whose element has left the page. (Elements are built before they're attached: only one that was there counts.) */
+export function sweepLive(): void {
+  for (const l of live) {
+    if (l.el.isConnected) l.shown = true;
+    else if (l.shown) (live.delete(l), l.gone?.());
+  }
+  if (!live.size) (stopLive?.(), (stopLive = null));
+}
+
+function keep(l: Live): void {
+  live.add(l);
+  if (!sweepQueued && typeof requestAnimationFrame === "function") {
+    sweepQueued = true;
+    requestAnimationFrame(() => ((sweepQueued = false), sweepLive()));
+  }
+}
+
+/**
+ * Runs `fn` now and on every pref change until `el` has left the page. One prefs watcher for all of them, which holds no
+ * element that is gone: a watcher each, dropped at the next change, kept every closed settings screen in memory.
+ */
+export function whileShown(el: HTMLElement, fn: () => void): void {
+  keep({ el, run: fn, shown: false });
+  if (!stopLive) {
+    let first = true;
+    stopLive = prefs.watch(() => {
+      if (first) return void (first = false);
+      sweepLive();
+      for (const l of live) l.run?.();
+    });
+  }
+  fn();
+}
+
+/** Runs `stop` once `el` has left the page: for a row that listens to something other than the prefs. */
+export function whenGone(el: HTMLElement, stop: () => void): void {
+  keep({ el, gone: stop, shown: false });
+}
+
 /** Hides `row` (any element) while `when()` is false, following pref changes until it leaves the page. Returns `row`. */
 export function dependsOn<E extends HTMLElement>(row: E, when: () => boolean): E {
-  let shown = false;
-  const stop = prefs.watch(() => {
-    if (row.isConnected) shown = true;
-    else if (shown) return void queueMicrotask(stop);
-    row.hidden = !when();
-  });
+  whileShown(row, () => void (row.hidden = !when()));
   return row;
 }
 
@@ -265,8 +380,10 @@ export function range(label: string, get: () => number, set: (v: number) => void
   show();
   const r = row(label, h("div.range", null, wrap, h("span.num-wrap", null, num, o.unit ? h("span.unit", { "aria-hidden": "true" }, o.unit) : null)), o, sid);
   r.classList.add("is-range");
-  return r;
+  return valued(r, get, set, () => show(), (v) => `${fmt(v)}${o.unit ?? ""}`, o.own ?? (o.def === undefined ? undefined : () => o.def));
 }
+
+const onOff = (v: boolean) => (v ? "On" : "Off");
 
 /** On/off switch. Its position and colour are the state (no "On" / "Off" word beside it). */
 export function toggle(label: string, get: () => boolean, set: (v: boolean) => void, o: RowOpts = {}): HTMLElement {
@@ -276,8 +393,7 @@ export function toggle(label: string, get: () => boolean, set: (v: boolean) => v
   cb.addEventListener("change", () => set(cb.checked));
   const r = row(label, cb, o, tid);
   r.classList.add("is-toggle");
-  syncable(r, () => (cb.checked = get()));
-  return r;
+  return valued(r, get, set, () => (cb.checked = get()), onOff, o.own);
 }
 
 /** Compact switch tile (dense grids such as the HUD element list). */
@@ -288,17 +404,10 @@ export function check(label: string, get: () => boolean, set: (v: boolean) => vo
   cb.addEventListener("change", () => set(cb.checked));
   const r = row(label, cb, o, tid);
   r.classList.add("is-toggle", "compact");
-  syncable(r, () => (cb.checked = get()));
-  return r;
+  return valued(r, get, set, () => (cb.checked = get()), onOff, o.own);
 }
 
-/** Re-reads a switch's value from its pref (the same pref can have a switch in two places: HUD → Show on screen). */
-function syncable(r: HTMLElement, sync: () => void): void {
-  (r as HTMLElement & { sync?: () => void }).sync = sync;
-  r.classList.add("is-syncable");
-}
-
-/** Brings every switch under `root` back in line with its pref (after a change made somewhere else). */
+/** Brings every control under `root` back in line with its pref (the same pref can have a row in two places, and one row can set another). */
 export function syncSwitches(root: ParentNode): void {
   for (const r of root.querySelectorAll<HTMLElement>(".is-syncable")) (r as HTMLElement & { sync?: () => void }).sync?.();
 }
@@ -309,8 +418,23 @@ export function select<T extends string | number>(label: string, get: () => T, s
   const sel = h("select.select", { id: sid }, ...options.map(([v, l, x]) => h("option", { value: String(v), disabled: !!x?.disabled }, l)));
   sel.value = String(get());
   sel.addEventListener("change", () => set((typeof options[0][0] === "number" ? Number(sel.value) : sel.value) as T));
-  return row(label, sel, o, sid);
+  const text = (v: T) => options.find((x) => x[0] === v)?.[1] ?? String(v);
+  return valued(row(label, sel, o, sid), get, set, () => (sel.value = String(get())), text, o.own);
 }
+
+/** Places a `.seg`'s indicator without a slide: reads now, and returns what to write (segIndicator). */
+const segPlaces = new WeakMap<Element, () => (() => void) | null>();
+/**
+ * One observer for every segmented control: its callback comes right after a layout, once for all of those that just
+ * appeared or resized (wrapped rows reflow). All are read, then all are written, so a page of them costs that one
+ * layout. (Each used to force two of its own, twice: most of the time Settings took to open.)
+ */
+let segSizes: ResizeObserver | null = null;
+const watchSeg = (wrap: HTMLElement) =>
+  (segSizes ??= new ResizeObserver((entries) => {
+    const writes = entries.map((e) => segPlaces.get(e.target)?.());
+    for (const w of writes) w?.();
+  })).observe(wrap);
 
 /**
  * The sliding indicator of a `.seg` (one element moved with transforms, not a background per button): follows the
@@ -321,28 +445,23 @@ export function segIndicator(wrap: HTMLElement): { paint: () => void } {
   wrap.classList.add("has-ind");
   wrap.prepend(ind);
   let placed = false;
-  const paint = () => {
+  const place = (slide: boolean): (() => void) | null => {
     const on = wrap.querySelector<HTMLElement>(":scope > button.on");
-    if (!on || !wrap.isConnected || !on.offsetWidth) {
-      ind.style.opacity = on ? ind.style.opacity : "0";
-      if (on && !wrap.isConnected) requestAnimationFrame(() => wrap.isConnected && paint());
-      return;
-    }
-    // (No slide on the first placement: it would fly in from the left.)
-    if (!placed) ind.style.transition = "none";
-    ind.style.opacity = "1";
-    ind.style.transform = `translate(${on.offsetLeft}px, ${on.offsetTop}px) scaleX(${on.offsetWidth / 100})`;
-    ind.style.height = `${on.offsetHeight}px`;
-    if (!placed) (void ind.offsetWidth, (ind.style.transition = ""), (placed = true));
+    if (!on) return () => void (ind.style.opacity = "0");
+    const [x, y, w, tall] = [on.offsetLeft, on.offsetTop, on.offsetWidth, on.offsetHeight];
+    if (!w) return null; // not on the page, or hidden: placed when it gets a size
+    return () => {
+      // (No slide on the first placement: it would fly in from the left. The transition comes back with the next change.)
+      ind.style.transition = slide && placed ? "" : "none";
+      ind.style.opacity = "1";
+      ind.style.transform = `translate(${x}px, ${y}px) scaleX(${w / 100})`;
+      ind.style.height = `${tall}px`;
+      placed = true;
+    };
   };
-  // Wrapped rows reflow on resize: re-place without a slide.
-  const ro = new ResizeObserver(() => {
-    if (!wrap.isConnected) return;
-    placed = false;
-    paint();
-  });
-  ro.observe(wrap);
-  return { paint };
+  segPlaces.set(wrap, () => place(false));
+  watchSeg(wrap);
+  return { paint: () => wrap.isConnected && place(true)?.() };
 }
 
 /** Segmented choice (radio group with a roving tab stop; ← / → move and select). Each option ticks a step higher. */
@@ -391,7 +510,7 @@ export function segmented<T extends string>(label: string, get: () => T, set: (v
   const r = row(label, wrap, o);
   r.classList.add("is-seg");
   (r as HTMLElement & { repaint?: () => void }).repaint = paint;
-  return r;
+  return valued(r, get, set, paint, (v) => options.find((x) => x[0] === v)?.[1] ?? v, o.own);
 }
 
 export const SWATCHES = ["#4dff6a", "#00e5ff", "#ffe14d", "#ffffff", "#ff4d6d", "#ff7ad9"];
@@ -415,7 +534,7 @@ export function color(label: string, get: () => string, set: (v: string) => void
   arrowNav(sw, "button");
   input.addEventListener("input", () => (set(input.value), paint()));
   paint();
-  return row(label, h("div.color-row", null, sw, input), o);
+  return valued(row(label, h("div.color-row", null, sw, input), o), get, set, () => ((input.value = get()), paint()), (v) => v, o.own);
 }
 
 /** A row whose control is one or more buttons. */

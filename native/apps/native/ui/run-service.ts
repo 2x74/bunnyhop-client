@@ -5,7 +5,6 @@ import { rankChange } from "../../web/src/hud/rank-change";
 import type { Submission, RequestDispatch, GauntletSplitResult } from "../../web/src/api";
 import { parseMouseSettings, type MouseSettings } from "../../web/src/mouse-settings";
 import { isStyleId, type StyleId } from "../../web/src/styles";
-import { runProgression, type RunProgression } from "./run-rewards";
 import {
   RETRY_ATTEMPTS,
   expired,
@@ -34,6 +33,8 @@ export type NativeRunEvent =
         replayBase64?: string;
         /** The archive's name for the replay (pending_uploads.hpp), where a failed upload is sent again from. */
         replayId?: string;
+        /** The replay couldn't be written to the archive: these bytes are all there is. */
+        unsaved?: boolean;
         diagnostics?: RunDiagnostics;
         mouse?: RunMouse;
         /** Past the ranked length: saved locally and never uploaded, so no replay bytes come with it. */
@@ -43,7 +44,7 @@ export type NativeRunEvent =
 export type RunDiagnostics = Record<string, unknown>;
 /** The mouse settings sent with the replay, as the website sends them (`mouse` in api.submitRun). */
 export type RunMouse = MouseSettings;
-export interface RunServiceStatus extends RunProgression {
+export interface RunServiceStatus {
   type: "runService";
   generation: number;
   status: "reset" | "beat" | "gap" | "checking" | "uploading" | "pending" | "verified" | "rejected" | "error" | "kept";
@@ -51,6 +52,8 @@ export interface RunServiceStatus extends RunProgression {
   id?: string;
   progress?: number;
   rank?: number;
+  /** Ranked players on the board, with this one. */
+  rankOf?: number;
   /** The place a PB moved up from (web hud/rank-change.ts); only when it moved up. */
   prevRank?: number;
   time?: number;
@@ -60,6 +63,8 @@ export interface RunServiceStatus extends RunProgression {
   beats?: number;
   gaps?: number;
   local?: boolean;
+  /** Kept for now: it's sent again without the player doing anything. */
+  sendsLater?: boolean;
   /** POST /runs?gauntlet=: whether the run became the attempt's split (gauntlet-native.ts). */
   gauntlet?: GauntletSplitResult;
   /** A gauntlet candidate that couldn't reach the server: kept and sent again (web gauntlet/mode.ts "held"). */
@@ -120,6 +125,8 @@ export interface RunServiceDependencies {
   pollDelayMs?: number;
   /** A verified new best, now safely on the server: a guest's moment to save their progress (ui/keep-run.ts). */
   verifiedBest?: () => void;
+  /** A run played now was verified: what it earned goes on the finish card (run-earned.ts). */
+  verified?: (generation: number, result: Submission, run: Identity | null) => void;
   /** The DPI the player entered in Settings (self-reported, null when unset or hidden), sent with the replay. */
   dpi?: () => number | null;
   /** The Daily Challenge line for a verdict (daily-native.ts), or null. */
@@ -134,8 +141,10 @@ export interface RunServiceDependencies {
   /** Between gauntlet resends (web gauntlet/state.ts RETRY_MS), and how many before it's given up (the grace period). */
   gauntletRetryMs?: number;
   gauntletRetries?: number;
-  /** Confirmed account only; stale/offline identity must return null. */
+  /** Confirmed account only; stale/offline identity must return null, which means unknown, not signed out. */
   account?: () => Promise<string | null>;
+  /** Between account checks while they fail. */
+  accountRetryMs?: number;
   /** Between checks for a run waiting on the server to accept this build, and how many before it's given up. */
   admissionRetryMs?: number;
   admissionRetries?: number;
@@ -163,6 +172,8 @@ interface Session {
   quiet?: boolean;
   /** A practice finish sent to Segmented (segmentedFinish): no room, race, gauntlet or daily of the attempt on screen. */
   detached?: boolean;
+  /** Its replay isn't in the local archive. */
+  unsaved?: boolean;
 }
 interface Upload {
   /** Empty for a run restored from disk until its replay is read back from the archive. */
@@ -172,6 +183,8 @@ interface Upload {
   /** The replay's name in the local archive, when the host said. */
   replayId: string | null;
 }
+/** An account revision that may send (accountRevision), or why nothing may be sent for this session. */
+type Ownership = number | "unknown" | "blocked";
 type Admission = "admitted" | "not admitted" | "unknown";
 /**
  * done: the server took the run (any verdict). refused: a 4xx a resend can't change. offline: no answer, a 5xx, 408 or
@@ -198,8 +211,21 @@ const UPLOADS_LATER = "Update from Settings, or leave the game open and the run 
 const CHECK_FAILED = "Could not check whether this game version is accepted.";
 const CHECKS_AGAIN = "Leave the game open and the run uploads once that works.";
 const NOT_YET = "The server can't take this run yet.";
+const ACCOUNT_RETRY_MS = 15_000;
+const ACCOUNT_CHANGED = "Account changed during this attempt. Restart to submit under your current account.";
+const ACCOUNT_UNKNOWN = "Your account could not be checked.";
+const BUSY = "Four other runs are still uploading.";
+const NOT_SENT = "This run isn't on the server yet.";
 const OFFLINE = "The replay could not reach the server.";
 const SENDS_ITSELF = "It uploads by itself once the server answers, even after a restart.";
+const SENDS_ITSELF_LATER = "This run uploads by itself soon, even after a restart.";
+const SENDS_ITSELF_IF_ACCEPTED =
+  "Update from Settings. This run uploads by itself if the version is accepted again, even after a restart.";
+/** An upload may take this long, and longer for a big replay on a slow line (web api.ts). */
+const SEND_LIMIT_MS = 60_000,
+  SLOW_LINE_BYTES_PER_MS = 10;
+/** Finished runs uploading at once; each holds its replay in memory. */
+const MAX_UPLOADS = 4;
 /** Runs sent again at once; each holds its replay in memory while it waits. */
 const MAX_RETRYING_RUNS = 8;
 const SENDS_AGAIN = "Leave the game open and the run uploads once it can.";
@@ -293,17 +319,30 @@ export function replayBytes(base64: string): Uint8Array {
 
 export class NativeRunService {
   private current: Session | null = null;
+  /** Finished runs whose upload isn't over. */
   private readonly completed = new Set<Session>();
-  private readonly waitingForAdmission = new Set<Session>();
+  /** Runs the server has, waiting for their verdict. */
+  private readonly awaitingVerdict = new Set<Session>();
+  /** Runs that can only wait in memory: no archive id, or no account known yet to store them for. */
+  private readonly waitingForAdmission = new Map<Session, Upload>();
   private readonly retrying = new Set<Session>();
   /** Stored runs being sent again, by replay id, so a resume after an account check doesn't send one twice. */
   private readonly retryingIds = new Set<string>();
+  /** Runs on disk whose first upload is still going. */
+  private readonly uploadingIds = new Set<string>();
+  /** Runs were stored while MAX_RETRYING_RUNS others were being sent; they're next once one of those is done. */
+  private storedBacklog = false;
+  /** Ends every wait between resends (online). */
+  private wake: { now: Promise<void>; end: () => void } = wakeCall();
   private latestGeneration = -1;
   private readonly now: () => number;
   private readonly sleep: (ms: number) => Promise<void>;
   private readonly pollLimit: number;
   private readonly pollDelay: number;
+  /** Null while a check has failed, undefined before the first. */
   private accountId: string | null | undefined;
+  /** The account of the last check that worked. Attempts started or finished while checks fail are bound to it. */
+  private lastAccountId: string | undefined;
   private accountRevision = 0;
   private accountReady: Promise<void> = Promise.resolve();
   constructor(private readonly dependencies: RunServiceDependencies) {
@@ -313,7 +352,10 @@ export class NativeRunService {
     this.pollDelay = Math.max(0, dependencies.pollDelayMs ?? 1000);
     this.refreshAccount();
   }
-  /** Suspend network writes until a refresh confirms which account owns them. */
+  /**
+   * Suspend network writes until a refresh confirms which account owns them. A check that fails changes nothing about
+   * the runs: they wait, and the check is made again.
+   */
   refreshAccount(): void {
     if (!this.dependencies.account) return;
     const revision = ++this.accountRevision;
@@ -322,39 +364,66 @@ export class NativeRunService {
       .catch(() => null)
       .then((id) => {
         if (revision !== this.accountRevision) return;
+        const cameBack = this.accountId === null;
         this.accountId = id;
+        if (!id) {
+          void this.checkAccountAgain(revision);
+          return;
+        }
+        this.lastAccountId = id;
         const sessions = [
           ...this.completed,
-          ...this.waitingForAdmission,
+          ...this.awaitingVerdict,
+          ...this.waitingForAdmission.keys(),
           ...this.retrying,
           ...(this.current ? [this.current] : []),
         ];
         for (const session of new Set(sessions)) {
-          if (session.account !== undefined && session.account !== id) {
+          if (typeof session.account === "string" && session.account !== id) {
             session.accountBlocked = true;
-            this.kept(session, "Account changed during this attempt. Restart to submit under your current account.");
+            this.kept(session, ACCOUNT_CHANGED);
           }
         }
-        if (id) void this.resumeStored(id);
+        this.storeWaiting(id);
+        // Runs that looked while the account was unknown wait for up to an hour: they look again now.
+        if (cameBack) this.online();
+        void this.resumeStored(id);
       });
   }
-  private async ownsAccount(session: Session): Promise<number | null> {
+  /** The connection came back: runs waiting for their next send look now instead of up to an hour later. */
+  online(): void {
+    const { end } = this.wake;
+    this.wake = wakeCall();
+    end();
+  }
+  private pause(ms: number): Promise<void> {
+    return Promise.race([this.sleep(ms), this.wake.now]);
+  }
+  /** Runs finished before any account was known can be stored now that one is. */
+  private storeWaiting(account: string): void {
+    for (const [session, upload] of this.waitingForAdmission) {
+      if (session.account) continue;
+      session.account = account;
+      if (this.sendStored(session, upload, `${NOT_SENT} ${SENDS_ITSELF}`)) this.waitingForAdmission.delete(session);
+    }
+  }
+  private async checkAccountAgain(revision: number): Promise<void> {
+    await this.sleep(this.dependencies.accountRetryMs ?? ACCOUNT_RETRY_MS);
+    if (revision === this.accountRevision) this.refreshAccount();
+  }
+  private async ownsAccount(session: Session): Promise<Ownership> {
     let revision: number;
     do {
       revision = this.accountRevision;
       await this.accountReady;
     } while (revision !== this.accountRevision);
-    if (!this.active(session) || session.accountBlocked) return null;
-    if (!this.accountId) {
-      session.accountBlocked = true;
-      this.kept(session, "Account could not be confirmed. Reconnect and restart before submitting.");
-      return null;
-    }
+    if (!this.active(session) || session.accountBlocked) return "blocked";
+    if (!this.accountId) return "unknown";
     session.account ??= this.accountId;
     if (session.account !== this.accountId) {
       session.accountBlocked = true;
-      this.kept(session, "Account changed during this attempt. Restart to submit under your current account.");
-      return null;
+      this.kept(session, ACCOUNT_CHANGED);
+      return "blocked";
     }
     return revision;
   }
@@ -363,7 +432,12 @@ export class NativeRunService {
     return async (send) => {
       for (;;) {
         const revision = await this.ownsAccount(session);
-        if (revision === null || !this.active(session) || session.accountBlocked || (!completed && session.finished))
+        if (
+          typeof revision !== "number" ||
+          !this.active(session) ||
+          session.accountBlocked ||
+          (!completed && session.finished)
+        )
           throw new Error("Native attempt cannot send under this account");
         if (revision !== this.accountRevision) continue;
         // The HTTP adapter has prepared headers. No await may separate this
@@ -376,6 +450,7 @@ export class NativeRunService {
     return (
       this.current === session ||
       this.completed.has(session) ||
+      this.awaitingVerdict.has(session) ||
       this.waitingForAdmission.has(session) ||
       this.retrying.has(session)
     );
@@ -388,8 +463,13 @@ export class NativeRunService {
     if (this.active(session) && !session.quiet && (!session.accountBlocked || status === "kept"))
       this.dependencies.send({ type: "runService", generation: session.generation, status, ...extra });
   }
-  private kept(session: Session, message: string): void {
-    this.status(session, "kept", { message: `${message} Replay remains in your local native archive.`, local: true });
+  private kept(session: Session, message: string, sendsLater = false): void {
+    const archived = session.unsaved ? "" : " Replay remains in your local native archive.";
+    this.status(session, "kept", {
+      message: message + archived,
+      local: !session.unsaved,
+      ...(sendsLater ? { sendsLater } : {}),
+    });
   }
   async receive(value: unknown): Promise<void> {
     if (!value || typeof value !== "object" || Array.isArray(value)) return;
@@ -411,14 +491,20 @@ export class NativeRunService {
         carryPause: false,
         handshake: null,
         finished: false,
-        account: this.accountId,
+        account: this.accountId ?? this.lastAccountId,
         accountBlocked: false,
       };
       this.status(this.current, "reset");
       return;
     }
     const session = this.current;
-    if (!session || session.generation !== generation || session.finished || session.accountBlocked) return;
+    if (!session || session.generation !== generation || session.finished) return;
+    if (session.accountBlocked) {
+      if (event.type !== "finish") return;
+      session.finished = true;
+      this.kept(session, ACCOUNT_CHANGED);
+      return;
+    }
     if (event.style === "segmented" && event.type === "beat") return;
     if (!validIdentity(event)) {
       if (event.type === "finish") {
@@ -453,23 +539,15 @@ export class NativeRunService {
       }
       await this.beat(session, { ...identity, tick: Number(event.tick), hash: event.hash, paused: event.paused });
     } else if (event.type === "finish") {
+      session.unsaved = event.unsaved === true;
       session.finished = true; // tokens are frozen in send order; late replies are gaps
       if (event.tooLong === true) {
         this.kept(session, TOO_LONG);
         return;
       }
-      if (this.completed.size >= 4) {
-        this.kept(session, "Four completed runs are still awaiting the server.");
-        return;
-      }
-      this.completed.add(session);
-      try {
-        const replayId = validReplayId(event.replayId) ? event.replayId : null;
-        const details = { diagnostics: plainObject(event.diagnostics), mouse: this.runMouse(event.mouse), replayId };
-        await this.finish(session, event.replayBase64, details);
-      } finally {
-        this.completed.delete(session);
-      }
+      const replayId = validReplayId(event.replayId) ? event.replayId : null;
+      const details = { diagnostics: plainObject(event.diagnostics), mouse: this.runMouse(event.mouse), replayId };
+      await this.finish(session, event.replayBase64, details);
     }
   }
   /**
@@ -492,17 +570,11 @@ export class NativeRunService {
       account: undefined,
       accountBlocked: false,
       detached: true,
+      unsaved: event.unsaved === true,
     };
-    const busy = this.completed.size >= 4;
-    this.completed.add(session);
-    try {
-      if (busy) return this.kept(session, "Four completed runs are still awaiting the server.");
-      const replayId = validReplayId(event.replayId) ? event.replayId : null;
-      const details = { diagnostics: null, mouse: this.runMouse(event.mouse), replayId };
-      await this.finish(session, event.replayBase64, details);
-    } finally {
-      this.completed.delete(session);
-    }
+    const replayId = validReplayId(event.replayId) ? event.replayId : null;
+    const details = { diagnostics: null, mouse: this.runMouse(event.mouse), replayId };
+    await this.finish(session, event.replayBase64, details);
   }
   private async beat(
     session: Session,
@@ -520,7 +592,10 @@ export class NativeRunService {
     for (;;) {
       if (this.dependencies.account) {
         const revision = await this.ownsAccount(session);
-        if (revision === null) return;
+        if (typeof revision !== "number") {
+          session.carryPause ||= event.paused;
+          return;
+        }
         // Refresh can start between the ownership promise resolving and this
         // continuation. Observe its revision in the same turn as dispatch.
         if (revision !== this.accountRevision) continue;
@@ -580,9 +655,23 @@ export class NativeRunService {
     } else await request;
   }
   private async finish(session: Session, base64: unknown, details: Omit<Upload, "bytes">): Promise<void> {
+    const busy = this.completed.size >= MAX_UPLOADS;
+    this.completed.add(session);
+    try {
+      await this.upload(session, base64, details, busy);
+    } finally {
+      this.completed.delete(session);
+      this.awaitingVerdict.delete(session);
+    }
+  }
+  private async upload(
+    session: Session,
+    base64: unknown,
+    details: Omit<Upload, "bytes">,
+    busy: boolean,
+  ): Promise<void> {
     const event = session.identity!;
     const context = session.detached ? {} : this.dependencies.context?.(event, session.generation);
-    if (this.dependencies.account && (await this.ownsAccount(session)) === null) return;
     if (typeof base64 !== "string") {
       this.kept(session, "No replay bytes were supplied.");
       return;
@@ -599,6 +688,51 @@ export class NativeRunService {
       return;
     }
     const upload: Upload = { bytes, ...details };
+    // On disk before anything is waited for: the account check alone can take ten seconds, and the record says which
+    // account the run was made on. A run whose account isn't known yet is stored after the check.
+    let held = context?.gauntlet ? null : this.holdStored(session, upload);
+    try {
+      const owner = this.dependencies.account ? await this.ownsAccount(session) : null;
+      if (owner === "blocked") return;
+      if (!context?.gauntlet) held ??= this.holdStored(session, upload);
+      await this.send(session, upload, context ?? {}, owner, busy);
+    } finally {
+      if (held) this.uploadingIds.delete(held);
+    }
+  }
+  /**
+   * The run goes to disk before its upload starts (web online.ts keepUntilUploaded), so closing the game in the middle
+   * loses nothing: the next start sends the same bytes and heartbeats, and the server knows a replay it already has. Its
+   * id, while this upload is going; null when it can't be stored.
+   */
+  private holdStored(session: Session, upload: Upload): string | null {
+    const record = this.dependencies.uploads ? this.pendingRecord(session, upload) : null;
+    if (!record) return null;
+    this.uploadingIds.add(record.id);
+    void this.store(record);
+    return record.id;
+  }
+  private async release(upload: Upload): Promise<void> {
+    if (upload.replayId) await this.dependencies.uploads?.remove(upload.replayId);
+  }
+  private async send(
+    session: Session,
+    upload: Upload,
+    context: RunContext,
+    owner: Ownership | null,
+    busy: boolean,
+  ): Promise<void> {
+    const event = session.identity!;
+    // A gauntlet candidate goes on: submit holds it for its attempt.
+    if (owner === "unknown" && !context.gauntlet) {
+      this.waitForAccount(session, upload);
+      return;
+    }
+    if (busy) {
+      if (!this.sendStored(session, upload, `${BUSY} ${SENDS_ITSELF_LATER}`))
+        this.waitInMemory(session, upload, BUSY, SENDS_AGAIN);
+      return;
+    }
     this.status(session, "checking", { message: "Checking native release compatibility…" });
     const admission = await this.admission(event);
     if (!this.active(session)) return;
@@ -606,29 +740,46 @@ export class NativeRunService {
       this.waitForAdmission(session, upload, admission);
       return;
     }
-    const delivery = await this.deliver(session, upload, context ?? {});
+    const delivery = await this.deliver(session, upload, context);
+    // "stopped" (another account signed in): the record stays for the account it belongs to.
+    if (delivery === "refused") await this.release(upload);
     if (delivery === "offline") this.retryLater(session, upload);
     else if (delivery === "not admitted" || delivery === "not yet") this.waitForAdmission(session, upload, delivery);
   }
   private async admission(event: Identity): Promise<Admission> {
+    const policy = await this.versionPolicy();
+    if (!policy) return "unknown";
+    return nativeBuildAllowed(policy, event, this.now()) ? "admitted" : "not admitted";
+  }
+  /** Null when the server can't be asked. */
+  private async versionPolicy(): Promise<VersionPolicy | null> {
     try {
-      const version = await bounded(this.dependencies.version(), 10_000);
-      return nativeBuildAllowed(version, event, this.now()) ? "admitted" : "not admitted";
+      return await bounded(this.dependencies.version(), 10_000);
     } catch {
-      return "unknown";
+      return null;
     }
   }
+  private waitForAccount(session: Session, upload: Upload): void {
+    if (this.sendStored(session, upload, `${ACCOUNT_UNKNOWN} ${SENDS_ITSELF}`)) return;
+    this.waitInMemory(session, upload, ACCOUNT_UNKNOWN, CHECKS_AGAIN);
+  }
   // The replay stays in the local archive whatever happens here. This only keeps its upload (with the heartbeats the
-  // archive doesn't have) in memory, so it can go up without the player doing anything.
+  // archive doesn't have), so it can go up without the player doing anything: on disk when it can, else in memory.
   private waitForAdmission(session: Session, upload: Upload, admission: Admission | "not yet"): void {
     const reason = admission === "unknown" ? CHECK_FAILED : admission === "not yet" ? NOT_YET : NOT_ADMITTED;
+    const stored =
+      admission === "unknown" ? SENDS_ITSELF : admission === "not yet" ? SENDS_ITSELF_LATER : SENDS_ITSELF_IF_ACCEPTED;
+    if (this.sendStored(session, upload, `${reason} ${stored}`)) return;
+    const next = admission === "unknown" ? CHECKS_AGAIN : admission === "not yet" ? SENDS_AGAIN : UPLOADS_LATER;
+    this.waitInMemory(session, upload, reason, next);
+  }
+  private waitInMemory(session: Session, upload: Upload, reason: string, next: string): void {
     if (this.waitingForAdmission.size >= MAX_WAITING_RUNS) {
       this.kept(session, reason);
       return;
     }
-    this.waitingForAdmission.add(session);
-    const next = admission === "unknown" ? CHECKS_AGAIN : admission === "not yet" ? SENDS_AGAIN : UPLOADS_LATER;
-    this.kept(session, `${reason} ${next}`);
+    this.waitingForAdmission.set(session, upload);
+    this.kept(session, `${reason} ${next}`, true);
     void this.retryAdmission(session, upload);
   }
   private async retryAdmission(session: Session, upload: Upload): Promise<void> {
@@ -636,8 +787,8 @@ export class NativeRunService {
     const retries = this.dependencies.admissionRetries ?? ADMISSION_RETRIES;
     try {
       for (let tries = 0; tries < retries; tries++) {
-        await this.sleep(this.dependencies.admissionRetryMs ?? ADMISSION_RETRY_MS);
-        if (session.accountBlocked) return;
+        await this.pause(this.dependencies.admissionRetryMs ?? ADMISSION_RETRY_MS);
+        if (session.accountBlocked || !this.waitingForAdmission.has(session)) return;
         if ((await this.admission(event)) !== "admitted") continue;
         // The room, race or gauntlet it was played for has moved on: it goes up as a plain run.
         const delivery = await this.deliver(session, upload, {}, true);
@@ -664,7 +815,9 @@ export class NativeRunService {
     const result = await this.submit(session, upload, context, tokens, gaps, retrying);
     if (result === null) return "stopped";
     if (typeof result === "string") return result;
+    if (!retrying) await this.release(upload);
     if (!this.active(session)) return "done";
+    if (this.completed.delete(session)) this.awaitingVerdict.add(session);
     this.attachDiagnostics(result.id, upload.diagnostics);
     this.verdict(session, result);
     await this.pollVerdict(session, result);
@@ -683,12 +836,15 @@ export class NativeRunService {
   ): Promise<Submission | Exclude<Delivery, "done" | "stopped"> | null> {
     for (let tries = 0; ; tries++) {
       // No await may separate the last ownership check from submitRun (accountDispatch fences the fetch itself).
-      while (this.dependencies.account) {
-        const revision = await this.ownsAccount(session);
-        if (revision === null) return null;
-        if (revision === this.accountRevision) break;
+      let owner: Ownership | null = null;
+      while (this.dependencies.account && owner !== "unknown") {
+        owner = await this.ownsAccount(session);
+        if (owner === "blocked") return null;
+        if (owner === this.accountRevision) break;
       }
+      if (owner === "unknown" && !context.gauntlet) return "not yet";
       try {
+        if (owner === "unknown") throw new Error(ACCOUNT_UNKNOWN);
         const result = await bounded(
           this.dependencies.api.submitRun(upload.bytes, {
             beats: tokens,
@@ -696,9 +852,11 @@ export class NativeRunService {
             ...context,
             ...(this.dependencies.account ? { dispatch: this.accountDispatch(session, true) } : {}),
           }),
-          20_000,
+          SEND_LIMIT_MS + upload.bytes.length / SLOW_LINE_BYTES_PER_MS,
         );
         // The website's API answers a refusal with a result that has no run id, not by throwing.
+        // An answer that isn't the API's own (a hotel's sign-in page, a proxy's 403) is no refusal: it's sent again.
+        if (!result.id && result.code === "error" && !context.gauntlet) return "offline";
         const wait = result.id ? null : refusalWait(result.code);
         return wait ?? result;
       } catch (error) {
@@ -737,14 +895,31 @@ export class NativeRunService {
   // An upload that got no answer, a 5xx, 408 or 429 (web uploads.ts "network"). It's written to disk with the
   // heartbeat tokens, which exist nowhere else, and sent again with a backoff; a restart picks it up (resumeStored).
   private retryLater(session: Session, upload: Upload): void {
+    if (!this.sendStored(session, upload, `${OFFLINE} ${SENDS_ITSELF}`))
+      this.waitInMemory(session, upload, OFFLINE, CHECKS_AGAIN);
+  }
+  /** Writes the run to disk and sends it from there, now or once others are done. False: it can't be stored. */
+  private sendStored(session: Session, upload: Upload, message: string): boolean {
     const record = this.pendingRecord(session, upload);
-    if (!record || this.retrying.size >= MAX_RETRYING_RUNS) {
-      this.kept(session, OFFLINE);
-      return;
+    if (!record || !this.dependencies.uploads) return false;
+    this.kept(session, message, true);
+    if (this.retrying.size >= MAX_RETRYING_RUNS) {
+      void this.store(record).then(() => {
+        this.storedBacklog = true;
+      });
+      return true;
     }
     this.retrying.add(session);
-    this.kept(session, `${OFFLINE} ${SENDS_ITSELF}`);
     void this.retryStored(session, upload, record);
+    return true;
+  }
+  /** A full disk only costs the run its restart: it's still in memory. */
+  private async store(record: PendingUpload): Promise<void> {
+    try {
+      await this.dependencies.uploads?.save(record);
+    } catch (error) {
+      console.warn("Could not store a run waiting to upload", error);
+    }
   }
   private pendingRecord(session: Session, upload: Upload): PendingUpload | null {
     const identity = session.identity;
@@ -767,22 +942,28 @@ export class NativeRunService {
     let record = first;
     this.retryingIds.add(record.id);
     try {
-      await this.dependencies.uploads?.save(record);
+      await this.store(record);
       for (let round = 0; record.attempts < RETRY_ATTEMPTS; round++) {
-        await this.sleep((this.dependencies.retryDelayMs ?? retryDelayMs)(round));
+        await this.pause((this.dependencies.retryDelayMs ?? retryDelayMs)(round));
         if (session.accountBlocked || !this.active(session)) return; // still stored, for its own account
         if (expired(record, this.now())) break;
         // Waiting for the server to accept this build, or for the connection, uses up nothing.
         if ((await this.admission(session.identity!)) !== "admitted") continue;
         record = { ...record, attempts: record.attempts + 1 };
-        await this.dependencies.uploads?.save(record);
-        if (!upload.bytes.length && !(await this.readBack(record, upload))) return;
+        await this.store(record);
+        const read = upload.bytes.length ? "read" : await this.readBack(record, upload);
+        if (read === "gone") return;
+        if (read === "later") {
+          record = { ...record, attempts: record.attempts - 1 };
+          await this.store(record);
+          continue;
+        }
         const delivery = await this.deliver(session, upload, {}, true);
         if (delivery === "offline") continue;
         if (delivery === "stopped") return;
         if (delivery === "not admitted" || delivery === "not yet") {
           record = { ...record, attempts: record.attempts - 1 };
-          await this.dependencies.uploads?.save(record);
+          await this.store(record);
           continue;
         }
         await this.dependencies.uploads?.remove(record.id);
@@ -796,31 +977,53 @@ export class NativeRunService {
     } finally {
       this.retrying.delete(session);
       this.retryingIds.delete(record.id);
+      if (this.storedBacklog && this.accountId) {
+        this.storedBacklog = false;
+        void this.resumeStored(this.accountId);
+      }
     }
   }
-  /** A restored run's replay, from the archive. False (and the record dropped) when the replay is gone. */
-  private async readBack(record: PendingUpload, upload: Upload): Promise<boolean> {
-    const base64 = await this.dependencies.uploads?.replay(record.id);
+  /**
+   * A restored run's replay, from the archive. The record is dropped only when the replay is gone: a disk that is busy or
+   * doesn't answer in time is asked again.
+   */
+  private async readBack(record: PendingUpload, upload: Upload): Promise<"read" | "gone" | "later"> {
+    let base64: string | null | undefined;
+    try {
+      base64 = await this.dependencies.uploads?.replay(record.id);
+    } catch {
+      return "later";
+    }
     try {
       upload.bytes = replayBytes(base64 ?? "");
-      return true;
+      return "read";
     } catch {
       await this.dependencies.uploads?.remove(record.id);
-      return false;
+      return "gone";
     }
   }
   /** Stored runs of this account, after a restart or a sign-in, are sent again. */
   private async resumeStored(account: string): Promise<void> {
     const store = this.dependencies.uploads;
     if (!store || this.dependencies.origin() !== LIVE_ORIGIN) return;
+    if (!(await store.list()).length) return;
+    const policy = await this.versionPolicy();
+    // Listed again after the wait: a run that finished meanwhile is on its way already.
+    const records = await store.list();
     const now = this.now();
-    for (const record of await store.list()) {
+    for (const record of records) {
       if (expired(record, now)) {
         await store.remove(record.id);
         continue;
       }
-      if (record.account !== account || this.retryingIds.has(record.id)) continue;
-      if (this.retrying.size >= MAX_RETRYING_RUNS) return;
+      if (record.account !== account || this.retryingIds.has(record.id) || this.uploadingIds.has(record.id)) continue;
+      // Runs of a version that's no longer accepted stay on disk and are looked at next time: holding a place here,
+      // they would keep newer runs from going up.
+      if (policy && !nativeBuildAllowed(policy, record, now)) continue;
+      if (this.retrying.size >= MAX_RETRYING_RUNS) {
+        this.storedBacklog = true;
+        return;
+      }
       const session = restoredSession(record);
       this.retrying.add(session);
       const upload: Upload = {
@@ -868,16 +1071,14 @@ export class NativeRunService {
   }
   private verdict(session: Session, result: Submission): void {
     const status = result.status === "queued" || result.status === "verifying" ? "pending" : result.status;
-    // XP, the level and unlocks feed the finish card's reward reel; only a verified run has earned them.
-    const progression = status === "verified" ? runProgression(result) : {};
     if (status === "verified" && result.pb) this.dependencies.verifiedBest?.();
     const announcer = result.announcer === "pb" || result.announcer === "wr" ? { announcer: result.announcer } : {};
     const daily = this.dependencies.dailyLine?.(result, session.identity) ?? null;
     this.status(session, status, {
-      ...progression,
       id: result.id,
       progress: result.progress,
       rank: result.rank,
+      ...(result.rankOf ? { rankOf: result.rankOf } : {}),
       ...(rankChange(result) ? { prevRank: result.prevRank } : {}),
       time: result.time,
       pb: result.pb,
@@ -887,7 +1088,18 @@ export class NativeRunService {
       ...(result.gauntlet ? { gauntlet: result.gauntlet } : {}),
       ...(daily ? { daily: daily.text, dailyGood: daily.good } : {}),
     });
+    // After its status: the card says "world record" before the rows start.
+    if (status === "verified" && !session.quiet && !session.accountBlocked && this.active(session))
+      this.dependencies.verified?.(session.generation, result, session.identity);
   }
+}
+
+function wakeCall(): { now: Promise<void>; end: () => void } {
+  let end = () => {};
+  const now = new Promise<void>((resolve) => {
+    end = resolve;
+  });
+  return { now, end };
 }
 
 /** A finished attempt rebuilt from its stored record: same account, identity, tokens and gaps, and no statuses. */

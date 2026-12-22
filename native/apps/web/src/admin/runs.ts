@@ -87,6 +87,7 @@ function clientCell(d: RunDiagnostics | null | undefined, client: RunClient | un
     ["Web build", d.web?.replace(/^\/assets\//, "") ?? null],
     ["Engine", d.wasm?.replace("bunnyhop-web/", "") ?? null],
     ["FPS", d.fps !== undefined ? `${d.fps} average, frame p99 ${i.frameP99 ?? "?"} ms, worst ${i.worstFrame ?? "?"} ms` : null],
+    ["GPU", i.gpuP50 !== undefined ? `${i.gpuP50} ms behind (p95 ${i.gpuP95 ?? "?"}, max ${i.gpuMax ?? "?"}), ${i.gpuFirst ?? "?"} ms in the first minute` : null],
     ["Long tasks", i.longTasks !== undefined ? String(i.longTasks) : null],
     ["Stalls", d.stalls?.n ? stallText(d.stalls) : null],
     ["Graphics", d.play?.gfx ? gfxText(d.play.gfx) : null],

@@ -1,7 +1,8 @@
 // Map imagery: in-engine renders (tools/thumbs/render.ts → maps/thumbs/, listed in maps/index.json) with GameBanana
 // screenshots as gallery extras and fallback.
-//   - every map in the index has a tiny blurred placeholder (LQIP, a ~150-byte WebP data URI in index.json), shown
-//     instantly while the real image streams in, so cards never fall back to the gradient + initials;
+//   - every map in the index has a tiny blurred placeholder (LQIP, a ~150-byte WebP data URI), shown while the real
+//     image streams in instead of the gradient + initials. Placeholders and gallery pictures are a file of their own
+//     (/index-art.json, loadMapArt), after the list every page waits for: boxes made before it get theirs when it lands;
 //   - grid cards use the 480×270 card render, big art (hero panel, loading screen, featured card) the 1280×720 hero;
 //   - images load lazily when the box nears the viewport (IntersectionObserver);
 //   - maps not in the index (or remote URLs) still get the per-map gradient + initials and a blurred preview cached
@@ -34,6 +35,33 @@ const registry = new Map<string, MapImages>();
 /** Index entries (maps/index.json) → image lookup by map name. */
 export function registerMapImages(maps: ({ name: string } & MapImages)[]): void {
   for (const m of maps) registry.set(m.name, { thumbnail: m.thumbnail, hero: m.hero, lqip: m.lqip, shots: m.shots, screenshots: m.screenshots });
+}
+
+/** What /index-art.json has for a map (tools/scripts/map-index-files.ts ART_FIELDS). */
+type MapArtEntry = Pick<MapImages, "lqip" | "shots" | "screenshots">;
+
+/** Things to do once the art file is in; null: nothing to wait for. */
+let waiting: (() => void)[] | null = null;
+
+/** Fetches the placeholders and gallery pictures of the maps just registered. Without them cards show their initials. */
+export function loadMapArt(): void {
+  if (waiting) return;
+  waiting = [];
+  void fetch("/index-art.json", { priority: "low" } as RequestInit)
+    .then((r) => (r.ok ? (r.json() as Promise<{ maps: Record<string, MapArtEntry> }>) : null))
+    .then((j) => j && registerMapArt(j.maps), () => {})
+    .finally(() => {
+      const then = waiting ?? [];
+      waiting = null;
+      for (const fn of then) fn();
+    });
+}
+
+export function registerMapArt(maps: Record<string, MapArtEntry>): void {
+  for (const [name, art] of Object.entries(maps)) {
+    const m = registry.get(name);
+    if (m) Object.assign(m, art);
+  }
 }
 
 export function mapImages(name: string): MapImages | null {
@@ -144,12 +172,14 @@ export function mapArt(name: string, url: string | null | undefined, o: { eager?
   const reg = registry.get(name);
   const src = (size === "hero" ? (reg?.hero ?? reg?.thumbnail) : (reg?.thumbnail ?? reg?.hero)) ?? url ?? null;
   if (!src) return art;
-  const lq = reg?.lqip ?? cachedLqip(src);
-  if (lq) {
-    art.append(h("img.lqip", { src: lq, alt: "", "aria-hidden": "true", decoding: "async" }));
+  const placeholder = (lq: string | null | undefined) => {
+    if (!lq) return false;
+    art.querySelector(".card-initials")!.after(h("img.lqip", { src: lq, alt: "", "aria-hidden": "true", decoding: "async" }));
     art.classList.add("has-lqip");
-  }
-  const storePreview = !reg?.lqip;
+    return true;
+  };
+  if (!placeholder(reg?.lqip ?? cachedLqip(src))) waiting?.push(() => !art.classList.contains("loaded") && placeholder(registry.get(name)?.lqip));
+  const storePreview = !reg; // (the index's maps bring their own)
   if (o.eager) showImage(art, src, storePreview, o.priority);
   else {
     art.dataset.lazy = "";
@@ -164,8 +194,15 @@ export function mapArt(name: string, url: string | null | undefined, o: { eager?
  */
 export function mapGallery(name: string, url: string | null | undefined, o: { className?: string } = {}): HTMLElement {
   const art = mapArt(name, url, { eager: true, size: "hero", className: o.className });
+  if (waiting) waiting.push(() => addGallery(art, name, url));
+  else addGallery(art, name, url);
+  return art;
+}
+
+/** The gallery's buttons, dots and keys on a hero box, when the map has more than the one picture. */
+function addGallery(art: HTMLElement, name: string, url: string | null | undefined): void {
   const images = galleryOf(name, url);
-  if (images.length < 2) return art;
+  if (images.length < 2) return;
   const engine = new Set(registry.get(name)?.shots ?? []);
   let i = Math.max(0, images.indexOf(art.dataset.src ?? ""));
   const dots = images.map((src, k) =>
@@ -198,7 +235,6 @@ export function mapGallery(name: string, url: string | null | undefined, o: { cl
   });
   art.append(btn(-1), btn(1), h("div.gal-dots", null, ...dots), label);
   dots[i]?.classList.add("on");
-  return art;
 }
 
 /** Starts lazy loading for art boxes inside `root` (call once they are in the DOM). */
@@ -209,16 +245,20 @@ export function observeThumbs(root: ParentNode): void {
   }
 }
 
+/** Pictures warmed ahead: the first screens of the map list. The rest load as rows come near the view (observeThumbs). */
+export const PREFETCH_THUMBS = 60;
+
 let prefetched = false;
 /**
- * Warms the HTTP cache for thumbnails while the home screen is idle, so the map browser opens with images.
- * Maps in the index prefetch their (small, local) card render instead of the URL passed in.
+ * Warms the HTTP cache with the first maps' card renders (`maps` in the order the list shows them) while the home
+ * screen is idle, so the map browser opens with images. Not every map's: that was ~1,200 requests and 17 MB on each
+ * first visit. Nothing with the browser's data saver on.
  */
-export function prefetchThumbs(urls: (string | null | undefined)[], concurrency = 6): void {
+export function prefetchThumbs(maps: { name: string; url?: string | null }[], concurrency = 6): void {
   if (prefetched) return;
   prefetched = true;
-  const cards = [...registry.values()].map((m) => m.thumbnail);
-  const queue = [...new Set((registry.size ? cards : urls).filter((u): u is string => !!u))];
+  if ((navigator as Navigator & { connection?: { saveData?: boolean } }).connection?.saveData) return;
+  const queue = prefetchList(maps);
   const next = () => {
     const url = queue.shift();
     if (!url) return;
@@ -232,4 +272,15 @@ export function prefetchThumbs(urls: (string | null | undefined)[], concurrency 
     img.src = url;
   };
   for (let i = 0; i < concurrency; i++) next();
+}
+
+/** The first PREFETCH_THUMBS pictures of `maps`: the index's (small, local) card render, else the URL given. */
+export function prefetchList(maps: { name: string; url?: string | null }[]): string[] {
+  const urls = new Set<string>();
+  for (const m of maps) {
+    if (urls.size >= PREFETCH_THUMBS) break;
+    const url = registry.get(m.name)?.thumbnail ?? m.url;
+    if (url) urls.add(url);
+  }
+  return [...urls];
 }

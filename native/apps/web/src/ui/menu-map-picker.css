@@ -1,0 +1,51 @@
+/* Main menu maps (ui/menu-map-picker.ts): a panel down the right side; on a phone, a sheet over the lower part. What the
+   panel leaves free is the menu's own background, the preview. */
+dialog.acct-dialog.mmp { position: fixed; inset: 0 0 0 auto; width: min(31rem, 100vw); max-width: none; height: 100dvh; max-height: none; margin: 0; border-width: 0 0 0 1px; border-radius: 0; }
+dialog.acct-dialog.mmp::backdrop { background: none; }
+dialog[open].acct-dialog.mmp { animation-name: mmp-in; }
+@keyframes mmp-in { from { opacity: 0; transform: translateX(2rem); } }
+body.menu-maps-open #menu, body.menu-maps-open #overlay::after, body.menu-maps-open #grid-bg { opacity: 0 !important; transition: opacity 0.25s ease; }
+
+.mmp-body { display: flex; flex-direction: column; gap: var(--sp-3); padding: var(--sp-2) 1.2rem 1.4rem; }
+.mmp-body .set-row { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-3); min-height: 0; padding: 0; background: none; border: 0; }
+.mmp-note { margin: 0; color: var(--dim); font-size: var(--fs-sm); line-height: 1.45; }
+.mmp-note:empty { display: none; }
+.mmp-off { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-3); color: var(--text); }
+
+.mmp-turns { display: flex; flex-direction: column; gap: var(--sp-3); }
+.mmp-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
+.mmp-list li { display: flex; align-items: center; gap: var(--sp-1); min-width: 0; border-radius: var(--radius-sm); background: var(--raise); }
+.mmp-list li.on { background: var(--accent-soft); }
+.mmp-no { flex: none; width: 1.7rem; text-align: right; color: var(--dim); font-size: var(--fs-sm); font-variant-numeric: tabular-nums; }
+.mmp-no:empty { display: none; }
+.mmp-show { flex: 1; min-width: 0; display: flex; align-items: center; gap: var(--sp-3); padding: 0.3rem 0.4rem; border: 0; background: none; color: var(--text); text-align: left; border-radius: var(--radius-sm); }
+.mmp-show:not(:disabled) { cursor: pointer; }
+.mmp-show > span { min-width: 0; display: flex; flex-direction: column; }
+.mmp-show b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--fs-md); font-weight: 650; }
+.mmp-show small { color: var(--dim); font-size: var(--fs-xs); }
+.mmp-list li.on small { color: var(--accent); }
+.mmp-thumb { flex: none; width: 4.2rem; aspect-ratio: 16 / 9; border-radius: var(--r-1); }
+.mmp-thumb::after { display: none; }
+.mmp-move { flex: none; display: grid; place-items: center; width: 2rem; height: 2.2rem; padding: 0; border: 0; background: none; color: var(--dim); border-radius: var(--radius-sm); cursor: pointer; }
+.mmp-move:hover:not(:disabled) { color: var(--text); background: var(--raise-2); }
+.mmp-move:disabled { opacity: 0.25; cursor: default; }
+.mmp-move:not(:last-child) svg { transform: rotate(90deg); }
+:is(.mmp-show, .mmp-move):focus-visible { outline: none; box-shadow: var(--ring); }
+
+.mmp-search { width: 100%; box-sizing: border-box; padding: 0.55rem 0.8rem; font-size: var(--fs-md); }
+.mmp-found { display: flex; flex-direction: column; gap: var(--sp-4); }
+.mmp-found h3 { margin: 0 0 var(--sp-2); font-size: var(--fs-sm); font-weight: 650; color: var(--dim); }
+.mmp .map-tiles { --tiles: 3; gap: var(--sp-3) var(--sp-2); }
+.mmp-tile .map-tile-name { font-size: var(--fs-sm); }
+.mmp-tile .map-tile-sub { font-size: var(--fs-xs); }
+.mmp-tile { position: relative; }
+.mmp-tile:disabled { cursor: default; }
+.mmp-tile:disabled .map-tile-art { opacity: 0.35; }
+.mmp-tile:disabled .map-tile-name { color: var(--dim); }
+.mmp-mark { position: absolute; top: 0.3rem; right: 0.3rem; min-width: 1.35rem; box-sizing: border-box; padding: 0 0.3rem; border-radius: var(--r-1); background: var(--accent); color: var(--accent-ink); font-size: var(--fs-sm); font-weight: 750; line-height: 1.35rem; text-align: center; font-variant-numeric: tabular-nums; }
+
+@media (max-width: 40rem) {
+  dialog.acct-dialog.mmp { inset: auto 0 0; width: 100vw; height: 62dvh; border-width: 1px 0 0; border-radius: var(--radius-lg) var(--radius-lg) 0 0; }
+  .mmp-turns .is-seg { flex-wrap: wrap; row-gap: var(--sp-2); }
+  @keyframes mmp-in { from { opacity: 0; transform: translateY(2rem); } }
+}

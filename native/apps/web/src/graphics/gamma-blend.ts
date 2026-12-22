@@ -25,6 +25,7 @@
 // so it costs a few draws, not a second walk over the scene.
 import * as THREE from "three";
 import { FullScreenQuad } from "three/addons/postprocessing/Pass.js";
+import { compileFor } from "./warm-programs";
 
 /** Tags a map material as blended (drawn by GammaBlend in the HDR looks). */
 export function markGammaBlend<M extends THREE.Material>(material: M): M {
@@ -125,6 +126,19 @@ export class GammaBlend {
 
   constructor(private readonly renderer: THREE.WebGLRenderer) {
     this.proxies.matrixWorldAutoUpdate = false;
+  }
+
+  /** Starts compiling the depth copy's program (GraphicsPipeline.compileNext). */
+  compile(): void {
+    compileFor(this.renderer, new THREE.Mesh(new THREE.PlaneGeometry(2, 2), this.depthCopy.material), new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1), new THREE.Scene(), false);
+  }
+
+  /** Another world is drawn now: lets go of the last one (a map without blended surfaces never asks for its own). */
+  reset(): void {
+    this.show();
+    this.world = null;
+    this.proxies.clear();
+    this.standIns.length = 0;
   }
 
   private standInsFor(scene: THREE.Scene): StandIn[] {

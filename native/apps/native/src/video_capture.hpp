@@ -95,7 +95,8 @@ public:
 class VideoCapture {
 public:
     struct Scene {
-        std::string map, style, outfit, loadout;
+        // `continuation`: the loadout's second text (loadout.ts packLoadoutExt).
+        std::string map, style, outfit, loadout, continuation;
         Json settings;
         std::filesystem::path assets, cache;
         BhSettings physics{};

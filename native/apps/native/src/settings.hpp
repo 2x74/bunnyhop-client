@@ -34,6 +34,14 @@ inline const std::set<std::string> styles = {
         "adonly"
 };
 
+// The settings key of a style's own sensitivity (web prefs.styleSens): "styleSensWonly". 0 is the same as Sensitivity.
+inline std::string style_sensitivity_key(const std::string &style) {
+    auto key = "styleSens" + style;
+    constexpr size_t prefix = 9;
+    key[prefix] = char(std::toupper(static_cast<unsigned char>(key[prefix])));
+    return key;
+}
+
 // EZ Scroll ("legit") and Legit Scroll ("scroll"): every hop is a timed press, so
 // perfect-hop feedback means something. With autohop every hop is perfect.
 inline bool scroll_style(const std::string &style) {
@@ -69,7 +77,8 @@ inline Json default_hud_layout_web() {
             {"practice", place(true, 4, 0, .032)},
             {"jhud", place(false, 4, 0, -.06)},
             {"ghostSpeed", place(false, 7, .072, -.262, .9)},
-            {"voice", place(true, 6, .012, -.03)}};
+            {"voice", place(true, 6, .012, -.03)},
+            {"wr", place(false, 2, -.012, .04)}};
 }
 
 // Revision of the viewmodel defaults (viewmodel/defaults.ts VIEWMODEL_REV): 3 is v0.0.29's wider framing, with the
@@ -144,9 +153,14 @@ inline Json default_settings() {
             {"muteAmbience", false},
             {"muteMap", false},
             {"muteInBackground", true},
+            {"audioMuteUnfocused", false},
             {"classicSounds", false},
+            // Which game sounds play: "new" or "old" (sound_sets.hpp).
+            {"audioSounds", "new"},
+            {"audioSpeedNotes", false},
             {"perfectTick", false},
             {"showHopFx", true},
+            {"showPlayers", true},
             {"firstPersonRobe", true},
             {"audioKeySoundsEnabled", false},
             {"audioKeySoundsSet", "thock"},
@@ -192,6 +206,12 @@ inline Json default_settings() {
             {"practiceKeepVelocity", true},
             // Kept checkpoints (web practice.keepCheckpoints, cl_cp_keep): come back on the next visit to the map.
             {"practiceKeepCheckpoints", true},
+            // The save, load and noclip keys under the Practice line (web practice.showKeys).
+            {"practiceShowKeys", true},
+            // Your ping beside the FPS counter in rooms, join and leave lines, and how long a chat line stays.
+            {"hudNetGraph", false},
+            {"hudChatJoins", true},
+            {"hudChatSecs", 12},
             {"hud", true},
             {"crosshair", true},
             {"viewmodel", true},
@@ -343,6 +363,8 @@ inline Json default_settings() {
               {"turnRight", {"ArrowRight"}},
               {"turnFast", {"ArrowUp"}}}}
     };
+    for (const auto &style : styles)
+        result[style_sensitivity_key(style)] = 0;
     result.update(default_window_settings());
 #if __has_include("graphics_settings.hpp")
     result.update(default_graphics_settings());
@@ -350,6 +372,10 @@ inline Json default_settings() {
 #endif
     return result;
 }
+
+// How long a chat line stays up, in whole seconds (web ui/settings.ts CHAT_SECS).
+inline constexpr double chat_line_min_seconds = 3;
+inline constexpr double chat_line_max_seconds = 60;
 
 // Setting keys understood by the C++ HUD. Published with host state for menu capability gating.
 inline Json hud_capabilities() {
@@ -424,6 +450,7 @@ inline Json hud_capabilities() {
              "holdRestartAfter",
              "practiceKeepCheckpoints",
              "showHopFx",
+             "showPlayers",
              "firstPersonRobe",
              "audioKeySoundsEnabled",
              "audioKeySoundsSet",
@@ -432,17 +459,25 @@ inline Json hud_capabilities() {
              "audioPerfectSoundSet",
              "audioPerfectSoundVolume",
              "audioPerfectSoundStreak",
-             "audioPerfectSoundLength"}
+             "audioPerfectSoundLength",
+             "audioSounds",
+             "audioMuteUnfocused",
+             "practiceShowKeys",
+             "hudNetGraph",
+             "hudChatJoins",
+             "hudChatSecs",
+             "audioSpeedNotes"}
     );
 }
 
 // The HUD elements a layout may place. hud.hpp draws them; ui/hud-layout.ts lists them.
 inline const std::set<std::string> hud_elements = {
-        "crosshair",     "map",      "fps",           "timer",     "speed",     "runStats",   "status",   "jumpStats",
-        "strafeTrainer", "splits",   "speedGraph",    "keys",      "health",    "notice",     "replay",   "split",
-        "track",         "stage",    "stats",         "sync",      "ghostKeys", "graph",      "pb",       "chat",
-        "ammo",          "startPre", "strafeOffsets", "firstJump", "longJump",  "spectators", "practice", "jhud",
-        "ghostSpeed",    "voice"
+        "crosshair", "map",       "fps",           "timer",     "speed",      "runStats",
+        "status",    "jumpStats", "strafeTrainer", "splits",    "speedGraph", "keys",
+        "health",    "notice",    "replay",        "split",     "track",      "stage",
+        "stats",     "sync",      "ghostKeys",     "graph",     "pb",         "chat",
+        "ammo",      "startPre",  "strafeOffsets", "firstJump", "longJump",   "spectators",
+        "practice",  "jhud",      "ghostSpeed",    "voice",     "wr"
 };
 
 inline bool valid_bind_code(const std::string &code) {
@@ -491,9 +526,12 @@ inline bool strafe_trainer_enabled(const Json &settings) {
     return trainer == layout.end() ? settings.at("strafeTrainer").get<bool>() : trainer->at("on").get<bool>();
 }
 
+// Well above the number of settings, so a full set always fits in one patch.
+constexpr size_t settings_max_keys = 1024;
+
 // A patch is atomic. Invalid persisted input never silently changes half the controls.
 inline Json patch_settings(const Json &current, const Json &patch, bool switch_layout = true) {
-    if (!patch.is_object() || patch.size() > 256) throw std::runtime_error("Invalid settings object");
+    if (!patch.is_object() || patch.size() > settings_max_keys) throw std::runtime_error("Invalid settings object");
     Json out = current;
     const auto defaults = default_settings();
     for (auto it = patch.begin(); it != patch.end(); ++it) {
@@ -611,8 +649,9 @@ inline Json patch_settings(const Json &current, const Json &patch, bool switch_l
             if (!v.is_string() || (v != "tricks" && v != "quiet"))
                 throw std::runtime_error("Inspect style must be tricks or quiet");
         } else if (key == "audioKeySoundsSet" || key == "audioKeySoundsKeys" || key == "audioPerfectSoundSet"
-                   || key == "audioPerfectSoundLength") {
+                   || key == "audioPerfectSoundLength" || key == "audioSounds") {
             const auto choices = key == "audioKeySoundsSet"    ? std::set<std::string>{"thock", "click", "wood", "blip"}
+                                 : key == "audioSounds"        ? std::set<std::string>{"new", "old"}
                                  : key == "audioKeySoundsKeys" ? std::set<std::string>{"strafe", "movement"}
                                  : key == "audioPerfectSoundSet"
                                          ? std::set<std::string>{"ping", "marimba", "chime", "pop"}
@@ -686,6 +725,8 @@ inline Json patch_settings(const Json &current, const Json &patch, bool switch_l
             if (!v.is_number() || !std::isfinite(v.get<double>()))
                 throw std::runtime_error("Setting must be finite: " + key);
             const auto n = v.get<double>();
+            if (key.starts_with("styleSens") && (n < 0 || n > 100))
+                throw std::runtime_error("A style's sensitivity must be 0-100");
             if ((key == "sensitivity" || key == "verticalSensitivity") && (n < .01 || n > 100))
                 throw std::runtime_error("Sensitivity must be .01–100");
             if ((key == "mYaw" || key == "mPitch") && (n < .001 || n > 1))
@@ -736,6 +777,8 @@ inline Json patch_settings(const Json &current, const Json &patch, bool switch_l
                 throw std::runtime_error("Hide above must be a whole number 0–10000");
             if (key == "holdRestartAfter" && (n != std::floor(n) || n < 0 || n > 60))
                 throw std::runtime_error("Hold after must be a whole number of minutes 0–60");
+            if (key == "hudChatSecs" && (n != std::floor(n) || n < chat_line_min_seconds || n > chat_line_max_seconds))
+                throw std::runtime_error("Chat lines stay 3-60 whole seconds");
             if (key == "fpsLimit" && (n != std::floor(n) || (n != 0 && (n < 30 || n > 1000))))
                 throw std::runtime_error("FPS limit must be 0 or 30–1000");
         }
@@ -831,6 +874,16 @@ inline void fill_new_binds(const Json &saved, Json &out) {
     }
 }
 
+// v0.9.11 split "mute in background": it now means while the window can't be seen, and another window in front has a
+// switch of its own. A setup from before keeps going quiet on alt-tab. The practice keys start on for new players only.
+inline void migrate_new_switches(Json &saved) {
+    if (!saved.contains("audioMuteUnfocused")) {
+        const auto muted = saved.find("muteInBackground");
+        saved["audioMuteUnfocused"] = muted == saved.end() || !muted->is_boolean() || muted->get<bool>();
+    }
+    if (!saved.contains("practiceShowKeys")) saved["practiceShowKeys"] = false;
+}
+
 inline Json load_settings(const std::filesystem::path &file) {
     auto out = default_settings();
     if (!std::filesystem::exists(file)) return out;
@@ -867,6 +920,7 @@ inline Json load_settings(const std::filesystem::path &file) {
 #endif
     keep_saved_display(saved);
     migrate_viewmodel(saved);
+    migrate_new_switches(saved);
     bool backed_up = false;
     for (auto entry = saved.begin(); entry != saved.end(); ++entry) {
         if (entry.key() == "binds" && entry->is_object()) {

@@ -16,6 +16,8 @@ class ActorWarmup {
         std::mutex mutex;
         std::condition_variable changed;
         bool stop = false, failed = false, budget = false;
+        // The worker holds an actor it hasn't finished.
+        bool working = false;
         std::unordered_map<std::string, std::shared_ptr<Work>> cache;
         std::deque<std::shared_ptr<Work>> queue;
     };
@@ -28,7 +30,7 @@ class ActorWarmup {
     std::unordered_map<std::string, Admission> actors;
 
     static bool same_look(const native_render::Actor &a, const native_render::Actor &b) {
-        return a.outfit == b.outfit && a.loadout == b.loadout && a.frame.weapon == b.frame.weapon
+        return a.outfit == b.outfit && a.loadout == b.loadout && a.charm == b.charm && a.frame.weapon == b.frame.weapon
                && a.emptyHand == b.emptyHand && a.silenced == b.silenced
                && NativeViewmodel::ghost_source_of(a) == NativeViewmodel::ghost_source_of(b);
     }
@@ -37,6 +39,7 @@ class ActorWarmup {
         return nlohmann::json{
                 actor.outfit,
                 actor.loadout,
+                actor.charm,
                 actor.frame.weapon,
                 actor.emptyHand,
                 actor.silenced,
@@ -141,6 +144,7 @@ class ActorWarmup {
                     current->queued = false;
                     current.reset();
                 }
+                state->working = bool(current);
                 if (!current) continue;
                 isolated_ready = false;
             }
@@ -156,18 +160,23 @@ class ActorWarmup {
                 current->graphics = std::move(graphics);
                 current->queued = false;
                 current.reset();
+                state->working = false;
             } catch (const std::exception &error) {
                 std::cerr << "Player warm-up: " << error.what() << '\n';
                 std::lock_guard lock(state->mutex);
                 current->failed = true;
                 current->queued = false;
                 current.reset();
+                state->working = false;
             }
         }
     }
 
     void run() {
         SDL_SetCurrentThreadPriority(SDL_THREAD_PRIORITY_LOW);
+        // Two sets of models and their shaders, which only a room with other players needs. Built for everyone, they
+        // also held up leaving the map while the driver finished compiling.
+        if (!frame_budget()) return;
         try {
             Pass isolated(isolatedContext, assets);
             Pass shared(context, assets);
@@ -225,6 +234,7 @@ public:
             work->queued = false;
             return true;
         });
+        if (state->queue.empty() && !state->working) return;
         state->budget = true;
         state->changed.notify_one();
     }
@@ -248,6 +258,7 @@ public:
         auto fallback = actor;
         fallback.outfit = "outfit-cream";
         fallback.loadout.clear();
+        fallback.charm.clear();
         fallback.frame.weapon = 1;
         fallback.emptyHand = false;
         fallback.silenced = false;

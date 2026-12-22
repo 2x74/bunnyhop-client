@@ -1,3 +1,4 @@
+import { saveItem } from "../storage-guard";
 import { SIGN_IN_HELP } from "./account-copy";
 // Guest-first account chip: avatar, display name and level; clicking it opens the account panel (ui/account-panel.ts:
 // name, sign-in methods, sign out). Guests also get "Save progress", which opens the panel at the sign-in methods.
@@ -56,7 +57,7 @@ export function accountChip(o: { quiet?: boolean } = {}): HTMLElement {
   paint(api.available() ? lastKnownMe() : null);
   const load = () =>
     void me().then((u) => {
-      if (u && u.name !== localStorage.getItem(NAME_LOCAL_KEY)) localStorage.setItem(NAME_LOCAL_KEY, u.name);
+      if (u && u.name !== localStorage.getItem(NAME_LOCAL_KEY)) saveItem(NAME_LOCAL_KEY, u.name);
       // Always painted, attached or not: screens built for a view transition (menu.ts render) are attached after this
       // resolves, and skipping the paint then left the chip in its first, signed-out look.
       paint(u);

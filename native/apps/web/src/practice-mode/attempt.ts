@@ -172,7 +172,7 @@ export function submitSegmentedProblem(o: {
   loads: number;
   /** session.ts practiceReplayLoss: why the recording doesn't play back to here, or null. */
   replayLoss: string | null;
-  /** A checkpoint on the path was saved in an attempt that can't count, or the path holds another replay's commands. */
+  /** A checkpoint on the path was saved in an attempt that can't count, or the path holds another replay's commands or turns at two turn speeds. */
   tainted: boolean;
   spawn: boolean;
   slowed: boolean;
@@ -187,7 +187,7 @@ export function submitSegmentedProblem(o: {
   if (o.spawn) return "the start point doesn't count";
   if (o.slowed) return "timescale was used";
   if (o.replayLoss) return o.replayLoss;
-  if (o.tainted) return "a checkpoint on this run came from an attempt that doesn't count";
+  if (o.tainted) return "a checkpoint on this run came from an attempt that doesn't count, or its turn speed was changed";
   if (o.tooLong) return "too long for the leaderboard";
   if (!o.loads) return "no checkpoint was loaded";
   return null;

@@ -24,7 +24,7 @@ const welcome = (id: string, map = "bhop_eazy"): Extract<ServerMsg, { t: "welcom
   players: [{ slot: 0, id: "me", name: "Player", style: "autohop" } as never],
   metas: {},
 });
-function fixture(ensureAccount: () => Promise<boolean> = async () => true) {
+function fixture(ensureAccount: () => Promise<boolean> = async () => true, chatJoins = () => true) {
   let now = 0;
   const handlers: RoomHandlers[] = [],
     sent: MenuMessage[] = [],
@@ -42,6 +42,7 @@ function fixture(ensureAccount: () => Promise<boolean> = async () => true) {
   };
   const service = new NativeRoomService({
     ensureAccount,
+    chatJoins,
     connect: (_id, h) => {
       handlers.push(h);
       return transport;
@@ -57,8 +58,9 @@ function fixture(ensureAccount: () => Promise<boolean> = async () => true) {
     poses,
     batches,
     closed,
-    advance: () => {
-      now += 50;
+    transport,
+    advance: (ms = 50) => {
+      now += ms;
     },
   };
 }
@@ -596,6 +598,86 @@ test("a reconnect keeps watching the same player, and quiet joins make no sound 
     expect(joins()).toBe(0);
     f.handlers[0].message({ t: "join", player: { slot: 7, id: "new", name: "New", style: "autohop" } } as never);
     expect(joins()).toBe(1);
+  } finally {
+    f.service.leave();
+  }
+});
+
+test("join and leave lines, and their sound, follow their setting", async () => {
+  let shown = false;
+  const f = fixture(undefined, () => shown);
+  try {
+    await f.service.join("test");
+    f.handlers[0].message(welcome("test"));
+    const comeAndGo = (slot: number) => {
+      const before = f.sent.length;
+      f.handlers[0].message({ t: "join", player: { slot, id: `p${slot}`, name: "New", style: "autohop" } } as never);
+      f.handlers[0].message({ t: "leave", slot, name: "New" } as never);
+      return f.sent
+        .slice(before)
+        .filter((m) => m.type === "chatLine" || (m.type === "audioCue" && m.id === "player_join"));
+    };
+    expect(comeAndGo(6)).toEqual([]);
+    expect(f.service.view.players.some((p) => p.slot === 6)).toBe(false);
+    shown = true;
+    expect(comeAndGo(7)).toHaveLength(3);
+  } finally {
+    f.service.leave();
+  }
+});
+
+test("the chat key line shows in a player's first rooms and goes for good once they open the chat", async () => {
+  const kept = { local: globalThis.localStorage, session: globalThis.sessionStorage };
+  const storage = () => {
+    const values = new Map<string, string>();
+    return {
+      getItem: (key: string) => values.get(key) ?? null,
+      setItem: (key: string, value: string) => void values.set(key, value),
+    } as unknown as Storage;
+  };
+  globalThis.localStorage = storage();
+  globalThis.sessionStorage = storage();
+  const f = fixture();
+  const lines = () => f.sent.flatMap((m) => (m.type === "chatKeyLine" ? [m.text] : []));
+  try {
+    await f.service.join("test");
+    f.handlers[0].message(welcome("test"));
+    expect(lines()).toEqual(["Set a chat key in Settings → Keys to chat"]);
+    f.service.leave();
+    expect(lines()).toHaveLength(2);
+    expect(lines()[1]).toBe("");
+    await f.service.join("other");
+    f.handlers[1].message(welcome("other"));
+    f.service.chatOpened();
+    f.service.leave();
+    await f.service.join("third");
+    f.handlers[2].message(welcome("third"));
+    expect(lines()).toHaveLength(4);
+  } finally {
+    f.service.leave();
+    globalThis.localStorage = kept.local;
+    globalThis.sessionStorage = kept.session;
+  }
+});
+
+test("the game hears your ping when it changes, at most once a second", async () => {
+  const f = fixture();
+  const pings = () =>
+    f.sent.flatMap((m) => (m.type === "roomEvent" && m.event.t === "nativePing" ? [m.event.ms as number] : []));
+  try {
+    await f.service.join("test");
+    f.service.flush();
+    f.transport.rtt = 31.6;
+    f.handlers[0].message(welcome("test"));
+    f.service.flush();
+    f.transport.rtt = 45;
+    f.service.flush();
+    expect(pings()).toEqual([32]);
+    f.advance(1000);
+    f.service.flush();
+    f.advance(1000);
+    f.service.flush();
+    expect(pings()).toEqual([32, 45]);
   } finally {
     f.service.leave();
   }

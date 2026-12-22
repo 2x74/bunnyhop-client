@@ -102,6 +102,7 @@ class NativeAvatarStage {
         actor.opacity = 1;
         actor.outfit = spec.outfit;
         actor.loadout = spec.loadout;
+        actor.charm = spec.continuation;
         actor.frame.weapon = spec.hand == Hand::gun && models.gun_slot(spec.gun) ? models.gun_slot(spec.gun) : 1;
         actor.emptyHand = spec.hand == Hand::none;
         return actor;

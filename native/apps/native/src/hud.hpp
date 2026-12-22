@@ -703,6 +703,7 @@ public:
         if (context_map_ != map || context_style_ != style || context_track_ != track) {
             extras.personal_best.reset();
             extras.pb.assign("");
+            extras.world_record.assign("");
             extras.place.assign("");
             context_map_ = map;
             context_style_ = style;
@@ -857,6 +858,14 @@ public:
         speed_history.clear();
         split_line.clear();
         delta_line.clear();
+    }
+
+    // `delta` is how far the split is from your best run's, without one when there is nothing to compare with.
+    void split_reached(unsigned count, double seconds, std::optional<double> delta) {
+        std::array<char, 100> split{}, difference{};
+        std::snprintf(split.data(), split.size(), "Split %u  %.3fs", count, seconds);
+        if (delta) std::snprintf(difference.data(), difference.size(), "%+.3fs", *delta);
+        set_run_comparison(split.data(), difference.data(), delta && *delta <= 0);
     }
 
     void set_run_comparison(const std::string &split, const std::string &delta, bool good = false) {
@@ -1331,7 +1340,8 @@ public:
             const size_t maximum = size_t(std::max(1.f, std::min(most_rows, (h - 230) / step)));
             if (rows.size() > maximum) rows.erase(rows.begin(), rows.end() - maximum);
         }
-        const float top = h - 110 - float(rows.size()) * step - (typing ? 70.f : 0.f);
+        const float bottom = h - 110;
+        const float top = bottom - float(rows.size()) * step - (typing ? 70.f : 0.f);
         const auto &place = prefs_.layout[native::hud_index("chat")];
         const float box_height =
                 float(std::max<size_t>(rows.size(), editing_ ? 1 : 0)) * step + (typing ? 75.f : 0.f) + 18;
@@ -1353,6 +1363,10 @@ public:
                 box * element_scale * scale,
                 box_height * element_scale * scale
         };
+        if (editor && !typing && !editor->key_line.empty()) {
+            constexpr float below_log = 12, size = 13;
+            text(25, bottom + below_log, editor->key_line, size, dim);
+        }
         const bool has_text =
                 std::any_of(rows.begin(), rows.end(), [](const ChatRow &row) { return !row.text.empty(); });
         if (has_text || typing || editing_)
@@ -1733,6 +1747,7 @@ private:
     static constexpr float fps_from_right = 135;
     static constexpr float fps_top = 20;
     static constexpr float pb_below_fps = 22;
+    static constexpr float wr_below_pb = 20;
     static constexpr float timer_from_bottom = 154;
     static constexpr float status_above_timer = 32;
     static constexpr float speed_from_bottom = 105;
@@ -1913,13 +1928,26 @@ private:
         {
             const auto [x, y] = place("fps", w - fps_from_right, fps_top);
             native::HudLabel<32> label;
-            label.format("%.0f FPS", fps);
-            text(x, y, label.view(), 14, dim);
+            if (prefs_.net_graph && extras.ping)
+                label.format("%.0f FPS \xC2\xB7 %u ms", fps, *extras.ping);
+            else
+                label.format("%.0f FPS", fps);
+            // With a ping beside it the counter can outgrow its corner; it moves left rather than off the screen.
+            constexpr float size = 14, from_edge = 8;
+            const float label_width = float(label.view().size()) * size * atlas_advance_per_size * element_scale;
+            text(std::min(x, w - from_edge - label_width), y, label.view(), size, dim);
         }
-        if (extras.pb.empty()) return;
         // The best time sits under the FPS counter, or in its place when the counter is off.
-        const auto [x, y] = place("pb", w - fps_from_right, fps_top + (fps_shown ? pb_below_fps : 0));
-        text(x, y, extras.pb.view(), 13, dim);
+        float best_time_top = fps_top + (fps_shown ? pb_below_fps : 0);
+        if (!extras.pb.empty()) {
+            const auto [x, y] = place("pb", w - fps_from_right, best_time_top);
+            text(x, y, extras.pb.view(), 13, dim);
+            const auto &pb_place = layout_place("pb");
+            if (!pb_place || pb_place->visible || editing_) best_time_top += wr_below_pb;
+        }
+        if (extras.world_record.empty() || !personal_element_on("wr")) return;
+        const auto [x, y] = place("wr", w - fps_from_right, best_time_top);
+        text(x, y, extras.world_record.view(), 13, dim);
     }
 
     // The run status ("IN START", "READY") sits over the timer, as in v0.5.1, and follows it unless it has a place
@@ -2003,7 +2031,7 @@ private:
 
     bool lesson_ = false;
 
-    // These two are off until the player turns them on, even in a layout that doesn't list them.
+    // Off until the player turns them on, even in a layout that doesn't list them.
     bool personal_element_on(std::string_view id) const {
         const auto &entry = layout_place(id);
         return editing_ || (entry && entry->visible);

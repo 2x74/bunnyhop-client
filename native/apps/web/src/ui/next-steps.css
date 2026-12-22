@@ -1,0 +1,11 @@
+/* Next up: the level and the rank title after this one (ui/next-steps.ts). */
+.ach-next { display: flex; flex-direction: column; margin-top: var(--sp-3); }
+.ach-step { display: grid; grid-template-columns: 6.5rem minmax(0, 1fr) auto; align-items: center; gap: var(--sp-3); min-height: 2.2rem; padding: 0.2rem 0.3rem; border-bottom: 1px solid var(--ink-3); font-size: var(--fs-sm); }
+.ach-step b { font-weight: 650; color: var(--c, var(--cream)); }
+.ach-step span:not(.ach-bar) { color: var(--cream-2); }
+.pf-ov.is-fresh > .pf-next { align-self: stretch; }
+@container (max-width: 30rem) {
+  .ach-step { grid-template-columns: minmax(0, 1fr) auto; gap: 0 var(--sp-3); padding: 0.45rem 0.3rem; }
+  .ach-step .ach-bar { grid-area: 1 / 2; }
+  .ach-step span:not(.ach-bar) { grid-area: 2 / 1 / auto / -1; font-size: var(--fs-xs); }
+}

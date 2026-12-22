@@ -38,7 +38,7 @@ export interface SsjPrefs {
   minGain: number;
 }
 
-/** Off until the player turns it on (!ssj or Settings → HUD → Jump stats); the plugins' common fields on. */
+/** Off until the player turns it on (!ssj or Settings → Trainer & stats → Jump stats); the plugins' common fields on. */
 export const DEFAULT_SSJ: SsjPrefs = {
   chat: false,
   mode: "sixth",

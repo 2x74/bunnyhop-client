@@ -1,0 +1,37 @@
+# Ten map changes, then memory in play. Run it once first so that the maps are on disk.
+wait ready
+map bhop_eazy
+wait map bhop_eazy
+resume
+wait play
+sleep 3
+mark first-map
+sleep 3
+mark end
+map bhop_badges
+wait map bhop_badges
+map bhop_arcane_v1
+wait map bhop_arcane_v1
+map bhop_eazy
+wait map bhop_eazy
+map bhop_badges
+wait map bhop_badges
+map bhop_arcane_v1
+wait map bhop_arcane_v1
+map bhop_eazy
+wait map bhop_eazy
+map bhop_badges
+wait map bhop_badges
+map bhop_arcane_v1
+wait map bhop_arcane_v1
+map bhop_badges
+wait map bhop_badges
+map bhop_eazy
+wait map bhop_eazy
+resume
+wait play
+sleep 3
+mark after-ten
+sleep 3
+mark end
+quit

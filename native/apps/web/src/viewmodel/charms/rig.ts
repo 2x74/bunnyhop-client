@@ -39,6 +39,8 @@ export interface CharmPose {
   at: V3;
   colliders: readonly Collider[];
   clouds?: readonly CloudInput[];
+  /** Which side of the knot the charm belongs on (physics.ts ChainInput.side). */
+  side?: number;
 }
 
 export interface CharmInput {
@@ -151,7 +153,7 @@ export class CharmRig {
     if (!def) return;
     const B = pose.bone, at = pose.at;
     const anchor: V3 = [B[0] * at[0] + B[1] * at[1] + B[2] * at[2] + B[3], B[4] * at[0] + B[5] * at[1] + B[6] * at[2] + B[7], B[8] * at[0] + B[9] * at[1] + B[10] * at[2] + B[11]];
-    this.chain.update({ dt, anchor, yaw: s.yaw, pitch: s.pitch, velocity: s.velocity, colliders: pose.colliders, clouds: pose.clouds });
+    this.chain.update({ dt, anchor, yaw: s.yaw, pitch: s.pitch, velocity: s.velocity, colliders: pose.colliders, clouds: pose.clouds, side: pose.side });
     const o = this.chain.out;
     const p = (i: number): V3 => [o[i * 3], o[i * 3 + 1], o[i * 3 + 2]];
     const bm = this.bm;
@@ -275,6 +277,12 @@ export class CharmRig {
         const u = t % life.rate;
         const f = u < 0.14 ? Math.max(life.amount, Math.abs(Math.cos((Math.PI * u) / 0.14))) : 1;
         sc = [1, 1, f];
+        break;
+      }
+      case "tick": {
+        // Clockwork: still, then one step round in 60 ms with a hair of overshoot.
+        const n = Math.floor(t / life.rate), u = Math.min(1, (t - n * life.rate) / 0.06);
+        ang = life.amount * (n - 1 + u + 0.35 * Math.sin(Math.PI * u) * u);
         break;
       }
       case "bob":

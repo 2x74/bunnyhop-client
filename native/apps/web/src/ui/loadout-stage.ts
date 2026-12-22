@@ -54,6 +54,7 @@ import { bunnyParts } from "../player/bunny/prebuild-parts";
 import { hasBunnyGeometry } from "../player/bunny/mesh";
 import { hasHatGeometry } from "../player/bunny/hats";
 import { hasBackGeometry } from "../player/bunny/backs";
+import { hasWear } from "../player/bunny/wear";
 import { loadoutFor } from "../loadout";
 import { menuIdleAllowed, onMenuMapStart } from "./menu-work";
 import { loadThumb, pruneThumbs, saveThumb } from "./thumb-store";
@@ -142,7 +143,7 @@ if (typeof document !== "undefined")
 function bunnyReady(outfit: string | null | undefined, l: CosmeticLoadout): boolean {
   try {
     const p = bunnyParts(outfit, l);
-    return hasBunnyGeometry(p.key) && (!p.hat || hasHatGeometry(p.hat)) && (!p.back || hasBackGeometry(p.back.key));
+    return hasBunnyGeometry(p.key) && (!p.hat || hasHatGeometry(p.hat)) && (!p.back || hasBackGeometry(p.back.key)) && (!p.wear || hasWear(p.wear.key));
   } catch {
     return true;
   }

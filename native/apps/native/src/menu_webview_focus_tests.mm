@@ -3,6 +3,7 @@
 #include "menu_webview.hpp"
 #include "window_sdl.hpp"
 #include <Cocoa/Cocoa.h>
+#import <WebKit/WebKit.h>
 #include <cassert>
 #include <iostream>
 #include <string>
@@ -64,6 +65,39 @@ void check_mode(const std::string &mode) {
     SDL_DestroyWindow(window);
 }
 
+// A menu page whose process dies is loaded again; one that keeps dying is reported instead.
+void check_reload() {
+    SDL_Window *window = SDL_CreateWindow("Bunnyhop menu reload test", 800, 600, SDL_WINDOW_HIDDEN);
+    assert(window);
+    {
+        native::MenuWebView menu(window,
+                                 "<!doctype html><html><head></head><body><script>"
+                                 "webkit.messageHandlers.bunnyhop.postMessage({type:'ready'})"
+                                 "</script></body></html>");
+        const auto wait_for = [&](const std::string &type) {
+            const auto deadline = SDL_GetTicks() + 15000;
+            while (SDL_GetTicks() < deadline) {
+                pump();
+                [NSRunLoop.currentRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:.01]];
+                for (const auto &message : menu.drain_messages())
+                    if (message.find('"' + type + '"') != std::string::npos) return true;
+            }
+            return false;
+        };
+        WKWebView *page = nil;
+        for (NSView *view in cocoa_window(window).contentView.subviews)
+            if ([view isKindOfClass:WKWebView.class]) page = (WKWebView *)view;
+        assert(page && wait_for("ready"));
+        for (int death = 0; death < 3; ++death) {
+            [page.navigationDelegate webViewWebContentProcessDidTerminate:page];
+            assert(wait_for("ready"));
+        }
+        [page.navigationDelegate webViewWebContentProcessDidTerminate:page];
+        assert(wait_for("menuError"));
+    }
+    SDL_DestroyWindow(window);
+}
+
 } // namespace
 
 int main() {
@@ -74,6 +108,7 @@ int main() {
         }
         for (const char *mode : {"windowed", "borderless", "fullscreen"})
             check_mode(mode);
+        check_reload();
         SDL_Quit();
     }
 }

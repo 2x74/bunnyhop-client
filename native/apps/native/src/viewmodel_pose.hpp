@@ -25,6 +25,8 @@ struct KnifeRig {
     // Bones a cancel or chain blend moves, parents first: the arm, the hand and fingers, then the knife.
     std::vector<int> blend;
     std::vector<int> hand, helper, knife;
+    // Everything the right arm carries (the knife and its parts too), and the left arm.
+    std::vector<int> right_arm, left_arm;
     std::array<std::array<int, 3>, 5> fingers{};
     int hand_bone = 0, arm_bone = 0, knife_handle = 0, knife_parent = 0;
     // Handedness of (axis, width, normal) on this rig, fixed from the bind pose.
@@ -108,6 +110,8 @@ inline KnifeRig KnifeRig::from_json(const nlohmann::json &rig) {
     out.hand = rig.at("hand").get<std::vector<int>>();
     out.helper = rig.at("helper").get<std::vector<int>>();
     out.knife = rig.at("knife").get<std::vector<int>>();
+    out.right_arm = rig.value("rightArm", std::vector<int>{});
+    out.left_arm = rig.value("leftArm", std::vector<int>{});
     const char *names[] = {"index", "middle", "ring", "pinky", "thumb"};
     for (size_t k = 0; k < 5; k++)
         out.fingers[k] = rig.at("fingers").at(names[k]).get<std::array<int, 3>>();

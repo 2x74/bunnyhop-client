@@ -9,7 +9,7 @@ export function voiceGroup(_ui: unknown): HTMLElement {
   return empty;
 }
 
-/** Keys → Run's Push to talk row: the game's own voiceRecord bind, as in Settings → Voice chat. */
+/** Keys → Chat and command keys' Push to talk row: the game's own voiceRecord bind, as in Settings → Voice chat. */
 export function pushToTalkRow(ui: Ui, _keysLayout = false): HTMLElement {
   return bindRow(ui, "voiceRecord", "Push to talk");
 }

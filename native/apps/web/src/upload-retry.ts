@@ -1,7 +1,7 @@
 // One look at the runs kept on this device (uploads.ts holds the rules, online.ts the timers). DOM-free, with everything
 // it touches passed in, so apps/web/test/upload-retry.test.ts can play out a refused, waiting and finally accepted run.
 
-import { effectiveFailure, expired, failureOf, failureText, holds, outdatedRefusal, shouldRetry, spendAttempt, tooLongRefusal, type StoredUpload } from "./uploads";
+import { effectiveFailure, expired, failureOf, failureText, holds, interruptedAt, MAX_SEND_ATTEMPTS, MAX_SLOW_ATTEMPTS, outdatedRefusal, shouldRetry, SLOW_RETRY_MS, spendAttempt, tooLongRefusal, type StoredUpload } from "./uploads";
 import { RANKED_MAX_HOURS } from "./run-limits";
 import type { Submission, User } from "./api";
 
@@ -33,6 +33,8 @@ export interface RetryOutcome {
   waiting: boolean;
   /** Some run reached the server. */
   delivered: boolean;
+  /** Look again in this many ms (absent: no need): an upload an earlier page was cut off in is too fresh to send yet, or a run is down to its slow sends. */
+  againIn?: number;
 }
 
 /** Sends every stored run due a retry. Throws only if the store or me() does. */
@@ -47,9 +49,12 @@ export async function retryStored(io: RetryIO): Promise<RetryOutcome> {
     return { waiting: all.some((u) => !expired(u, now) && !io.heldElsewhere(u) && shouldRetry(u, u.account, now)), delivered: false };
   }
   await io.queueLegacy(me);
-  const due = (await io.store.all()).filter((u) => !expired(u, now) && !io.heldElsewhere(u) && shouldRetry(u, me.id, now)).sort((a, b) => a.at - b.at);
+  const kept = await io.store.all();
+  const due = kept.filter((u) => !expired(u, now) && !io.heldElsewhere(u) && shouldRetry(u, me.id, now)).sort((a, b) => a.at - b.at);
   const quiet = due.length > BACKLOG_TOASTS;
   const result: RetryOutcome = { waiting: false, delivered: false };
+  const fresh = kept.filter((u) => !io.heldElsewhere(u)).map((u) => interruptedAt(u, me.id, now)).filter((at) => at !== null);
+  if (fresh.length) result.againIn = Math.min(...fresh) - now;
   let uploaded = 0;
   for (const stored of due) {
     const wasHeld = holds(effectiveFailure(stored, now));
@@ -65,7 +70,11 @@ export async function retryStored(io: RetryIO): Promise<RetryOutcome> {
       // A run that was waiting keeps waiting; the rest have counted this send.
       if (!wasHeld) await io.store.put({ ...u, state: "failed", failure: "network", at: io.now() });
       if (wasHeld || !u.retried) result.waiting = true;
-      else io.sayBad(`Your earlier ${io.label(u)} still hasn't uploaded.`);
+      else if (u.failure !== "too_large" && (u.attempts ?? 0) < MAX_SLOW_ATTEMPTS) {
+        // Said once, when the quick sends are used up; the slow ones go on quietly.
+        if (u.attempts === MAX_SEND_ATTEMPTS) io.sayBad(`Your earlier ${io.label(u)} still hasn't uploaded. It's saved on this device and will be sent again later.`);
+        result.againIn = Math.min(result.againIn ?? Infinity, SLOW_RETRY_MS);
+      } else io.sayBad(`Your earlier ${io.label(u)} still hasn't uploaded.`);
       continue;
     }
     const failure = failureOf(sub);
@@ -108,4 +117,20 @@ export async function retryStored(io: RetryIO): Promise<RetryOutcome> {
   }
   if (quiet && uploaded) io.say(`${uploaded} earlier runs uploaded.`, 8000);
   return result;
+}
+
+/**
+ * One timer, kept at the soonest time asked for: a later request changes nothing, an earlier one moves it up (an hour's
+ * wait must not hold back a run that failed just now).
+ */
+export function soonest(set: (ms: number, run: () => void) => number, clear: (id: number) => void, now: () => number): { in(ms: number, run: () => void): void } {
+  let timer: { id: number; due: number } | null = null;
+  return {
+    in(ms, run) {
+      const due = now() + ms;
+      if (timer && timer.due <= due) return;
+      if (timer) clear(timer.id);
+      timer = { due, id: set(ms, () => ((timer = null), run())) };
+    },
+  };
 }

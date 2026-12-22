@@ -7,9 +7,12 @@
 // chat log as one line, like room chat.
 
 import { appHref } from "../platform/navigation";
-import { api, ApiError, type ApiPlayer, type Dm, type Friend, type FriendWhere, type FriendsView, type Note } from "../api";
+import { api, ApiError, type ApiPlayer, type Contact, type Dm, type Friend, type FriendWhere, type FriendsView, type Note, type NoteFilter, type RunCardMsg } from "../api";
 import { dismissKey, toast, whisper } from "../notify";
+import { bumpInbox, openInbox, staleInbox } from "../inbox/state";
+import { prefs } from "../ui/settings";
 import { avatar } from "./avatar";
+import { answerRelations } from "./relation";
 import { onRoomPresence, roomPresence } from "../net/presence";
 import { postLocalLine } from "../net/hud";
 import { goToLobby, isLobbyRoom } from "../net/lobby";
@@ -87,6 +90,11 @@ export function followState(id: string): "friends" | "following" | null {
 }
 export const followsYou = (id: string): boolean =>
   view ? view.followers.some((f) => f.id === id) || followState(id) === "friends" : !!known.get(id)?.followsYou;
+
+answerRelations((id) => {
+  const s = followState(id);
+  return s === "friends" ? "Friends" : s ? "Following" : followsYou(id) ? "Follows you" : null;
+});
 
 /** Friends whose name matches (exact first, then prefix, then contains), for !w / !invite. */
 export function findFriend(name: string): Friend[] {
@@ -266,9 +274,44 @@ export function dismissFollower(p: ApiPlayer): void {
   });
 }
 
+const followed = (id: string): { muted?: boolean } | undefined => view?.friends.find((f) => f.id === id) ?? view?.following.find((f) => f.id === id);
+export const isMuted = (id: string): boolean => !!followed(id)?.muted;
+
+/** Mute or unmute a player you follow (no badge, notice or record note from them; they aren't told). */
+export async function setMute(p: { id: string; name: string }, on: boolean): Promise<void> {
+  const put = (v: boolean) => {
+    const f = followed(p.id);
+    if (f) f.muted = v || undefined;
+    changed();
+  };
+  put(on);
+  try {
+    await api.mute(p.id, on);
+    whisper(on ? `Muted ${p.name}` : `Unmuted ${p.name}`);
+    if (!on) void refreshFriends();
+  } catch (e) {
+    put(!on);
+    toast(e instanceof ApiError ? e.message : "Couldn't reach the server.", { tone: "bad" });
+  }
+}
+
 export async function setBlock(id: string, on: boolean): Promise<void> {
   await api.block(id, on);
   await refreshFriends();
+}
+
+/** Who may send you challenges (and, on "nobody", messages). */
+export async function setContact(contact: Contact): Promise<void> {
+  const was = view?.contact;
+  if (view) view.contact = contact;
+  changed();
+  try {
+    await api.setContact(contact);
+  } catch (e) {
+    if (view) view.contact = was;
+    changed();
+    throw e;
+  }
 }
 
 export async function setAppearOffline(on: boolean): Promise<void> {
@@ -360,7 +403,7 @@ function handle(m: { t: string; [k: string]: unknown }): void {
     case "dm": {
       const dm = m.m as Dm;
       for (const l of [...dmListeners]) l(dm);
-      if (dm.from === myId) break;
+      if (dm.from === myId || isMuted(dm.from)) break;
       lastFrom = dm.from;
       const f = friendById(dm.from);
       const reading = [...dmListeners].length > 0 && openConversation === dm.from;
@@ -377,6 +420,9 @@ function handle(m: { t: string; [k: string]: unknown }): void {
       }
       break;
     }
+    case "card":
+      cardArrived(m.c as RunCardMsg);
+      break;
     case "note": {
       const n = m.n as Note;
       if (view) view.unreadNotes++;
@@ -405,6 +451,23 @@ export function cardText(dm: Pick<Dm, "kind" | "ref" | "body">): string {
   return dm.body;
 }
 
+/** A run, a challenge or a result (social/cards.ts draws it): the inbox badge, and a notice from people you follow. */
+function cardArrived(c: RunCardMsg): void {
+  if (c.unread) bumpInbox();
+  if (c.kind === "challenge" && !c.mine) void import("./open-challenges").then((m) => myPlayerId() && m.noteChallenges(myPlayerId()!, [c], true));
+  const who = c.player.name;
+  if (!c.mine && c.state !== "beaten" && !followState(c.player.id)) return;
+  const text =
+    c.state === "beaten"
+      ? c.mine
+        ? `${who} beat your time on ${c.run.map}`
+        : `You beat ${who}'s time on ${c.run.map}`
+      : c.kind === "challenge"
+        ? `${who} challenged you on ${c.run.map}`
+        : `${who} sent you a run on ${c.run.map}`;
+  toast(text, { key: `card:${c.id}`, defer: true, lead: avatar(c.player, 26), tone: c.state === "beaten" && !c.mine ? "good" : undefined, action: { label: "Open", run: () => openInbox() } });
+}
+
 /** A note as a Notice led by the friend's avatar; several from the same person merge into one. */
 function noteToast(n: Note): void {
   const who = n.actor.name;
@@ -419,6 +482,8 @@ function noteToast(n: Note): void {
     });
   else if (n.kind === "invite") toast(d.lobby ? `${who} invited you to their lobby` : `${who} invited you to ${String(d.name ?? "their server")}`, { ...base, key: `note:${id}`, ms: 12_000, action: { label: "Join", run: () => joinInvite(n) } });
   else if (n.kind === "ask") toast(`${who} wants to join your lobby`, { ...base, key: `note:${id}`, ms: 12_000, action: { label: "Invite", run: () => void api.invite(id).then(() => whisper(`Invited ${who}`), (e: Error) => toast(e.message, { tone: "bad" })) } });
+  // It was your world record: the menu's own notice says it (social/lost-records.ts), not both.
+  else if (n.kind === "beat" && d.record && prefs.get().lostRecords) staleInbox();
   else if (n.kind === "beat") toast(`${who} beat your PB on ${String(d.map)}`, { ...base, key: `note:${id}`, action: { label: "Open", run: () => openBell() } });
 }
 
@@ -436,7 +501,7 @@ export function joinInvite(n: Note): void {
 
 // The dock opens itself; these let toasts and commands ask it to (set by social/dock.ts).
 let openConversation: string | null = null;
-let opener: { friends: (id?: string) => void; bell: () => void } | null = null;
+let opener: { friends: (id?: string) => void; bell: (tab?: NoteFilter) => void } | null = null;
 export function setDockOpener(o: typeof opener): void {
   opener = o;
 }
@@ -444,7 +509,7 @@ export function setOpenConversation(id: string | null): void {
   openConversation = id;
 }
 export const openFriends = (id?: string) => opener?.friends(id);
-export const openBell = () => opener?.bell();
+export const openBell = (tab?: NoteFilter) => opener?.bell(tab);
 
 function connect(): void {
   const url = api.socialSocketUrl();

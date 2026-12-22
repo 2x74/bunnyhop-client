@@ -3,10 +3,15 @@
 #include "data_location.hpp"
 #include "run_timing.hpp"
 #include <cstdio>
+#include <iostream>
 #include <stdexcept>
 
 namespace native {
 namespace {
+
+// BhRunState::status.
+constexpr uint32_t run_started = 1;
+constexpr uint32_t run_finished = 2;
 
 void require(bool ok, BhContext *core, const char *operation) {
     if (!ok) {
@@ -51,6 +56,7 @@ void RunHeartbeat::sent(std::chrono::steady_clock::time_point now) {
 void RunRecorder::clear(bool recording_ended) {
     diagnostics.reset();
     ended = recording_ended;
+    finished_ = false;
     path.clear();
     pending_capture.reset();
 }
@@ -90,17 +96,51 @@ void RunRecorder::resume_segment(BhContext *core) {
     path = next_path();
     BhRunState run{};
     require(bh_run_state(core, &run), core, "Reading restored timer");
-    ended = run.status == 2;
+    ended = finished_ = run.status == 2;
     pending_capture.reset();
     diagnostics.reset();
+}
+
+void RunRecorder::mark_input(BhContext *core, const BhRunState &run, const InputMarks &marks) {
+    if (!run.recording || input.mark(core, marks) || mark_failed_) return;
+    mark_failed_ = true;
+    const char *error = bh_last_error(core);
+    std::cerr << "Marking recorded input: " << (error ? error : "native core failed") << '\n';
 }
 
 std::string RunRecorder::write(BhContext *core) {
     require(bh_record_end(core), core, "Finishing native recording");
     const uint8_t *bytes = nullptr;
     size_t byte_count = 0;
-    require(bh_record_write_bhr_bytes(core, path.c_str(), &bytes, &byte_count), core, "Writing native replay");
+    saved = bh_record_write_bhr_bytes(core, path.c_str(), &bytes, &byte_count);
+    require(saved || byte_count, core, "Writing native replay");
+    if (!saved) std::cerr << "Saving native replay: " << bh_last_error(core) << '\n';
     return {reinterpret_cast<const char *>(bytes), byte_count};
+}
+
+void RunRecorder::finish() {
+    ended = finished_ = true;
+}
+
+void RunRecorder::carry_on(BhContext *core) {
+    // Refused when nothing was recorded, as in most practice. A run that needed it says so (unrecorded).
+    bh_record_resume(core);
+}
+
+bool RunRecorder::started_over(const BhRunState &run) const {
+    if (!finished_ || run.status == run_finished) return false;
+    // Without a path nothing was being recorded: the next finish is only shown.
+    return run.recording || path.empty();
+}
+
+void RunRecorder::next_attempt() {
+    const bool recording = !path.empty();
+    clear(false);
+    if (recording) path = next_path();
+}
+
+bool RunRecorder::unrecorded(const BhRunState &run) const {
+    return finished_ && run.status == run_started && !run.recording && !path.empty();
 }
 
 nlohmann::json RunRecorder::finish_event(
@@ -110,15 +150,21 @@ nlohmann::json RunRecorder::finish_event(
         const nlohmann::json &play,
         const nlohmann::json &mouse
 ) const {
-    return {{"type", "finish"},
+    nlohmann::json event{
+            {"type", "finish"},
             {"track", track},
             {"timeMs", score_ms(seconds)},
             {"timingPolicy", timing_policy},
             {"diagnostics", diagnostics.serialize(play)},
             {"mouse", mouse},
-            // The archive's name for the replay: where a failed upload is sent again from (pending_uploads.hpp).
-            {"replayId", data_location::utf8(data_location::from_utf8(path).filename())},
-            {"replayBase64", base64(bytes)}};
+            {"replayBase64", base64(bytes)}
+    };
+    // The archive's name for the replay: where a failed upload is sent again from (pending_uploads.hpp).
+    if (saved)
+        event["replayId"] = data_location::utf8(data_location::from_utf8(path).filename());
+    else
+        event["unsaved"] = true;
+    return event;
 }
 
 nlohmann::json RunRecorder::too_long_finish_event(uint32_t track) {

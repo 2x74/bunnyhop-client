@@ -102,15 +102,13 @@ test("the gauntlet letting go, the retry cap, a 4xx or an untagged run each stop
   await refused.service.receive(finish(1));
   expect(refused.uploads).toHaveLength(1);
   expect(refused.statuses.some((s) => s.held)).toBe(false);
-  // Not a gauntlet candidate: as before, kept at once.
+  // Not a gauntlet candidate: never held, only sent again later like any other run.
   const plain = fixture([offline()], { gauntlet: null });
   await plain.service.receive({ type: "reset", generation: 1 });
   await plain.service.receive(finish(1));
-  expect(plain.uploads).toHaveLength(1);
-  expect(plain.statuses.at(-1)).toMatchObject({
-    status: "kept",
-    message: "The replay could not reach the server. Replay remains in your local native archive.",
-  });
+  expect(plain.statuses.some((s) => s.held)).toBe(false);
+  expect(plain.sleeps).not.toContain(10_000);
+  expect(plain.statuses.find((s) => s.status === "kept")?.message).toContain("could not reach the server");
 });
 
 test("a newer attempt (reset) doesn't stop a completed run's resends, but a stale generation is never what's held", async () => {

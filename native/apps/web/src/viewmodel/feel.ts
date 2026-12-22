@@ -165,6 +165,11 @@ export class ViewFeel {
   private haveDuck = false;
   private lag = new Float64Array(3);
   private tilt = 0;
+  private air = 0;
+  private rise = 0;
+  private contact = 0;
+  private sink = 0;
+  private fastSide = 0;
   private shift = 0;
   private duck = 0;
   /** Landing dip spring: value, velocity. */
@@ -179,6 +184,7 @@ export class ViewFeel {
     this.bobTime = this.bobSpeed = this.vBob = this.lBob = 0;
     this.haveLf = this.haveDuck = false;
     this.lag.fill(0);
+    this.air = this.rise = this.contact = this.sink = this.fastSide = 0;
     this.tilt = this.shift = this.duck = 0;
     this.dipX[0] = this.dipV[0] = this.hardX[0] = this.hardV[0] = 0;
   }
@@ -240,8 +246,24 @@ export class ViewFeel {
     // --- Strafe tilt + slight counter-shift, crouch, landing dip, breathing.
     const side = clampN(s.sidemove / 450, -1, 1);
     const kT = 1 - Math.exp(-dt * 7);
-    this.tilt += (side * 3.2 * swayK - this.tilt) * kT;
-    this.shift += (side * 0.35 * swayK - this.shift) * kT;
+    this.tilt += (side * 3.2 - this.tilt) * kT;
+    this.shift += (side * 0.35 - this.shift) * kT;
+    // Follow the new strafe before the old roll has unwound. Blend back to the
+    // grounded tilt through brief contacts, including a one-tick auto-hop.
+    this.fastSide += (side - this.fastSide) * (1 - Math.exp(-19 * dt));
+    this.air += ((s.grounded ? 0 : 1) - this.air) * (1 - Math.exp(-14 * dt));
+    this.rise += ((!s.grounded ? clampN(s.velocity[2] / 300, 0, 1) : 0) - this.rise) * (1 - Math.exp(-16 * dt));
+    // Two equal low-pass stages give a single rounded compression, peaking
+    // 55 ms after contact. A land event survives a skipped ground frame.
+    const decay = Math.exp(-18 * dt);
+    this.sink = decay * (this.sink + this.contact * 18 * dt);
+    this.contact *= decay;
+    if (s.landed < 0) this.contact = this.air * clampN((-s.landed - 140) / 160, 0, 1);
+    // Keep the wrists low while banking. On the way up the tip leads the
+    // grip, and the hands rise out of the compression under their own weight.
+    const roll = (this.tilt + this.air * (this.fastSide * 4 - this.tilt)) * swayK;
+    const carry = this.air * (0.18 * bobK + 0.24 * swayK);
+    const lift = this.rise * bobK;
     const duckTarget = clampN((64 - s.viewOffsetZ) / 18, 0, 1);
     if (!(dt > 0) || !this.haveDuck) (this.duckIn = duckTarget), (this.haveDuck = true);
     this.duck = follow(this.duck, this.duckIn, duckTarget, 10, dt);
@@ -255,18 +277,19 @@ export class ViewFeel {
       // Critically damped: a kick v peaks at v / (omega e).
       this.hardV[0] -= hardLanding(s.landed) * HARD_MAX * HARD_OMEGA * Math.E * Math.min(1, bobK / 0.5);
     }
-    const dip = clampN(this.dipX[0], -4, 2);
-    const hard = softLimit(this.hardX[0], HARD_MAX);
+    const dip = bobK ? clampN(this.dipX[0], -4, 2) : 0;
+    const hard = bobK ? softLimit(this.hardX[0], HARD_MAX) : 0;
     const breathe = Math.sin(time * ((2 * Math.PI) / 3.8)) * bobK;
 
     const pitch = s.pitch > 180 ? s.pitch - 360 : s.pitch;
     // AddViewmodelBob (scaled down to 40%) + the lag pitch offset (forward, right, up = -pitch * 0.035 / 0.03 / 0.02).
     const fx = this.vBob * 0.4 + this.lag[0] - pitch * 0.035 - this.duck * 0.4;
-    const fy = -this.lBob * 0.2 + this.lag[1] + pitch * 0.03 + this.shift + this.duck * 0.25;
-    const fz = this.vBob * 0.1 + this.lag[2] - pitch * 0.02 - this.duck * 0.55 + dip * 0.7 + breathe * 0.07 + hard;
-    const aP = -this.vBob * 0.4 + breathe * 0.12 + dip * -1.6 - hard * 1.4;
+    const fy = -this.lBob * 0.2 + this.lag[1] + pitch * 0.03 + this.shift * swayK + this.duck * 0.25;
+    const hopZ = -carry - lift * 0.55 - this.sink * 1.55 * bobK;
+    const fz = hopZ + this.vBob * 0.1 + this.lag[2] - pitch * 0.02 - this.duck * 0.55 + dip * 0.7 + breathe * 0.07 + hard;
+    const aP = -lift * 2.1 - this.vBob * 0.4 + breathe * 0.12 + dip * -1.6 - hard * 1.4;
     const aY = -this.lBob * 0.3;
-    const aR = this.vBob * 0.5 + this.tilt - this.duck * 1.5;
+    const aR = this.vBob * 0.5 + roll - this.duck * 1.5;
     angleMatrix(aP, aY, aR, fx, fy, fz, this.V);
     return this.V;
   }

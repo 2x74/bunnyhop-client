@@ -7,7 +7,8 @@
 // practice), ghosts and name tags, viewmodel, paint. What it leaves alone (PROFILE_EXCLUDES):
 //   - the mouse: sensitivity, vertical sensitivity, DPI, invert, raw input, spike filter, input stats. Sensitivity
 //     belongs to the mouse and the hand on it, not to a mode: switching to "Racing" must not change your aim, and a
-//     profile someone hands you must not bring their sensitivity with it. cm/360 is muscle memory.
+//     profile someone hands you must not bring their sensitivity with it. cm/360 is muscle memory. (A sensitivity that
+//     follows the style is its own setting: Own sensitivity for this style, mouse-settings.ts styleSensitivity.)
 //   - graphics (quality, resolution, aspect, FPS limits, brightness, player models) and sound (volumes, mutes, music,
 //     announcer): they follow the machine and the headphones, not the mode.
 //   - Hide UI's on / off (the Hide UI key flips it all the time; it isn't part of a setup).
@@ -34,6 +35,7 @@ export const PROFILE_NAME_MAX = 24;
 /** Prefs a profile leaves alone (dotted paths into Prefs). See the header. */
 export const PROFILE_EXCLUDES: readonly string[] = [
   "sensitivity",
+  "styleSens",
   "mYaw",
   "mPitch",
   "verticalSensitivityEnabled",

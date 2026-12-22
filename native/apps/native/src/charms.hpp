@@ -29,6 +29,11 @@ constexpr double max_acceleration = 6000;
 constexpr double twist_hz = 1.6, twist_zeta = .35, twist_kick = .6, twist_limit = 1.3;
 constexpr double degrees = pi / 180;
 
+// physics.ts OVER: a charm that came down on top of the hand holding the knife instead of beside it. After `wait`
+// seconds there it is slid back to its own side; one wedged for `free` seconds goes through whatever holds it.
+constexpr double over_wait_seconds = .6, over_free_seconds = 1.2, over_past = .15, over_clear = .6;
+constexpr double over_side_acceleration = 1100, over_up_acceleration = 500;
+
 // How lively it swings, from the Swing option (physics.ts ChainTune).
 struct Tune {
     double k_rot = 0, k_lin = 0, zeta = 0, cone = 0, k_hand = 0;
@@ -126,6 +131,8 @@ struct ChainInput {
     V3 anchor{};
     double yaw = 0, pitch = 0;
     V3 velocity{};
+    // Which way from the ring the charm belongs, off the hand (+1 left, -1 right; 0: either).
+    double side = 0;
     const std::vector<Collider> *colliders = nullptr;
     const std::vector<CloudInput> *clouds = nullptr;
 };
@@ -283,7 +290,7 @@ public:
                 p[i * 3 + k] = q[i * 3 + k] = last[i * 3 + k] = anchor[k] + g[k] * along[i];
         out = p;
         twist = twist_rate = last_twist = twist_out = 0;
-        carried = 0;
+        carried = over = 0;
         previous_anchor = anchor;
         previous_yaw = yaw;
         previous_pitch = pitch;
@@ -324,6 +331,7 @@ public:
             pending_velocity[k] += v - previous_velocity[k];
             previous_velocity[k] = v;
         }
+        side = s.side;
         carried += dt;
         int n = int(std::floor(carried / step_seconds + 1e-9));
         if (n > max_steps) {
@@ -343,6 +351,8 @@ public:
 private:
     std::array<double, 12> last{};
     double twist_rate = 0, last_twist = 0, carried = 0;
+    // The side it belongs on this frame, and how long it has been over the hand (s).
+    double side = 0, over = 0;
     bool started = false;
     V3 previous_anchor{}, previous_velocity{}, pending_velocity{};
     double previous_yaw = 0, previous_pitch = 0;
@@ -390,6 +400,12 @@ private:
         twist_out = last_twist + (twist - last_twist) * f;
     }
 
+    // Once it is being brought back it goes all the way, until it hangs well on its own side.
+    void time_over_hand() {
+        const double limit = over > over_wait_seconds ? over_clear : -over_past;
+        over = side != 0 && (p[10] - p[1]) * side < limit ? over + step_seconds : 0;
+    }
+
     void integrate(
             double yaw,
             double pitch,
@@ -416,6 +432,7 @@ private:
     ) {
         V3 g{};
         double turn_z = 0;
+        time_over_hand();
         integrate(yaw, pitch, om, om_dot, kick_world, g, turn_z);
         // The ring is where the knife has it; the rest is carried along by (1 - kHand) of the ring's move.
         const double carry = 1 - tune.k_hand;
@@ -428,7 +445,8 @@ private:
             q[k] = p[k];
             p[k] = a[k];
         }
-        collide(colliders, clouds);
+        const bool wedged = over > over_free_seconds;
+        collide(wedged ? nullptr : colliders, wedged ? nullptr : clouds);
         limit_swing(g);
         const double half = shape.cord / 2;
         chain_detail::follow(p, 0, 1, half, true);
@@ -482,6 +500,10 @@ inline void Chain::integrate(
         if (am > max_acceleration)
             for (auto &value : acc)
                 value *= max_acceleration / am;
+        if (over > over_wait_seconds && i > 1) {
+            acc[1] += over_side_acceleration * side;
+            acc[2] += over_up_acceleration;
+        }
         for (size_t k = 0; k < 3; k++) {
             const double limit = max_speed * h;
             const double dv = std::clamp((p[o + k] - q[o + k]) * keep - tune.k_lin * kick_eye[k] * h, -limit, limit);
@@ -551,7 +573,7 @@ inline void Chain::limit_swing(const V3 &g) {
 // ---------------------------------------------------------------------------------------------------------------------
 // The charm's own data and options.
 
-enum class LifeKind { none, spin, lag, flick, beat, blink, bob, rock };
+enum class LifeKind { none, spin, lag, flick, beat, blink, bob, rock, tick };
 
 inline LifeKind life_named(std::string_view kind) {
     constexpr std::pair<std::string_view, LifeKind> names[] = {
@@ -562,6 +584,7 @@ inline LifeKind life_named(std::string_view kind) {
             {"blink", LifeKind::blink},
             {"bob", LifeKind::bob},
             {"rock", LifeKind::rock},
+            {"tick", LifeKind::tick},
     };
     for (const auto &[name, value] : names)
         if (name == kind) return value;

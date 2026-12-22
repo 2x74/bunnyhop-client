@@ -32,7 +32,8 @@ public:
         const auto view = job.value("view", std::string("fp"));
         if (!id
             || (view != "fp" && view != "close" && view != "bunny" && view != "ghost" && view != "hop"
-                && view != "onboarding" && view != "gun" && view != "gunside" && view != "knife" && view != "hilt"))
+                && view != "onboarding" && view != "gun" && view != "gunside" && view != "knife" && view != "hilt"
+                && view != "worn"))
             return {};
         const int w = std::clamp(job.value("width", 768), 384, 960), h = std::clamp(job.value("height", 480), 240, 600);
         const float yaw = job.value("yaw", 0.f), pitch = job.value("pitch", 0.f);
@@ -72,12 +73,11 @@ public:
         if (changed) {
             signature = next;
             models.reset_presentation();
-            models.cosmetics(outfit, packed);
-            models.charm_loadout(charm);
+            models.cosmetics(outfit, packed, charm);
             inspect = 0;
             started = now;
         }
-        if (onboarding) models.cosmetics(outfit, packed);
+        if (onboarding) models.cosmetics(outfit, packed, charm);
         models.ghost_cosmetics(ghost);
         models.player_glow(job.contains("playerGlow") ? native_render::parse_glow(job["playerGlow"]) : std::nullopt);
         const unsigned count = job.value("inspect", 0u), presses = count >= inspect ? std::min(count - inspect, 4u) : 0;

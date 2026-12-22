@@ -124,6 +124,6 @@ export const carrot: KnifeDef = withHilt({
   build: (k) => (k.view === "fp" ? buildCarrotFp(k) : buildCarrotTp(k)),
   // The bunny's original third-person placement; the recipe above is already third-person sized, s = 1.15 makes it
   // read at normal viewing distance (v0.0.5: every knife's third-person scale went up ~30%, knives/types.ts TpSpec).
-  tp: { o: [2.05, -1.45, 3.1], z: [0.53, 0.1, -0.84], y: [0, 1, 0], s: 1.15 },
+  tp: { o: [3.27, -1.5, 1.17], z: [0.53, 0.1, -0.84], y: [0, 1, 0], s: 1.15 },
   hilt: CARROT_HILT,
 });

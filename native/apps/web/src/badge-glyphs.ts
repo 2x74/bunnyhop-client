@@ -67,6 +67,13 @@ export const GLYPHS: Record<string, string> = {
   g_every: P("M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14.2 17.2l2.1 2.1 4-4.4"),
   g_podium: P("M3 20.5h18M4 20.5v-5h5.3v5M9.3 20.5V10h5.4v10.5M14.7 20.5v-7.5H20v7.5") + `<text x="12" y="8.6" text-anchor="middle" font-size="6.5" font-weight="800" fill="currentColor" font-family="ui-sans-serif, system-ui, sans-serif">1</text>`,
   g_weekly: P("M4 6h16v14.5H4zM8 3.5v4.5M16 3.5v4.5") + `<text x="12" y="18.2" text-anchor="middle" font-size="9.5" font-weight="800" fill="currentColor" font-family="ui-sans-serif, system-ui, sans-serif">1</text>`,
+  // v0.1.0 (achievement-set.ts): round again, a speed dial, a road, a calendar, an eye, the same thing twice.
+  again: P("M19.5 12a7.5 7.5 0 1 1-2.4-5.5M19.5 3.5v4h-4"),
+  speed: P("M4.2 17.5a8.5 8.5 0 1 1 15.6 0M12 14.5l4-5.5") + `<circle cx="12" cy="14.8" r="1.7" fill="currentColor"/>`,
+  road: P("M8.5 3.5 4 20.5M15.5 3.5 20 20.5M12 4.5v2.5M12 10.5v3M12 17v3.5"),
+  calendar: P("M4 6h16v14.5H4zM4 10.5h16M8 3.5v4M16 3.5v4"),
+  eye: P("M2.5 12s3.5-6 9.5-6 9.5 6 9.5 6-3.5 6-9.5 6-9.5-6-9.5-6z") + `<circle cx="12" cy="12" r="2.6" fill="currentColor"/>`,
+  twice: P("M4 8.5h11v11H4zM9 8.5V4.5h11v11h-5"),
   g20: textGlyph("20", 10),
   g_hourglass: P("M7 3.5h10M7 20.5h10M8 3.5c0 5 8 5.5 8 8.5s-8 3.5-8 8.5M16 3.5c0 5-8 5.5-8 8.5s8 3.5 8 8.5"),
 };

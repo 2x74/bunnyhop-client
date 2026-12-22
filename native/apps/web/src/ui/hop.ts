@@ -1,6 +1,7 @@
 // The landing dot: the logo's white dot marks "you are here" in a list and hops between items on a parabola (AIRTIME).
-// Two nested elements make the arc: the outer one travels along the list linearly, the inner one lifts off the list and
-// comes back (ease-out up, ease-in down), and the dot squashes as it lands. Transforms only, out of game.
+// Two nested elements make the arc: the outer one travels along the list at a steady speed, the inner one lifts off it
+// and falls back (the two halves of a parabola), and the dot flattens against the item as it lands. A new target in
+// mid-air takes over from where the dot is. Transforms only, out of game.
 // Reduced motion / body.potato: a plain cross-fade to the new spot.
 
 export interface HopOptions {
@@ -18,7 +19,13 @@ export interface HopOptions {
   selected?: string;
 }
 
-const D = 220; // --t-hop
+/** A hop's length in ms: a short one is quicker, as a low jump is. Never past --t-hop (220). */
+export const hopTime = (dist: number): number => Math.round(Math.min(220, 150 + Math.abs(dist) * 0.5));
+/** How far a hop lifts off the list (px): longer hops go higher, like the logo's arcs, and a jump across the whole menu stays small. */
+export const hopHeight = (dist: number): number => Math.min(22, 6 + Math.abs(dist) * 0.12);
+// The two halves of a parabola, exactly (a quadratic as a cubic bezier).
+const RISE = "cubic-bezier(.333,.667,.667,1)", FALL = "cubic-bezier(.333,0,.667,.333)";
+const LAND = 120; // the squash after touch-down
 const quiet = () => matchMedia("(prefers-reduced-motion: reduce)").matches || document.body.classList.contains("potato");
 
 /** Puts a hopping dot on `list` that follows hover and focus over the items matching `selector`. */
@@ -34,6 +41,7 @@ export function hopIndicator(list: HTMLElement, selector: string, o: HopOptions 
   list.append(outer);
   let cur: HTMLElement | null = null;
   let at = 0;
+  let flying: Animation[] = [];
 
   const items = () => [...list.querySelectorAll<HTMLElement>(selector)].filter((el) => !el.hidden && el.offsetParent);
   // Position along the list axis: the item's centre, relative to the list (offset* are relative to the list, which is the
@@ -63,26 +71,44 @@ export function hopIndicator(list: HTMLElement, selector: string, o: HopOptions 
       outer.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 120 });
       return;
     }
-    // Longer hops go higher, like the logo's arcs (clamped so a jump across the whole menu stays small).
-    const height = Math.min(22, 6 + Math.abs(to - from) * 0.12);
-    const up = axis === "y" ? `translateX(${-height}px)` : `translateY(${-height}px)`;
+    const v = axis === "y" ? "X" : "Y";
+    // Mid-air already: carry on from the spot the dot is at.
+    let start = from, lifted = 0;
+    if (flying.some((a) => a.playState === "running")) {
+      const m = new DOMMatrix(getComputedStyle(outer).transform), l = new DOMMatrix(getComputedStyle(lift).transform);
+      start = axis === "y" ? m.m42 : m.m41;
+      lifted = axis === "y" ? l.m41 : l.m42;
+    }
+    for (const a of flying) a.cancel();
+    const d = hopTime(to - start);
+    const height = Math.max(hopHeight(to - start), Math.abs(lifted));
     outer.style.transform = place(to);
-    outer.animate([{ transform: place(from) }, { transform: place(to) }], { duration: D, easing: "linear" });
-    lift.animate(
-      [
-        { transform: "none", easing: "cubic-bezier(.33,1,.68,1)" },
-        { transform: up, offset: 0.5, easing: "cubic-bezier(.32,0,.67,0)" },
-        { transform: "none" },
-      ],
-      { duration: D },
-    );
-    // Stretch on take-off, squash on touch-down.
-    const sq = axis === "y" ? "scale(1.35, 0.7)" : "scale(0.7, 1.35)";
-    const st = axis === "y" ? "scale(0.85, 1.2)" : "scale(1.2, 0.85)";
-    dot.animate(
-      [{ transform: "none" }, { transform: st, offset: 0.2 }, { transform: "none", offset: 0.82 }, { transform: sq, offset: 0.9 }, { transform: "none" }],
-      { duration: D + 110 },
-    );
+    // Stretched along the hop as it leaves, flat against the item as it lands (.hop-dot's origin is the item's side).
+    const long = axis === "y" ? "scale(0.86, 1.18)" : "scale(1.18, 0.86)";
+    const flat = axis === "y" ? "scale(0.62, 1.32)" : "scale(1.32, 0.62)";
+    const total = d + LAND, land = d / total;
+    flying = [
+      outer.animate([{ transform: place(start) }, { transform: place(to) }], { duration: d, easing: "linear" }),
+      lift.animate(
+        [
+          { transform: `translate${v}(${lifted}px)`, easing: RISE },
+          { transform: `translate${v}(${-height}px)`, offset: 0.5, easing: FALL },
+          { transform: `translate${v}(0)` },
+        ],
+        { duration: d },
+      ),
+      dot.animate(
+        [
+          { transform: "none" },
+          { transform: long, offset: land * 0.3 },
+          { transform: "none", offset: land * 0.55 },
+          { transform: long, offset: land * 0.94 },
+          { transform: flat, offset: land + (1 - land) * 0.25, easing: "ease-out" },
+          { transform: "none" },
+        ],
+        { duration: total },
+      ),
+    ];
   }
 
   if (o.selected) {

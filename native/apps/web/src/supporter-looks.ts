@@ -23,6 +23,8 @@
 // read (apps/api/src/supporter-cols.ts), so a revoked supporter keeps the stored pick, unshown, and gets it back if
 // they support again. Defaults are off (null).
 
+import { SUPPORTER_EXTRAS } from "./supporter-extras";
+
 export type NameFontId = "grotesk" | "round" | "pixel" | "mono" | "serif" | "wide" | "marker" | "block" | "script" | "condensed";
 
 export interface NameFont {
@@ -650,7 +652,14 @@ export const CARD_BORDERS: readonly { id: CardBorderId; name: string }[] = [
 export const isCardBorder = (v: unknown): v is CardBorderId => typeof v === "string" && CARD_BORDERS.some((b) => b.id === v);
 export const cardBorderOf = (v: unknown): CardBorderId | null => (isCardBorder(v) ? v : null);
 
-export type CardEffectId = "hops" | "embers" | "stars" | "aurora" | "rain" | "snow" | "petals" | "speed" | "foil";
+export type CardEffectId = "hops" | "embers" | "stars" | "aurora" | "rain" | "snow" | "petals" | "speed" | "foil" | "strafes" | "blocks";
+/** Two more (v0.1.0), listed while SUPPORTER_EXTRAS.cardEffects is on (supporter-extras.ts). */
+export const NEW_CARD_EFFECTS: readonly { id: CardEffectId; name: string }[] = [
+  // The weave of a strafed run seen from above, a dot at each jump.
+  { id: "strafes", name: "Strafes" },
+  // Outlined platforms passing at two distances.
+  { id: "blocks", name: "Blocks" },
+];
 export const CARD_EFFECTS: readonly { id: CardEffectId; name: string }[] = [
   // Dotted hop arcs drifting across the card, like a run's jumps.
   { id: "hops", name: "Hops" },
@@ -670,6 +679,7 @@ export const CARD_EFFECTS: readonly { id: CardEffectId; name: string }[] = [
   { id: "speed", name: "Speed Lines" },
   // A coloured sheen that follows the card's tilt and the pointer; still when nothing is over the card.
   { id: "foil", name: "Foil" },
+  ...(SUPPORTER_EXTRAS.cardEffects ? NEW_CARD_EFFECTS : []),
 ];
 export const isCardEffect = (v: unknown): v is CardEffectId => typeof v === "string" && CARD_EFFECTS.some((e) => e.id === v);
 export const cardEffectOf = (v: unknown): CardEffectId | null => (isCardEffect(v) ? v : null);

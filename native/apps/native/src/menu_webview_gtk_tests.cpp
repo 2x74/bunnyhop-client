@@ -7,6 +7,8 @@
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_opengl.h>
 #include <glib.h>
+#include <gtk/gtk.h>
+#include <webkit2/webkit2.h>
 #include <cassert>
 #include <chrono>
 #include <iostream>
@@ -20,6 +22,18 @@ void check_context(SDL_Window *window, SDL_GLContext context) {
     assert(glGetString(GL_VERSION));
     glClear(GL_COLOR_BUFFER_BIT);
     assert(glGetError() == GL_NO_ERROR);
+}
+
+// The menu's page, in the one window the menu opens.
+WebKitWebView *menu_page() {
+    GList *windows = gtk_window_list_toplevels();
+    WebKitWebView *page = nullptr;
+    for (GList *item = windows; item && !page; item = item->next) {
+        GtkWidget *child = GTK_IS_BIN(item->data) ? gtk_bin_get_child(GTK_BIN(item->data)) : nullptr;
+        if (child && WEBKIT_IS_WEB_VIEW(child)) page = WEBKIT_WEB_VIEW(child);
+    }
+    g_list_free(windows);
+    return page;
 }
 }  // namespace
 
@@ -112,6 +126,12 @@ int main(int argc, char **argv) {
     assert(menu->screenshot(argv[1]));
     check_context(window, context);
     drain_until([&] { return snapshot; });
+
+    // A page whose process dies is loaded again.
+    ready = false;
+    assert(menu_page());
+    webkit_web_view_terminate_web_process(menu_page());
+    drain_until([&] { return ready; });
 
     // Replace/destroy the original renderer context while the menu is alive.
     // Later calls must capture the replacement rather than restore a stale one.

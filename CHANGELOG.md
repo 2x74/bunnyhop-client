@@ -1,5 +1,33 @@
 # Changelog
 
+## v0.9.11 — Native
+
+Matches website v0.1.0. Update from Settings → Updates: press Update, then Restart.
+
+- Physics 32, as on the website: bhop_pym works again, bonus included. The start no longer sends you back and stage 4's
+  checkpoint counts. Thanks to GothQueen and PewPewPwnLazer for the reports. Replays made on the website since its
+  update play again. bhop_drop restarts you at the start of the map.
+- The new look: logo, font, home, loading screen and pause menu, as on the website. The pause menu has a This map tab
+  with the fastest runs, your place, maps to play next and how to play each style.
+- The finish card shows what the run earned: map and overall place, rank titles, levels, achievements and items. Press E
+  to put a new item on and Enter to go to the next map.
+- Items: Accessories have their own slot (Cottontail, Relay, One Row a Map, Odd Sock and Bunny Slippers), with five new
+  back items, four new knives and the new hats, finishes and charms. They show on you, on other players and in replays.
+  Relay's cuffs show on your own sleeves in first person.
+- Your hands, knife and gun move with each jump, landing and strafe. Every knife has small idle movements of its own and
+  the Bunnyfly has a new draw. Bunnies tuck, land and lean through a hop, and close their hand round the knife.
+- New game sounds. Settings → Audio → Game sounds brings the old ones back. A sound tells you whether you're ahead of
+  or behind your best at a split, and Speed notes, off by default, plays a soft note for every 100 u/s.
+- A run that couldn't be sent is kept when you close the game and sent the next time you play. It's also tried for
+  longer, and leaving while a run is still uploading asks first.
+- Choose the maps behind the main menu in Settings → Graphics → Main menu maps.
+- Each style can have its own sensitivity. Thanks to PewPewPwnLazer for the idea.
+- New settings: ping on the HUD, practice keys on screen, join and leave messages, how long chat stays, and mute when
+  another window is in front.
+- Fixed: Main menu and Exit game were cut off in the pause menu on some screens, the main menu could stay dark until its
+  map had loaded, finishes were stretched on the Cleaver, and charms went through the hand.
+- The Daily Challenge page and the 2026 recap open on the website.
+
 ## v0.9.10 — Native
 
 Matches website v0.0.46. Update from Settings → Updates: press Update, then Restart.

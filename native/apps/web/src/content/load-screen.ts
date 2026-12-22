@@ -20,6 +20,21 @@ export function playingWithoutTextures(): boolean {
   return appLocation().searchParams.get("textures") === "0";
 }
 
+/** This load goes on without props whose collision didn't download (`?collision=0`): playable, never ranked. */
+export function playingWithoutCollision(): boolean {
+  return appLocation().searchParams.get("collision") === "0";
+}
+
+/** Buttons when props' collision didn't download (content/index.ts collisionLost). */
+export function collisionLostActions(): LoadAction[] {
+  const u = new URL(appHref());
+  u.searchParams.set("collision", "0");
+  return [
+    { label: "Retry", primary: true, onClick: () => location.reload() },
+    { label: "Play unranked", onClick: () => location.replace(u.href) },
+  ];
+}
+
 /** Reloads the page (same map), with or without hosted textures. */
 export function reloadMap(textures: boolean): void {
   const u = new URL(appHref());

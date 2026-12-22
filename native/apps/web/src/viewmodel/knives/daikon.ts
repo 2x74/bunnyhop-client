@@ -6,7 +6,7 @@ import { add, ring, scale, type Paint } from "../../player/bunny/builder";
 import type { V3 } from "../../player/bunny/rig";
 import { ACCENT, fixed, LEAF, LEAF_DARK, withHilt, type KnifeCtx } from "./ctx";
 import { hump, idleSway, reducedMotion, rise } from "./bayonet";
-import { SLIM_THUMB, straightHold } from "./hold";
+import { straightHold } from "./hold";
 import { KMAT, PART, type KnifeDef } from "./types";
 
 const X: V3 = [1, 0, 0], Y: V3 = [0, 1, 0];
@@ -101,15 +101,16 @@ export const daikon: KnifeDef = withHilt({
   rarity: 4,
   blurb: "A short katana grown from a daikon, with a radish-leaf tsuba.",
   build,
-  tp: { o: [3.16, -1.24, 1.34], z: [0.53, 0.1, -0.84], y: [1, 0, 0], s: 1.55 },
+  tp: { o: [4, -1.4, 0], z: [0.53, 0.1, -0.84], y: [1, 0, 0], s: 1.55 },
   // Habaki and the leaf tsuba (its rim and veins the second tone), the wrapped tsuka (the same between the cord
   // diamonds the second tone), the kashira; the two leaves off the pommel stay the daikon's.
   hilt: { habaki: "guard", tsuba: { role: "guard", alt: [LEAF_DARK] }, tsuka: { role: "grip", alt: [SAME] }, kashira: "pommel" },
-  hold: straightHold([0, 0, 0.3], undefined, SLIM_THUMB),
+  hold: straightHold([0, 0, 0.3]),
   // A sword, swung from the arm: through the draw and every swing the wrist is held near its neutral bend (state.lock:
   // the bend the base action puts in the wrist goes to the elbow instead, knives/hold.ts lockWrist), the forearm
   // turns the edge into the cut (pronation / supination within a natural range), and nothing snaps. The idle is a
   // slow sway. Same action timing as every knife.
+  habits: ["heft", "regrip"],
   pose(action, t, s, src) {
     const k = reducedMotion() ? 0.4 : 1;
     if (action === "idle") return idleSway(s, 0.6);

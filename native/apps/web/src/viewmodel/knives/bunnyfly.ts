@@ -9,11 +9,12 @@
 // all in [0, 180] (knives/balisong.ts says why: the handles then never pass through each other). The mesh is authored
 // open and latched (the bind pose, also the third-person knife).
 //
-//   draw    comes up closed and latched; the little finger knocks the latch off, a flick of the wrist throws the bite
-//           handle out and round (about pin B), a second throws the blade up out of the fist and brings the bite
-//           handle down into the palm (about pin A), the fingers close on both handles and the latch swings home.
-//           The real "basic opening": the bite handle goes once round the safe one.
-//   idle    open and latched; every few seconds the thumb rubs over the pin bolt (light, never busy)
+//   draw    comes up closed and latched, the palm toward you; the latch knocked off, a flick of the wrist throws the bite
+//           handle out and round (about pin B), the blade follows up out of the fist as the bite handle comes round into
+//           the palm (about pin A), the fingers close on both handles and the latch swings home. The real "basic
+//           opening": the bite handle goes once round the safe one.
+//   idle    open and latched; now and then the fingers fan the bite handle out and click it home, or the thumb rubs
+//           over the pin bolt
 //   swings  latched open: a light, quick wrist (it's a slim blade on a long grip)
 //
 // For inspects: set state.angles inside the inspect's apply (KnifeHold.solve poses the bones after it). To keep the
@@ -23,10 +24,10 @@ import { ring, type Paint } from "../../player/bunny/builder";
 import { concat, invert34, type V3 } from "../../player/bunny/rig";
 import { rotAbout, smooth } from "../math";
 import { BFLY } from "../rig";
-import { ease, flipClear, HANDLE_BOT, HANDLE_HW, LATCH_REACH, LATCH_Z, LINER_IN, LINER_OUT, latchFree, swing, biteTurn } from "./balisong";
+import { ease, flipClear, HANDLE_BOT, HANDLE_HW, LATCH_REACH, LATCH_Z, LINER_IN, LINER_OUT, latchFree, swing, biteTurn, flipHand, handFor, type Flip } from "./balisong";
 import { attackFlavour, palmNormalLocal, reducedMotion } from "./bayonet";
 import { ACCENT, CARROT_DARK, LEAF, LEAF_DARK, withHilt, type KnifeCtx } from "./ctx";
-import { tweak } from "./hold";
+import { THUMB, tweak } from "./hold";
 import { PART, type KnifeDef, type KnifeState } from "./types";
 
 const X: V3 = [1, 0, 0], Y: V3 = [0, 1, 0], Z: V3 = [0, 0, 1];
@@ -162,26 +163,76 @@ function flick(s: KnifeState, deg: number): void {
   s.wrist[0] += 0.54 * deg;
 }
 
-/** Thumb play in the idle: every IDLE_PERIOD s the thumb strokes up over the pin bolt and back (~1.2 s). */
-const IDLE_PERIOD = 7.4, IDLE_PHASE = 2.6;
-
-/** The draw's joint angles at t (s): [blade, bite, latch]. Variant "a": held by the safe handle. */
+/** The draw's flip: up closed, the bite handle thrown out round pin B, the blade after it round pin A before it lands. */
+const DRAW: Flip = {
+  len: 0.7,
+  blade: (t) => swing(t, 0.26, 0.42, 180, 0),
+  bite: (t) => swing(t, 0.13, 0.285, 180, 0),
+};
+const drawTurn = (t: number) => biteTurn(DRAW.blade(t), DRAW.bite(t));
+/** The draw's joint angles at t (s): [blade, bite, latch]. Held by the safe handle. */
 export function bunnyflyDraw(t: number, out: number[] = [0, 0, 0]): number[] {
-  // 1) the latch knocked off (0.09-0.15), 2) the bite handle thrown round pin B (0.15-0.28), 3) blade + bite handle
-  // thrown round pin A (0.29-0.42): the blade comes up out of the fist and the bite handle slaps into the palm,
-  // 4) the latch swings home across the butts (0.44-0.52) and clicks.
-  out[0] = swing(t, 0.29, 0.42, 180, 0);
-  out[1] = swing(t, 0.15, 0.28, 180, 0);
+  // 1) the latch knocked off on the way up, 2) the bite handle thrown out, 3) the blade up out of the fist as the bite
+  // handle comes round into the palm, 4) the latch swings home across the butts and clicks.
+  out[0] = DRAW.blade(t);
+  out[1] = DRAW.bite(t);
   out[2] = drawLatch(t);
   return out;
 }
-const turnA = (t: number) => biteTurn(swing(t, 0.29, 0.42, 180, 0), swing(t, 0.15, 0.28, 180, 0));
 function drawLatch(t: number): number {
-  if (t < 0.09) return 180;
-  const free = latchFree(t, turnA);
-  if (t < 0.15) return ease(t, 0.09, 0.15, 180, free);
-  if (t < 0.44) return free;
-  return t < 0.52 ? ease(t, 0.44, 0.52, free, 0) : swing(t, 0.44, 0.52, 90, 0, 6);
+  if (t < 0.06) return 180;
+  const free = latchFree(t, drawTurn);
+  if (t < 0.12) return ease(t, 0.06, 0.12, 180, free);
+  if (t < 0.45) return free;
+  return t < 0.52 ? ease(t, 0.45, 0.52, free, 0) : swing(t, 0.45, 0.52, 90, 0, 6);
+}
+
+/**
+ * The idle's play (KnifeState.rest): some seconds after the hand comes to rest the fingers fan the bite handle out and
+ * pull it home with a click, some seconds later the thumb rubs over the pin bolt, and round again. Small on purpose:
+ * it stays where the knife already is.
+ */
+const PLAY = { every: 17, fan: 4.5, fanLen: 1.05, thumb: 12.5, thumbLen: 1.25, out: 34 };
+function idlePlay(s: KnifeState): void {
+  const u = s.rest % PLAY.every, w = s.play;
+  const f = u - PLAY.fan;
+  if (f > 0 && f < PLAY.fanLen) {
+    // The latch off, the handle out with the fingers, a breath, and the fingers bring it back against the other one.
+    const open = f < 0.56 ? smooth(clamp01((f - 0.1) / 0.34)) : swing(f, 0.56, 0.7, 1, 0, 0.11);
+    s.angles[1] = PLAY.out * w * open;
+    s.angles[2] = w * (f < 0.8 ? 58 * smooth(clamp01((f - 0.02) / 0.16)) * (1 - 0.25 * open) : swing(f, 0.8, 0.9, 58, 0, 5));
+    // (The fingers go a little ahead of the handle and stay behind it on the way back, little finger widest.)
+    const fan = w * smooth(clamp01((f - 0.02) / 0.27)) * (1 - smooth(clamp01((f - 0.6) / 0.2)));
+    for (let i = 0; i < 4; i++) s.fingers[i] = fan * FAN[i];
+    const tick = Math.sin(Math.PI * clamp01((f - 0.5) / 0.4)) * w;
+    s.thumb[0] -= 3 * fan;
+    flick(s, 2.6 * fan - 3 * tick);
+    s.arm.o[2] -= 0.5 * fan;
+    return;
+  }
+  const q = (u - PLAY.thumb) / PLAY.thumbLen;
+  if (q > 0 && q < 1) {
+    const lift = w * Math.sin(Math.PI * q) ** 2, stroke = w * Math.sin(2 * Math.PI * q) * Math.sin(Math.PI * q);
+    s.thumb[0] += -7 * lift + 3 * stroke;
+    s.thumb[1] += -9 * lift;
+    s.thumb[2] += -6 * lift + 4 * stroke;
+  }
+}
+const FAN = [0.42, 0.68, 0.76, 0.8];
+const HAND = flipHand();
+/** The draw's arm (x w): up from below with the wrist cocked, the palm turned to you for the opening, then over into the hold with a small give. */
+function drawArm(s: KnifeState, t: number, w: number): void {
+  const k = reducedMotion() ? 0.4 : 1;
+  const below = (1 - clamp01(t / 0.2)) ** 3, over = Math.sin(Math.PI * clamp01((t - 0.12) / 0.2)) ** 2;
+  const show = 1 - smooth(clamp01((t - 0.44) / 0.34)), land = k * bump(t, 0.41, 0.66), left = 1 - smooth(clamp01((t - 0.12) / 0.36));
+  s.arm.o[0] += w * (0.6 * show - 2.5 * below);
+  s.arm.o[1] += w * (1.7 * show - 2 * below);
+  s.arm.o[2] += w * (0.7 * show - 11.5 * below + 0.36 * over - 0.7 * land);
+  s.arm.a[0] += w * (-7 * show + 3 * land);
+  s.arm.a[1] += w * 13 * show;
+  s.arm.a[2] += w * 40 * show;
+  s.left[0] -= w * 2 * left, s.left[1] += w * left, s.left[2] -= w * 7.5 * left;
+  flick(s, -14 * k * w * below);
 }
 const LOCAL = new Float32Array(12);
 
@@ -199,64 +250,45 @@ export const bunnyfly: KnifeDef = withHilt({
   pivots: { pinA: { p: [0, A, PZ], axis: [1, 0, 0] }, pinB: { p: [0, -A, PZ], axis: [1, 0, 0] }, latch: { p: [0, -A, LATCH_Z], axis: [1, 0, 0] } },
   // Third person: held like the carrot; its blade, bite handle and latch on the bunny's knife-part bones (bunny/rig.ts
   // KNIFE_PART_BONES), posed from the same joint angles (knives/tp-parts.ts).
-  tp: { o: [3.16, -1.24, 1.34], z: [0.53, 0.1, -0.84], y: [1, 0, 0], s: 1.6 },
+  tp: { o: [4, -1.4, 0], z: [0.53, 0.1, -0.84], y: [1, 0, 0], s: 1.6 },
   hold: {
     index: { c: [80, 94, 75] },
     middle: { c: [84, 98, 75] },
     ring: { c: [88, 98, 75] },
     pinky: { c: [92, 96, 75] },
-    // Over the closed fist like a straight knife's (knives/hold.ts STRAIGHT_THUMB), spread a little toward the index
-    // so its base stays clear of the handles while they swing in the draw.
-    thumb: { c: [12, 40, 60], spread: 16 },
+    thumb: THUMB,
     // The fist closes on both handles (open, the idle) / the closed bundle (re-centred by state.offset).
     wrap: { fingers: ["Index", "Middle", "Ring", "Pinky", "Thumb"], seat: -0.02 },
     // The carrot's grip turned a quarter so the handles' flat sides lie against the palm and fingers.
     place: (h) => tweak(h.carrot, [0, 0, 0.3], [0, 0, 125]),
   },
+  ownDraw: true,
+  // (Its own: idlePlay.)
+  habits: [],
   pose(action, t, s) {
-    const rm = reducedMotion();
-    if (action === "draw") {
-      bunnyflyDraw(t, s.angles);
-      // Closed, the bundle sits 2 pinY toward the spine side: keep it centred in the fist. It slides over while the
-      // fingers are open.
-      s.offset[1] = -2 * A * smooth(Math.max(0, Math.min(1, s.angles[0] / 180)));
-      // The middle, ring and little finger (and most of the index) let go for the throws and close on both handles
-      // when the bite handle lands, with a squeeze.
-      s.loosen = smooth((t - 0.11) / 0.06) * (1 - smooth((t - 0.43) / 0.12));
-      // Held in the thumb and index while they let go, the knife turns flat to the palm and rides a little off it, so
-      // the handle swinging round the heel of the hand clears it (balisong.ts flipClear); back as the fist closes.
-      if (s.loosen > 0) s.local = flipClear(s.loosen, palmNormalLocal(bunnyfly), LOCAL);
-      // The thumb lifts off the safe handle while the parts swing past its base (the knife rides in the index's crook
-      // and the thumb's tip), and comes back down as the fist closes.
-      const th = smooth((t - 0.09) / 0.06) * (1 - smooth((t - 0.42) / 0.12));
-      s.thumb[0] += 55 * th;
-      s.thumb[1] += -15 * th;
-      s.thumb[2] += -15 * th;
-      // The wrist: two throws the same way round (the swinging parts turn the same way both times), a small pump
-      // between them, a recoil as the handle lands in the palm, and it settles.
-      const k = rm ? 0.4 : 1;
-      const th1 = Math.sin(Math.PI * clamp01((t - 0.09) / 0.17)) ** 2;
-      const th2 = Math.sin(Math.PI * clamp01((t - 0.24) / 0.17)) ** 2;
-      const pump = Math.sin(Math.PI * clamp01((t - 0.22) / 0.08)) ** 2;
-      const land = t > 0.42 && t < 0.7 ? Math.exp(-(t - 0.42) / 0.06) * Math.sin(Math.PI * Math.min(1, (t - 0.42) / 0.09)) : 0;
-      flick(s, k * (16 * th1 + 18 * th2 - 6 * pump - 7 * land));
+    if (action !== "draw") {
+      if (s.play > 0) idlePlay(s);
+      if (s.drawW > 0) drawArm(s, s.drawT, s.drawW);
+      // Swings: latched open, a light quick wrist.
+      if (action !== "idle") attackFlavour(action, t, s, { roll: 12, snap: 7, twist: 10 });
       return;
     }
-    if (action === "idle") {
-      // Thumb play: the thumb lifts a little and strokes up over the pin bolt and back. Light; the knife stays put.
-      const u = ((((s.time + IDLE_PHASE) % IDLE_PERIOD) + IDLE_PERIOD) % IDLE_PERIOD) / 1.25;
-      if (u < 1 && !rm) {
-        const lift = Math.sin(Math.PI * u) ** 2;
-        const stroke = Math.sin(2 * Math.PI * u) * Math.sin(Math.PI * u);
-        s.thumb[0] += -7 * lift + 3 * stroke;
-        s.thumb[1] += -9 * lift;
-        s.thumb[2] += -6 * lift + 4 * stroke;
-      }
-      return;
-    }
-    // Swings: latched open, a light quick wrist.
-    attackFlavour(action, t, s, { roll: 12, snap: 7, twist: 10 });
+    bunnyflyDraw(t, s.angles);
+    // Closed, the bundle sits 2 pinY toward the spine side: keep it centred in the fist.
+    s.offset[1] = -2 * A * smooth(clamp01(s.angles[0] / 180));
+    drawArm(s, t, 1);
+    // The hand: fingers and thumb make way for the handles (balisong.ts), the wrist throws them.
+    const h = handFor(DRAW, t, HAND);
+    s.fingers[0] = 0.95 * h.index, s.fingers[1] = Math.max(h.middle, 0.34 * h.lift), s.fingers[2] = Math.max(h.ring, 0.26 * h.lift), s.fingers[3] = 0.95 * h.pinky;
+    if (h.lift > 0) s.local = flipClear(h.lift, palmNormalLocal(bunnyfly), LOCAL, 0.2 * h.lift);
+    s.thumbOff = 0.68 * h.thumb;
+    flick(s, (reducedMotion() ? 0.4 : 1) * h.throw);
   },
 });
 
+/** Damped bump: 0 at a, a peak shortly after, 0 by b (the parts landing in the hand). */
+const bump = (t: number, a: number, b: number) => {
+  const x = clamp01((t - a) / (b - a));
+  return Math.sin(Math.PI * x) * Math.exp(-2.2 * x) * 1.9;
+};
 const clamp01 = (x: number) => (x < 0 ? 0 : x > 1 ? 1 : x);

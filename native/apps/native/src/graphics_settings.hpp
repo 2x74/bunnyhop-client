@@ -287,6 +287,12 @@ inline GraphicsView graphics_view(const GraphicsSettings &settings, int width, i
 
 struct GraphicsMenuPacer {
     int limit = 0, game_limit = 500;
+    // Set each frame. Background: the window is minimised or hidden and no room is joined, so nobody sees or hears a
+    // frame and the loop only looks after downloads and messages. Menu in its own window: GTK draws the menu from this
+    // loop, which then has to come round as often as it always did.
+    bool background = false, menu_in_own_window = false;
+    // The next map is being read or uploaded behind the loading screen: only a short rest between its steps.
+    bool preparing_map = false;
 
     void settings(const nlohmann::json &settings) {
         limit = settings.value("graphicsMenuFps", 0);
@@ -307,9 +313,13 @@ struct GraphicsMenuPacer {
           double spent,
           Delay delay,
           PreciseDelay precise_delay) const {
+        constexpr uint64_t preparing_delay_ns = 1'000'000, background_delay_ns = 50'000'000;
+        if (preparing_map && !scripted && !captured) return void(delay(preparing_delay_ns));
+        if (background && !scripted && !captured && !(menu_visible && menu_in_own_window))
+            return void(delay(background_delay_ns));
         if (pace(menu_visible, spent, delay)) return;
         constexpr double home_frame_seconds = 1. / 62;
-        constexpr uint64_t idle_delay_ns = 10000000;
+        const uint64_t idle_delay_ns = menu_visible && !menu_in_own_window ? 16'000'000 : 10'000'000;
         if (!has_core && live_backdrop && focused && !loading) {
             if (spent < home_frame_seconds) delay(uint64_t((home_frame_seconds - spent) * 1e9));
         } else if (!has_core || loading || (!scripted && (!focused || !(captured || watching))))

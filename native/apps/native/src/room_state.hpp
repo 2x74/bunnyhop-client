@@ -115,6 +115,9 @@ class RoomState {
         std::deque<Sample> samples;
         double arrived = 0, offset = 0, batch = .1, jitter = 0, meta_at = 0;
         bool clock = false, spectator = false;
+        // Batches in a row later than the jitter delay can cover, and the least late of them (update_clock).
+        unsigned late_run = 0;
+        double late_least = 0;
         // Their attempt is practice (roster `practice`, rooms from web 0.0.36): the tag says so instead of a time.
         bool practice = false;
         // Their practice timescale while slowed (roster `slow`, web 0.0.46): "practice · 0.5x". 0 = 1x.
@@ -407,6 +410,8 @@ public:
     std::string id, map, notice, status;
     nlohmann::json vote = nullptr, change = nullptr, nominations = nlohmann::json::array(), room_info;
     double clock_offset_ms = 0;
+    // Your round trip to the room in ms, once the connection has measured it.
+    std::optional<unsigned> ping;
     unsigned self = 256;
     std::optional<unsigned> spectator_target;
 
@@ -424,6 +429,7 @@ public:
         map.clear();
         notice.clear();
         self = 256;
+        ping.reset();
         spectator_target.reset();
     }
 
@@ -467,6 +473,12 @@ public:
         }
         if (e.contains("nativeClockOffsetMs") && e["nativeClockOffsetMs"].is_number())
             clock_offset_ms = e["nativeClockOffsetMs"].get<double>();
+        if (type == "nativePing") {
+            constexpr unsigned maximum_ping_ms = 9999;
+            const auto ms = json_value(e, "ms", 0u);
+            ping = ms ? std::optional(std::min(ms, maximum_ping_ms)) : std::nullopt;
+            return "";
+        }
         if (type == "nativeStatus") {
             status = json_value(e, "status", std::string());
             if (status == "closed") {
@@ -627,9 +639,14 @@ public:
 
     // Maps a sender's ticks onto local time (net/interp.ts RemoteTrack.push): the offset follows the fastest arrivals,
     // jitter is how late the others come, and the batch interval is measured from the ticks a batch covers, not from
-    // arrival times, which jitter.
+    // arrival times, which jitter. A sender's ticks stop in a menu, so after a pause every batch is late by it: past
+    // paused_seconds the offset moves at once, and for a shorter pause once late_batches in a row came later than the
+    // jitter delay covers, by the least late of them. No network is that late for that long.
     static void update_clock(Peer &p, double now, uint32_t newest_before) {
         constexpr double longest_batch_seconds = .4;
+        constexpr double paused_seconds = .75;
+        constexpr double longest_jitter_seconds = .12;
+        constexpr unsigned late_batches = 5;
         const uint32_t newest = p.samples.back().frame.tick;
         if (newest_before && newest > newest_before) {
             const double span = (newest - newest_before) * .01;
@@ -639,12 +656,20 @@ public:
             }
         }
         const double offset = now - newest * .01;
+        const double late = p.clock ? std::max(0., offset - p.offset) : 0;
+        p.late_least = p.late_run ? std::min(p.late_least, late) : late;
+        p.late_run = late > longest_jitter_seconds ? p.late_run + 1 : 0;
         if (!p.clock) {
             p.offset = offset;
             p.clock = true;
+        } else if (late > paused_seconds || p.late_run >= late_batches) {
+            p.offset += late > paused_seconds ? late : p.late_least;
+            p.jitter = 0;
+            p.late_run = 0;
+            // Draw from the new place at once: easing there holds and jumps for seconds more.
+            p.playback_at = -1;
         } else {
-            const double late = std::max(0., offset - p.offset);
-            p.jitter = .9 * p.jitter + .1 * std::min(late, .12);
+            p.jitter = .9 * p.jitter + .1 * std::min(late, longest_jitter_seconds);
             p.offset = std::min(offset, p.offset + .0002);
         }
         p.arrived = now;

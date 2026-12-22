@@ -1,4 +1,5 @@
 #pragma once
+#include "hud_result_fixture.hpp"
 #include "hud.hpp"
 #include "hud_editor_layout.hpp"
 #include "look_menu.hpp"
@@ -381,6 +382,24 @@ constexpr std::array<std::string_view, name_font_ids.size() + 1> supporter_font_
         "Сова"
 };
 
+template <class Clear, class Save>
+void earned_rows_smoke(NativeHud &hud, int width, int height, Clear clear, Save save) {
+    auto result = earned_smoke_result();
+    const auto silent = [](std::string_view, float, float) {
+    };
+    double now = 2;
+    for (const auto &[at, name] :
+         {std::pair{3.3, "hud-result-place"},
+          std::pair{4.5, "hud-result-title-hop"},
+          std::pair{12., "hud-result-earned"}}) {
+        for (; now < at; now += .02)
+            result.earned.tick(now, false, false, silent);
+        clear();
+        draw_result(hud, width, height, 100, result, now);
+        save(name);
+    }
+}
+
 // Supporter name fonts where the host draws names: the Tab board, chat, a player's tag and the spectator bar.
 template <class Clear, class Save>
 void supporter_names_smoke(NativeHud &hud, int width, int height, Clear clear, Save save) {
@@ -555,18 +574,13 @@ void hud_parity_smoke(Gl &gl, NativeHud &hud, int width, int height, Save save) 
     clear();
     draw_result(hud, width, height, 100, result, 3.5);
     save("hud-result-pending");
-    result.service(
-            {{"generation", 1},
-             {"status", "verified"},
-             {"announcer", "wr"},
-             {"rank", 1u},
-             {"rewards", Json::array({{{"title", "+120 XP"}, {"detail", "Level 12 | New hat unlocked"}}})}},
-            1,
-            3.2
-    );
+    result.service({{"generation", 1}, {"status", "verified"}, {"announcer", "wr"}, {"rank", 1u}}, 3.2);
     clear();
     draw_result(hud, width, height, 100, result, 3.5);
-    save("hud-result-wr-reel");
+    save("hud-result-wr");
+    earned_rows_smoke(hud, width, height, clear, save);
+    clear();
+    draw_result(hud, width, height, 100, result, 3.5);
     const auto rasterizations = hud.rasterizations();
     clear();
     draw_result(hud, width, height, 100, result, 3.5);

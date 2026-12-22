@@ -29,7 +29,13 @@ import { registerDisplaySection } from "./window-panel";
 /** Where the website keeps the section the screen last showed (settings-panel.ts LAST_SECTION). */
 const LAST_SECTION = "bunnyhop:settings-tab";
 /** Section ids the host and older menus open settings at, as the screen's own ids. */
-const SECTION_ALIASES: Record<string, string> = { "hud-editor": "hud", transfer: "mouse", window: "display" };
+const SECTION_ALIASES: Record<string, string> = {
+  "hud-editor": "hud",
+  transfer: "mouse",
+  window: "display",
+  paint: "practice",
+  measure: "practice",
+};
 
 let installed = false;
 

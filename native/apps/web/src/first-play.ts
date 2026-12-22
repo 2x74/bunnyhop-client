@@ -4,11 +4,11 @@
 // Never the player's id. The tick hook only adds to a few counters; the progress check runs every 25 ticks.
 
 import { API_URL } from "./api";
+import { landingRef } from "./landing-ref";
 import { touchOnly } from "./platform/touch";
 import type { Zone } from "./zones";
 
 const VISITS_KEY = "bunnyhop:first-plays";
-const REF_KEY = "bunnyhop:landing-ref";
 const MAX_VISITS = 5;
 const EVENT_TELEPORTED = 1 << 0;
 const EVENT_JUMPED = 1 << 1;
@@ -31,21 +31,6 @@ const write = (k: string, v: string) => {
     /* storage blocked */
   }
 };
-
-/** The site the browser came from on its first visit ("" direct or unknown), kept from then on. */
-export function landingRef(referrer = typeof document === "undefined" ? "" : document.referrer, here = typeof location === "undefined" ? "" : location.host): string {
-  const kept = read(REF_KEY);
-  if (kept !== null) return kept;
-  let host = "";
-  try {
-    host = referrer ? new URL(referrer).host.replace(/^www\./, "") : "";
-  } catch {
-    /* not a URL */
-  }
-  if (host === here) host = "";
-  write(REF_KEY, host);
-  return host;
-}
 
 export interface FirstPlayInit {
   map: string;

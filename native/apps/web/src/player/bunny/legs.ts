@@ -115,6 +115,8 @@ export function probeFromTrace(trace: (from: ArrayLike<number>, to: ArrayLike<nu
 }
 
 export interface LegInput {
+  /** Top of a hop: the free-hand side's knee leads, the knife side trails back and down (off: both feet together). */
+  split?: boolean;
   dt: number;
   snap: boolean;
   grounded: boolean;
@@ -135,6 +137,8 @@ export interface LegInput {
   water?: number;
   /** The posture's rise of the hips on the ground (units; posture.ts): the feet stay where the animation has them. */
   lift?: number;
+  /** The ankles' extra offset in the air (model units; hop-shape.ts, already weighted). */
+  air?: { readonly x: number; readonly y: number; readonly z: number };
 }
 
 interface Foot {
@@ -207,6 +211,7 @@ export class LegLayer {
   private rebT = 1e9;
   private rebK = 0;
   private airW = 0;
+  private stride = 0;
   private floatW = 0;
   private plantW = 0;
   private idleT = 0;
@@ -309,6 +314,13 @@ export class LegLayer {
     this.airW = dt > 0 ? toward(this.airW, stable ? 0 : 1, stable ? 22 : 18, dt) : s.grounded ? 0 : 1;
     if (s.snap && !s.grounded) this.airTime = 1;
 
+    // Let the split close over a few frames if a high ledge interrupts the hop at its apex.
+    // A level hop already reaches zero by touchdown.
+    if (s.split && !s.crouched && this.mode === "air")
+      this.stride = smooth01(speed / 350) * (1 - smooth01(Math.abs(vz) / 290)) * motion;
+    else if (this.stride)
+      this.stride = !s.snap && s.split && this.mode === "ground" && this.stride > 0.001 ? this.stride * Math.exp(-36 * dt) : 0;
+
     // --- Pelvis: landing sink, rebound, idle weight shift.
     let dz = 0, dy = 0;
     // A jump out of a landing lets the sink go quickly (no snap).
@@ -376,11 +388,19 @@ export class LegLayer {
           // Take-off: extend down and back; apex: tuck up and forward; descent: reach down and forward for the ground.
           oz = (-2.2 * rise * (1 - apex) + 4.5 * apex - 3 * fall * (1 - apex)) * motion;
           ox = (-1.5 * rise * (1 - apex) + 1.8 * apex + 2.2 * fall) * motion;
+          // Lead with the free-hand side. Drop the knife-side knee back from the blade.
+          const stride = this.stride;
+          if (stride) {
+            ox += (k === 0 ? 6 : -10) * stride;
+            oz -= (k === 0 ? 1 : 7) * stride;
+            ty += (k === 0 ? 1 : -1) * 1.8 * stride * a;
+          }
           // The hard rebound compresses the legs right after the contact (the player is already airborne again).
           oz += reb * 0.65;
         }
         tx += ox * a;
         tz += oz * a;
+        if (s.air) (tx += s.air.x * a), (ty += s.air.y * a), (tz += s.air.z * a);
       }
 
       // Model -> world for the animated ankle (yaw, then the bank about the hips), and the ground under it (world z).

@@ -432,10 +432,10 @@ export class GunPoser {
       if (p.magHand) {
         const mt = this.targets.get("mag");
         if (mt) {
-          // W[mag] = W[left hand] * inverse(hand at "mag") * T(out * mag)
+          // W[mag] = W[left hand] * inverse(hand at "mag"): rigid in the fingers (the hand's own target already carries
+          // the travel out of the gun: adding it here too floated the magazine off the hand by as much again).
           invert34(mt, 0, T, 0);
-          concat(W, hL, T, 0, T2, 0);
-          translateLocal(T2, out[0] * p.mag, out[1] * p.mag, out[2] * p.mag, W, mi);
+          concat(W, hL, T, 0, W, mi);
         } else W.set(G, mi);
       } else {
         translateLocal(G, out[0] * p.mag, out[1] * p.mag, out[2] * p.mag, W, mi);

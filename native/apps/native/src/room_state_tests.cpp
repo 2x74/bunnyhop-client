@@ -531,6 +531,93 @@ void test_roster_charm() {
     assert(worn["1"].empty() && worn["2"].empty());
 }
 
+// What a watcher sees of a player circling at 300 u/s, five batches a second, who opens a menu once for `pause`: the
+// same script as the website's interp-pause.test.ts. Counted from a second and a half after the pause.
+struct Watched {
+    double frozen_share = 0;
+    unsigned jumps = 0;
+};
+
+Watched watch(double pause, double jitter_seconds) {
+    constexpr double radius = 400, speed = 300, pause_at = 5, settle_seconds = 1.5, frame_seconds = .004;
+    constexpr double frozen_speed = 30, jump_speed = 900;
+    constexpr unsigned batch_ticks = 20, sample_ticks = 4;
+    const auto room_owner = std::make_unique<native::RoomState>();
+    auto &room = *room_owner;
+    room.event(envelope(
+            {{"t", "welcome"},
+             {"you", 0},
+             {"room", {{"name", "r"}}},
+             {"map", {{"name", "m"}}},
+             {"players", J::array({{{"slot", 0}, {"name", "me"}}, {{"slot", 1}, {"name", "them"}}})}}
+    ));
+    std::vector<std::pair<double, J>> batches;
+    uint32_t noise = 12345;
+    for (unsigned b = 0; b < 300; ++b) {
+        J samples = J::array();
+        for (unsigned tick = b * batch_ticks + sample_ticks; tick <= (b + 1) * batch_ticks; tick += sample_ticks) {
+            const double angle = speed / radius * tick * .01;
+            samples.push_back(
+                    {{"tick", tick},
+                     {"x", radius * std::cos(angle)},
+                     {"y", radius * std::sin(angle)},
+                     {"z", 0},
+                     {"vx", -speed * std::sin(angle)},
+                     {"vy", speed * std::cos(angle)},
+                     {"vz", 0},
+                     {"yaw", 0},
+                     {"pitch", 0},
+                     {"flags", 1}}
+            );
+        }
+        noise = noise * 1664525u + 1013904223u;
+        const double played = (b + 1) * batch_ticks * .01;
+        const double sent = played + (played > pause_at ? pause : 0);
+        const double arrival = sent + .05 + jitter_seconds * (noise / 4294967296.);
+        const J block = {{"slot", 1}, {"samples", samples}};
+        batches.push_back(
+                {std::max(arrival, batches.empty() ? 0 : batches.back().first),
+                 {{"generation", 1}, {"id", "test"}, {"snapshot", {{"serverTime", 0}, {"blocks", J::array({block})}}}}}
+        );
+    }
+    size_t next = 0;
+    unsigned frames = 0, frozen = 0;
+    double previous[2] = {NAN, NAN};
+    Watched seen;
+    for (unsigned frame = 0; frame * frame_seconds < 50; ++frame) {
+        const double now = frame * frame_seconds;
+        for (; next < batches.size() && batches[next].first <= now; ++next)
+            room.snapshot(batches[next].second, batches[next].first);
+        const auto actors = room.actors(now);
+        if (actors.empty()) continue;
+        const auto &position = actors[0].frame.position;
+        if (!std::isnan(previous[0]) && now > pause_at + pause + settle_seconds) {
+            const double drawn = std::hypot(position[0] - previous[0], position[1] - previous[1]) / frame_seconds;
+            ++frames;
+            frozen += drawn < frozen_speed;
+            seen.jumps += drawn > jump_speed;
+        }
+        previous[0] = position[0];
+        previous[1] = position[1];
+    }
+    seen.frozen_share = double(frozen) / frames;
+    return seen;
+}
+
+void test_smooth_after_a_pause() {
+    for (const double pause : {0., .2, .3, .5, .7, 1., 3.}) {
+        const auto seen = watch(pause, .03);
+        assert(seen.frozen_share == 0 && seen.jumps == 0);
+    }
+}
+
+// A connection that is only uneven keeps its clock: no jumps of our own making.
+void test_uneven_connection_keeps_the_clock() {
+    const auto uneven = watch(0, .08);
+    assert(uneven.frozen_share == 0 && uneven.jumps == 0);
+    assert(watch(0, .15).jumps < 6);
+}
+
 int main() {
     test_loadout_packs();
     test_roster_charm();
@@ -545,6 +632,8 @@ int main() {
     test_full_room_loadout_encoding();
     test_live_cosmetics();
     test_smooth_under_jitter();
+    test_smooth_after_a_pause();
+    test_uneven_connection_keeps_the_clock();
     const auto room_owner = std::make_unique<native::RoomState>();
     auto &room = *room_owner;
     room.event(envelope(
@@ -582,9 +671,15 @@ int main() {
     assert(room.actors(2)[0].frame.position[0] == 500 && room.actors(2)[0].snapped);
     room.event(envelope({{"t", "change"}, {"change", {{"map", "bhop_next"}, {"at", 10500}}}}));
     assert(room.change_notice(9000).find("1s") != std::string::npos);
+    room.event(envelope({{"t", "nativePing"}, {"ms", 42}}));
+    assert(room.ping == 42u);
+    room.event(envelope({{"t", "nativePing"}, {"ms", 0}}));
+    assert(!room.ping);
+    room.event(envelope({{"t", "nativePing"}, {"ms", 42}}));
     room.event(envelope({{"t", "nativeStatus"}, {"status", "closed"}}));
     assert(room.actors(3).empty() && !room.spectator_target);
     room.close();
+    assert(!room.ping);
     feed(room, J::array({sample(200, 999)}), 4);
     assert(room.actors(4).empty());
 }

@@ -1,5 +1,5 @@
 #include "base64.hpp"
-#include "charm_rig.hpp"
+#include "charm_fit.hpp"
 #include "nlohmann/json.hpp"
 #include <cassert>
 #include <cstring>
@@ -50,6 +50,7 @@ native_charm::Fit fit_of(const json &f, bool bare) {
         fit.joints.push_back({j["bone"].get<int>(), v3(j["p"])});
     fit.offers_guard = f["places"]["guard"];
     fit.offers_pommel = f["places"]["pommel"];
+    fit.guard_beside_hand = f["guardBesideHand"];
     fit.solid = native_charm::PointCloud(floats(f["solid"]));
     fit.hands = native_charm::PointCloud(floats(f["hands"]));
     if (bare) {
@@ -93,6 +94,19 @@ void pose(std::vector<float> &W, const std::vector<float> &rest, int knife_bone,
     }
 }
 
+// The points standing on the thumb are the last of the website's hand cloud.
+void check_shelf(const json &fit) {
+    if (fit["shelf"].is_null()) return;
+    const auto &joints = fit["shelf"]["joints"];
+    std::vector<float> points;
+    native_charm::shelf_points({{v3(joints[0]), v3(joints[1]), v3(joints[2])}, fit["shelf"]["top"]}, points);
+    const auto hands = floats(fit["hands"]);
+    assert(points.size() > 30 && points.size() < hands.size());
+    const size_t first = hands.size() - points.size();
+    for (size_t i = 0; i < points.size(); i++)
+        assert(std::abs(points[i] - hands[first + i]) < 1e-5f);
+}
+
 struct RunResult {
     double early = 0, whole = 0;
 };
@@ -103,6 +117,7 @@ constexpr double early_seconds = 2.5;
 RunResult check_run(const json &run) {
     const auto def = charm_of(run["charm"]);
     const auto fit = fit_of(run["fit"], run["case"].value("bare", false));
+    check_shelf(run["fit"]);
     const auto &l = run["loadout"];
     native_charm::Options options;
     options.charm = def.id;
@@ -118,10 +133,10 @@ RunResult check_run(const json &run) {
     places.at_pommel = {c[1][0], c[1][1], c[1][2], c[1][3]};
     native_charm::KnifeCharm charm;
     charm.set(&def, native_charm::clamped(options, places), {}, &fit);
+    const native_charm::PointCloud cloud(floats(run["fit"]["solid"]));
     for (const auto &push : run["pushes"]) {
         const auto q = v3(push["q"]);
         V3 out{};
-        const native_charm::PointCloud cloud(floats(run["fit"]["solid"]));
         const bool hit = cloud.push(q[0], q[1], q[2], push["r"], out);
         assert(hit == push["hit"].get<bool>());
         if (hit)

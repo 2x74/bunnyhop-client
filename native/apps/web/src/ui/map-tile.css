@@ -1,0 +1,13 @@
+/* A map as a tile (ui/map-tile.ts): picture, name, one line. No box around it: the picture is the tile. */
+.map-tiles { display: grid; grid-template-columns: repeat(var(--tiles, 4), minmax(0, 1fr)); gap: var(--sp-3); min-width: 0; }
+.map-tile { display: flex; flex-direction: column; gap: 0.1rem; min-width: 0; padding: 0; border: 0; background: none; color: var(--text); text-align: left; cursor: pointer; }
+.map-tile-art { width: 100%; aspect-ratio: 16 / 9; margin-bottom: 0.3rem; border-radius: var(--radius-sm); background-color: var(--ink-2); transition: box-shadow var(--t-step) var(--ease-glide); }
+.map-tile-art::after { display: none; }
+.map-tile:hover .map-tile-art { box-shadow: 0 0 0 2px var(--line-2); }
+.map-tile.on .map-tile-art { box-shadow: 0 0 0 2px var(--accent); }
+.map-tile:focus-visible { outline: none; }
+.map-tile:focus-visible .map-tile-art { box-shadow: var(--ring); }
+.map-tile-name, .map-tile-sub { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.map-tile-name { font-size: var(--fs-md); font-weight: 650; }
+.map-tile-sub { font-size: var(--fs-sm); color: var(--dim); font-variant-numeric: tabular-nums; }
+.tier-word { font-weight: 650; color: var(--tc, var(--tier-x)); }

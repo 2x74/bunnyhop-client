@@ -203,7 +203,13 @@ export function emit(b: Builder, rows: V3[][], o: EmitOpts): void {
     rows.forEach((r, i) => r.forEach((p, k) => ao.set(key(p), o.ao!(i, k))));
     b.tint = (p) => ao.get(key(p)) ?? 1;
   }
-  b.surface(rows, { paint: o.paint, weight: (_, i, k) => o.weight(i, k), capStart: o.capStart, capEnd: o.capEnd, closed: o.closed });
+  // Where the rows close to a point (a rounded fingertip) the grid has no normal of its own: the point faces on along
+  // the part. (Left to Builder.surface it was rounding noise, on the index fingertip straight back into the finger,
+  // which drew a pale disc with a hard edge on it.)
+  const c = rows.map((r) => scale(r.reduce((s, p) => add(s, p), [0, 0, 0] as V3), 1 / r.length)), R = rows.length;
+  const point = rows.map((r, i) => (i === 0 || i === R - 1) && R > 1 && r.every((p) => len(sub(p, c[i])) < 1e-5));
+  const out = point.some(Boolean) ? (i: number, k: number): V3 => (point[i] ? norm(sub(c[i], c[i === 0 ? 1 : R - 2])) : sub(rows[i][k], c[i])) : undefined;
+  b.surface(rows, { paint: o.paint, weight: (_, i, k) => o.weight(i, k), capStart: o.capStart, capEnd: o.capEnd, closed: o.closed, out });
   b.finish = null;
   b.tint = null;
 }

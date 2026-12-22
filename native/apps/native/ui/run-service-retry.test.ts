@@ -9,9 +9,11 @@ const identity = {
   build: "bunnyhop-native/123456789abc",
   wasm: "bunnyhop-web/abcdef012345",
 };
+// Far off: an upload a test leaves unanswered times out a minute later, and with no version admitted by then its retry
+// would spin on this file's instant sleep and hang the whole test process.
 const allowed: VersionPolicy = {
   wasm: identity.wasm,
-  native: [{ build: identity.build, wasm: identity.wasm, until: Date.now() + 60_000 }],
+  native: [{ build: identity.build, wasm: identity.wasm, until: Date.now() + 24 * 3600_000 }],
 };
 const replayId = "bhop_eazy-1763500000000000000.bhr";
 const bytes = "bhr-mock-transport-bytes";
@@ -41,13 +43,15 @@ const httpError = (status: number, code = "server_error", message = "failed") =>
 function fixture(
   answers: Answer[],
   store = new MemoryStore(),
-  account = "user-1",
+  account: string | null = "user-1",
   sleep: (ms: number) => Promise<void> = async () => {},
+  version: () => Promise<VersionPolicy> = async () => allowed,
 ) {
   const statuses: RunServiceStatus[] = [];
   const uploads: { bytes: string; beats: string[] }[] = [];
   const uploaded: string[] = [];
   let me = account;
+  let checks = 0;
   const api: RunApi = {
     runBeat: async () => ({ sid: "session", token: `t${uploads.length}` }),
     submitRun: async (sent, options) => {
@@ -59,10 +63,13 @@ function fixture(
   };
   const service = new NativeRunService({
     api,
-    version: async () => allowed,
+    version,
     origin: () => "https://bunnyhop.lol",
     send: (status) => statuses.push(status),
-    account: async () => me,
+    account: async () => {
+      checks++;
+      return me;
+    },
     uploads: store,
     sleep,
     retryDelayMs: () => 0,
@@ -74,7 +81,8 @@ function fixture(
     statuses,
     uploads,
     uploaded,
-    signIn: (id: string) => {
+    accountChecks: () => checks,
+    signIn: (id: string | null) => {
       me = id;
       service.refreshAccount();
     },
@@ -84,11 +92,12 @@ function fixture(
 /** Lets the service's background retries run to completion. */
 const settle = () => new Promise((resolve) => setTimeout(resolve, 20));
 
-async function finishedRun(f: ReturnType<typeof fixture>) {
-  await f.service.receive({ type: "reset", generation: 1 });
-  await f.service.receive({ type: "beat", generation: 1, ...identity, tick: 0, hash: "1234abcd", paused: false });
-  await f.service.receive({ type: "beat", generation: 1, ...identity, tick: 400, hash: "1234abcd", paused: false });
-  await f.service.receive({ type: "finish", generation: 1, ...identity, replayId, replayBase64: btoa(bytes) });
+async function finishedRun(f: ReturnType<typeof fixture>, id = replayId, generation = 1) {
+  const beat = { type: "beat", generation, ...identity, hash: "1234abcd", paused: false };
+  await f.service.receive({ type: "reset", generation });
+  await f.service.receive({ ...beat, tick: 0 });
+  await f.service.receive({ ...beat, tick: 400 });
+  await f.service.receive({ type: "finish", generation, ...identity, replayId: id, replayBase64: btoa(bytes) });
   await settle();
 }
 
@@ -110,6 +119,7 @@ describe("failed native uploads are sent again", () => {
       expect(f.uploaded).toEqual([identity.map]);
       const kept = f.statuses.find((s) => s.status === "kept");
       expect(kept?.message).toContain("uploads by itself");
+      expect(kept?.sendsLater).toBe(true);
     });
   }
 
@@ -207,6 +217,304 @@ describe("a failed upload survives a restart", () => {
   });
 });
 
+describe("a run finished before the server could take it survives a restart", () => {
+  const never = () => new Promise<void>(() => {});
+  const notListed: VersionPolicy = { wasm: identity.wasm, native: [] };
+  const refusal = (code: string) => async () => ({ id: "", status: "rejected", code });
+  const offline = () => Promise.reject(new TypeError("Failed to fetch"));
+
+  for (const [name, answers, version, message] of [
+    ["offline", [], offline, "Could not check whether this game version is accepted."],
+    ["on a build the server doesn't list", [], async () => notListed, "isn't accepted"],
+    ["when the server refuses the build", [refusal("client_build_not_allowed")], undefined, "isn't accepted"],
+    ["over a guest's limit", [refusal("guest_limit")], undefined, "can't take this run yet"],
+    ["over the rate limit", [refusal("rate_limited")], undefined, "can't take this run yet"],
+  ] as [string, Answer[], (() => Promise<VersionPolicy>) | undefined, string][]) {
+    test(name, async () => {
+      const closed = fixture(answers, new MemoryStore(), "user-1", never, version);
+      await finishedRun(closed);
+      const [record] = await closed.store.list();
+      expect(record).toMatchObject({ id: replayId, account: "user-1", beats: ["t0", "t0"], attempts: 0 });
+      expect(closed.statuses.at(-1)?.message).toContain(message);
+      expect(closed.statuses.at(-1)?.message).toContain("even after a restart");
+
+      const next = fixture([], closed.store);
+      await settle();
+      expect(next.uploads).toEqual([{ bytes, beats: ["t0", "t0"] }]);
+      expect(next.uploaded).toEqual([identity.map]);
+      expect(next.store.records.size).toBe(0);
+    });
+  }
+
+  test("waiting for the server uses up none of the run's attempts", async () => {
+    let checks = 0;
+    const version = async () => (++checks > 3 * RETRY_ATTEMPTS ? allowed : notListed);
+    const f = fixture([], new MemoryStore(), "user-1", undefined, version);
+    await finishedRun(f);
+    expect(f.uploads).toHaveLength(1);
+    expect(f.statuses.at(-1)?.status).toBe("verified");
+    expect(f.store.records.size).toBe(0);
+  });
+
+  test("an account check while it waits doesn't send it twice", async () => {
+    const wakes: (() => void)[] = [];
+    let online = false;
+    const f = fixture(
+      [],
+      new MemoryStore(),
+      "user-1",
+      () => new Promise((resolve) => wakes.push(resolve)),
+      () => (online ? Promise.resolve(allowed) : offline()),
+    );
+    await finishedRun(f);
+    f.signIn("user-1");
+    await settle();
+    online = true;
+    for (const wake of wakes.splice(0)) wake();
+    await settle();
+    expect(f.uploads).toHaveLength(1);
+  });
+
+  test("every run of an evening offline is stored, and all go up once the server answers", async () => {
+    const wakes: (() => void)[] = [];
+    let online = false;
+    const store = new MemoryStore();
+    const f = fixture(
+      [],
+      store,
+      "user-1",
+      () => new Promise((resolve) => wakes.push(resolve)),
+      () => (online ? Promise.resolve(allowed) : offline()),
+    );
+    const runs = 11;
+    for (let run = 1; run <= runs; run++) {
+      const id = `bhop_eazy-${run}.bhr`;
+      store.replays.set(id, btoa(bytes));
+      await finishedRun(f, id, run);
+    }
+    expect(store.records.size).toBe(runs);
+    online = true;
+    for (let round = 0; round < 3; round++) {
+      for (const wake of wakes.splice(0)) wake();
+      await settle();
+    }
+    expect(f.uploads).toHaveLength(runs);
+    expect(store.records.size).toBe(0);
+  });
+
+  test("runs of a version that's no longer accepted don't hold up the others", async () => {
+    const closed = fixture([], new MemoryStore(), "user-1", never, offline);
+    await finishedRun(closed);
+    const store = closed.store;
+    const [record] = await store.list();
+    for (let run = 1; run <= 10; run++) {
+      const id = `a-${run}.bhr`;
+      store.records.set(id, { ...record, id, build: "bunnyhop-native/00000000000a" });
+    }
+    // The oldest are listed first.
+    store.records.delete(replayId);
+    store.records.set(replayId, record);
+    const next = fixture([], store);
+    await settle();
+    expect(next.uploads).toHaveLength(1);
+    expect(store.records.size).toBe(10);
+  });
+
+  test("a full disk doesn't stop the upload while the game stays open", async () => {
+    const store = new MemoryStore();
+    store.save = async () => {
+      throw new Error("disk full");
+    };
+    let checks = 0;
+    const f = fixture([], store, "user-1", undefined, () => (checks++ ? Promise.resolve(allowed) : offline()));
+    await finishedRun(f);
+    expect(f.uploads).toHaveLength(1);
+    expect(f.statuses.at(-1)?.status).toBe("verified");
+  });
+});
+
+describe("a run finished while the account can't be checked", () => {
+  /** Sleeps that end when the test says so. */
+  function clock() {
+    const wakes: (() => void)[] = [];
+    return {
+      sleep: () => new Promise<void>((resolve) => wakes.push(resolve)),
+      wake: async () => {
+        for (const wake of wakes.splice(0)) wake();
+        await settle();
+      },
+    };
+  }
+
+  test("is stored for the account that played it, and sent after a restart", async () => {
+    const closed = fixture([], new MemoryStore(), "user-1", clock().sleep);
+    await settle();
+    closed.signIn(null);
+    await finishedRun(closed);
+    expect(closed.uploads).toEqual([]);
+    expect((await closed.store.list())[0]).toMatchObject({ account: "user-1", beats: [], gaps: 2 });
+    expect(closed.statuses.at(-1)?.message).toContain("Your account could not be checked.");
+    expect(closed.statuses.at(-1)?.message).toContain("even after a restart");
+
+    const next = fixture([], closed.store);
+    await settle();
+    expect(next.uploads).toHaveLength(1);
+  });
+
+  test("goes up once the check works again, without using up its attempts", async () => {
+    const time = clock();
+    const f = fixture([], new MemoryStore(), "user-1", time.sleep);
+    await settle();
+    f.signIn(null);
+    await finishedRun(f);
+    for (let round = 0; round < 2 * RETRY_ATTEMPTS; round++) await time.wake();
+    expect(f.uploads).toEqual([]);
+    expect((await f.store.list())[0].attempts).toBe(0);
+    f.signIn("user-1");
+    await time.wake();
+    expect(f.uploads).toHaveLength(1);
+    expect(f.statuses.at(-1)?.status).toBe("verified");
+  });
+
+  test("waits in memory when the game started offline, and is stored as soon as the account is known", async () => {
+    const f = fixture([], new MemoryStore(), null, clock().sleep);
+    await finishedRun(f);
+    expect(f.store.records.size).toBe(0);
+    expect(f.statuses.at(-1)?.message).toContain("Leave the game open");
+    f.signIn("user-1");
+    await settle();
+    expect((await f.store.list())[0]).toMatchObject({ id: replayId, account: "user-1" });
+  });
+
+  test("the check is made again by itself", async () => {
+    const time = clock();
+    const f = fixture([], new MemoryStore(), null, time.sleep);
+    await settle();
+    expect(f.accountChecks()).toBe(1);
+    await time.wake();
+    expect(f.accountChecks()).toBe(2);
+  });
+
+  test("another account never gets it", async () => {
+    const time = clock();
+    const f = fixture([], new MemoryStore(), "user-1", time.sleep);
+    await settle();
+    f.signIn(null);
+    await finishedRun(f);
+    f.signIn("user-2");
+    await time.wake();
+    expect(f.uploads).toEqual([]);
+    expect(f.store.records.size).toBe(1);
+  });
+});
+
+describe("a waiting upload isn't lost", () => {
+  const held = () => {
+    let end!: (error: Error) => void;
+    const answer: Answer = () => new Promise((_resolve, reject) => (end = reject));
+    return { answer, fail: () => end(httpError(502)) };
+  };
+
+  test("another account signs in while it's sending and the send fails: it stays for its own account", async () => {
+    const sending = held();
+    const f = fixture([sending.answer]);
+    void finishedRun(f);
+    await settle();
+    expect(f.uploads).toHaveLength(1);
+    f.signIn("user-2");
+    await settle();
+    sending.fail();
+    await settle();
+    expect(f.uploads).toHaveLength(1);
+    expect((await f.store.list())[0]).toMatchObject({ id: replayId, account: "user-1" });
+    f.signIn("user-1");
+    await settle();
+    expect(f.uploads).toHaveLength(2);
+    expect(f.store.records.size).toBe(0);
+  });
+
+  test("it's on disk while the account is still being checked", async () => {
+    const f = fixture([]);
+    await settle();
+    await f.service.receive({ type: "reset", generation: 1 });
+    const beat = { type: "beat", generation: 1, ...identity, hash: "1234abcd", paused: false };
+    await f.service.receive({ ...beat, tick: 0 });
+    let answer!: (id: string) => void;
+    f.signIn(new Promise<string>((resolve) => (answer = resolve)) as unknown as string);
+    void f.service.receive({ type: "finish", generation: 1, ...identity, replayId, replayBase64: btoa(bytes) });
+    await settle();
+    expect(f.uploads).toEqual([]);
+    expect((await f.store.list())[0]).toMatchObject({ id: replayId, account: "user-1" });
+    answer("user-1");
+    await settle();
+    expect(f.uploads).toHaveLength(1);
+    expect(f.store.records.size).toBe(0);
+  });
+
+  test("a replay that can't be read right now is asked for again", async () => {
+    const closed = fixture(
+      [],
+      new MemoryStore(),
+      "user-1",
+      () => new Promise<never>(() => {}),
+      async () => {
+        throw new TypeError("Failed to fetch");
+      },
+    );
+    await finishedRun(closed);
+    const store = closed.store;
+    const read = store.replay.bind(store);
+    let reads = 0;
+    store.replay = async (id) => {
+      if (++reads < 3) throw new Error("The replay could not be read in time.");
+      return read(id);
+    };
+    const next = fixture([], store);
+    await settle();
+    expect(reads).toBe(3);
+    expect(next.uploads).toHaveLength(1);
+    expect(store.records.size).toBe(0);
+  });
+
+  test("a sign-in page in place of the server's answer isn't a refusal", async () => {
+    const f = fixture([async () => ({ id: "", status: "rejected", code: "error" })]);
+    await finishedRun(f);
+    expect(f.uploads).toHaveLength(2);
+    expect(f.uploaded).toEqual([identity.map]);
+    expect(f.store.records.size).toBe(0);
+  });
+});
+
+describe("quick finishes in a row", () => {
+  const never = () => new Promise<never>(() => {});
+  /** Finishes without waiting for the uploads, as the host does. */
+  async function finishes(f: ReturnType<typeof fixture>, runs: number) {
+    for (let generation = 1; generation <= runs; generation++) {
+      await f.service.receive({ type: "reset", generation });
+      const id = `bhop_eazy-${generation}.bhr`;
+      void f.service.receive({ type: "finish", generation, ...identity, replayId: id, replayBase64: btoa(bytes) });
+      await settle();
+    }
+  }
+
+  test("runs waiting for a verdict don't stop the next upload", async () => {
+    const queued: Answer = async () => ({ id: "stored", status: "queued" });
+    const f = fixture(Array(6).fill(queued), new MemoryStore(), "user-1", never);
+    await finishes(f, 6);
+    expect(f.uploads).toHaveLength(6);
+    expect(f.statuses.some((status) => status.status === "kept")).toBe(false);
+  });
+
+  test("a finish while four others are still uploading is stored, not dropped", async () => {
+    const f = fixture(Array(4).fill(never), new MemoryStore(), "user-1", never);
+    await finishes(f, 5);
+    expect(f.uploads).toHaveLength(4);
+    // The four on their way are on disk too, in case the game closes first.
+    expect([...f.store.records.keys()].sort()).toEqual([1, 2, 3, 4, 5].map((n) => `bhop_eazy-${n}.bhr`));
+    expect(f.statuses.at(-1)?.message).toContain("uploads by itself");
+  });
+});
+
 // !submitseg (practice_segmented.hpp): the offer's own upload, detached from the attempt on screen.
 describe("a practice finish sent to Segmented", () => {
   const segmented = { ...identity, style: "segmented" as const };
@@ -268,8 +576,49 @@ describe("a practice finish sent to Segmented", () => {
   });
 });
 
-test("the backoff doubles from 30 s to half an hour", () => {
+describe("closing the game while a run uploads", () => {
+  const never = () => new Promise<never>(() => {});
+  test("loses nothing: the next start sends the same bytes and beats", async () => {
+    const store = new MemoryStore();
+    void finishedRun(fixture([never], store));
+    await settle();
+    expect([...store.records.keys()]).toEqual([replayId]);
+    const next = fixture([], store);
+    await settle();
+    expect(next.uploads).toEqual([{ bytes, beats: ["t0", "t0"] }]);
+    expect(store.records.size).toBe(0);
+  });
+  test("an account check while it uploads doesn't send it twice", async () => {
+    const f = fixture([never]);
+    void finishedRun(f);
+    await settle();
+    f.service.refreshAccount();
+    await settle();
+    expect(f.uploads).toHaveLength(1);
+  });
+  test("a run the server took leaves nothing on disk", async () => {
+    const f = fixture([]);
+    await finishedRun(f);
+    expect(f.uploads).toHaveLength(1);
+    expect(f.store.records.size).toBe(0);
+  });
+});
+
+test("the connection coming back sends a waiting run at once", async () => {
+  const f = fixture([() => Promise.reject(httpError(503))], new MemoryStore(), "user-1", () => new Promise(() => {}));
+  await finishedRun(f);
+  expect(f.uploads).toHaveLength(1);
+  f.service.online();
+  await settle();
+  expect(f.uploads).toHaveLength(2);
+  expect(f.uploads[1]).toEqual(f.uploads[0]);
+  expect(f.store.records.size).toBe(0);
+});
+
+test("the backoff doubles from 30 s to an hour, and lasts longer than a day", () => {
+  const waits = Array.from({ length: RETRY_ATTEMPTS }, (_, round) => retryDelayMs(round, 0.5));
+  expect(waits.reduce((a, b) => a + b, 0)).toBeGreaterThan(23 * 3600_000);
   expect([0, 1, 2, 5, 6, 12].map((round) => retryDelayMs(round, 0.5))).toEqual([
-    30_000, 60_000, 120_000, 960_000, 1_800_000, 1_800_000,
+    30_000, 60_000, 120_000, 960_000, 1_920_000, 3_600_000,
   ]);
 });

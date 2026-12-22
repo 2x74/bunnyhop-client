@@ -1,7 +1,7 @@
 import {profileWriteGuard} from "./profile-write";
 import { whisper } from "../notify";
 import { playerGlowControls } from "./player-glow-controls";
-import { DOTS } from "../social/dock";
+import { DOTS, openFriendChat } from "../social/dock";
 import { withMenu, type MenuItem } from "../social/menu";
 import { rowMenu } from "./row-menu";
 import { profileSocial } from "./profile-social";
@@ -10,7 +10,10 @@ import { profileGauntlets } from "./profile-gauntlets";
 import { profileDaily } from "./profile-daily";
 import { RECAP_MIN_RUNS, recapOfferedYear } from "../recap";
 import { profileMapper } from "./profile-mapper";
-import { playerStatsSection, type PlayerStats } from "./stats-screen";
+import { playerStatsSection } from "./stats-screen";
+import { openChallenges } from "../social/open-challenges";
+import { openSendRun } from "../social/send-run";
+import { profileCommon } from "./profile-common";
 import { withReplayViews } from "./replay-views";
 import { openGiftDialog } from "./gifting";
 import { SIGN_IN_HELP } from "./account-copy";
@@ -22,11 +25,13 @@ import { SIGN_IN_HELP } from "./account-copy";
 //     Edit card turns the hero into the card's editor (ui/card-editor.ts): the card stays, its parts (background,
 //     frame, title, badges, links) are picked right under it, or by clicking them on the card. Esc / Done leaves.
 //   - the tab (right), each one screen with internal scrolling only for long lists:
-//       Overview    one flowing list (the featured runs are the card's three tiles: each plays its replay), next-map suggestions,
-//                   recent PBs, a line per style you're ranked in, then the activity numbers
+//       Overview    one flowing list. Yours: challenges waiting for you, next maps, recent PBs, best runs. Someone else's:
+//                   the maps you both finished, their best runs, recent PBs. (The card's three tiles play their replays.)
 //       Loadout     owner only, the whole width (no hero): every in-game look (ui/loadout-view.ts). The menus'
 //                   Loadout shortcuts (pause menu, Settings → Viewmodel, unlock cards) open the profile here.
 //       Runs        personal bests / every verified replay (virtualised, paged from the API)
+//       Compare     someone else's: you against them, every map (ui/profile-compare.ts)
+//       Stats       time played, the last 30 days, styles, most played maps (ui/stats-screen.ts playerStatsSection)
 // 0.0.13's Collection tab is gone: the Loadout has every in-game item (owned and locked, how each was earned), Edit card
 // the card's items and every achievement (earned ones to pin, the rest with their goal and progress).
 // v0.0.8's Customise tab is gone: a request for it (old links, unlock buttons) lands on the card editor or the Loadout
@@ -39,26 +44,37 @@ import "./profile.css";
 import { mouseFromPrefs } from "../mouse-settings";
 import { prefs } from "./settings";
 import { mouseProfileEditor, mouseProfileStats } from "./mouse-profile";
+import { verifiedPBs } from "../pb";
+import { fullOrder, statusName, type PageSection } from "../profile-page";
+import { pagePart, runsPart } from "./card-arrange";
+import { MAX_PINS, togglePinned } from "./card-history";
+import { hoverCardBody } from "./hover-card";
+import { favouriteMap } from "./profile-map";
 import { accountGeneration, profileFor, refreshMyProfile } from "./account-state";
 import { countryPicker } from "./country-picker";
 import { api, ApiError, ApiUnavailable, lastKnownMe, type PlayerGauntlets, type PointsPage, type Profile, type RunCard } from "../api";
 import { COSMETICS, supporterItem, type CosmeticChoice } from "../progression";
+import { supporterSinceText } from "../supporter-extras";
 import { fmtPoints, rankGroupById } from "../ranking";
 import { STYLE_DEFS, styleLabel } from "../styles";
 import { formatTime } from "../timer";
 import { trackName } from "../zones";
 import { focusEquipped, localModel, loadoutView, profileModel } from "./loadout-view";
 import { cardEditor, Loadout, NewTracker, type CardEditor } from "./card-editor";
+import { achievementsPanel, achievementsSection } from "./achievements";
+import { nextStepsList } from "./next-steps";
 import { isCardPart, isLoadoutCategory, profileTarget, type CardPart, type ProfileTab } from "./cosmetic-slots";
 import { communityConfig } from "./community";
 import { playerCard, updatePlayerCard, viewsLabel, type SupporterLook } from "./card";
-import { topPoints } from "./profile-points";
+import { bestRuns } from "./profile-points";
 import { profileCompare } from "./profile-compare";
 import { profileRankHistory } from "./profile-rank-history";
 import { h } from "./dom";
 import { loadFailed, nothingHere } from "./load-failed";
 import { scrollCue } from "./scroll-cue";
-import { tierBadge } from "./maps";
+import { loadNextMaps, tierBadge } from "./maps";
+import { mapTile } from "./map-tile";
+import { observeThumbs } from "./thumbs";
 import { navigate, profileUrl } from "./nav";
 import { share } from "./share";
 import { newDot } from "./unlocks";
@@ -109,8 +125,10 @@ export function placeLabel(r: { rank: number | null; players?: number | null }):
 const TABS: [ProfileTab, string][] = [
   ["overview", "Overview"],
   ["loadout", "Loadout"],
+  ["achievements", "Achievements"],
   ["runs", "Runs"],
   ["compare", "Compare"],
+  ["stats", "Stats"],
 ];
 
 // ---------------------------------------------------------------------------------------------
@@ -154,14 +172,13 @@ interface EarlyReads {
   id: string;
   points?: Promise<PointsPage>;
   gauntlets?: Promise<PlayerGauntlets>;
-  stats?: Promise<PlayerStats>;
   runs?: Promise<{ total: number; runs: RunCard[] }>;
 }
 function earlyReads(id: string, tab: ProfileTab): EarlyReads {
   // (A fresh player's overview has none of these sections: nothing may be waiting on a failed read.)
   const quiet = <T>(p: Promise<T>) => (p.catch(() => {}), p);
-  // Overview: Top points opens on Overall (topPoints; a player with only style points then reads their style's).
-  if (tab === "overview") return { id, points: quiet(api.playerPoints(id, "all")), gauntlets: quiet(api.playerGauntlets(id)), stats: quiet(api.playerStats(id)) };
+  // Overview: Best runs opens on every style (bestRuns; a player with only style points then reads their style's).
+  if (tab === "overview") return { id, points: quiet(api.playerPoints(id, "all")), gauntlets: quiet(api.playerGauntlets(id)) };
   // Runs: its first page, personal bests (runsTab).
   if (tab === "runs") return { id, runs: quiet(api.playerRuns(id, { offset: 0, limit: PAGE, pbOnly: true })) };
   return { id };
@@ -295,11 +312,12 @@ function render(root: HTMLElement, p: Profile, a: ProfileActions, open: ProfileO
   // Compare (you against them): someone else's profile, when they have runs and the viewer is somebody.
   const me = p.mine ? null : lastKnownMe();
   const canCompare = !!me && me.id !== p.player.id && api.available() && (p.featured.length > 0 || p.recentPBs.length > 0);
+  const canChallenge = !p.mine && !!me && me.id !== p.player.id && api.available();
   const actions = h("div.pf-actions");
   // One row by relationship (ui/profile.css .pf-actions): one amber action that leans, the rest quiet, the extras in ⋯.
   //   yours:    Edit card · Loadout · Share · ⋯ (Profile flag, Mouse settings)
-  //   theirs:   Follow / Follow back (the amber one) or Following ▾ / Friends ▾ (Message, Join, Invite, Unfollow) ·
-  //             Compare (its tab) · Share · ⋯ (Gift Supporter, Block, Report). Racing a run is on each run's row, not here (owner 11-12).
+  //   theirs:   Follow / Follow back (the amber one) or Following ▾ / Friends ▾ (Join, Invite, Unfollow) · Challenge (one of
+  //             your runs to beat) · Compare (its tab) · Message (friends) · Share · ⋯ (Gift Supporter, Block, Report). Racing a run is on each run's row, not here (owner 11-12).
   const drawActions = () => {
     const focused = actions.contains(document.activeElement) ? (document.activeElement as HTMLElement).dataset.act : null;
     const more = (items: () => MenuItem[]) =>
@@ -324,7 +342,9 @@ function render(root: HTMLElement, p: Profile, a: ProfileActions, open: ProfileO
     } else {
       actions.replaceChildren(
         ...(api.available() ? [social.followControl()] : []),
+        canChallenge ? h("button.btn.pf-quiet", { type: "button", "data-act": "challenge", onclick: () => openSendRun({ to: p.player }), title: `Pick one of your runs for ${p.player.name} to beat` }, "Challenge") : "",
         canCompare ? h("button.btn.pf-quiet", { type: "button", "data-act": "compare", onclick: () => select("compare"), title: `Your times against ${p.player.name}'s` }, "Compare") : "",
+        social.rel() === "friends" && social.canMessage() ? h("button.btn.pf-quiet", { type: "button", "data-act": "message", onclick: () => openFriendChat(p.player.id) }, "Message") : "",
         copy,
         more(() => [
           { label: "Gift Supporter", run: () => openGiftDialog({ recipientId: p.player.id, recipientName: p.player.name }) },
@@ -357,15 +377,24 @@ function render(root: HTMLElement, p: Profile, a: ProfileActions, open: ProfileO
     p.linkSettings = { links, show };
     drawLinks();
   };
+  // The status they picked (Edit card → Page).
+  const statusSlot = h("p.pf-said");
+  const drawStatus = () => (statusSlot.textContent = statusName(p.page?.status) ?? "");
+  drawStatus();
+  // Only in the answer while SUPPORTER_EXTRAS.since is on and the badge shows.
+  const since = supporterSinceText(p.player.supporterSince);
+  const sinceLine = since ? h("p.pf-since", null, since) : null;
   const hero = h(
     "aside.pf-hero",
     null,
     cardSlot,
+    statusSlot,
     social.counts,
     actions,
     nudge,
     fresh && p.mine ? h("p.pf-fresh", null, "Finish a map to get a rank.") : null,
     mouseProfileStats(p.mine ? mouseFromPrefs(prefs.get()) : p.player.mouse),
+    sinceLine,
     linksSlot,
     // Where the player stands goes with the card (the right column is their runs).
     fresh ? null : h("div.pf-hero-secs", null, ranksSection(), profileRankHistory(p)),
@@ -392,6 +421,8 @@ function render(root: HTMLElement, p: Profile, a: ProfileActions, open: ProfileO
   // --- the card editor (owner): the hero's numbers and actions make room for it; the card stays put
   const cardIds = COSMETICS.filter((c) => isCardPart(c.slot)).map((c) => c.id);
   let editor: CardEditor | null = null;
+  /** Edit card → Page saved something the overview shows. */
+  let pageChanged = false;
   function setEditing(on: boolean, part?: CardPart | null): void {
     if (!p.mine) return;
     if (on && editor) return void (part && editor.select(part));
@@ -415,6 +446,7 @@ function render(root: HTMLElement, p: Profile, a: ProfileActions, open: ProfileO
         onSupporter: (s) => {
           p.supporterSettings = s;
           p.player.supporter = s.showBadge;
+          if (sinceLine) sinceLine.hidden = !s.showBadge;
           p.player.nameColor = s.nameColor;
           p.player.nameEffect = s.nameEffect;
           p.player.nameColor2 = s.nameColor2;
@@ -449,6 +481,13 @@ function render(root: HTMLElement, p: Profile, a: ProfileActions, open: ProfileO
           refreshMyProfile();
           drawCard();
         },
+        smallCard: hoverCardBody,
+        arrange: { runsPart, pagePart },
+        pins: { ids: () => featuredIds, known: (id) => known.get(id), learn: (r) => void known.set(r.runId, r), save: savePins },
+        onPage: () => {
+          refreshMyProfile();
+          pageChanged = true;
+        },
         done: () => setEditing(false),
       });
       hero.classList.add("editing");
@@ -461,6 +500,13 @@ function render(root: HTMLElement, p: Profile, a: ProfileActions, open: ProfileO
       was?.close();
       was?.el.remove();
       hero.classList.remove("editing");
+      if (pageChanged) {
+        // The overview was built with the old order.
+        pageChanged = false;
+        drawStatus();
+        built.delete("overview");
+        if (tab === "overview") panel.replaceChildren(content("overview"));
+      }
       editBtn?.focus({ preventScroll: true });
     }
     drawEditBtn();
@@ -511,7 +557,7 @@ function render(root: HTMLElement, p: Profile, a: ProfileActions, open: ProfileO
 
   // --- tabs
   // Loadout on your own profile; Compare (you against them) on anyone else's.
-  const tabs = TABS.filter(([t]) => (t === "loadout" ? p.mine : t === "compare" ? canCompare : true));
+  const tabs = TABS.filter(([t]) => (t === "loadout" ? p.mine : t === "compare" ? canCompare : t === "stats" ? !fresh : true));
   let tab: ProfileTab = tabs.some(([t]) => t === target.tab) ? target.tab : "overview";
   const tabBar = h("div.pf-tabs", { role: "tablist", "aria-label": "Profile sections" });
   scrollCue(tabBar, "x"); // a phone cut "Compare" to "Comp" with nothing to say the row scrolls
@@ -572,7 +618,7 @@ function render(root: HTMLElement, p: Profile, a: ProfileActions, open: ProfileO
         // Pin (yours), Copy start, Copy link, Report (ui/row-menu.ts).
         o.mini
           ? null
-          : rowMenu({ runId: run.runId, map: run.map, time: run.time, player: { id: p.player.id, name: p.player.name }, style: run.style }, {
+          : rowMenu({ runId: run.runId, map: run.map, time: run.time, player: { id: p.player.id, name: p.player.name }, style: run.style, track: run.track, rank: run.rank, players: run.players }, {
               mine: p.mine,
               extra: () => (p.mine ? [{ label: featuredIds.includes(run.runId) ? "Unpin from featured" : "Pin to featured", run: () => togglePin(run) }] : []),
             }),
@@ -580,17 +626,24 @@ function render(root: HTMLElement, p: Profile, a: ProfileActions, open: ProfileO
     );
   };
 
+  /** The card's automatic runs, once known (the profile's own when nothing was pinned). */
+  let autoRuns: RunCard[] | null = p.featuredAuto ? p.featured : null;
+  async function savePins(ids: string[]): Promise<void> {
+    featuredIds = await api.saveFeatured(ids,writes);
+    if(!writes.current())return;
+    if (featuredIds.length) featured = featuredIds.map((x) => known.get(x)).filter((x): x is RunCard => !!x);
+    else featured = autoRuns ??= (await api.profile(p.player.id)).featured;
+    if(!writes.current())return;
+    p.featured = featured;
+    p.featuredAuto = !featuredIds.length;
+    refreshMyProfile();
+    drawCard();
+    runs?.refresh();
+  }
   async function togglePin(run: RunCard): Promise<void> {
     known.set(run.runId, run);
-    const next = featuredIds.includes(run.runId) ? featuredIds.filter((x) => x !== run.runId) : [...featuredIds, run.runId].slice(-5);
     try {
-      featuredIds = await api.saveFeatured(next,writes);
-      if(!writes.current())return;
-      if (featuredIds.length) featured = featuredIds.map((x) => known.get(x)).filter((x): x is RunCard => !!x);
-      else featured = (await api.profile(p.player.id)).featured;
-      if(!writes.current())return;
-      drawCard();
-      runs?.refresh();
+      await savePins(togglePinned(featuredIds, run.runId, MAX_PINS));
       whisper(featuredIds.includes(run.runId) ? "Pinned" : "Unpinned");
     } catch (e) {
       a.toast(e instanceof ApiError ? e.message : "Couldn't save");
@@ -600,29 +653,30 @@ function render(root: HTMLElement, p: Profile, a: ProfileActions, open: ProfileO
   // --- overview: one flowing list, headings and hairlines, no boxes. Rank overall is on the card; per style it's one
   // line each where there is one.
 
+  /** Next up: the maps to play next as tiles, with what's left to move up a tier beside the heading. */
+  function nextUp(): HTMLElement {
+    const line = h("small");
+    const names = p.suggestions.map((s) => ({ name: s.map, tier: s.tier, thumbnail: null, players: null, record: null }));
+    const tiles = h("div.map-tiles.pf-next-tiles", null, ...names.map((m) => mapTile(m, { players: false, onPick: () => a.play(m.name) })));
+    void loadNextMaps(names.length, { cleared: p.stats.clearedMaps }).then((next) => {
+      if (!next.maps.length) return;
+      line.textContent = next.line ?? "";
+      tiles.replaceChildren(...next.maps.map((m) => mapTile(m, { players: false, onPick: () => a.play(m.name) })));
+      observeThumbs(tiles);
+    });
+    return h("section.pf-sec.pf-next", null, h("h3", null, "Next up", line), tiles, nextStepsList(p));
+  }
+
   function overview(): HTMLElement {
     if (fresh) {
       return h(
         "div.pf-ov.is-fresh",
         null,
-        p.mine ? null : h("p.pf-empty", null, `${p.player.name} hasn't finished a map yet.`),
+        // Your own before the first finish: where to start.
+        p.mine ? (p.suggestions.length ? nextUp() : null) : h("p.pf-empty", null, `${p.player.name} hasn't finished a map yet.`),
       );
     }
-    // A reason every row shares ("2/3 T1 clears to move up") is said once, beside the heading, not under each map.
-    const shared = p.suggestions.length > 1 && p.suggestions.every((s) => s.reason === p.suggestions[0].reason) ? p.suggestions[0].reason : null;
-    const next =
-      p.mine && p.suggestions.length
-        ? h(
-            "section.pf-sec.pf-next",
-            null,
-            h("h3", null, "Next up", shared ? h("small", null, shared) : null),
-            h(
-              "div.pf-rows",
-              null,
-              ...p.suggestions.map((s) => h(`button.pf-next-row.t${s.tier ?? "x"}`, { type: "button", onclick: () => a.play(s.map), title: `Play ${s.map}` }, h("span.pf-run-map", null, h("b", null, s.map), shared ? null : h("small", null, s.reason)), h("span.pf-go", null, "Play ›"))),
-            ),
-          )
-        : null;
+    const next = p.mine && p.suggestions.length ? nextUp() : null;
     const recent = p.recentPBs.length
       ? h(
           "section.pf-sec.pf-recent",
@@ -631,8 +685,8 @@ function render(root: HTMLElement, p: Profile, a: ProfileActions, open: ProfileO
           h("div.pf-rows", null, ...p.recentPBs.slice(0, 6).map((x) => runRow(x, { mini: true }))),
         )
       : null;
-    const { points, gauntlets, stats } = early;
-    Object.assign(early, { points: undefined, gauntlets: undefined, stats: undefined });
+    const { points, gauntlets } = early;
+    Object.assign(early, { points: undefined, gauntlets: undefined });
     // The year recap, while one is offered (recap.ts RECAP_WINDOW) and the player has the runs for it.
     const recapYear = recapOfferedYear(Date.now());
     const recap =
@@ -652,7 +706,13 @@ function render(root: HTMLElement, p: Profile, a: ProfileActions, open: ProfileO
             ),
           )
         : null;
-    const ov = h("div.pf-ov", null, recap, next, recent, topPoints(p, points), profileMapper(p), profileGauntlets(p.player.id, gauntlets), profileDaily(p.player), playerStatsSection(p.player.id, { compact: true, early: stats }));
+    // Yours: what to do next, then how you're doing. Theirs: what you have in common, then their best.
+    const best = bestRuns(p, a, points);
+    const sections: Record<PageSection, HTMLElement | null> = { map: favouriteMap(p, (m) => a.play(m)), best, achievements: achievementsSection(p, { mine: p.mine, compact: true, open: () => select("achievements") }), recent, mapper: profileMapper(p), gauntlets: profileGauntlets(p.player.id, gauntlets), daily: profileDaily(p.player) };
+    // Their order when they set one, else ours (your own page leads with what's recent).
+    const order = fullOrder(p.page?.order, p.mine ? ["map", "recent", "best", "achievements", "mapper", "gauntlets", "daily"] : undefined);
+    const first = p.mine ? [openChallenges(p.player.id), next] : [canCompare && verifiedPBs().length ? profileCommon(p.player, () => select("compare")) : null];
+    const ov = h("div.pf-ov", null, ...first, ...order.map((s) => sections[s]), recap);
     scrollCue(ov);
     return ov;
   }
@@ -664,7 +724,7 @@ function render(root: HTMLElement, p: Profile, a: ProfileActions, open: ProfileO
   let runsStyle: string | null = null;
   function runsTab(): HTMLElement {
     const seg = h("div.pf-seg", { role: "group", "aria-label": "Which runs" });
-    // The styles the player has records in, in the menu's order (Top points' switch lists the same ones).
+    // The styles the player has records in, in the menu's order (Best runs' menu lists the same ones).
     const styles = STYLE_DEFS.filter((d) => p.styles.some((s) => s.scope === d.id && s.records > 0)).map((d) => d.id);
     const styleSeg = styles.length > 1 ? h("div.pf-seg", { role: "group", "aria-label": "Style" }) : null;
     const listHost = h("div.pf-runs-list");
@@ -695,10 +755,17 @@ function render(root: HTMLElement, p: Profile, a: ProfileActions, open: ProfileO
     const el = h(
       "section.pf-runs",
       null,
-      h("div.pf-runs-bar", null, seg, styleSeg, h("span.pf-runs-note", null, p.mine ? "Pin up to 5 runs to feature them on your card." : `Race any run as a ghost.`)),
+      h("div.pf-runs-bar", null, seg, styleSeg, h("span.pf-runs-note", null, p.mine ? "Pin up to 3 runs to your card." : `Race any run as a ghost.`)),
       listHost,
     );
     runs = { el, refresh: list.refresh };
+    return el;
+  }
+
+  // --- stats: the activity numbers (yours used to be a screen of their own, /stats)
+  function statsTab(): HTMLElement {
+    const el = h("div.pf-ov.pf-stats", null, playerStatsSection(p.player.id, { sync: p.mine }));
+    scrollCue(el);
     return el;
   }
 
@@ -719,7 +786,7 @@ function render(root: HTMLElement, p: Profile, a: ProfileActions, open: ProfileO
       return view;
     }
     let el = built.get(t);
-    if (!el) built.set(t, (el = t === "overview" ? overview() : t === "compare" ? profileCompare(me!, p.player, a.play) : runsTab()));
+    if (!el) built.set(t, (el = t === "overview" ? overview() : t === "achievements" ? achievementsPanel(p) : t === "compare" ? profileCompare(me!, p.player, a.play) : t === "stats" ? statsTab() : runsTab()));
     return el;
   }
   function select(t: ProfileTab): void {

@@ -33,17 +33,17 @@ import { spectatorLines } from "./net/spectators";
 import { IS_RESET, type NetInputTick } from "./net/protocol";
 import { watchedSample, type InputSettings } from "./net/spectate-input";
 import { EVENT_RESPAWNED, formatTime, type RunStatus, type TickCmd } from "./timer";
-import { practiceLine } from "./hud/practice-line";
+import { practiceKeys, practiceLine } from "./hud/practice-line";
 import { h } from "./ui/dom";
-import { keyLabel, prefs, type Prefs } from "./ui/settings";
+import { bindLabel, keyLabel, prefs, type Prefs } from "./ui/settings";
 import { trackName } from "./zones";
 import { clampTier, tierLabel, tierName } from "./tiers";
-import { sfx } from "./audio";
+import { runSounds, sfx } from "./audio";
 import { nudge, setRunActive, toast as notifyToast } from "./notify";
 import { spring, SPRINGS } from "./notify/spring";
 import { uiHidden } from "./ui/hide-ui";
 import { countWord, formatDelta, TimeFace } from "./hud/time-face";
-import { ResultCard } from "./hud/result";
+import { ResultCard, type ResultNext } from "./hud/result";
 import type { UploadFailure } from "./uploads";
 import { hudLine, type GauntletProgress } from "./gauntlet/state";
 import { LIVE_VARS, liveVars, type LiveVar } from "./custom-css/live";
@@ -234,6 +234,7 @@ export class Hud {
   /** A second line under "Practice" (a run someone likely thinks counts: session.ts onPracticeSpawn). */
   private practiceWarnText = text();
   private practiceWarn: string | null = null;
+  private practiceKeysText = text();
   /** This attempt is practice: the timer (and a practice finish) is yellow. */
   private practiceOn = false;
   /** The start zone's green line under the timer; it wipes out as the run starts (ignite). */
@@ -395,7 +396,7 @@ export class Hud {
       ammo: this.ammoEl,
       strafeTrainer: this.trainerView.el,
       spectators: this.specEl,
-      practice: h("div.hud-practice", null, this.practiceText, h("span.hud-practice-warn", null, this.practiceWarnText)),
+      practice: h("div.hud-practice", null, this.practiceText, h("span.hud-practice-warn", null, this.practiceWarnText), h("span.hud-practice-keys", null, this.practiceKeysText)),
       // The talker list (voice/hud.ts VoiceHud mounts #voice-hud in here while in a room); demo rows only in the layout editor.
       voice: h(
         "div.hud-voice",
@@ -506,6 +507,7 @@ export class Hud {
     renderCrosshair(this.xhair, p.crosshair);
     this.drawSsj(); // (fields may have changed)
     this.drawJhud();
+    this.drawPractice(); // (its keys)
     this.shown = Hud.blank();
     this.timeFace.set("");
     this.speedClass = "?";
@@ -675,13 +677,15 @@ export class Hud {
    * room doesn't send the load count). Yours stays as it was for when you're back.
    */
   private drawPractice(): void {
-    const { label: real, segmented, warn, yellow } = practiceLine({ label: this.practiceLabel, segmented: this.segmentLine, warn: this.practiceWarn }, this.spectated);
+    const line = practiceLine({ label: this.practiceLabel, segmented: this.segmentLine, warn: this.practiceWarn }, this.spectated);
+    const { label: real, segmented, warn, yellow } = line;
     const label = real ?? (this.editing ? "Practice" : null);
     this.practiceOn = yellow;
     this.timerEl.classList.toggle("practice", this.practiceOn);
     this.els.practice.classList.toggle("segmented", segmented);
     this.practiceText.data = label ?? "";
     this.practiceWarnText.data = warn ?? "";
+    this.practiceKeysText.data = (this.p.practice.showKeys ? practiceKeys(this.editing ? { ...line, yellow: true } : line, !this.spectated, bindLabel) : null) ?? "";
     this.els.practice.classList.toggle("empty", !label);
     this.els.practice.classList.toggle("warn", !!warn);
   }
@@ -804,14 +808,15 @@ export class Hud {
 
   /**
    * A restart (session.ts onReset after a run had time on the clock): the digits roll back to zero and the speed drops
-   * to its idle look. One short transform, no blur.
+   * to its idle look. One short transform, no blur. The sound plays with reduced motion too.
    */
   restarted(): void {
-    if (this.editing || this.spectated || reducedMotion()) return;
+    if (this.editing || this.spectated) return;
+    sfx("restart");
+    if (reducedMotion()) return;
     const t = this.timeFace.el;
     t.getAnimations().forEach((a) => a.cancel());
     t.animate({ transform: ["translateY(-0.55em)", "translateY(0.12em)", "none"], opacity: [0.2, 1, 1], offset: [0, 0.7, 1] }, { duration: 160, easing: "cubic-bezier(0.2, 0.8, 0.3, 1)" });
-    sfx("teleport", 0.18, 1.25);
   }
 
   /** Leaving the start zone: the timer kicks (a quick horizontal squash back to size) and the zone line wipes out. */
@@ -886,6 +891,7 @@ export class Hud {
       if (m >= MILESTONE_FROM && m > this.milestone) {
         this.milestone = m;
         this.pulseSpeed();
+        if (!sp0 && prefs.get().audio.speedNotes) runSounds.speed(m);
       }
     }
     this.edgeGlow(f.speed);
@@ -899,7 +905,7 @@ export class Hud {
     this.graph.render();
     if (this.editing) this.trainerView.render({ cue: "good", pace: 100, side: 0, gain: 1 }, 100);
     else this.trainerView.render(this.trainer.reading, this.trainer.lastJump);
-    // Hide above (Settings → HUD → Strafe trainer): over the player's speed limit it's hidden until they slow down.
+    // Hide above (Settings → Trainer & stats → Strafe trainer): over the player's speed limit it's hidden until they slow down.
     const above = !this.editing && aboveSpeed(f.speed, this.p.hud.strafeTrainer.hideAbove);
     if (above !== s.trainerAbove) this.trainerView.el.classList.toggle("st-above", (s.trainerAbove = above));
     const sync = Math.round(this.editing ? 87 : this.jumps.sync);
@@ -1075,6 +1081,16 @@ export class Hud {
     this.card.setHint(text);
   }
 
+  /** The result is a first PB or a new one. */
+  get cardIsPB(): boolean {
+    return this.card.isPB;
+  }
+
+  /** The result's rows: go again, and the next map on Enter (next-map-mode.ts). They go when the result does. */
+  setCardNext(n: ResultNext): void {
+    this.card.setNext(n);
+  }
+
   // -------------------------------------------------------------------------------------------
   // Run feedback: gain ticks, milestones, splits at the crosshair (design audit ingame.md P4, P5)
 
@@ -1207,9 +1223,9 @@ export class Hud {
     ];
   }
 
-  /** Updates the submission line under the result (queued -> verifying -> verified #3). */
-  setSubmission(s: SubmissionView): void {
-    this.card.setSubmission(s);
+  /** Updates the submission line under the result (queued -> verifying -> verified #3). `mine` false: an earlier run's. */
+  setSubmission(s: SubmissionView, mine = true): void {
+    this.card.setSubmission(s, mine);
   }
 
   /** Extra content under the result (null: none). Set it when the run finishes; it goes when the result does. */

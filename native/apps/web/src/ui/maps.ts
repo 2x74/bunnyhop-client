@@ -1,9 +1,11 @@
-// The map list (Play): one toolbar row (search, tier, a die, then set, sort and style as text menus), a list of every
-// map with your status on each, and a panel for the selected map with its board (ui/map-board.ts) and Play. The
+// The map list (Play): search, tiers, style and a die on top; over the list the filters as words (all maps, not
+// finished, has bonuses, favorites, the collections and the player's groups in a menu) and the sort; a list of every
+// map with your status on each, under a heading per tier while it's sorted by tier; and a panel for the selected map
+// with its board (ui/map-board.ts, a switch for its bonuses) and Play. The
 // tutorial sits at the top of the list (tutorial/learn.ts) unless the player hid it. A star by a map's name (and in its
-// panel) makes it a favorite (ui/favorites.ts); "Favorites" in the set menu shows just those. Each set says how many of
-// its maps you've done, and the menu ends with the set on show done per tier. The player's own groups
-// (ui/map-groups.ts) follow it in the set menu; Groups by the panel's star adds the map to one, makes one, renames or
+// panel) makes it a favorite (ui/favorites.ts); "Favorites" shows just those. Each set says how many of its maps
+// you've done, and the tier headings (and the tier buttons' tooltips) say it per tier. The player's own groups
+// (ui/map-groups.ts) head the Collections menu; Groups by the panel's star adds the map to one, makes one, renames or
 // deletes the group the list is showing, and plays the group (or Favorites) on show in order (map-queue.ts). The die
 // picks one of the maps on the list (map-list.ts randomMap) and selects it.
 //
@@ -13,16 +15,18 @@
 // time, prewarmMapRows): opening the list, filtering and sorting only re-order them, thumbnails load as rows near the
 // view, and only the selected map's board is fetched.
 
+import { mapsUrlFollows } from "./maps-url";
 import { api, type MapSummary } from "../api";
-import { getPB, onPBChange } from "../pb";
+import { getPB, onPBChange, placeOf } from "../pb";
 import { formatTime } from "../timer";
 import { fmtBytes, h } from "./dom";
-import { mapArt, mapGallery, observeThumbs, registerMapImages } from "./thumbs";
+import { loadMapArt, mapArt, mapGallery, observeThumbs, registerMapImages } from "./thumbs";
 import { clampTier, tierLabel, tierName, tierNum, TIERS, type Tier } from "../tiers";
 import { CSGO_NOTE, isCsgo } from "../csgo";
 import { zoneWarningNote } from "../zone-warning";
-import { isStyleId, nextStyle, STYLE_DEFS, styleLabel, type StyleId } from "../styles";
-import { selectedStyle, setSelectedStyle } from "./style-picker";
+import { isStyleId, nextStyle, styleLabel, type StyleId } from "../styles";
+import { pickWord, selectedStyle, setSelectedStyle, stylePicker } from "./style-picker";
+import { trackName } from "../zones";
 import { keyLabel, prefs } from "./settings";
 import { landRows } from "./land";
 import { mapUrl, shareButton } from "./share";
@@ -31,6 +35,8 @@ import { openLeaderboardDialog } from "./leaderboard";
 import { requestRace, requestRaceAfterReload } from "../player/race";
 import { me } from "./account-state";
 import { playedMaps } from "./stats";
+import { mapTile, pickNextMaps, tileMap, type NextMaps } from "./map-tile";
+import { placeText } from "./your-place";
 import { mapBoard, preloadMapBoard, refitBoard } from "./map-board";
 import { openTutorial, tutorialEnabled, tutorialPrompt, tutorialSub, TUTORIAL_MAP } from "../tutorial/entry";
 import { matchesTutorial, tutorialArt, tutorialPanel } from "../tutorial/learn";
@@ -42,41 +48,30 @@ import { GROUP_NAME_MAX } from "../map-groups";
 import { withMenu, type MenuItem } from "../social/menu";
 import { textDialog } from "./settings-transfer";
 import { icon } from "./icons";
+import { scrollCue } from "./scroll-cue";
 import { firstMapOfTheDay } from "./first-map";
 import { menuIdleAllowed } from "./menu-work";
-import { doneByTier, hardestFirst, listed, nobodyFinished, randomMap } from "../map-list";
+import { doneByTier, easiestFirst, hardestFirst, listed, nobodyFinished, randomMap } from "../map-list";
 import { readQueue, startQueue, stopQueue } from "../map-queue";
 import { attemptsText, mapTime, playedText } from "../map-time";
+import { MENU_MAPS_CAP, fitsMenu, isMenuMap, toggleMenuMap } from "../menu-maps";
 import "./maps.css";
 
 
+/** A map in the site's /index-list.json (tools/scripts/map-index-files.ts LIST_FIELDS; the dev server's whole index.json has more). */
 export interface MapEntry {
   sha256?: string;
   name: string;
-  title?: string;
   author?: string | null;
-  url?: string | null;
   size?: number | null;
   /** Grid card image: 480×270 in-engine render (tools/thumbs/render.ts), else a GameBanana screenshot. */
   thumbnail?: string | null;
   /** 1280×720 in-engine hero render. */
   hero?: string | null;
-  /** Blurred placeholder (tiny WebP data URI). */
-  lqip?: string | null;
-  /** In-engine shots, hero first (hero panel gallery). */
-  shots?: string[];
-  /** GameBanana screenshots (gallery extras). */
-  screenshots?: string[];
-  /** GameBanana upload date (YYYY-MM-DD), not when the map came to bunnyhop.lol (MapSummary.added). */
-  added?: string | null;
-  /** maps/<name>.zones.json exists locally (not shown in the UI). */
-  zones?: boolean;
   /** Community difficulty tier (raw upstream value, 1..10; null = unrated). */
   tier?: number | null;
   /** Track count: number of tracks, or { main, bonus } counts. */
   tracks?: number | { main?: number; bonus?: number } | null;
-  /** Start/end zones are known for this map (not shown in the UI). */
-  zoned?: boolean;
   /** Curated collections (maps/index.json): "prestige", "iconic", "short", "modern", "halloween", "csgo", … */
   collections?: string[];
   /** "csgo": a CS:GO build of the map (research/CSGO-MAPS.md); absent = CS:S. A label only: it still plays in CS:S movement. */
@@ -97,16 +92,24 @@ function bonusCount(m: MapEntry): number {
   return t.bonus ?? 0;
 }
 
+/** A JSON file of the site's; null when it isn't there (a server may answer its page instead). */
+async function readJson(url: string): Promise<{ maps?: unknown } | null> {
+  const res = await fetch(url);
+  return res.ok && (res.headers.get("content-type") ?? "").includes("json") ? await res.json() : null;
+}
+
 let indexCache: Promise<MapEntry[]> | null = null;
 export function fetchMapIndex(): Promise<MapEntry[]> {
   if (!indexCache) {
     indexCache = (async () => {
       try {
-        const res = await fetch("/index.json");
-        if (!res.ok || !(res.headers.get("content-type") ?? "").includes("json")) return [];
-        const j = await res.json();
-        const maps = Array.isArray(j.maps) ? (j.maps as MapEntry[]) : [];
+        // The list the menus and map loads need, then the placeholders and gallery pictures. A server without the
+        // split files (the dev server) has the whole index.
+        const list = await readJson("/index-list.json");
+        const j = list ?? (await readJson("/index.json"));
+        const maps = Array.isArray(j?.maps) ? (j.maps as MapEntry[]) : [];
         registerMapImages(maps);
+        if (list) loadMapArt();
         return maps;
       } catch {
         return [];
@@ -131,6 +134,15 @@ export function onlineMaps(style = "autohop"): Promise<Map<string, MapSummary> |
 
 export function tierOf(m: MapEntry, online?: MapSummary | null): number | null {
   return clampTier(online?.tier ?? m.tier ?? null);
+}
+
+/** What the list's orders go by (map-list.ts easiestFirst). */
+export const orderOf = (m: MapEntry, online: Map<string, MapSummary> | null) => ({ name: m.name, tier: tierOf(m, online?.get(m.name)), players: online?.get(m.name)?.runners ?? 0 });
+
+/** What to play next (ui/map-tile.ts pickNextMaps), with players and records in `style`. */
+export async function loadNextMaps(n: number, o: { style?: string; skip?: string | null; cleared?: Iterable<string> } = {}): Promise<NextMaps> {
+  const [index, online] = await Promise.all([fetchMapIndex(), onlineMaps(o.style)]);
+  return pickNextMaps(index, online, n, o);
 }
 
 /** Tier pill (T1–T10; "T?" = unrated, unranked for points). `long` adds the tier name ("T5 · Very hard"). */
@@ -166,6 +178,10 @@ const SORTS: [Sort, string][] = [
   ["unfinished", "Unfinished"],
 ];
 const LAST_FILTER = "bunnyhop:mapbrowser";
+/** "1": the player folded the For you row away. */
+const FOR_YOU_HIDDEN = "bunnyhop:mapbrowser:for-you-hidden";
+/** Maps in the For you row. */
+const FOR_YOU = 4;
 /** Collections in the set menu (others in index.json, e.g. research candidates, stay hidden). */
 const COLLECTIONS: [id: string, label: string][] = [
   ["prestige", "Prestige classics"],
@@ -177,14 +193,20 @@ const COLLECTIONS: [id: string, label: string][] = [
   ["csgo", "CS:GO maps"],
   ["new", "New maps"],
 ];
-/** The set menu's own entry: the player's starred maps. */
+/** The player's starred maps. */
 const FAVORITES = "favorites";
+/** Maps without a finish of yours in the page's style. */
+const TODO = "todo";
+/** Maps with bonus tracks. */
+const BONUS = "bonus";
+/** The sets that are words over the list; the rest are in the Collections menu. */
+const SET_WORDS: [id: string, label: string][] = [["all", "All maps"], [TODO, "Not finished"], [BONUS, "Has bonuses"], [FAVORITES, "Favorites"]];
 /**
- * The set menu's "Nobody's finished yet": ranked maps with no finisher in the page's style (map-list.ts nobodyFinished,
+ * The Collections menu's "Nobody's finished yet": ranked maps with no finisher in the page's style (map-list.ts nobodyFinished,
  * from the maps index the list already loads). Picking it sorts hardest first; its first finish is the world record.
  */
 const NOBODY = "nobody";
-/** The set menu's value for one of the player's groups: this + the group's id. */
+/** The value for one of the player's groups: this + the group's id. */
 const GROUP = "group:";
 const groupOf = (collection: string): MapGroupView | null => (collection.startsWith(GROUP) ? mapGroup(collection.slice(GROUP.length)) : null);
 /** Debounce for keyboard selection: the panel (hero image, board request) follows once you stop on a map. */
@@ -196,9 +218,10 @@ const typing = (t: EventTarget | null) => t instanceof HTMLElement && (t.matches
  * The map's paged leaderboard in a dialog. Race loads the map (or resumes it) with that run as the ghost; from a game
  * on another map the request survives the page load (player/race.ts). Its style switch is the page's style.
  */
-function boardDialog(m: MapEntry, style: string, playing: string | null, onPick: (n: string) => void, onStyle: (id: StyleId) => void): void {
+function boardDialog(m: MapEntry, style: string, track: number, playing: string | null, onPick: (n: string) => void, onStyle: (id: StyleId) => void): void {
   openLeaderboardDialog(m.name, style, {
     tracks: [0, ...Array.from({ length: bonusCount(m) }, (_, i) => i + 1)],
+    track,
     onStyle,
     onRace: (e, track) => {
       const req = { kind: "run" as const, runId: e.runId, name: `#${e.rank} · ${e.player.name}`, track, time: e.time };
@@ -234,8 +257,10 @@ function rowShell(name: string, art: HTMLElement, title: string, sub: string, st
     // (The row's star is for the mouse: rows are options, so the keyboard stars from the panel, one Tab past Play.)
     h("span.mb-name", null, h("span.mb-title", null, h("b", null, title), star ? h("button.mb-star", { type: "button", tabindex: "-1" }, icon("star")) : null), h("small", null, sub)),
     h("span.mb-c-tier"),
-    h("span.mb-c-pb"),
+    h("span.mb-c-players"),
     h("span.mb-c-wr"),
+    h("span.mb-c-pb"),
+    h("span.mb-c-place"),
   );
   rowCache.set(name, r);
   return r;
@@ -263,6 +288,12 @@ function authorSpan(author: string): HTMLElement {
   const el = h("span.mbd-by", { "data-key": name.toLowerCase() }, `by ${name}`);
   linkAuthor(el);
   return el;
+}
+
+/** "by 31K4L" for a map's name anywhere; null when nobody is known. */
+export function mapAuthor(m: Pick<MapEntry, "author"> | null | undefined): HTMLElement | null {
+  const name = m?.author?.trim();
+  return name && !/^(unknown|none)$/i.test(name) ? authorSpan(name) : null;
 }
 
 function linkAuthor(el: HTMLElement): void {
@@ -313,7 +344,7 @@ export function prewarmMapRows(maps: MapEntry[]): void {
 }
 
 /** `focus`: map to select first (a /maps/<name> link, the home screen's Tutorial link); the filters open on "all". */
-export function mapBrowser(o: { current: string | null; focus?: string | null; style: string; onPick: (name: string) => void; gauntlets?: (() => void) | null }): HTMLElement {
+export function mapBrowser(o: { current: string | null; focus?: string | null; style: string; onPick: (name: string) => void }): HTMLElement {
   const seq = ++browserSeq;
   readMapperLinks();
   let saved: { sort?: string; tier?: string; collection?: string } = {};
@@ -326,7 +357,7 @@ export function mapBrowser(o: { current: string | null; focus?: string | null; s
   let sort: Sort = SORTS.some(([s]) => s === saved.sort) ? (saved.sort as Sort) : "tier";
   let tierFilter: TierFilter = TIER_FILTERS.includes(saved.tier as TierFilter) ? (saved.tier as TierFilter) : "all";
   let collection =
-    saved.collection === FAVORITES || saved.collection === NOBODY || COLLECTIONS.some(([id]) => id === saved.collection) || (saved.collection && groupOf(saved.collection)) ? saved.collection! : "all";
+    SET_WORDS.some(([id]) => id === saved.collection) || saved.collection === NOBODY || COLLECTIONS.some(([id]) => id === saved.collection) || (saved.collection && groupOf(saved.collection)) ? saved.collection! : "all";
   let query = "";
   let style: StyleId = isStyleId(o.style) ? o.style : selectedStyle();
 
@@ -345,21 +376,20 @@ export function mapBrowser(o: { current: string | null; focus?: string | null; s
   const qCount = h("span.mb-q-count", { "aria-live": "polite" });
   const searchWrap = h("label.mb-search", null, h("span.mb-q-icon", { "aria-hidden": "true" }, "⌕"), search, qCount, h("kbd.mb-q-kbd", { "aria-hidden": "true" }, "/"));
   const tiers = h("div.seg.mb-tiers", { role: "radiogroup", "aria-label": "Tier" });
-  const setSel = h("select.mb-set", { "aria-label": "Map set" });
-  const die = h("button.mb-random", { type: "button", title: "Random map", "aria-label": "Random map", onclick: () => pickRandom() }, icon("die"));
-  const sortSel = h("select.mb-sort", { "aria-label": "Sort" }, ...SORTS.map(([v, l]) => h("option", { value: v }, l)));
-  sortSel.value = sort;
+  const setWords = h("div.pick-words.mb-set", { role: "radiogroup", "aria-label": "Map set" });
+  const die = h("button.pick-word.mb-random", { type: "button", title: "A random map from the list", onclick: () => pickRandom() }, icon("die"), "Random");
+  const sortWord = h("span.mb-sort");
   const cycleKey = () => prefs.get().binds.cycleStyle?.[0] ?? null;
-  // The style: a text menu like the set and the sort (it's picked once a session; its rule is the option's tooltip).
-  const styleSel = h(
-    "select.mb-stylesel",
-    { "aria-label": "Style", title: cycleKey() ? `Style (${keyLabel(cycleKey()!)} switches)` : "Style" },
-    ...STYLE_DEFS.map((d) => h("option", { value: d.id, title: d.rule }, d.name)),
-  ) as HTMLSelectElement;
-  styleSel.value = style;
-  styleSel.addEventListener("change", () => applyStyle(styleSel.value as StyleId));
-  const sw = { set: (id: StyleId) => (styleSel.value = id) };
+  const styleWord = h("span.mb-stylesel");
+  const renderStyle = () => {
+    const had = styleWord.contains(document.activeElement);
+    const b = stylePicker({ value: style, onPick: (id) => applyStyle(id), align: "right", title: cycleKey() ? `Style (${keyLabel(cycleKey()!)} switches)` : "Style" });
+    styleWord.replaceChildren(b);
+    if (had) b.focus({ preventScroll: true });
+  };
+  renderStyle();
 
+  const forYou = h("section.mb-for-you", { "aria-label": "For you", hidden: true });
   const list = h("div.mb-list", { role: "listbox", "aria-label": "Maps", tabindex: "-1" });
   const empty = h("p.mb-empty", { hidden: true });
   // One line over the list while "Nobody's finished yet" is on show: what a first finish is.
@@ -370,9 +400,15 @@ export function mapBrowser(o: { current: string | null; focus?: string | null; s
     { "aria-hidden": "true" },
     h("span", null, "Map"),
     h("span.mb-c-tier", null, "Tier"),
-    h("span.mb-c-pb", null, "Your PB"),
+    h("span.mb-c-players", null, "Players"),
     h("span.mb-c-wr", null, "Record"),
+    h("span.mb-c-pb", null, "Your PB"),
+    h("span.mb-c-place", null, "Place"),
   );
+  // The words scroll sideways on a phone only: elsewhere the cue would just measure a page of a thousand rows once more.
+  const phone = matchMedia("(max-width: 52rem)");
+  if (phone.matches) scrollCue(setWords, "x");
+  else phone.addEventListener("change", () => scrollCue(setWords, "x"), { once: true });
   const root = h(
     "div.map-browser",
     null,
@@ -381,11 +417,9 @@ export function mapBrowser(o: { current: string | null; focus?: string | null; s
       null,
       searchWrap,
       tiers,
-      h("div.mb-menus", null, die, setSel, sortSel, styleSel),
-      // Gauntlets (ui/gauntlets.ts): fixed lists of maps run in one go.
-      o.gauntlets ? h("button.link-btn.mb-gauntlets", { type: "button", onclick: o.gauntlets }, "Gauntlets", icon("chevronRight")) : null,
+      h("div.mb-menus", null, styleWord, die),
     ),
-    h("div.mb-body", null, h("div.mb-col", null, note, head, list, empty), h("div.mb-detail-wrap", null, detail)),
+    h("div.mb-body", null, h("div.mb-col", null, forYou, h("div.mb-filters", null, setWords, sortWord), note, head, list, empty), h("div.mb-detail-wrap", null, detail)),
   );
 
   const persist = () => {
@@ -402,12 +436,16 @@ export function mapBrowser(o: { current: string | null; focus?: string | null; s
   function tutorialRow(): HTMLElement {
     return rows.get(TUTORIAL_MAP) ?? rowShell(TUTORIAL_MAP, tutorialArt("mb-thumb"), "Tutorial", "Learn to bhop");
   }
+  const painted = new WeakMap<HTMLElement, string>();
+  // (One formatter for a thousand rows: toLocaleString looks its own up each time.)
+  const COUNT = new Intl.NumberFormat("en-US");
   /** Status cells for the selected style. */
   function paint(name: string): void {
     if (seq !== browserSeq) return;
     const r = rows.get(name);
     if (!r) return;
-    const [tierCell, pbCell, wrCell] = [r.querySelector<HTMLElement>(".mb-c-tier")!, r.querySelector<HTMLElement>(".mb-c-pb")!, r.querySelector<HTMLElement>(".mb-c-wr")!];
+    // (The picture, the name, then the cells in the header's order: rowShell.)
+    const [, , tierCell, playersCell, wrCell, pbCell, placeCell] = r.children as unknown as HTMLElement[];
     if (name === TUTORIAL_MAP) {
       const p = tutorialProgress();
       r.querySelector(".mb-name small")!.textContent = p.finished ? "Learn to bhop" : tutorialSub();
@@ -418,11 +456,17 @@ export function mapBrowser(o: { current: string | null; focus?: string | null; s
     const m = byName.get(name);
     const sum = online?.get(name);
     const t = m ? clampTier(tierOf(m, sum)) : null;
+    const pb = getPB(name, style);
+    const wrMine = !!(myId && sum?.wr?.id === myId);
+    const place = (pb && placeOf(name, style)?.rank) ?? (wrMine ? 1 : null);
+    // (A tier, set or sort change draws a thousand rows whose cells say the same as before: those are left alone.)
+    const cells = [style, !!online, t, sum?.runners, sum?.ranked, sum?.wr?.time, sum?.wr?.player, wrMine, pb?.time, place, played.has(name)].join("|");
+    if (painted.get(r) === cells) return;
+    painted.set(r, cells);
     tierCell.className = `mb-c-tier ${t ? `t${t}` : "tx"}`;
     tierCell.textContent = tierLabel(t);
     tierCell.title = t ? `Tier ${tierNum(t)}, ${tierName(t)}` : "Unrated: no rank points";
-    const pb = getPB(name, style);
-    const wrMine = !!(myId && sum?.wr?.id === myId);
+    playersCell.textContent = sum?.runners ? COUNT.format(sum.runners) : "";
     // (Your record set on another device has no PB in this browser: the record is your time.)
     const time = pb?.time ?? (wrMine ? sum!.wr!.time : null);
     pbCell.replaceChildren(
@@ -432,6 +476,7 @@ export function mapBrowser(o: { current: string | null; focus?: string | null; s
           ? h("small", { title: `Played, no ${styleLabel(style)} finish yet` }, "Played")
           : "",
     );
+    placeCell.textContent = place && sum?.ranked !== false ? `#${place.toLocaleString("en-US")}` : "";
     if (!online) wrCell.replaceChildren();
     else if (!sum?.ranked) wrCell.replaceChildren(h("small", { title: "Runs on this map aren't submitted" }, "Unranked"));
     else wrCell.replaceChildren(sum.wr ? h("span", { title: `World record by ${sum.wr.player}` }, formatTime(sum.wr.time)) : h("small", { title: "No record yet" }, "—"));
@@ -467,7 +512,22 @@ export function mapBrowser(o: { current: string | null; focus?: string | null; s
         : orderable ? { label: `Play ${orderable} in order`, run: () => playInOrder(name) } : null,
       shown && { label: `Rename “${shown.name}”…`, run: () => renameShown(shown) },
       shown && { label: `Delete “${shown.name}”`, tone: "bad", run: () => deleteShown(shown) },
+      menuMapItem(name, btn),
     ];
+  }
+  /** Behind the main menu, or not (all of them, and how they take turns: Settings → Graphics → Menus). */
+  function menuMapItem(name: string, btn: HTMLElement): MenuItem {
+    const on = isMenuMap(prefs.get().menuMaps, name);
+    const fits = fitsMenu(maps.find((m) => m.name === name) ?? {});
+    return {
+      label: on || fits ? "Use on the main menu" : "Too big for the main menu",
+      checked: on, disabled: !on && !fits,
+      run: () => {
+        prefs.update((p) => toggleMenuMap(p.menuMaps, name));
+        const now = isMenuMap(prefs.get().menuMaps, name);
+        whisper(now ? "On the main menu" : on ? "Off the main menu" : `${MENU_MAPS_CAP} maps at most`, { at: btn });
+      },
+    };
   }
   /** Plays the set on show in the list's order (not the search or tier: the whole set), from `from` to its last map. */
   function playInOrder(from: string): void {
@@ -507,18 +567,21 @@ export function mapBrowser(o: { current: string | null; focus?: string | null; s
   // ---- filters
   function renderTiers(): void {
     const hadFocus = tiers.contains(document.activeElement);
+    // Per tier: the maps, and how many of the set on show you've done.
     const counts = new Map<TierFilter, number>();
     for (const m of maps) counts.set(tierKey(m), (counts.get(tierKey(m)) ?? 0) + 1);
+    const done = new Map(tiersDone(maps.filter((m) => inSet(m.name))).map((t) => [t.tier, t]));
     tiers.replaceChildren(
       ...TIER_FILTERS.filter((t) => t === "all" || counts.get(t)).map((t) => {
         const on = t === tierFilter;
+        const d = done.get(t);
         return h(
           `button.mb-tier${t === "all" ? "" : `.t${t}`}${on ? ".on" : ""}`,
           {
             type: "button",
             role: "radio",
             "aria-checked": String(on),
-            title: t === "all" ? "Every tier" : `${t === "x" ? "Unrated" : `Tier ${tierNum(Number(t))}, ${tierName(Number(t))}`} (${counts.get(t)} ${counts.get(t) === 1 ? "map" : "maps"})`,
+            title: t === "all" ? "Every tier" : `${t === "x" ? "Unrated" : `Tier ${tierNum(Number(t))}, ${tierName(Number(t))}`} (${counts.get(t)} ${counts.get(t) === 1 ? "map" : "maps"})${d ? `\n${collection === "all" ? "" : `${setName(collection)}: `}${d.done} of ${d.total} done` : ""}`,
             onclick: () => ((tierFilter = t), refilter()),
           },
           t === "all" ? "All" : t === "x" ? "?" : tierNum(Number(t)),
@@ -527,40 +590,70 @@ export function mapBrowser(o: { current: string | null; focus?: string | null; s
     );
     if (hadFocus) tiers.querySelector<HTMLElement>(".on")?.focus();
   }
-  function renderSets(): void {
-    const present = COLLECTIONS.filter(([id]) => maps.some((m) => m.collections?.includes(id)));
-    const isDone = (name: string) => !!getPB(name, style);
-    const done = (label: string, inSet: MapEntry[]) => `${label}, ${inSet.filter((m) => isDone(m.name)).length} of ${inSet.length} done`;
-    const favs = maps.filter((m) => isFavorite(m.name));
-    // The set on show, tier by tier (disabled lines: read, not picked).
-    const group = groupOf(collection);
+  const isDone = (name: string) => !!getPB(name, style);
+  const tiersDone = (list: MapEntry[]) => doneByTier(list.map((m) => m.name), (n) => tierKey(byName.get(n)!), isDone);
+  const doneOf = (list: MapEntry[]) => `${list.filter((m) => isDone(m.name)).length} of ${list.length}`;
+  const setName = (id: string) => (id === NOBODY ? "Nobody's finished yet" : (groupOf(id)?.name ?? [...SET_WORDS, ...COLLECTIONS].find(([c]) => c === id)?.[1] ?? "All maps"));
+  function pickSet(id: string): void {
+    collection = id;
+    // "Nobody's finished yet" opens hardest first (the sort menu shows it, and still changes it).
+    if (id === NOBODY) sort = "hardest";
+    refilter();
+  }
+  /** The Collections menu: the player's groups, then the collections, each with how many of its maps you've done. */
+  function collectionItems(): MenuItem[] {
     const nobody = online ? maps.filter((m) => nobodyFinished(online!.get(m.name))) : [];
-    const setName = collection === "all" ? "All maps" : collection === FAVORITES ? "Favorites" : collection === NOBODY ? "Nobody's finished yet" : (group?.name ?? COLLECTIONS.find(([id]) => id === collection)?.[1] ?? "");
-    const onShow = maps.filter((m) => inSet(m.name));
-    const tierLines = doneByTier(
-      onShow.map((m) => m.name),
-      (n) => tierKey(byName.get(n)!),
-      isDone,
-    ).map((t) => h("option", { disabled: true, value: `tier:${t.tier}` }, `${t.tier === "x" ? "T?" : tierLabel(Number(t.tier))} · ${t.done} of ${t.total}`));
-    setSel.replaceChildren(
-      h("option", { value: "all" }, "All maps"),
-      h("option", { value: FAVORITES }, favs.length ? done("Favorites", favs) : "Favorites"),
-      ...mapGroups().map((g) => {
-        const inSet = maps.filter((m) => g.maps.has(m.name));
-        return h("option", { value: GROUP + g.id }, inSet.length ? done(g.name, inSet) : g.name);
-      }),
-      ...present.map(([id, label]) => h("option", { value: id, title: id === "csgo" ? CSGO_NOTE : null }, done(label, maps.filter((m) => m.collections?.includes(id))))),
+    const item = (id: string, label: string, list: MapEntry[], title?: string): MenuItem => ({ label, hint: list.length ? `${doneOf(list)} done` : undefined, title, checked: collection === id, run: () => pickSet(id) });
+    return [
+      ...mapGroups().map((g) => item(GROUP + g.id, g.name, maps.filter((m) => g.maps.has(m.name)), "Your group")),
+      ...COLLECTIONS.filter(([id]) => maps.some((m) => m.collections?.includes(id))).map(([id, label]) => item(id, label, maps.filter((m) => m.collections?.includes(id)), id === "csgo" ? CSGO_NOTE : undefined)),
       // (No "done" count: nobody has finished these. Only while there are some, or it's the set on show.)
-      ...(nobody.length || collection === NOBODY
-        ? [h("option", { value: NOBODY, title: `Ranked maps with no ${styleLabel(style)} finish yet` }, `Nobody's finished yet, ${nobody.length} ${nobody.length === 1 ? "map" : "maps"}`)]
-        : []),
-      ...(tierLines.length ? [h("optgroup", { label: `${setName} by tier` }, ...tierLines)] : []),
+      (nobody.length > 0 || collection === NOBODY) && {
+        label: "Nobody's finished yet", hint: `${nobody.length} ${nobody.length === 1 ? "map" : "maps"}`, title: `Ranked maps with no ${styleLabel(style)} finish yet`, checked: collection === NOBODY, run: () => pickSet(NOBODY),
+      },
+    ];
+  }
+  function renderSets(): void {
+    const had = setWords.contains(document.activeElement) ? (document.activeElement as HTMLElement).dataset.item : null;
+    const inMenu = !SET_WORDS.some(([id]) => id === collection);
+    const favs = maps.filter((m) => isFavorite(m.name));
+    const more = pickWord(inMenu ? setName(collection) : "Collections", collectionItems, { label: "Collections and your groups", on: inMenu });
+    more.dataset.item = "collections";
+    setWords.replaceChildren(
+      ...SET_WORDS.map(([id, label]) =>
+        h(
+          `button.pick-word${id === collection ? ".on" : ""}`,
+          {
+            type: "button",
+            role: "radio",
+            "aria-checked": String(id === collection),
+            "data-item": id,
+            title: id === FAVORITES ? (favs.length ? `${doneOf(favs)} done` : "Star a map to add it") : id === BONUS ? "Bonuses are timed and ranked on their own, in every style" : id === TODO ? `No ${styleLabel(style)} finish of yours yet` : null,
+            onclick: () => pickSet(id),
+          },
+          label,
+        ),
+      ),
+      more,
     );
-    setSel.value = collection;
+    if (had) setWords.querySelector<HTMLElement>(`[data-item="${had}"]`)?.focus({ preventScroll: true });
+    renderSort();
+  }
+  function renderSort(): void {
+    const had = sortWord.contains(document.activeElement);
+    const b = pickWord(
+      SORTS.find(([id]) => id === sort)![1],
+      // A new sort starts at the top (Newest is asked for to see the newest); the filters keep your map in view.
+      () => SORTS.map(([id, label]) => ({ label, checked: id === sort, run: () => ((sort = id), render(), void (list.scrollTop = 0)) })),
+      { label: "Sort", align: "right" },
+    );
+    sortWord.replaceChildren(b);
+    if (had) b.focus({ preventScroll: true });
   }
 
   const popularity = (m: MapEntry) => online?.get(m.name)?.runners ?? 0;
-  const byTier = (a: MapEntry, b: MapEntry) => (tierOf(a, online?.get(a.name)) ?? 99) - (tierOf(b, online?.get(b.name)) ?? 99) || a.name.localeCompare(b.name);
+  const order = (m: MapEntry) => orderOf(m, online);
+  const byTier = (a: MapEntry, b: MapEntry) => easiestFirst(order(a), order(b));
   const unfinished = (m: MapEntry) => played.has(m.name) && !getPB(m.name, style);
   /** When the map came to the site (maps come in batches: within one, A to Z). */
   const addedAt = (m: MapEntry) => online?.get(m.name)?.added ?? 0;
@@ -569,19 +662,109 @@ export function mapBrowser(o: { current: string | null; focus?: string | null; s
   function inSet(name: string): boolean {
     const group = groupOf(collection);
     if (collection === NOBODY) return nobodyFinished(online?.get(name));
+    if (collection === TODO) return !isDone(name);
+    if (collection === BONUS) return bonusCount(byName.get(name)!) > 0;
     return collection === FAVORITES ? isFavorite(name) : group ? group.maps.has(name) : collection === "all" || !!byName.get(name)?.collections?.includes(collection);
   }
   /** Maps in the list's sort order (sorted in place). */
   function sorted(list: MapEntry[]): MapEntry[] {
     return list.sort((a, b) => {
       if (sort === "popular") return popularity(b) - popularity(a) || byTier(a, b);
-      if (sort === "hardest") return hardestFirst({ name: a.name, tier: tierOf(a, online?.get(a.name)) }, { name: b.name, tier: tierOf(b, online?.get(b.name)) });
+      if (sort === "hardest") return hardestFirst(order(a), order(b));
       if (sort === "newest") return addedAt(b) - addedAt(a) || a.name.localeCompare(b.name);
       if (sort === "name") return a.name.localeCompare(b.name);
       if (sort === "unplayed") return Number(played.has(a.name)) - Number(played.has(b.name)) || byTier(a, b);
       if (sort === "unfinished") return Number(unfinished(b)) - Number(unfinished(a)) || byTier(a, b);
       return byTier(a, b);
     });
+  }
+
+  /** "Tier 1, Very easy  52 of 438 done" and a line filled that far. */
+  function tierHead(key: string, d: { done: number; total: number }): HTMLElement {
+    const t = key === "x" ? null : Number(key);
+    const count = d.done ? `${d.done} of ${d.total} done` : `${d.total} ${d.total === 1 ? "map" : "maps"}`;
+    return h(
+      `div.mb-tier-head.${t ? `t${t}` : "tx"}`,
+      { role: "presentation" },
+      h("b", null, t ? `Tier ${tierNum(t)}, ${tierName(t)}` : "Unrated"),
+      h("span", null, count),
+      h("i", { "aria-hidden": "true", style: `--done:${(d.done / d.total).toFixed(4)}` }),
+    );
+  }
+
+  // ---- For you: the map you played last, then the next ones to try (next-maps.ts)
+  let forYouHidden = false;
+  try {
+    forYouHidden = localStorage.getItem(FOR_YOU_HIDDEN) === "1";
+  } catch {
+    /* storage blocked: shown */
+  }
+  // What the row was drawn from: a tier, set or sort picked leaves it as it is.
+  let forYouFor: string | null = null;
+  let forYouNews = 0;
+  let forYouEmpty = false;
+  const forYouKey = () => `${style}|${forYouNews}|${localStorage.getItem("bunnyhop:last-map")}`;
+  function renderForYou(): void {
+    forYouFor = forYouKey();
+    const last = localStorage.getItem("bunnyhop:last-map");
+    const lastMap = last && last !== TUTORIAL_MAP ? byName.get(last) : undefined;
+    const next = pickNextMaps(maps, online, FOR_YOU - (lastMap ? 1 : 0), { skip: lastMap?.name ?? null });
+    forYou.hidden = forYouEmpty = !lastMap && !next.maps.length;
+    const fold = h(
+      "button.link-btn.more-link",
+      {
+        type: "button",
+        "aria-expanded": String(!forYouHidden),
+        onclick: () => {
+          forYouHidden = !forYouHidden;
+          try {
+            localStorage.setItem(FOR_YOU_HIDDEN, forYouHidden ? "1" : "0");
+          } catch {
+            /* for this page only */
+          }
+          renderForYou();
+          forYou.querySelector<HTMLElement>(".more-link")?.focus({ preventScroll: true });
+        },
+      },
+      forYouHidden ? "Show" : "Hide",
+    );
+    const place = lastMap ? placeOf(lastMap.name, style) : null;
+    const tile = (m: ReturnType<typeof tileMap>, note: string | null) => {
+      const t = mapTile(m, { note, players: false, title: m.players ? `${m.name}, ${m.players.toLocaleString("en-US")} ${m.players === 1 ? "player" : "players"}` : m.name, onPick: () => pickTile(m.name) });
+      t.addEventListener("dblclick", () => play(m.name));
+      return t;
+    };
+    forYou.replaceChildren(
+      h("header.sec-head", null, h("h3", null, "For you"), next.line ? h("span.sec-sub", null, next.line) : null, fold),
+      ...(forYouHidden
+        ? []
+        : [
+            h(
+              "div.map-tiles",
+              { style: `--tiles:${FOR_YOU}` },
+              lastMap ? tile(tileMap(lastMap, online?.get(lastMap.name)), place ? `Played last, ${placeText(place.rank, place.players)}` : "Played last") : null,
+              ...next.maps.map((m) => tile(m, null)),
+            ),
+          ]),
+    );
+    observeThumbs(forYou);
+    markTile();
+  }
+  function markTile(): void {
+    for (const t of forYou.querySelectorAll<HTMLElement>(".map-tile")) t.classList.toggle("on", t.dataset.name === selected);
+  }
+  /** A tile selects its map like a row does; one the filters leave out brings back every map. */
+  function pickTile(name: string): void {
+    if (!visible.includes(name)) {
+      search.value = query = "";
+      tierFilter = "all";
+      collection = "all";
+      selected = name;
+      render();
+    }
+    select(name, { now: true, scroll: false });
+    centerOn(rows.get(name) ?? null);
+    if (matchMedia("(max-width: 52rem)").matches) root.classList.add("show-detail");
   }
 
   let landed = false;
@@ -595,6 +778,10 @@ export function mapBrowser(o: { current: string | null; focus?: string | null; s
     const group = groupOf(collection);
     note.hidden = collection !== NOBODY;
     persist();
+    // (The search takes the row's room for its results.)
+    if (query) forYou.hidden = true;
+    else if (forYouFor === forYouKey()) forYou.hidden = forYouEmpty;
+    else renderForYou();
     renderTiers();
     renderSets();
     const q = query.toLowerCase().trim();
@@ -604,7 +791,18 @@ export function mapBrowser(o: { current: string | null; focus?: string | null; s
     visible = [...(tut ? [TUTORIAL_MAP] : []), ...shown.map((m) => m.name)];
     const els = visible.map((n) => rows.get(n) ?? (n === TUTORIAL_MAP ? tutorialRow() : mapRow(byName.get(n)!, online?.get(n)?.thumbnailUrl ?? null)));
     for (const n of visible) paint(n);
-    list.replaceChildren(...els);
+    // Sorted by tier: a heading over each tier, with how many of the maps under it you've done.
+    if (sort === "tier" || sort === "hardest") {
+      const withHeads: HTMLElement[] = [];
+      const heads = new Map(tiersDone(shown).map((t) => [t.tier, t]));
+      let at: string | null = null;
+      visible.forEach((n, i) => {
+        const key = n === TUTORIAL_MAP ? null : tierKey(byName.get(n)!);
+        if (key !== null && key !== at) withHeads.push(tierHead((at = key), heads.get(key)!));
+        withHeads.push(els[i]);
+      });
+      list.replaceChildren(...withHeads);
+    } else list.replaceChildren(...els);
     // The first real paint lands row by row (only rows near the top are seen: the rest are capped at the last delay).
     if (!landed) (landed = true), landRows(els.slice(0, 14));
     rows.get(TUTORIAL_MAP)?.classList.toggle("pinned", tut && !q);
@@ -622,6 +820,8 @@ export function mapBrowser(o: { current: string | null; focus?: string | null; s
         ? "No favorites yet. Star a map to add it."
         : emptyGroup
           ? "No maps in this group yet. Add one with Groups, next to the star. "
+          : collection === TODO && !q && tierFilter === "all"
+            ? `You've finished every map in ${styleLabel(style)}.`
           : allFinished
             ? `Every ranked map has a ${styleLabel(style)} finish.`
             : "No maps match. Try another search, tier or set.";
@@ -631,6 +831,13 @@ export function mapBrowser(o: { current: string | null; focus?: string | null; s
     else markSelected();
   }
 
+  /** render() for news from the account or a run (stars, groups, times): the list stays where it's scrolled to. */
+  function redraw(): void {
+    forYouNews++;
+    const at = list.scrollTop;
+    render();
+    list.scrollTop = at;
+  }
   /**
    * render() for a new set, tier or style: the selected map (the one you're playing, unless you picked another)
    * stays in the middle of the list while it's still on it, else the list starts at the top.
@@ -654,12 +861,15 @@ export function mapBrowser(o: { current: string | null; focus?: string | null; s
   // ---- selection + the panel
   let settle = 0;
   let shownDetail: string | null = null;
+  /** The track the panel's board shows; back to the main one with every map. */
+  let panelTrack = 0;
   function markSelected(): void {
-    for (const r of list.children) {
+    for (const r of list.querySelectorAll(":scope > .mb-row")) {
       const on = (r as HTMLElement).dataset.name === selected;
       r.setAttribute("aria-selected", String(on));
       (r as HTMLElement).tabIndex = on ? 0 : -1;
     }
+    markTile();
   }
   function select(name: string | null, o2: { focus?: boolean; scroll?: boolean; now?: boolean } = {}): void {
     selected = name;
@@ -686,6 +896,10 @@ export function mapBrowser(o: { current: string | null; focus?: string | null; s
   }
   function showDetail(force = false): void {
     if (!selected || (selected === shownDetail && !force)) return;
+    if (selected !== shownDetail) {
+      panelTrack = 0;
+      mapsUrlFollows(shownDetail, selected);
+    }
     shownDetail = selected;
     const focusIn = detail.contains(document.activeElement) ? (document.activeElement as HTMLElement).className : null;
     if (selected === TUTORIAL_MAP) {
@@ -721,11 +935,40 @@ export function mapBrowser(o: { current: string | null; focus?: string | null; s
     art.after(old);
     old.addEventListener("animationend", () => old.remove(), { once: true });
   }
+  /** The panel's board: the main track's, or the bonus picked over it. */
+  const board = (m: MapEntry): HTMLElement =>
+    mapBoard({
+      map: m.name,
+      style,
+      track: panelTrack,
+      ranked: ranked(m.name),
+      label: styleLabel(style),
+      onFull: () => boardDialog(m, style, panelTrack, o.current, o.onPick, (id) => applyStyle(id)),
+    });
+  /** Main / Bonus 1 / Bonus 2 over the board (a menu when there are more than three): which track it shows. */
+  function trackWords(m: MapEntry, bonus: number): HTMLElement {
+    const host = h("div.pick-words.mbd-tracks", { role: "radiogroup", "aria-label": "Track", title: "Bonuses are timed and ranked on their own, in every style" });
+    const pick = (t: number) => {
+      if (t === panelTrack) return;
+      panelTrack = t;
+      draw();
+      detail.querySelector(".mbd-board")?.replaceWith(board(m));
+    };
+    const word = (t: number) => h(`button.pick-word${t === panelTrack ? ".on" : ""}`, { type: "button", role: "radio", "aria-checked": String(t === panelTrack), onclick: () => pick(t) }, t ? trackName(t) : "Main");
+    const all = Array.from({ length: bonus }, (_, i) => i + 1);
+    function draw(): void {
+      const had = host.contains(document.activeElement);
+      const menu = () => pickWord(panelTrack ? trackName(panelTrack) : "Bonuses", () => all.map((t) => ({ label: trackName(t), checked: t === panelTrack, run: () => pick(t) })), { label: "Bonus", on: panelTrack > 0 });
+      host.replaceChildren(word(0), ...(bonus <= 3 ? all.map(word) : [menu()]));
+      if (had) host.querySelector<HTMLElement>(".on")?.focus({ preventScroll: true });
+    }
+    draw();
+    return host;
+  }
   function mapPanel(m: MapEntry): HTMLElement {
     const sum = online?.get(m.name);
     const t = tierOf(m, sum);
     const bonus = bonusCount(m);
-    const isRanked = ranked(m.name);
     const current = m.name === o.current;
     // Yours on this device (map-time.ts).
     const onMap = mapTime.get(m.name);
@@ -736,6 +979,7 @@ export function mapBrowser(o: { current: string | null; focus?: string | null; s
       csgoTag(m),
       m.zoneWarning ? h("span.mbd-zone-warn", { title: zoneWarningNote(m.zoneWarning) }, m.zoneWarning) : null,
       m.author?.trim() ? authorSpan(m.author) : h("span", null, "Unknown author"),
+      sum?.runners ? h("span", null, `${sum.runners.toLocaleString("en-US")} ${sum.runners === 1 ? "player" : "players"}`) : null,
       bonus ? h("span", { title: "Bonus tracks are timed and ranked separately, in every style" }, `${bonus} bonus track${bonus > 1 ? "s" : ""}`) : null,
       m.size && m.size > 48 << 20 ? h("span", { title: "Download size" }, fmtBytes(m.size)) : null,
       sum?.added ? h("span", null, `Added ${new Date(sum.added).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" })}`) : null,
@@ -756,13 +1000,8 @@ export function mapBrowser(o: { current: string | null; focus?: string | null; s
         "div.mbd-main",
         null,
         h("header.mbd-title", null, h("h3", { title: m.name }, m.name), meta),
-        mapBoard({
-          map: m.name,
-          style,
-          ranked: isRanked,
-          label: styleLabel(style),
-          onFull: () => boardDialog(m, style, o.current, o.onPick, (id) => (applyStyle(id), sw.set(id))),
-        }),
+        bonus ? trackWords(m, bonus) : null,
+        board(m),
         h("div.mbd-actions", null, playBtn, star, groups, share),
       ),
     );
@@ -772,9 +1011,11 @@ export function mapBrowser(o: { current: string | null; focus?: string | null; s
   function applyStyle(id: StyleId): void {
     if (id === style) return;
     style = id;
+    renderStyle();
     setSelectedStyle(id); // in game, the session switches style and restarts (style-picker listeners)
     void onlineMaps(id).then((on) => {
       online = on;
+      forYouNews++;
       refilter();
       showDetail(true);
     });
@@ -837,18 +1078,6 @@ export function mapBrowser(o: { current: string | null; focus?: string | null; s
       render();
     }
   });
-  // A new sort starts at the top (Newest is asked for to see the newest); the filters keep your map in view.
-  sortSel.addEventListener("change", () => {
-    sort = sortSel.value as Sort;
-    render();
-    list.scrollTop = 0;
-  });
-  setSel.addEventListener("change", () => {
-    collection = setSel.value;
-    // "Nobody's finished yet" opens hardest first (the sort menu shows it, and still changes it).
-    if (collection === NOBODY) sortSel.value = sort = "hardest";
-    refilter();
-  });
   root.addEventListener("keydown", (e) => {
     if (e.key === "/" && !typing(e.target)) {
       e.preventDefault();
@@ -859,15 +1088,13 @@ export function mapBrowser(o: { current: string | null; focus?: string | null; s
       e.stopPropagation();
     } else if (!typing(e.target) && !e.repeat && cycleKey() && e.code === cycleKey()) {
       e.preventDefault();
-      const n = nextStyle(style, e.shiftKey ? -1 : 1);
-      sw.set(n);
-      applyStyle(n);
+      applyStyle(nextStyle(style, e.shiftKey ? -1 : 1));
     }
   });
   // Stars: one this page made repaints in place (a map unstarred under "Favorites" stays until the list is filtered
   // again, so the list doesn't jump under the pointer); the account's list arriving re-filters.
   onFavoritesChange(root, (server) => {
-    if (server) return void (maps.length && render());
+    if (server) return void (maps.length && redraw());
     for (const n of visible) paintStar(rows.get(n)?.querySelector(".mb-star") ?? null, n);
     paintStar(detail.querySelector(".mbd-star"), shownDetail ?? "");
     renderSets();
@@ -878,13 +1105,12 @@ export function mapBrowser(o: { current: string | null; focus?: string | null; s
   onMapGroupsChange(root, (server) => {
     const gone = collection.startsWith(GROUP) && !groupOf(collection);
     if (gone) collection = "all";
-    if ((server || gone) && maps.length) return render();
+    if ((server || gone) && maps.length) return redraw();
     renderSets();
   });
   syncMapGroups();
   onPBChange(root, () => {
-    for (const name of rows.keys()) paint(name);
-    if (maps.length) render();
+    if (maps.length) redraw();
   });
   // The board's rows follow the panel's height.
   const ro = new ResizeObserver(() => (root.isConnected ? refitBoard(detail.querySelector(".mbd-board")) : ro.disconnect()));

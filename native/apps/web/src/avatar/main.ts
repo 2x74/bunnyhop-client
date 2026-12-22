@@ -26,6 +26,7 @@ import { KNIVES } from "../viewmodel/knives/index";
 import { GUNS } from "../viewmodel/guns/index";
 import { isHat } from "../player/bunny/hats";
 import { isBack } from "../player/bunny/backs";
+import { wearSeen } from "../ui/cosmetic-slots";
 import { AvatarStage, GESTURES, paintBackdrop, type Focus, type MapShots } from "./stage";
 import { avatarWebpBase64, mapIndex, playerAnims, settleOnAnims } from "./refresh";
 import { getLoadout, getOutfit } from "../player/cosmetics";
@@ -50,6 +51,7 @@ interface Options {
   outfits: CosmeticDef[];
   hats: CosmeticDef[];
   backs: CosmeticDef[];
+  worn: CosmeticDef[];
   knives: CosmeticDef[];
   finishes: CosmeticDef[];
   gloves: CosmeticDef[];
@@ -59,6 +61,7 @@ function options(): Options {
     outfits: ofSlot("outfit"),
     hats: ofSlot("hat").filter((c) => isHat(c.id)),
     backs: ofSlot("back").filter((c) => isBack(c.id)),
+    worn: ofSlot("worn"),
     knives: KNIVES.map((k) => cosmetic(k.cosmeticId)).filter((c): c is CosmeticDef => owns(c)),
     finishes: ofSlot("finish").filter((c) => FINISH_STYLE[c.id]),
     gloves: ofSlot("glove").filter((c) => GLOVE_STYLE[c.id]),
@@ -79,6 +82,7 @@ function ownedOnly(s: AvatarSpec): AvatarSpec {
     hairHighlight: s.hat && isWig(s.hat) && ok(s.hat) ? s.hairHighlight : undefined,
     maskOn: s.hat === MASK_HAT && ok(s.hat) ? s.maskOn : undefined,
     back: s.back && ok(s.back) ? s.back : undefined,
+    worn: s.worn && ok(s.worn) ? s.worn : undefined,
     // The Cape's settings only with the Cape you own on (the server checks them like the back item).
     capeLength: s.back === CAPE_ITEM && ok(s.back) ? s.capeLength : undefined,
     capeColor: s.back === CAPE_ITEM && ok(s.back) ? s.capeColor : undefined,
@@ -282,7 +286,7 @@ function thumbImg(s: AvatarSpec, cls: string, focus?: Focus): HTMLImageElement {
   return img;
 }
 
-type Slot = "outfit" | "hat" | "back" | "knife" | "finish" | "glove";
+type Slot = "outfit" | "hat" | "back" | "worn" | "knife" | "finish" | "glove";
 /** How each slot's choices are shown: the bunny as you've made it, wearing the choice, posed and framed to show it. */
 const THUMB: Record<Slot, (id: string) => AvatarSpec> = {
   outfit: (id) => cleanAvatar({ ...spec, outfit: id, pose: "idle", moment: 0.5, tilt: 0.2, ears: 0.5, turn: -15, frame: "close", zoom: 1, lift: 0, bg: "clear" }),
@@ -290,13 +294,15 @@ const THUMB: Record<Slot, (id: string) => AvatarSpec> = {
   hat: (id) => cleanAvatar({ ...spec, hat: id || null, pose: "idle", moment: 0.5, tilt: 0, ears: 0.4, turn: id === MASK_HAT && !spec.maskOn ? -60 : -15, frame: "face", zoom: 1.08, lift: 0, bg: "clear" }),
   // Turned to show its back.
   back: (id) => cleanAvatar({ ...spec, back: id || undefined, pose: "idle", moment: 0.5, tilt: 0, ears: 0.4, turn: 150, frame: "full", zoom: 0.84, lift: 0, bg: "clear" }),
+  // (The whole bunny: an accessory may be on an ear or a foot. The tail is behind.)
+  worn: (id) => cleanAvatar({ ...spec, worn: id || undefined, pose: "idle", moment: 0.5, tilt: 0, ears: 0.4, turn: wearSeen(id) === "back" ? 150 : -15, frame: "full", zoom: 0.72, lift: 0, bg: "clear" }),
   knife: (id) => cleanAvatar({ ...spec, knife: id, hand: "knife", pose: "holdup", moment: 0.3, tilt: 0, ears: 0.4, turn: -30, bg: "clear" }),
   finish: (id) => cleanAvatar({ ...spec, finish: id, hand: "knife", pose: "holdup", moment: 0.3, tilt: 0, ears: 0.4, turn: -30, bg: "clear" }),
   glove: (id) => cleanAvatar({ ...spec, glove: id, hand: "none", pose: "wave", moment: 0.3, tilt: 0, ears: 0.4, turn: -30, bg: "clear" }),
 };
 /** Knives, finishes and gloves are framed on the hand (AvatarStage Focus); the rest on the bunny. */
 const FOCUS: Partial<Record<Slot, Focus>> = { knife: "hand", finish: "hand", glove: "glove" };
-const SLOT_NAME: Record<Slot, string> = { outfit: "Colourway", hat: "Headwear", back: "Back", knife: "Knife", finish: "Finish", glove: "Gloves" };
+const SLOT_NAME: Record<Slot, string> = { outfit: "Colourway", hat: "Headwear", back: "Back", worn: "Accessory", knife: "Knife", finish: "Finish", glove: "Gloves" };
 
 /** Waits for a stage's bunny to switch to the CS:S animations (when the player content is there), then poses it. */
 async function settle(st: AvatarStage): Promise<void> {
@@ -402,11 +408,11 @@ function slider(label: string, value: number, min: number, max: number, step: nu
 let picking: Slot | null = null;
 
 function choicesOf(slot: Slot, o: Options): { id: string; name: string }[] {
-  const list = slot === "outfit" ? o.outfits : slot === "hat" ? o.hats : slot === "back" ? o.backs : slot === "knife" ? o.knives : slot === "finish" ? o.finishes : o.gloves;
+  const list = slot === "outfit" ? o.outfits : slot === "hat" ? o.hats : slot === "back" ? o.backs : slot === "worn" ? o.worn : slot === "knife" ? o.knives : slot === "finish" ? o.finishes : o.gloves;
   const items = list.map((c) => ({ id: c.id, name: c.id === "fin-garden" ? "Plain" : c.name }));
-  return slot === "hat" || slot === "back" ? [{ id: "", name: "None" }, ...items] : items;
+  return slot === "hat" || slot === "back" || slot === "worn" ? [{ id: "", name: "None" }, ...items] : items;
 }
-const currentOf = (slot: Slot): string => (slot === "hat" ? spec.hat ?? "" : slot === "back" ? spec.back ?? "" : spec[slot]);
+const currentOf = (slot: Slot): string => (slot === "hat" ? spec.hat ?? "" : slot === "back" ? spec.back ?? "" : slot === "worn" ? spec.worn ?? "" : spec[slot]);
 
 function openPicker(slot: Slot): void {
   picking = slot;
@@ -427,7 +433,7 @@ function renderPicker(slot: Slot): void {
   const items = choicesOf(slot, options());
   const cur = currentOf(slot);
   const patch = (id: string): Partial<AvatarSpec> =>
-    slot === "hat" ? { hat: id || null } : slot === "back" ? { back: id || undefined } : slot === "outfit" ? { outfit: id, bg: spec.bg.startsWith("outfit:") ? defaultBg(id) : spec.bg } : slot === "glove" ? { glove: id } : { [slot]: id, hand: "knife" };
+    slot === "hat" ? { hat: id || null } : slot === "back" ? { back: id || undefined } : slot === "worn" ? { worn: id || undefined } : slot === "outfit" ? { outfit: id, bg: spec.bg.startsWith("outfit:") ? defaultBg(id) : spec.bg } : slot === "glove" ? { glove: id } : { [slot]: id, hand: "knife" };
   const grid = el(
     "div",
     { class: "av-grid", role: "listbox", "aria-label": SLOT_NAME[slot], onpointerleave: () => setPreview(null) },
@@ -674,7 +680,7 @@ function renderControls(): void {
     section(
       "Look",
       null,
-      el("div", { class: "av-picks" }, pickRow("outfit", o), pickRow("hat", o), pickRow("back", o), spec.hand === "knife" ? pickRow("knife", o) : null, spec.hand === "knife" ? pickRow("finish", o) : null, pickRow("glove", o)),
+      el("div", { class: "av-picks" }, pickRow("outfit", o), pickRow("hat", o), pickRow("back", o), pickRow("worn", o), spec.hand === "knife" ? pickRow("knife", o) : null, spec.hand === "knife" ? pickRow("finish", o) : null, pickRow("glove", o)),
       ...hairControls(),
       ...capeControls(),
       ...robeControls(),
@@ -785,6 +791,7 @@ $("av-shuffle").addEventListener("click", () => {
     outfit,
     hat: o.hats.length && Math.random() < 0.6 ? any(o.hats).id : null,
     back: o.backs.length && Math.random() < 0.4 ? any(o.backs).id : undefined,
+    worn: o.worn.length && Math.random() < 0.4 ? any(o.worn).id : undefined,
     knife: any(o.knives).id,
     finish: any(o.finishes).id,
     glove: any(o.gloves).id,
@@ -880,11 +887,12 @@ function robeControls(): HTMLElement[] {
 // Start
 
 /** What a loadout puts on the avatar (the default pose stays). */
-const wearing = (l: { outfit?: string | null; knife?: string | null; finish?: string | null; glove?: string | null; hat?: string | null; back?: string | null; body?: string | null; hairColor?: string | number | null; hairLength?: number | null; hairHighlight?: string | number | null; maskOn?: boolean | null; capeLength?: number | null; capeColor?: string | number | null; capeLining?: string | number | null; robePattern?: number | null; robeTied?: boolean | null; robeColor?: string | number | null; robePrint?: string | number | null }): Partial<AvatarSpec> => {
+const wearing = (l: { outfit?: string | null; knife?: string | null; finish?: string | null; glove?: string | null; hat?: string | null; back?: string | null; worn?: string | null; body?: string | null; hairColor?: string | number | null; hairLength?: number | null; hairHighlight?: string | number | null; maskOn?: boolean | null; capeLength?: number | null; capeColor?: string | number | null; capeLining?: string | number | null; robePattern?: number | null; robeTied?: boolean | null; robeColor?: string | number | null; robePrint?: string | number | null }): Partial<AvatarSpec> => {
   const p: Partial<AvatarSpec> = {};
   for (const k of ["outfit", "knife", "finish", "glove", "body"] as const) if (l[k]) p[k] = l[k]!;
   p.hat = l.hat ?? null;
   p.back = l.back ?? undefined;
+  p.worn = l.worn ?? undefined;
   // Your hair as you wear it (the Hair controls under Look change it for the avatar only).
   const hair = hairColorOf(l.hairColor);
   if (hair !== null) p.hairColor = hairHex(hair);

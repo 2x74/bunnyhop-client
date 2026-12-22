@@ -1,5 +1,6 @@
 #include "settings.hpp"
 #include "start_point.hpp"
+#include "practice.hpp"
 #include "restart_names.hpp"
 #include "replay_camera.hpp"
 #include "weapon_commands.hpp"
@@ -99,6 +100,31 @@ void test_viewmodel_migration() {
     assert(native::patch_settings(defaults, {{"viewmodelSmoothStairs", false}})["viewmodelSmoothStairs"] == false);
 }
 
+// Setups from before v0.9.11 keep going quiet on alt-tab and get no practice keys; new players start with the
+// website's defaults.
+void test_new_switches() {
+    const auto defaults = native::default_settings();
+    assert(defaults["audioMuteUnfocused"] == false && defaults["practiceShowKeys"] == true);
+    assert(defaults["hudChatJoins"] == true && defaults["hudChatSecs"] == 12 && defaults["hudNetGraph"] == false);
+    native::Json old = {{"volume", .5}};
+    native::migrate_new_switches(old);
+    assert(old["audioMuteUnfocused"] == true && old["practiceShowKeys"] == false);
+    native::Json heard = {{"muteInBackground", false}};
+    native::migrate_new_switches(heard);
+    assert(heard["audioMuteUnfocused"] == false);
+    native::Json chosen = {{"audioMuteUnfocused", false}, {"practiceShowKeys", true}};
+    const auto before = chosen;
+    native::migrate_new_switches(chosen);
+    assert(chosen == before);
+    for (const double seconds : {2., 61., 3.5})
+        rejects([&] { native::patch_settings(defaults, {{"hudChatSecs", seconds}}); });
+}
+
+void test_third_person_line() {
+    assert(native::third_person_line("T", true) == "Third person. This run won't count. Press T to go back.");
+    assert(native::third_person_line("", false) == "Third person. Type thirdperson in the console to go back.");
+}
+
 int main() {
     const auto enabled = native::default_settings();
     assert(enabled.at("landfix") == true);
@@ -116,6 +142,8 @@ int main() {
     // A full serialized configuration must remain loadable after the schema grows.
     assert(native::patch_settings(defaults, native::Json::parse(migrated.dump())) == migrated);
     test_viewmodel_migration();
+    test_new_switches();
+    test_third_person_line();
     rejects([&] { native::patch_settings(defaults, {{"crosshairColor", "#fff;"}}); });
     rejects([&] { native::patch_settings(defaults, {{"crosshairColor", "#gg0000"}}); });
     rejects([&] { native::patch_settings(defaults, {{"viewmodelFov", 101}}); });
@@ -227,6 +255,9 @@ int main() {
     const auto shutdown = native::restart_names("bhop_shutdown", 0);
     assert(japan && std::string(japan->classname) == "beginner" && std::string(japan->targetname).empty());
     assert(shutdown && std::string(shutdown->targetname) == "asdf" && std::string(shutdown->classname).empty());
+    const auto drop = native::restart_names("bhop_drop", 0);
+    assert(drop && std::string(drop->targetname) == "activator_boost" && std::string(drop->classname).empty());
+    assert(!native::restart_names("bhop_drop", 1));
     assert(!native::restart_names("bhop_japan", 1) && !native::restart_names("bhop_shutdown", 1));
     assert(!native::restart_names("unknown", 0));
     native::ReplayCamera camera;

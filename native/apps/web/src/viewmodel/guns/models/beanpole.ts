@@ -69,8 +69,8 @@ function build(k: KnifeCtx): void {
   const b0 = BACK0;
   // The grip: thin at the top (the firing index runs along it to the trigger), full depth below the guard where the
   // other three fingers wrap it (a palm swell), as two slabs (a notched outline doesn't cap as one).
-  slab(k, [along(b0, 0, -0.05), along(b0, -0.05, 0.35), [0.1, -0.45], [-0.08, -0.98], along(b0, 0.8, -0.05)], -0.6, 0.6, { paint: PEA, part: PART.grip, round: 0.18, bevel: 0.14 });
-  slab(k, [along(b0, 0.7, -0.05), [-0.12, -0.92], along(b0, 0.85, GRIP_DEPTH), along(b0, GRIP_LEN, GRIP_DEPTH - 0.1), along(b0, GRIP_LEN, 0.05), along(b0, 1.5, -0.05)], -0.6, 0.6, { paint: PEA, part: PART.grip, round: 0.25, bevel: 0.15 });
+  slab(k, [along(b0, 0, -0.05), along(b0, -0.05, 0.35), [0.1, -0.45], [-0.08, -0.98], along(b0, 0.8, -0.05)], -0.6, 0.6, { paint: PEA, part: PART.grip, round: 0.04, bevel: 0.14, edge: false });
+  slab(k, [along(b0, 0.7, -0.05), [-0.12, -0.92], along(b0, 0.85, GRIP_DEPTH), along(b0, GRIP_LEN, GRIP_DEPTH - 0.1), along(b0, GRIP_LEN, 0.05), along(b0, 1.5, -0.05)], -0.6, 0.6, { paint: PEA, part: PART.grip, round: [0.02, 0.02, 0.25, 0.25, 0.25, 0.25], bevel: 0.15 });
   if (fp) for (const y of [-1, 1]) slab(k, [along(b0, 1.3, 0.3), along(b0, 1.3, GRIP_DEPTH - 0.4), along(b0, GRIP_LEN - 0.3, GRIP_DEPTH - 0.4), along(b0, GRIP_LEN - 0.3, 0.3)], y > 0 ? 0.58 : -0.62, y > 0 ? 0.62 : -0.58, { paint: GRIP, part: PART.grip, round: 0.15, bevel: 0.02 });
   // The stock: a slim wrist, then the cheek rest rises out of it as one raised comb (v0.0.37 polish: it was a box
   // stuck on a straight-sided stock), a rounded heel and toe, the belly sweeping down; a rubber pad following the butt.
@@ -116,15 +116,17 @@ export const beanpole: GunDef = {
     middle: { c: [64, 84, 64] },
     ring: { c: [68, 86, 64] },
     pinky: { c: [72, 86, 64] },
-    thumb: { c: [14, 40, 40], spread: -6 },
-    wrap: ["Index", "Middle", "Ring", "Pinky", "Thumb"],
+    // Along the near side of the fore-end, resting on it (tools/viewmodel/gun-thumb-fit.ts): it stood up beside it.
+    thumb: { c: [20, 0, -10], spread: -20 },
+    wrap: ["Index", "Middle", "Ring", "Pinky"],
     seat: -0.02,
   },
   places: {
     mag: { o: [5.1, 0, -2.3], up: [0, 0, 1], fwd: [1, 0, 0] },
     rack: { o: [2.75, 1.9, 1.0], up: [0, 0, 1], fwd: [1, 0, 0] },
-    // The firing hand on the bolt knob (right side): pinched from behind and below.
-    bolt: { o: [2.55, -1.75, 0.75], up: [0.2, 0, 1], fwd: [1, -0.1, 0] },
+    // The firing hand on the bolt knob (right side), from below and behind with its fingers up round it: it turns with the
+    // bolt, so it starts rolled out. (Knuckles forward, it went over the scope with the cuff across the view.)
+    bolt: { o: [2.4, -1.65, 0.6], up: [-0.6, -0.33, 0.42], fwd: [0.6, -0.43, 0.65] },
   },
   frame: { o: [16, -6.2, -6.2], a: [-1, 4, -4] },
   trigger: TRIGGER,

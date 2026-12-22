@@ -105,7 +105,10 @@ function race<T>(p: Promise<T>, ms: number, what: string, signals: AbortSignal[]
       reject(new FetchFailure("aborted", null, false, true));
     };
     for (const s of signals) {
-      if (s.aborted) return onAbort();
+      if (s.aborted) {
+        p.catch(() => {}); // (nobody else listens to it)
+        return onAbort();
+      }
       s.addEventListener("abort", onAbort, { once: true });
     }
     p.then(

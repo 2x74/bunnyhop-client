@@ -14,7 +14,7 @@ import { solidMaterial, playerUniforms } from "../../player/materials";
 import { PlayerModel } from "../../player/model";
 import { prefs } from "../../ui/settings";
 import { ensureViewmodelLayout } from "../finishes/layout";
-import { lookOf, setFinishUniforms, setHiltUniforms, type FinishSpec } from "../finishes/shader";
+import { lookOf, setFinishShape, setFinishUniforms, setHiltUniforms, type FinishSpec } from "../finishes/shader";
 import { hiltSkin } from "../../loadout";
 import type { VmAction } from "../procedural";
 import { vmRig } from "../rig";
@@ -122,10 +122,16 @@ async function firstPerson(): Promise<void> {
     }
     return t;
   };
+  // Try a thumb in one cell: "carrot~0~-10~-20" = its root, spread and oppose (types.ts Curl).
+  const thumbed = (sp: string): KnifeDef => {
+    const [id, root, spread, oppose] = sp.split("~");
+    const k = knifeOf(id);
+    return root === undefined ? k : { ...k, hold: { ...(k.hold ?? CARROT_HOLD), thumb: { c: [Number(root), 50, 65], spread: Number(spread ?? 0), oppose: Number(oppose ?? 0) } } };
+  };
   cols = Number(q.get("cols") ?? Math.min(specs.length, 2));
   cells = specs.map((sp) => {
     const [id, hand, act = "idle", t = "0"] = sp.split(":");
-    const k = tune(knifeOf(id));
+    const k = tune(thumbed(id));
     return {
       label: `${title(k)} · ${hand} hand · ${act}${Number(t) ? ` ${t} s` : ""}${fin ? ` · ${finName}` : ""}`,
       draw(_x, _y, w, h) {
@@ -212,6 +218,7 @@ function turntable(): void {
   const u = playerUniforms();
   u.uAccent.value.set(0xffb43a);
   if (fin) setFinishUniforms(u, fin);
+  setFinishShape(u, k.cosmeticId);
   const hq = q.get("hilt");
   const hilt = hq ? hiltSkin(hq.startsWith("hilt-") ? hq : `hilt-${hq}`) : null;
   setHiltUniforms(u, hilt);

@@ -50,9 +50,10 @@ struct HudTheme {
 // The native element ids a theme may style (hud.hpp `at(...)` names).
 inline bool hud_theme_element(const std::string &id) {
     static const char *const ids[] = {
-            "map",  "fps",    "timer",    "speed",         "runStats",  "jumpStats", "strafeTrainer", "status",
-            "keys", "health", "splits",   "speedGraph",    "track",     "stage",     "sync",          "ghostKeys",
-            "pb",   "chat",   "startPre", "strafeOffsets", "firstJump", "longJump",  "spectators",    "practice"
+            "map",      "fps",        "timer",    "speed",  "runStats",   "jumpStats",     "strafeTrainer",
+            "status",   "keys",       "health",   "splits", "speedGraph", "track",         "stage",
+            "sync",     "ghostKeys",  "pb",       "chat",   "startPre",   "strafeOffsets", "firstJump",
+            "longJump", "spectators", "practice", "wr"
     };
     for (const char *known : ids) {
         if (id == known) return true;

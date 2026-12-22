@@ -12,13 +12,14 @@ export function failureText(e: unknown, unreachable = "The server can't be reach
 
 /** "Couldn't load <what>", why, and a Try again button that runs `retry`. */
 export function loadFailed(what: string, retry: () => void, e?: unknown, unreachable?: string): HTMLElement {
-  return h(
+  const el = h(
     "div.rb-state.load-failed",
     { role: "status" },
     h("strong", null, `Couldn't load ${what}`),
     h("span", null, failureText(e, unreachable)),
-    h("button.btn", { type: "button", onclick: retry }, "Try again"),
+    h("button.btn", { type: "button", onclick: () => (el.classList.add("retry"), retry()) }, "Try again"),
   );
+  return el;
 }
 
 /** Something that isn't there (a player id nobody has): one neutral line, nothing to retry. */

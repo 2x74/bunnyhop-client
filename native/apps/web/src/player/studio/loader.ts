@@ -8,7 +8,7 @@ import { fetchBytes } from "../../content/fetch";
 // content resolve loop fetches them from content/<sha256> (immutable, HTTP-cached, hash-checked). Shared by every
 // instance; animations are decoded lazily (data.ts).
 
-import wasmUrl from "../../wasm/bunnyhop_core.wasm?url";
+import { coreWasm } from "../../wasm-bytes";
 import { Core } from "../../core";
 import { contentKey } from "../../content/manifest";
 import { playerContent, type PlayerContent } from "../../content/player";
@@ -28,7 +28,7 @@ function contentCore(c: PlayerContent): Promise<Core> {
   if (corePromise && coreFor === c) return corePromise;
   coreFor = c;
   corePromise = (async () => {
-    const core = await Core.create(fetch(wasmUrl));
+    const core = await Core.create(await coreWasm());
     core.contentMountListing("player", Object.keys(c.group.files));
     return core;
   })();

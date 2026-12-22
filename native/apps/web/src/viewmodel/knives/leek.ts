@@ -11,7 +11,7 @@ import { ring, type Paint } from "../../player/bunny/builder";
 import type { V3 } from "../../player/bunny/rig";
 import { hump, idleSway, reducedMotion, rise } from "./bayonet";
 import { ACCENT, fixed, LEAF, LEAF_DARK, withHilt, type KnifeCtx } from "./ctx";
-import { SLIM_THUMB, straightHold } from "./hold";
+import { straightHold } from "./hold";
 import { KMAT, PART, type KnifeDef } from "./types";
 
 const X: V3 = [1, 0, 0], Y: V3 = [0, 1, 0];
@@ -111,8 +111,9 @@ export const leek: KnifeDef = withHilt({
   blurb: "A long, curved saber grown from a leek, white at the root, green at the point.",
   build,
   pivots: { guard: { p: [0, 0, 1.7], axis: [1, 0, 0] }, balance: { p: [0, 0, 3.4], axis: [1, 0, 0] } },
-  tp: { o: [3.16, -1.24, 1.34], z: [0.53, 0.1, -0.84], y: [1, 0, 0], s: 1.5 },
-  hold: straightHold([0, 0, 0.3], undefined, SLIM_THUMB),
+  tp: { o: [4, -1.4, 0], z: [0.53, 0.1, -0.84], y: [1, 0, 0], s: 1.5 },
+  hold: straightHold([0, 0, 0.3]),
+  habits: ["heft", "regrip"],
   pose(action, t, s) {
     const k = reducedMotion() ? 0.4 : 1;
     if (action === "idle") return idleSway(s, 0.6);

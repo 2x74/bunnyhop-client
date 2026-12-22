@@ -165,6 +165,10 @@ int bh_record_begin(
         BhContext *ctx, const char *path, const char *style, const char *player, uint32_t checkpoint_interval
 );
 int bh_record_end(BhContext *ctx);
+/* Carries on the recording that finished on this tick, so a run started again without a restart is recorded too. Call
+ * it after writing the finished replay and before the next step; it fails later than that, or with nothing finished.
+ */
+int bh_record_resume(BhContext *ctx);
 /* Optional presentation trailers: events at the current recording state tick, capped at 20000 each.
  * kind is stored as u8. Inspect kinds: start1,next2,held3,released4. No simulation/verification effect.
  * Packed loadout is existing loadout.ts packLoadout text (<=255 UTF-8 bytes); empty removes it.
@@ -178,7 +182,10 @@ int bh_record_loadout_ext(BhContext *ctx, const char *packed_loadout_ext);
 int bh_record_identity(BhContext *ctx, const char *client_build);
 /* Writes a new gzip .bhr from retained native commands/checkpoints. Requires an ended, valid, finished run. */
 int bh_record_write_bhr(BhContext *ctx, const char *path);
-/* bh_record_write_bhr, and the bytes it wrote, valid until the next call on this context. */
+/*
+ * bh_record_write_bhr, and the replay's bytes, valid until the next call on this context. When only the file couldn't
+ * be written it returns 0 with the bytes set all the same, so the run can still be submitted.
+ */
 int bh_record_write_bhr_bytes(BhContext *ctx, const char *path, const uint8_t **bytes, size_t *byte_count);
 /* A recording stopped at the length cap (summary reason "command_limit"): every tick played, no finish. Released
    once written. */
@@ -672,6 +679,9 @@ int bh_practice_segmented(BhContext *ctx, BhPracticeSegmented *out);
 int bh_record_write_segmented_bhr_bytes(BhContext *ctx, const char *path, const uint8_t **bytes, size_t *byte_count);
 /* Camera collision: clear fraction [0,1] across current world/props/brushes, ignores player clips. */
 int bh_trace_camera(BhContext *ctx, const float start[3], const float end[3], float radius, float *out_fraction);
+/* The same with radius 0, for several threads at once while the context's own thread waits for them and makes no other
+ * call on it. Returns the fraction, or -1 when nothing was traced. */
+float bh_trace_line_shared(const BhContext *ctx, const float start[3], const float end[3]);
 
 /* Infinite's noclip on physics v24+: the core flies every command carrying IN_FLIGHT (1 << 24), and the replay
  * records it, so the run after a flight counts. While the flag is on, bh_step/bh_step_look* add the bit to every live
