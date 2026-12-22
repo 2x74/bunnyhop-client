@@ -387,7 +387,7 @@ test("gauntlets are native screens: hub, page, Start locks the host and loads th
           }),
         ID,
       );
-      await page.getByRole("tab", { name: "Style" }).click();
+      await page.getByRole("tab", { name: "This map" }).click();
       const before = await count(page);
       await page.locator('.style-row[data-style="sideways"]').click();
       expect(await sent(page, before)).toEqual([]);
@@ -454,23 +454,24 @@ test("pause tabs as on the web: Replays, On screen, Help; Main track on a bonus"
         replay,
       );
       expect(await page.locator(".pp-tab").allInnerTexts()).toEqual([
+        "This map",
         "Leaderboard",
-        "Style",
         "Replays",
         "On screen",
         "Help",
       ]);
       await page.getByRole("tab", { name: "Replays" }).click();
-      expect(await page.locator(".pp-replays .action-card b").allInnerTexts()).toEqual([
-        "Watch PB replay",
-        "Watch last run",
-        "Export last run",
-        "Load replay file",
-      ]);
-      expect(await page.locator(".action-card", { hasText: "Watch PB replay" }).isDisabled()).toBe(true); // no PB here
+      const row = (name: string) => page.locator(`.pp-replays .list-row[data-item="${name}"]`);
+      expect(
+        await page
+          .locator(".pp-replays .list-row")
+          .evaluateAll((all) => all.map((el) => (el as HTMLElement).dataset.item)),
+      ).toEqual(["watch-pb-replay", "watch-last-run", "export-last-run", "load-replay-file", "all-replays"]);
+      expect(await row("watch-pb-replay").isDisabled()).toBe(true); // no PB here
+      expect(await row("watch-pb-replay").innerText()).toContain("No PB on this track yet.");
       let from = await count(page);
-      await page.locator(".action-card", { hasText: "Watch last run" }).click();
-      await page.locator(".action-card", { hasText: "Export last run" }).click();
+      await row("watch-last-run").click();
+      await row("export-last-run").click();
       expect(await sent(page, from)).toEqual([
         { type: "replay", action: "play", id: "r1" },
         { type: "replay", action: "export", id: "r1" },
@@ -483,14 +484,18 @@ test("pause tabs as on the web: Replays, On screen, Help; Main track on a bonus"
       expect(await page.getByRole("checkbox", { name: "Strafe trainer" }).isChecked()).toBe(false);
       await shot(page, `pause-on-screen-${width}x${height}.png`);
       await page.getByRole("tab", { name: "Help" }).click();
-      expect(await page.locator(".pp-help-group h3").allInnerTexts()).toEqual(["Run", "Practice", "Screen"]);
-      expect(
-        await page
-          .locator(".pp-help-group", { hasText: "Practice" })
-          .locator("tr", { hasText: "Noclip" })
-          .locator("kbd")
-          .textContent(),
-      ).toBe("Z");
+      expect(await page.locator(".pp-help-group h3").allInnerTexts()).toEqual([
+        "Run",
+        "Practice",
+        "Style",
+        "Guns",
+        "More",
+      ]);
+      // Chat works in solo here: the commands are listed, without the ones only the website has.
+      const help = await page.locator(".pp-help").innerText();
+      expect(help).toContain("!cp");
+      expect(help).not.toContain("!noslide");
+      expect(await page.locator("tr", { hasText: "!noclip" }).locator("kbd").textContent()).toBe("Z");
       await shot(page, `pause-help-${width}x${height}.png`);
       await page.locator(".pp-screen-foot .link-btn", { hasText: "Every key" }).click();
       expect(await page.locator("body").getAttribute("data-screen")).toBe("settings");
@@ -500,7 +505,7 @@ test("pause tabs as on the web: Replays, On screen, Help; Main track on a bonus"
       await page.evaluate(() => window.bunnyhopNativeMenu.onState({ track: 1 }));
       from = await count(page);
       await page.locator(".rail-item", { hasText: "Main track" }).click();
-      expect(await sent(page, from)).toEqual([{ type: "selectMap", id: "bhop_eazy", style: "autohop", track: 0 }]);
+      expect(await sent(page, from)).toEqual([{ type: "chatAction", action: "restart", track: 0 }, { type: "resume" }]);
       expect(errors).toEqual([]);
     } finally {
       await browser.close();
@@ -695,8 +700,8 @@ test("map loading: byte progress, cancellation, offline retry and stable transit
     );
     const panel = page.locator(".native-loading");
     await panel.waitFor();
-    expect(await panel.locator("progress").getAttribute("value")).toBe("0.25");
-    expect(await panel.textContent()).toContain("1.0 MB / 4.0 MB");
+    expect(await panel.getByRole("progressbar").getAttribute("aria-valuenow")).toBe("25");
+    expect(await panel.textContent()).toContain("1.0 MB of 4.0 MB");
     await shot(page, "map-loading-progress.png");
     let from = await count(page);
     await panel.getByRole("button", { name: "Cancel", exact: true }).click();
@@ -721,7 +726,7 @@ test("map loading: byte progress, cancellation, offline retry and stable transit
         },
       }),
     );
-    expect(await panel.textContent()).toContain("Offline");
+    expect(await panel.textContent()).toContain("You're offline.");
     await page.evaluate(() =>
       window.bunnyhopNativeMenu.onState({ map: "bhop_test", loading: false, error: null, loadProgress: null }),
     );

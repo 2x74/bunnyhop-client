@@ -5249,6 +5249,7 @@ int run(const native::Options &opt) {
             }
             if (!state.is_null()) {
                 state["bonusTracks"] = bonus_tracks;
+                state["startPoint"] = start_points.has(map_id, active_track);
                 state["stages"] = stage_zones;
                 const auto script = menu_state.publish(std::move(state), visible, preferences, replay_list);
                 if (!script.empty()) menu->evaluate_js(script);

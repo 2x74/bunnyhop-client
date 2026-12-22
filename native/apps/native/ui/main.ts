@@ -62,7 +62,7 @@ import { keyLabel, prefs } from "../../web/src/ui/settings";
 import { setLookMapNow } from "../../web/src/map-look";
 import { roomPanel } from "./rooms-panel";
 import { safeNativeChatUrl } from "./chat-links";
-import { NativeChatService } from "./chat-service";
+import { NativeChatService, type ChatAction } from "./chat-service";
 import { RoomAccountBoundary } from "./room-account";
 import { installNativeUiAudio } from "./audio";
 import { initDock } from "../../web/src/social/dock";
@@ -404,6 +404,7 @@ function openGauntlet(slug: string, attempt: string | null): void {
   if (screen === "gauntlet") render();
   else show("gauntlet");
 }
+const sendChatAction = (action: ChatAction): void => send(action as unknown as Parameters<typeof send>[0]);
 const gauntletActions: GauntletScreens = { open: (slug, attempt) => openGauntlet(slug, attempt ?? null) };
 /** Where Back (and Esc) goes from a screen: a gauntlet's page back to the list, everything else home. */
 const backOf = (from: Screen): Screen => (from === "gauntlet" && !state.map ? "gauntlets" : "home");
@@ -497,6 +498,13 @@ function render(): void {
               send({ type: "practice", action: "menu" });
               send({ type: "resume" });
             },
+            timescale:
+              state.practice.timescale !== undefined && !roomService.view.id && state.style !== "segmented"
+                ? {
+                    value: state.practice.timescale,
+                    set: (value: number) => sendChatAction({ type: "chatAction", action: "timescale", value }),
+                  }
+                : null,
           }
         : null;
     const pause = pauseScreen({
@@ -511,14 +519,22 @@ function render(): void {
       quit: () => exitFromMenu(true),
       practice,
       binds: state.settings.binds,
-      // (No in-place track switch on the host: the map is selected again on its main track.)
-      mainTrack:
-        state.track && !gauntlet.id
-          ? () =>
-              void runGuard.menu("menuTrack", () =>
-                send({ type: "selectMap", id: state.map!, style: state.style, track: 0 }),
-              )
-          : null,
+      bonuses: state.bonusTracks ?? [],
+      // As !main and !b1 do it: the host restarts on the track in place.
+      playTrack: gauntlet.id
+        ? null
+        : (track) =>
+            void runGuard.menu("menuTrack", () => {
+              sendChatAction({ type: "chatAction", action: "restart", track });
+              send({ type: "resume" });
+            }),
+      clearStart: state.startPoint
+        ? () => {
+            sendChatAction({ type: "chatAction", action: "clearStart" });
+            send({ type: "resume" });
+          }
+        : null,
+      pick: (id) => selectMap(id),
       replayTab: {
         watchPB: () => void watchRequest({ target: { pb: true } }).catch((error) => notice((error as Error).message)),
         watchLast: last ? () => playLocalReplay(last.id) : null,
@@ -540,6 +556,7 @@ function render(): void {
         },
         set: (key, on) => send({ type: "settings", patch: { [key]: on } }),
         allHud: () => openSettings("hud"),
+        editLayout: () => send({ type: "hudEditor" }),
       },
       keys: () => openSettings("keys"),
       servers: () => show(roomService.view.id ? "room" : "servers"),
@@ -593,6 +610,7 @@ function render(): void {
       quit: () => exitFromMenu(false),
       web: openWeb,
       gauntlets: () => show("gauntlets"),
+      recap: () => void openRecap(null),
       playDaily: (day, map, style, endsAt) => {
         if (state.loading) logToHost(`daily ${map} ignored: another map is loading`);
         else playDaily(day, map, style, endsAt);

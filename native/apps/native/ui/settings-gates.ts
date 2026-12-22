@@ -38,8 +38,6 @@ const STYLE_SENSITIVITY =
   "sensitivity in every style.";
 const SOUND_SETS =
   "The website's New and Old sound sets. The desktop client has the Old set's files only, and always plays those.";
-const LOST_RECORDS =
-  "The line in the website's home and pause menu about a record you lost. The desktop menus don't have it yet.";
 const MENU_MAPS =
   "The maps behind the website's menu. The desktop client shows its own choice of maps there and can't change it yet.";
 const CLOUDS = "Volumetric clouds. The desktop client's Enhanced and Cinematic looks don't draw them yet.";
@@ -106,7 +104,7 @@ const ROWS: Record<string, Gate> = {
   "hud/Show on screen/Ping": needs("hudNetGraph"),
   "hud/Chat/Join and leave messages": needs("hudChatJoins"),
   "hud/Chat/Chat lines stay": needs("hudChatSecs"),
-  "hud/Menu/Lost records": excluded(LOST_RECORDS),
+  "hud/Menu/Lost records": menuOnly,
   "hud/Hide UI/Hide UI": needs("hud"),
   "hud/Hide UI/Keep on screen": needs("hudHiddenKeeps"),
   "hud/Colours/Colour blind": needs("colorBlind"),

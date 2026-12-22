@@ -43,33 +43,3 @@ export function isQuitCommand(command: string): boolean {
   const words = command.trim().toLowerCase().split(/\s+/);
   return words.length === 1 && (words[0] === "quit" || words[0] === "exit");
 }
-
-const SVG_NS = "http://www.w3.org/2000/svg";
-
-/**
- * The power symbol, drawn like the web's icons (ui/icons.ts: 20-unit grid, 1.7 stroke, square caps). The website adds
- * it there as "power"; this copy goes once the vendored web has it.
- */
-export function powerIcon(size: string): SVGSVGElement {
-  const svg = document.createElementNS(SVG_NS, "svg");
-  const attributes: Record<string, string> = {
-    class: "icon",
-    viewBox: "0 0 20 20",
-    width: size,
-    height: size,
-    fill: "none",
-    stroke: "currentColor",
-    "stroke-width": "1.7",
-    "stroke-linecap": "square",
-    "stroke-linejoin": "miter",
-    focusable: "false",
-    "aria-hidden": "true",
-  };
-  for (const [name, value] of Object.entries(attributes)) svg.setAttribute(name, value);
-  for (const d of ["M14.2 5.5A6.5 6.5 0 1 1 5.8 5.5", "M10 2.5V9.5"]) {
-    const path = document.createElementNS(SVG_NS, "path");
-    path.setAttribute("d", d);
-    svg.append(path);
-  }
-  return svg;
-}

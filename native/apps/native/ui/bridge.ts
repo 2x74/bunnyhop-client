@@ -605,6 +605,8 @@ export interface PracticeState {
   count: number;
   current: number;
   keepVelocity: boolean;
+  /** Practice timescale (1: normal speed); absent until the host sends it. */
+  timescale?: number;
 }
 export type PlayerMode = "solo" | "multiplayer" | "practice" | "replay" | "gauntlet" | "tutorial";
 export const PLAYER_MODES: readonly PlayerMode[] = [
@@ -653,6 +655,8 @@ export interface MapLoadProgress {
 }
 export interface NativeMenuState {
   bonusTracks?: number[];
+  /** You saved a start point on this map and track. */
+  startPoint?: boolean;
   /** The map's stage zones, for !s / !stages (stages-native.ts). */
   stages?: HostStageZone[];
   loadProgress?: MapLoadProgress | null;
@@ -1316,6 +1320,7 @@ export function applyState(value: unknown): boolean {
   if (isStyleId(next.style)) state.style = next.style;
   if (Number.isSafeInteger(next.track) && Number(next.track) >= 0) state.track = Number(next.track);
   if (Array.isArray(next.stages)) state.stages = parseHostStages(next.stages);
+  if (typeof next.startPoint === "boolean") state.startPoint = next.startPoint;
   if (Array.isArray(next.bonusTracks))
     state.bonusTracks = next.bonusTracks
       .filter((track): track is number => Number.isSafeInteger(track) && Number(track) > 0 && Number(track) <= 64)
@@ -1438,6 +1443,8 @@ export function applyState(value: unknown): boolean {
     } else if (practice.active === false && typeof practice.thirdPerson !== "boolean") out.thirdPerson = false;
     if (practice.tool === null || practice.tool === "teleport" || practice.tool === "noclip") out.tool = practice.tool;
     if (nonNegativeInt(practice.count)) out.count = Math.min(Number(practice.count), 1000);
+    if (typeof practice.timescale === "number" && practice.timescale > 0 && practice.timescale <= 1)
+      out.timescale = practice.timescale;
     if (nonNegativeInt(practice.current)) out.current = Math.min(Number(practice.current), out.count);
   }
   if (next.gauntlet === null) state.gauntlet = { id: null, map: null };

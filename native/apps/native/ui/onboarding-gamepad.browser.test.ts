@@ -64,9 +64,11 @@ test("first visit intro, controller modal dismissal, settings navigation and inp
       window.bunnyhopNativeMenu.onState({ map: "bhop_fixture", paused: true });
       window.bunnyhopNativeMenu.open?.("home");
     });
-    await page.getByRole("tab", { name: "Leaderboard", exact: true }).focus();
+    await page.getByRole("tab", { name: "This map", exact: true }).focus();
     await pad(5);
-    expect(await page.getByRole("tab", { name: "Style", exact: true }).getAttribute("aria-selected")).toBe("true");
+    expect(await page.getByRole("tab", { name: "Leaderboard", exact: true }).getAttribute("aria-selected")).toBe(
+      "true",
+    );
     await page.evaluate(() => window.bunnyhopNativeMenu.open?.("settings"));
     await page.locator(".screen-back").focus();
     await pad(0);

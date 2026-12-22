@@ -1,6 +1,7 @@
 // Menu events use the host mixer, sharing the same buses and custom sound pack.
 import { send, state } from "./bridge";
 import { SFX, STAND_INS, type SfxId, type SoundSet } from "../../web/src/audio/catalog";
+export type { SfxId };
 import { setNotifySound } from "../../web/src/notify";
 import type { AnnouncerEvent, AnnouncerLine } from "./audio-settings";
 import type { MusicEntry } from "../../web/src/audio/assets";
