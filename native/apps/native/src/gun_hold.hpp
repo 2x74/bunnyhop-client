@@ -331,6 +331,8 @@ inline constexpr double soft_long_degrees = 20;
 inline constexpr double soft_support_degrees = 25;
 // Long guns: the grip at least this share of the arm's length from the shoulder.
 inline constexpr double min_grip_share = .5;
+// Long guns: how far in front of the shoulder joint the butt sits, on the hoodie and not inside the chest.
+inline constexpr double butt_forward_units = 4;
 // Stance (deg): the shoulders' line turned from square to the aim, left shoulder forward.
 inline constexpr double blade_long_degrees = 32;
 inline constexpr double blade_pistol_degrees = 10;
@@ -647,7 +649,8 @@ GunHold::place_gun(std::span<float> skinning, const HoldInput &input, const std:
         const double hz = flat > 0 ? flat : 1;
         for (int r = 0; r < 3; ++r)
             pivot[r] = right_shoulder[r] - right_[r] * (3.2 + pose.inward - high * 6)
-                       + (r < 2 ? aim_[r] / hz * (1.6 + high * 5) : 0) - (r == 2 ? 1.2 + pose.lower + high * 5 : 0);
+                       + (r < 2 ? aim_[r] / hz * (butt_forward_units + high * 3) : 0)
+                       - (r == 2 ? 1.2 + pose.lower + high * 5 : 0);
         place_by(d.butt, pivot);
         // A short stock puts the grip almost on the shoulder: slide the gun forward until the grip is far enough.
         const V3 grip = sub(add(origin(gun_), scaled(rotate(gun_, origin(d.right)), d.scale)), right_shoulder);
