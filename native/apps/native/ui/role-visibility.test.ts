@@ -45,6 +45,7 @@ test("recorded and remote staff loadouts render for observers, with no holder fi
     "Colourway",
     "Hat",
     "Back",
+    "Accessory",
     "Ghost",
     "Trail",
     "Trail shape",

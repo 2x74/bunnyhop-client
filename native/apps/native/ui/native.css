@@ -27,12 +27,16 @@ html[data-native-backdrop="scene"] body.attract-live.attract-cut:not(.in-game) #
 html:not([data-native-backdrop="scene"]) body.in-game #native-backdrop { opacity: 1; }
 
 /* A screen redrawn for a host update (loading, error) doesn't replay its entrance. */
-#menu.native-steady :is(.home-brand *, .home-menu > *, .home-foot, .home-right > *, .wm-text, .logo-mark path, .logo-mark circle, .trail-hot) { animation: none !important; }
+#menu.native-steady :is(.home-brand *, .home-menu > *, .home-foot, .home-right > *, .wm-text, .logo-mark path, .logo-mark circle) { animation: none !important; }
 #menu.native-steady .wordmark-xl .logo-mark path { stroke-dashoffset: 0; }
 
 /* The page's animation clock stopped (main.ts watchAnimationClock): entrances and fades end at once, nothing waits
    invisible at its first frame. */
 html.native-clock-stopped *, html.native-clock-stopped *::before, html.native-clock-stopped *::after { animation-duration: 0s !important; animation-delay: 0s !important; transition-duration: 0s !important; transition-delay: 0s !important; }
+
+/* Pause → Help: Backspace is the widest key here, and the web's column fits only short ones. */
+.pp-help .keys-table td:last-child { width: 6rem; }
+.pp-screen-foot .link-btn { display: inline-flex; align-items: center; white-space: nowrap; }
 
 /* One column (a small window): the web's home is cut off below the fold; here the page scrolls to the maps to try. */
 @media (max-width: 58rem) { #menu.screen-home { overflow-y: auto; } }

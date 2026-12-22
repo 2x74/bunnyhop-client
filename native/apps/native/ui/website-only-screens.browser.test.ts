@@ -45,6 +45,8 @@ test("the input check and the benchmark stay on the website", async () => {
     await line.press("Escape");
     await page.getByRole("button", { name: "Settings", exact: true }).click();
     await page.locator(".settings .set-rail").waitFor();
+    // The screen makes its sections one at a time; the rows are all known once the last one is there.
+    await page.waitForFunction(() => !document.querySelector(".settings .set-sec.pending"));
     const rows = await page.evaluate(() =>
       (window as Window & { __nativeSettingsRows?: () => SeenRow[] }).__nativeSettingsRows!(),
     );

@@ -7,7 +7,6 @@ import { CREDITS_PAGE as creditsPage } from "./credits-document";
 import "../../web/src/about/legal.css";
 import { renderCreditsPage, type CreditMap } from "../../web/src/about/credits-page";
 import { h } from "../../web/src/ui/dom";
-import { fetchMapIndex } from "../../web/src/ui/maps";
 
 /** Libraries compiled into the native client (vendor/README.md, packaging/licenses/). */
 const NATIVE_LIBRARIES: readonly { name: string; url: string; licence: string }[] = [
@@ -52,6 +51,13 @@ function nativeSection(): HTMLElement {
   );
 }
 
+/** The whole catalogue. The list the menus load (/index-list.json) leaves the licences and sources out. */
+async function mapCatalogue(): Promise<object[]> {
+  const response = await fetch("/index.json");
+  const index = response.ok ? ((await response.json()) as { maps?: unknown }) : null;
+  return Array.isArray(index?.maps) ? (index.maps as object[]) : [];
+}
+
 /** The map index as the credits table reads it (licence and source come from the catalogue). */
 function creditMaps(maps: readonly object[]): CreditMap[] {
   return maps.map((map) => {
@@ -73,9 +79,9 @@ export function creditsPanel(): HTMLElement {
   main.querySelector('section[aria-labelledby="code"]')?.after(nativeSection());
   const mapsSection = main.querySelector('section[aria-labelledby="maps"]');
   const body = h("div.native-credits-body", null, main, disclaimer);
-  void fetchMapIndex()
+  void mapCatalogue()
     .then((maps) => {
-      if (!mapsSection) return;
+      if (!mapsSection || !maps.length) return;
       const filled = pageParts(renderCreditsPage(creditsPage, creditMaps(maps)));
       const section = filled.main.querySelector('section[aria-labelledby="maps"]');
       if (section && mapsSection) mapsSection.replaceWith(section);

@@ -186,7 +186,7 @@ const server = Bun.serve({
     if (request.method !== "GET") return new Response("Read-only benchmark", { status: 405 });
     const path = decodeURIComponent(new URL(request.url).pathname);
     if (path.includes("..")) return new Response("Invalid path", { status: 400 });
-    if (path === "/index.json")
+    if (path === "/index.json" || path === "/index-list.json")
       return Response.json({
         maps: [{ name: spec.map, title: spec.map, sha256, size: bytes.length, tier: 1, tracks: 1 }],
       });

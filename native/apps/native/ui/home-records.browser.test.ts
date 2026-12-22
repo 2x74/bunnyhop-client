@@ -72,7 +72,7 @@ async function open(answer: () => Promise<Answer> = async () => ({ records: RECO
     const request = route.request(),
       url = new URL(request.url());
     if (url.pathname === "/native-records-test") return route.fulfill({ contentType: "text/html", body: html });
-    if (url.pathname === "/index.json") {
+    if (url.pathname === "/index-list.json") {
       await indexGate;
       return route.fulfill({ json: INDEX });
     }

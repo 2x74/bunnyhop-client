@@ -370,5 +370,5 @@ test("Keep checkpoints (cl_cp_keep) defaults ON, crosses the bridge and shows it
   });
   pullHost(p, host({ practiceKeepCheckpoints: true }));
   expect(p.practice.keepCheckpoints).toBe(true);
-  expect(WEB_ROWS["keys/Practice/Keep checkpoints"]).toEqual({ needs: ["practiceKeepCheckpoints"] });
+  expect(WEB_ROWS["practice/Checkpoints/Keep checkpoints"]).toEqual({ needs: ["practiceKeepCheckpoints"] });
 });

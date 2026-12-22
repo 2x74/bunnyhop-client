@@ -15,6 +15,7 @@ import { accountChip, me } from "../../web/src/ui/account";
 import { STYLE_DEFS, styleForTrack, styleLabel, type StyleId } from "../../web/src/styles";
 import { trackName } from "../../web/src/zones";
 import { wordmark } from "../../web/src/ui/brand";
+import "../../web/src/ui/pause-map.css";
 import { icon, type IconName } from "../../web/src/ui/icons";
 import { hopIndicator } from "../../web/src/ui/hop";
 import { arrowNav, h } from "../../web/src/ui/dom";
@@ -209,7 +210,7 @@ function screenTab(a: PauseActions): HTMLElement | null {
     return row;
   });
   return h(
-    "div.pp-screen",
+    "div.pp-screen.quick-set",
     null,
     h("div.nset-group", null, h("div.nset-group-rows", null, ...rows)),
     h(
@@ -306,9 +307,9 @@ function styleTab(a: PauseActions): HTMLElement {
       "div.pp-style",
       null,
       h(
-        "div.pp-group",
+        "section",
         null,
-        h("div.pp-group-head", null, h("span.kicker", null, "Style")),
+        h("header.sec-head", null, h("h3", null, "Style")),
         h(
           "div.style-locked",
           null,
@@ -321,10 +322,10 @@ function styleTab(a: PauseActions): HTMLElement {
   const list = h(
     "div.style-list",
     { role: "radiogroup", "aria-label": "Style" },
-    ...STYLE_DEFS.map((d) => {
+    ...STYLE_DEFS.flatMap((d) => {
       const pb = getPB(a.map, d.id, 0);
       const on = d.id === a.style;
-      return h(
+      const row = h(
         `button.style-row${on ? ".on" : ""}`,
         {
           type: "button",
@@ -334,10 +335,13 @@ function styleTab(a: PauseActions): HTMLElement {
           "data-style": d.id,
           onclick: () => a.setStyle(d.id),
         },
-        h("span.sr-short", null, d.short),
-        h("span.sr-text", null, h("b", null, d.name), h("small", null, d.rule)),
-        h("span.sr-pb", null, h("small", null, "PB"), pb ? h("b", null, formatTime(pb.time)) : h("b.dim", null, "—")),
+        h("b.sr-name", null, d.name),
+        pb
+          ? h("span.sr-pb", { title: "Your best time" }, formatTime(pb.time))
+          : h("span.sr-pb.none", { title: "No time yet" }, "–"),
       );
+      // The picked style's rule, under its row.
+      return on ? [row, h("div.style-rule", null, h("p", null, d.rule))] : [row];
     }),
   );
   list.addEventListener("keydown", (e) => {
@@ -352,13 +356,9 @@ function styleTab(a: PauseActions): HTMLElement {
     "div.pp-style",
     null,
     h(
-      "div.pp-group",
+      "section",
       null,
-      h(
-        "div.pp-group-head",
-        null,
-        h("span.kicker", null, "Style", h("span.pp-note", null, " · changing it restarts the run")),
-      ),
+      h("header.sec-head", null, h("h3", null, "Style"), h("span.sec-sub", null, "changing it restarts the run")),
       list,
     ),
   );

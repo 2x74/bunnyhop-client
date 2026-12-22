@@ -61,7 +61,9 @@ for (let index = 0; index < styles.length; index++) {
   const urls = [
     ...new Set([...styles[index].matchAll(/url\(["']?(\.\.\/flags\/[\w/.-]+\.svg)["']?\)/g)].map((match) => match[1])),
   ];
-  const images = new Map(await Promise.all(urls.map(async (path) => [path, await svgImage(resolve(flagsRoot, path))] as const)));
+  const images = new Map(
+    await Promise.all(urls.map(async (path) => [path, await svgImage(resolve(flagsRoot, path))] as const)),
+  );
   styles[index] = styles[index].replace(
     /url\(["']?(\.\.\/flags\/[\w/.-]+\.svg)["']?\)/g,
     (_, path: string) => `url("${images.get(path)}")`,

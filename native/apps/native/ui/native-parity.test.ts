@@ -96,7 +96,7 @@ async function open(width = 1280, height = 720, writes: Record<string, unknown> 
     const url = new URL(r.request().url()),
       method = r.request().method();
     if (url.pathname === "/native-parity-unit") return r.fulfill({ status: 200, contentType: "text/html", body: html });
-    if (url.pathname === "/index.json") return r.fulfill({ json: INDEX });
+    if (url.pathname === "/index-list.json") return r.fulfill({ json: INDEX });
     if (url.hostname === "bunnyhop.lol" && url.pathname.startsWith("/api/")) {
       if (method !== "GET") writesSeen.push(`${method} ${url.pathname}`);
       const body = api(url, method, writes);
@@ -272,13 +272,13 @@ test("settings: HUD scale 50–175 %, practice binds with Teleport keeps speed, 
       "Teleport to checkpoint",
       "Previous checkpoint",
       "Next checkpoint",
-      "Teleport keeps speed",
     ]);
     expect(await practice.locator('.bind[data-action="noclip"][data-slot="0"]').textContent()).toBe("Z");
     await practice.scrollIntoViewIfNeeded();
     await shot(page, "settings-practice-keys-1280x720.png");
     from = await count(page);
-    await practice.getByRole("switch", { name: "Teleport keeps speed" }).click();
+    await page.locator('.set-rail-item[data-sec="practice"]').click();
+    await page.getByRole("switch", { name: "Teleport keeps speed" }).click();
     expect(await settingsSent(from)).toEqual([{ type: "settings", patch: { practiceKeepVelocity: false } }]);
     await page.getByLabel("Search settings").fill("next track");
     await shot(page, "settings-ost-1280x720.png");
@@ -528,7 +528,7 @@ test("watching a gauntlet attempt refuses a split on an earlier map build, with 
         },
       }),
     );
-    await page.route("**/index.json", (r) =>
+    await page.route("**/index-list.json", (r) =>
       r.fulfill({ json: { maps: [{ name: "bhop_a", title: "A", tier: 1, size: 1, sha256: "a".repeat(64) }] } }),
     );
     const from = await count(page);

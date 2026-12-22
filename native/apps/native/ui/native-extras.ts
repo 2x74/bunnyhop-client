@@ -75,7 +75,7 @@ function jumpStatsGroup(ui: Ui): HTMLElement {
       step: 1,
       def: 6,
       when: () => prefs.get().hud.ssj.mode === "everySixth",
-      desc: "With Jumps on Every 6th: report jumps N, 2N, 3N…, each compared with the last one shown.",
+      desc: "With Which jumps on Every 6th: report jumps N, 2N, 3N…, each compared with the last one shown.",
       keywords: "ssj jump stats interval every n",
     },
   );
@@ -249,7 +249,7 @@ export function bindRow(ui: Ui, action: keyof typeof DEFAULT_BINDS, label: strin
 }
 
 function nativeBindsGroup(ui: Ui): HTMLElement {
-  // The website's own Chat row (Keys → Run) takes over once it has the chat bind (settings-gates.ts).
+  // The website's own Chat row (Keys → Chat and command keys) takes over once it has the chat bind (settings-gates.ts).
   const rows = NATIVE_BINDS.filter(([action]) => action !== "chat" || !WEBSITE_CHAT_BIND);
   const group = ui.group("Desktop client", ...rows.map(([action, label]) => bindRow(ui, action, label)));
   followHost(group, ui);
@@ -257,7 +257,7 @@ function nativeBindsGroup(ui: Ui): HTMLElement {
 }
 
 function registerNativeHud(): void {
-  registerSettingsSection("native-hud", (ui) => [jumpStatsGroup(ui)], { advancedUnder: "hud" });
+  registerSettingsSection("native-hud", (ui) => [jumpStatsGroup(ui)], { advancedUnder: "stats" });
 }
 
 /**

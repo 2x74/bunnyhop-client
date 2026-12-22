@@ -70,14 +70,16 @@ test("native profile uses full shared card/stats/points/runs/editor with no WebG
     );
     await page.locator(".pc-name").filter({ hasText: "Profile Hopper" }).waitFor();
     expect(await page.locator(".pc-stats").count()).toBe(1);
-    expect(await page.getByRole("heading", { name: "Top points", exact: true }).count()).toBe(1);
-    expect(await page.locator(".st-player").innerText()).toContain("Maps completed");
+    expect(await page.getByRole("heading", { name: "Best runs", exact: true }).count()).toBe(1);
+    expect(await page.locator(".native-profile-body").innerText()).toContain("125 pts");
+    await page.screenshot({ path: "/tmp/bunnyhop-profile-review/overview.png" });
+    await page.getByRole("tab", { name: /^Stats/ }).click();
+    await page.locator(".st-player", { hasText: "Maps completed" }).waitFor();
     expect(await page.locator(".st-player").innerText()).toContain("Last 30 days");
-    expect(await page.locator(".pf-pts").innerText()).toContain("125");
     // The activity graph has the day's bar (activity rows are UTC day starts, stats-screen.ts activityChart).
     expect(await page.locator(".st-days-bars span:not(.zero)").count()).toBe(1);
     expect(await page.locator(".st-days .st-axis").innerText()).toContain("11 finishes");
-    await page.screenshot({ path: "/tmp/bunnyhop-profile-review/overview.png" });
+    await page.screenshot({ path: "/tmp/bunnyhop-profile-review/stats.png" });
     await page.getByRole("tab", { name: /^Runs/ }).click();
     await page.locator(".pf-runs .pf-run-map").first().waitFor();
     expect(await page.locator(".pf-runs").innerText()).toContain("All replays");

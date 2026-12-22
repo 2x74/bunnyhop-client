@@ -1390,7 +1390,6 @@ window.addEventListener("bunnyhop:navigate", (event) => {
 // (native.css); once it runs again they play as on the web.
 let clockCheck = 0;
 function endAnimations(): number {
-  for (const svg of document.querySelectorAll<SVGSVGElement>(".hop-trail svg")) svg.setCurrentTime(10);
   // Ones already started (the backdrop's fade, a picture's fade-in, rows landing) jump to their end.
   let ended = 0;
   for (const animation of document.getAnimations())

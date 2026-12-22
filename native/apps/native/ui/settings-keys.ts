@@ -3,7 +3,7 @@
 // website's default. The menu shows a setting's row once the host lists its key (prefs-bridge.ts), so the C++ side can
 // add them one at a time.
 
-import { DEFAULT_PREFS } from "../../web/src/ui/settings";
+import { CHAT_SECS, DEFAULT_PREFS } from "../../web/src/ui/settings";
 import { KINDS, TRIGGER_OPACITY, TRIGGER_THICKNESS } from "../../web/src/triggers/volumes";
 import { HIDE_ABOVE_MAX, JHUD_BANDS } from "../../web/src/ssj/jhud";
 import { SSJ_FIELDS } from "../../web/src/ssj/stats";
@@ -59,6 +59,11 @@ export const REQUESTED_KEYS: readonly RequestedKey[] = [
   hud("autoRestart.action", choice("restart", "sound")),
   hud("holdRestartAfter", number(0, 60, true)),
   hud("practice.keepCheckpoints", boolean),
+  hud("practice.showKeys", boolean),
+  hud("hud.netGraph", boolean),
+  hud("hud.chat.joins", boolean),
+  hud("hud.chat.secs", number(CHAT_SECS[0], CHAT_SECS[1], true)),
+  hud("audio.muteUnfocused", boolean),
   hud("hud.place", choice("off", "place", "top")),
   hud("hud.edgeGlow", boolean),
   hud("hud.hiddenKeeps", choice("speedKeys", "nothing")),

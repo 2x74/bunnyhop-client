@@ -8,7 +8,7 @@
 .settings.sky-drop .set-scroll {
   outline: none;
 }
-/* Settings → Paint: the paint keys, as keycaps in a row. */
+/* Settings → Practice: the paint keys, as keycaps in a row. */
 .native-paint-keys { display: flex; gap: 0.35rem; flex-wrap: wrap; justify-content: flex-end; }
 
 /* The native client's own settings look (v0.5.1): the search box over a plain rail of sections, the tools in one quiet

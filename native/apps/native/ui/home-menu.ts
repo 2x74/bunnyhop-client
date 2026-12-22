@@ -384,19 +384,6 @@ function homeLinks(a: HomeActions, learnOnMenu: boolean): HTMLElement {
   );
 }
 
-/** The hop trail: the logo's arcs continuing out of the wordmark, a dot bouncing along them once, then resting at the end. */
-function hopTrail(): HTMLElement {
-  const d = "M4 68 Q30 46 56 68 Q92 34 128 68 Q178 22 228 68 Q294 8 360 68";
-  const el = h("div.hop-trail", { "aria-hidden": "true" });
-  const still = matchMedia("(prefers-reduced-motion: reduce)").matches || document.body.classList.contains("potato");
-  const motion = still
-    ? ""
-    : `<animateMotion dur="2.6s" begin="1.2s" fill="freeze" calcMode="linear" path="${d}"/>` +
-      `<animate attributeName="opacity" dur="2.6s" begin="1.2s" fill="freeze" values="0;1;1" keyTimes="0;0.07;1"/>`;
-  el.innerHTML = `<svg viewBox="0 0 364 72" preserveAspectRatio="xMinYMid meet"><path class="trail" d="${d}"/><path class="trail-hot" d="${d}"/><circle class="hop-dot" r="4.5" cx="0" cy="0" ${still ? 'transform="translate(360 68)"' : 'opacity="0"'}>${motion}</circle></svg>`;
-  return el;
-}
-
 export function homeScreen(a: HomeActions): HTMLElement {
   const last = localStorage.getItem(LAST_MAP);
   const lastPB = last ? getPB(last, a.style) : null;
@@ -468,7 +455,7 @@ export function homeScreen(a: HomeActions): HTMLElement {
     h(
       "div.home-left",
       null,
-      h("header.home-brand", null, h("div.brand-row", null, wordmark("xl"), hopTrail()), h("p.tagline", null, TAGLINE)),
+      h("header.home-brand", null, h("div.brand-row", null, wordmark("xl")), h("p.tagline", null, TAGLINE)),
       menu,
       h(
         "footer.home-foot",

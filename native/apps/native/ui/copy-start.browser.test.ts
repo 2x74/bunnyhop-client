@@ -96,7 +96,7 @@ test("native leaderboard Copy start and room PB picks reach the host without ope
     await pad(13);
     expect(
       await page
-        .getByRole("menuitem", { name: "Copy link", exact: true })
+        .getByRole("menuitem", { name: "Send to a friend", exact: true })
         .evaluate((el) => el === document.activeElement),
     ).toBe(true);
     await pad(1);

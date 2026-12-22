@@ -1,4 +1,4 @@
-// The website's /credits page, verbatim from upstream apps/web/credits.html at 4816744a. Refresh it with the vendored
+// The website's /credits page, verbatim from upstream apps/web/credits.html at 64b983c1. Refresh it with the vendored
 // web sources; credits.ts renders it.
 export const CREDITS_PAGE = `<!doctype html>
 <html lang="en">
@@ -37,7 +37,7 @@ export const CREDITS_PAGE = `<!doctype html>
 </head>
 <body>
   <header class="top">
-    <a class="wordmark" href="/" aria-label="bunnyhop.lol home"><svg class="logo-mark" viewBox="0 0 64 64" aria-hidden="true"><path d="M8 47 Q14.5 33 21 47 Q29 25 37 47 Q46.5 15 56 47" fill="none" stroke="currentColor" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round"/><circle cx="56" cy="47" r="4.5" fill="#fff"/></svg><span><span class="wm-name">bunnyhop</span><span class="wm-tld">.lol</span></span></a>
+    <a class="wordmark" href="/" aria-label="bunnyhop.lol home"><svg class="logo-mark" viewBox="0 -708 1075 708" preserveAspectRatio="xMinYMax meet" aria-hidden="true"><path d="M59.3 0L59.3 -122.3C59.3 -172 111.4 -240.7 177.7 -240.7C244 -240.7 296 -172 296 -122.3L296 0M296 0L296 -302.3C296 -356.2 352.5 -430.7 424.4 -430.7C496.2 -430.7 552.7 -356.2 552.7 -302.3L552.7 0M552.7 0L552.7 -509.3C552.7 -567.8 614 -648.7 692 -648.7C770.1 -648.7 831.4 -567.8 831.4 -509.3L831.4 0" fill="none" stroke="currentColor" stroke-width="118.68"/><circle cx="1004.7" cy="-70" r="70" fill="#fff"/></svg><span class="wm-text"><span class="wm-name">bunnyhop</span><span class="wm-tld">.lol</span></span></a>
     <nav aria-label="Site"><a href="/maps">Maps</a><a href="/servers">Play online</a><a href="/about">About</a><a class="btn" href="/">Play now</a></nav>
   </header>
   <main class="legal credits">
@@ -94,7 +94,8 @@ export const CREDITS_PAGE = `<!doctype html>
       <h2 id="fonts">Fonts</h2>
       <p>These fonts are licensed under the <a href="https://openfontlicense.org/">SIL Open Font License 1.1</a>. Copyright remains with their respective project authors.</p>
       <ul>
-        <li><a href="https://github.com/rsms/inter">Inter</a> — the Inter Project Authors; used in generated images and the site’s font stack.</li>
+        <li><a href="https://github.com/googlefonts/onest">Onest</a> — the Onest Project Authors; the site’s font; <a href="/fonts/Onest-OFL.txt">notice</a>.</li>
+        <li><a href="https://github.com/rsms/inter">Inter</a> — the Inter Project Authors; used in generated images.</li>
         <li><a href="https://github.com/sevmeyer/oxanium">Oxanium</a> — the Oxanium Project Authors; <a href="/custom-css/themes/source-oxanium-OFL.txt">notice</a>.</li>
         <li><a href="https://github.com/jpt/barlow">Barlow and Barlow Condensed</a> — the Barlow Project Authors; <a href="/custom-css/themes/clean-barlow-OFL.txt">Barlow notice</a>, <a href="/custom-css/themes/proxy-condensed-OFL.txt">Barlow Condensed notice</a>.</li>
         <li><a href="https://github.com/googlefonts/AntonFont">Anton</a> — the Anton Project Authors; <a href="/custom-css/themes/proxy-anton-OFL.txt">notice</a>.</li>
@@ -119,9 +120,9 @@ export const CREDITS_PAGE = `<!doctype html>
     </section>
     <section aria-labelledby="art">
       <h2 id="art">Art and audio</h2>
-      <p>Textures, models, animations and sounds from Counter-Strike: Source and Half-Life 2 are © Valve Corporation. Original bunny meshes, hats, knives and glove artwork were made for bunnyhop.lol; some skeletons and animation data come from Valve assets.</p>
-      <p>Replacement texture packs include materials from <a href="https://polyhaven.com/">Poly Haven</a> under <a href="https://creativecommons.org/publicdomain/zero/1.0/">CC0</a>. Individual asset source links are recorded in the <a href="/texture-packs/original-demo.bhpack.json">texture pack manifest</a>.</p>
-      <p>Music and generated sound effects were created for bunnyhop.lol with <a href="https://elevenlabs.io/">ElevenLabs Music and Sound Effects</a>. This acknowledges the tools used; it does not assign a blanket open licence to the recordings.</p>
+      <p>Textures, models, animations and sounds from Counter-Strike: Source and Half-Life 2 are © Valve Corporation. Original bunny meshes, hats, knives, guns and glove artwork were made for bunnyhop.lol; some skeletons and animation data come from Valve assets.</p>
+      <p>Replacement texture packs include materials from <a href="https://polyhaven.com/">Poly Haven</a> under <a href="https://creativecommons.org/publicdomain/zero/1.0/">CC0</a>. Individual asset source links are recorded in the <a href="/texture-packs/original-demo.bhpack.json">texture pack manifest</a>. The skies in Settings are Poly Haven sky HDRIs, also CC0: <a href="https://polyhaven.com/a/kloofendal_43d_clear_puresky">Clear day</a>, <a href="https://polyhaven.com/a/kloofendal_48d_partly_cloudy_puresky">Cloudy day</a> and <a href="https://polyhaven.com/a/industrial_sunset_02_puresky">Sunset</a> are served from bunnyhop.lol, and the others load from Poly Haven when picked.</p>
+      <p>Music and generated sound effects were created for bunnyhop.lol with <a href="https://elevenlabs.io/">ElevenLabs Music and Sound Effects</a>. The game sounds new in 0.1.0 were made the same way, then cut, layered and pitched by us. This acknowledges the tools used; it does not assign a blanket open licence to the recordings.</p>
       <p>The classic “perfect”, “godlike” and “holy shit” announcer lines come from community sample archives, including the <a href="https://www.unrealsoftware.de/files_show.php?file=4778">UT/Quake &amp; Headshot ULTIMATE Sound System archive uploaded by CrawiS ([CW])</a>. Original rights holders retain their rights: please <a href="mailto:support@bunnyhop.lol">contact us</a> for corrections or removal.</p>
       <p>The Hermes map includes Nous Research’s Hermes logo/caduceus and poster artwork from <a href="https://github.com/NousResearch/hermes-agent">hermes-agent</a>, used under its <a href="https://github.com/NousResearch/hermes-agent/blob/main/LICENSE">MIT licence</a>. Its notice is also packed into the map.</p>
     </section>

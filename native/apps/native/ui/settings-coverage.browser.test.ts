@@ -11,9 +11,6 @@ import { REQUESTED_KEYS, requestedDefault } from "./settings-keys";
 // Every row of the website's settings screen is in the native one, waiting for a host key (with the key it needs),
 // or left out with a reason (settings-gates.ts). A row the website adds fails here until it is placed.
 
-/** Website sections the native menu doesn't load: their rows are all excluded in the table. Paint is the native
- * client's own section (paint-section.ts) with the website's rows. */
-const SECTIONS_NOT_LOADED = ["measure"];
 /** Graphics groups registered by the website's pack modules, which the native menu doesn't load. */
 const GROUPS_NOT_LOADED = ["graphics/Install/", "graphics/Sky selection/", "graphics/Install sky pack/"];
 /** Rows the website builds only in some places (another account state, the desktop link outside the app). */
@@ -40,6 +37,8 @@ async function rows(page: Page, hostState: unknown): Promise<SeenRow[]> {
   await page.evaluate((value) => window.bunnyhopNativeMenu.onState(value), hostState);
   await page.getByRole("button", { name: "Settings", exact: true }).click();
   await page.locator(".settings .set-rail").waitFor();
+  // The screen makes its sections one at a time; the rows are all known once the last one is there.
+  await page.waitForFunction(() => !document.querySelector(".settings .set-sec.pending"));
   return page.evaluate(() => (window as Window & { __nativeSettingsRows?: () => SeenRow[] }).__nativeSettingsRows!());
 }
 
@@ -65,10 +64,7 @@ test("every website settings row is shown, waiting for a host key, or left out w
     // in some situations.
     const built = new Set(seen.map(key));
     const unbuilt = Object.keys(WEB_ROWS).filter((k) => !k.includes("/*/") && !k.endsWith("/*") && !built.has(k));
-    const explained = (k: string) =>
-      SECTIONS_NOT_LOADED.includes(k.split("/")[0]) ||
-      GROUPS_NOT_LOADED.some((g) => k.startsWith(g)) ||
-      CONDITIONAL.includes(k);
+    const explained = (k: string) => GROUPS_NOT_LOADED.some((g) => k.startsWith(g)) || CONDITIONAL.includes(k);
     expect(unbuilt.filter((k) => !explained(k))).toEqual([]);
     for (const k of unbuilt.filter((k) => !CONDITIONAL.includes(k)))
       expect([k, "excluded" in WEB_ROWS[k]]).toEqual([k, true]);

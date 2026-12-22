@@ -45,7 +45,7 @@ async function open(width = 1280, height = 720, routes: (url: URL) => unknown = 
   await page.route("**/*", (r) => {
     const url = new URL(r.request().url());
     if (url.pathname === "/native-home-unit") return r.fulfill({ status: 200, contentType: "text/html", body: html });
-    if (url.pathname === "/index.json")
+    if (url.pathname === "/index-list.json")
       return indexGate ? indexGate.then(() => r.fulfill({ json: INDEX })) : r.fulfill({ json: INDEX });
     const body = routes(url);
     return body ? r.fulfill({ json: body }) : r.abort();
@@ -502,7 +502,7 @@ test("a map that loads before the home screen's backdrop pick: no home request w
     await page.evaluate(() => window.bunnyhopNativeMenu.onState({ map: "bhop_eazy", paused: true }));
     expect(await page.locator("body").getAttribute("data-screen")).toBe("pause");
     // (Listening before the index is let go, so its response can't come first.)
-    const index = page.waitForResponse((response) => response.url().endsWith("/index.json"));
+    const index = page.waitForResponse((response) => response.url().endsWith("/index-list.json"));
     release();
     // The pick lands under the pause screen (index answered, the network quiet): the home's request is dropped, not
     // sent for a loaded map.
