@@ -3683,6 +3683,8 @@ int run(const native::Options &opt) {
                 }
             } else
                 map_download.note_loaded();
+            // The menu starts play once it hears of the map, so it hears now and not up to 200 ms later.
+            ui_time = {};
             {
                 std::lock_guard lock(progress_mutex);
                 loading.clear();
