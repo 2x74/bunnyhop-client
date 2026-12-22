@@ -153,7 +153,11 @@ private:
     }
 
     static KnifePlaces places_of(const nlohmann::json &p) {
-        return {p.at("guard"), p.at("pommel"), clamp_of(p.at("clampGuard")), clamp_of(p.at("clampPommel"))};
+        return {p.at("guard"),
+                p.at("pommel"),
+                clamp_of(p.at("clampGuard")),
+                clamp_of(p.at("clampPommel")),
+                p.at("guardBesideHand")};
     }
 
     static Hang hang_of(const nlohmann::json &h) {
@@ -190,14 +194,26 @@ private:
         const auto &places = knife_places.at(knife);
         out.offers_guard = places.guard;
         out.offers_pommel = places.pommel;
-        sample_surfaces(out, knife, hilt, glove, surfaces);
+        out.guard_beside_hand = places.guard_beside_hand;
+        std::optional<ThumbShelf> shelf;
+        if (const int index = entry.at(3); index >= 0) {
+            const auto &raw = catalogue->at("shelves").at(size_t(index));
+            const auto &joints = raw.at("joints");
+            shelf = ThumbShelf{{v3(joints.at(0)), v3(joints.at(1)), v3(joints.at(2))}, raw.at("top")};
+        }
+        sample_surfaces(out, knife, hilt, glove, surfaces, shelf);
         return out;
     }
 
     // anchors.ts measure: the knife's surface and the hilt's pieces (always), the hand and the knife's moving parts at
     // rest (while the hand holds the knife as at rest).
     static void sample_surfaces(
-            Fit &out, const std::string &knife, const std::string &hilt, const std::string &glove, const Surfaces &s
+            Fit &out,
+            const std::string &knife,
+            const std::string &hilt,
+            const std::string &glove,
+            const Surfaces &s,
+            const std::optional<ThumbShelf> &shelf
     ) {
         const auto *k = s.bind.data() + size_t(s.knife_bone) * 12;
         const auto to_local = rig_detail::invert(k);
@@ -211,6 +227,7 @@ private:
         if (const auto hand_mesh = s.mesh("hands:" + glove))
             hands = hand_points(*hand_mesh, s.skins, knife_inverse, s.knife_bones);
         hands.insert(hands.end(), moving.begin(), moving.end());
+        if (shelf) shelf_points(*shelf, hands);
         out.solid = PointCloud(std::move(solid));
         out.hands = PointCloud(std::move(hands));
     }
