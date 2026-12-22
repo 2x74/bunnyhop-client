@@ -1,6 +1,6 @@
 // Build-time only: compile the site's original meshes, material recipes and procedural pose clips.
 // Runtime gameplay uses C++/OpenGL and Rust; this compiler is never embedded in the application.
-import { mkdir, writeFile, rm, readFile } from "node:fs/promises";
+import { mkdir, writeFile, rm } from "node:fs/promises";
 import * as THREE from "three";
 import { deflateSync } from "node:zlib";
 import { createHash } from "node:crypto";
@@ -34,6 +34,8 @@ import { writePlayerMaterials } from "./export-player-materials";
 import { writeHopEffects } from "./export-hop-effects";
 import { assertPortableDirectory } from "./glsl-portable";
 import { writeCharms } from "./export-charms";
+import { knifeRigData } from "./knife-rig-data";
+import { heldStill, knifeGrip, knifeRest } from "./export-knife-rests";
 import { BODY_FITS, bodyWithMarkLast, writeSmallPrints, writeWorn } from "./export-worn";
 import { crownGeometry } from "../../web/src/player/bunny/crown";
 import { vmRig } from "../../web/src/viewmodel/rig";
@@ -347,27 +349,6 @@ function gunClipSeconds(def: GunDef, action: string): number {
 function withoutRecoil(anim: GunAnimator) {
   (anim as unknown as { rv: Float64Array }).rv.fill(0);
 }
-/** What native needs to blend knife poses and move the hand (inspects/kit.ts Arm, inspects/runtime.ts blends). */
-function knifeRig() {
-  const arm = new Arm(vr);
-  const parts = [...new Set(KNIVES.flatMap((def) => def.joints ?? []))].map((name) => vr.bone(name));
-  const knife = new Set(arm.knife);
-  return {
-    parent: Array.from(vr.parent),
-    bind: Array.from(vr.bind),
-    inv: Array.from(vr.inv),
-    blend: [...arm.all.filter((i) => !knife.has(i)).sort((a, b) => a - b), ...arm.knife, ...parts],
-    hand: arm.hand,
-    helper: arm.helper,
-    knife: [...arm.knife, ...parts],
-    parts,
-    fingers: arm.fingers,
-    handBone: arm.handBone,
-    armBone: arm.armBone,
-    knifeHandle: arm.kb,
-    knifeParent: vr.bone("knife_Parent"),
-  };
-}
 for (const glove of GLOVE_STYLE_IDS) {
   const b = new Builder();
   buildFpHands(b, glove);
@@ -429,13 +410,10 @@ for (const def of GUNS) {
   const sil = bunnySilencerGeometry(def);
   if (sil) geometry(`tpsilencer:${def.id}`, onGunBones(sil));
 }
-// The Bunnyfly's idle play repeats (bunnyfly.ts PLAY): bake one whole round so the native idle loop closes.
-const bunnyflySource = await readFile(resolve(import.meta.dir, "../../web/src/viewmodel/knives/bunnyfly.ts"), "utf8");
-const bunnyflyRound = Number(bunnyflySource.match(/const PLAY = \{ every: ([\d.]+)/)?.[1]);
-if (!(bunnyflyRound > 0 && bunnyflyRound < 30)) throw new Error("Bunnyfly idle round missing");
-/** Samples a second: the long idle at half rate keeps it inside the client's frame limit per clip. */
+/** Samples a second of a knife's swings and draws. */
 const KNIFE_CLIP_RATE = 60;
-const KNIFE_IDLE_RATE = 30;
+const knifeRests: Record<string, ReturnType<typeof knifeRest>> = {};
+const knifeGrips: Record<string, ReturnType<typeof knifeGrip>> = {};
 for (const glove of GLOVE_STYLE_IDS) {
   for (const def of KNIVES) {
     const proc = new VmProcedural(vr),
@@ -444,17 +422,13 @@ for (const glove of GLOVE_STYLE_IDS) {
       S = new Float32Array(W.length),
       clips = [];
     for (const action of ["idle", "draw", "slash1", "slash2", "stab"] as VmAction[]) {
-      const duration = action === "idle" ? (def.id === "bunnyfly" ? bunnyflyRound : 0) : PROC_DURATION[action],
-        rate = action === "idle" ? KNIFE_IDLE_RATE : KNIFE_CLIP_RATE,
-        frames = duration ? Math.ceil(duration * rate) + 1 : 1,
+      const duration = action === "idle" ? 0 : PROC_DURATION[action],
+        frames = duration ? Math.ceil(duration * KNIFE_CLIP_RATE) + 1 : 1,
         baked = new Float32Array(frames * S.length);
       for (let f = 0; f < frames; f++) {
-        const t = Math.min(duration, f / rate);
-        proc.pose(baseAction(action, def), action === "idle" ? 0 : t, W);
+        const t = Math.min(duration, f / KNIFE_CLIP_RATE);
+        proc.pose(baseAction(action, def), t, W);
         hold.state.time = t;
-        // At rest since the clip began, its play at full strength; a still idle (no duration) has none.
-        hold.state.rest = action === "idle" ? t : 0;
-        hold.state.play = action === "idle" && duration ? 1 : 0;
         hold.apply(W, action, t, "procedural");
         finishPose(hold, W);
         for (let i = 0; i < vr.names.length; i++) concat(W, i * 12, vr.inv, i * 12, S, i * 12);
@@ -462,6 +436,16 @@ for (const glove of GLOVE_STYLE_IDS) {
       }
       clips.push({ name: action, duration, frames, offset: putUnique(baked, S.length) });
     }
+    // The hold with nothing added, which knife_play.hpp moves: the sway, the habits, a draw cut short.
+    proc.pose("idle", 0, W);
+    heldStill(hold, W);
+    finishPose(hold, W);
+    for (let i = 0; i < vr.names.length; i++) concat(W, i * 12, vr.inv, i * 12, S, i * 12);
+    clips.push({ name: "held", duration: 0, frames: 1, offset: putUnique(S.slice(), S.length) });
+    knifeGrips[`knife:${def.id}:${glove}`] = knifeGrip(hold);
+    knifeRests[def.id] ??= knifeRest(def, hold, vr, W);
+    // Every inspect is posed at one moment of the sway, so gloves share the frames where their fingers agree.
+    hold.state.time = 0;
     const inspect = inspectSetFor(def),
       arm = new Arm(vr);
     inspect.clips.forEach((c, j) => clips.push(bakeInspect(c, `inspect${j}`, def, proc, hold, arm, W, S)));
@@ -779,7 +763,9 @@ await writeFile(
       loop: null,
       cues: [],
     },
-    knifeRig: knifeRig(),
+    knifeRig: knifeRigData(),
+    knifeRests,
+    knifeGrips,
     gunMotion: Object.fromEntries(
       GUNS.map((d) => [
         d.id,

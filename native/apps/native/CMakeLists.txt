@@ -773,6 +773,13 @@ if(BUILD_TESTING)
             WORKING_DIRECTORY "${BUNNYHOP_ROOT}" FIXTURES_SETUP viewmodel_pose_oracle TIMEOUT 120)
         add_test(NAME native_viewmodel_pose COMMAND bunnyhop-native-viewmodel-pose-tests "${VIEWMODEL_POSE_ORACLE}")
         set_tests_properties(native_viewmodel_pose PROPERTIES FIXTURES_REQUIRED viewmodel_pose_oracle)
+        set(KNIFE_PLAY_ORACLE "${CMAKE_CURRENT_BINARY_DIR}/knife-play-oracle.json")
+        add_test(NAME native_knife_play_oracle
+            COMMAND "${BUN_EXECUTABLE}" apps/native/src/knife-play-oracle.ts "${KNIFE_PLAY_ORACLE}")
+        set_tests_properties(native_knife_play_oracle PROPERTIES
+            WORKING_DIRECTORY "${BUNNYHOP_ROOT}" FIXTURES_SETUP knife_play_oracle TIMEOUT 120)
+        add_test(NAME native_knife_play COMMAND bunnyhop-native-knife-play-tests "${KNIFE_PLAY_ORACLE}")
+        set_tests_properties(native_knife_play PROPERTIES FIXTURES_REQUIRED knife_play_oracle)
         set(GUN_RECOIL_ORACLE "${CMAKE_CURRENT_BINARY_DIR}/gun-recoil-oracle.json")
         add_test(NAME native_gun_recoil_oracle
             COMMAND "${BUN_EXECUTABLE}" apps/native/src/gun-recoil-oracle.ts "${GUN_RECOIL_ORACLE}")
@@ -824,6 +831,10 @@ if(BUILD_TESTING)
     add_executable(bunnyhop-native-viewmodel-pose-tests src/viewmodel_pose_tests.cpp)
     target_include_directories(bunnyhop-native-viewmodel-pose-tests PRIVATE vendor)
     target_compile_options(bunnyhop-native-viewmodel-pose-tests PRIVATE
+        $<$<CXX_COMPILER_ID:MSVC>:/UNDEBUG> $<$<NOT:$<CXX_COMPILER_ID:MSVC>>:-UNDEBUG>)
+    add_executable(bunnyhop-native-knife-play-tests src/knife_play_tests.cpp)
+    target_include_directories(bunnyhop-native-knife-play-tests PRIVATE vendor)
+    target_compile_options(bunnyhop-native-knife-play-tests PRIVATE
         $<$<CXX_COMPILER_ID:MSVC>:/UNDEBUG> $<$<NOT:$<CXX_COMPILER_ID:MSVC>>:-UNDEBUG>)
     add_executable(bunnyhop-native-viewmodel-feel-tests src/viewmodel_feel_tests.cpp)
     target_include_directories(bunnyhop-native-viewmodel-feel-tests PRIVATE vendor)
