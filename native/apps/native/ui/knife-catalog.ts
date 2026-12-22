@@ -16,6 +16,10 @@ export const KNIFE_IDS = [
   "thistle",
   "leek",
   "sprouts",
+  "spoon",
+  "hammer",
+  "brush",
+  "snips",
 ] as const;
 export function knifeById(value: string): { id: string; cosmeticId: string } | undefined {
   const id = value.replace(/^knife-/, "");

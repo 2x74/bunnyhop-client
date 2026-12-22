@@ -37,7 +37,7 @@ import { assertPortableDirectory } from "./glsl-portable";
 import { writeCharms } from "./export-charms";
 import { crownGeometry } from "../../web/src/player/bunny/crown";
 import { vmRig } from "../../web/src/viewmodel/rig";
-import { VmProcedural, PROC_DURATION, type VmAction } from "../../web/src/viewmodel/procedural";
+import { baseAction, VmProcedural, PROC_DURATION, type VmAction } from "../../web/src/viewmodel/procedural";
 import { buildFpHands } from "../../web/src/viewmodel/gloves/fp";
 import { fpCtx, tpCtx } from "../../web/src/viewmodel/knives/ctx";
 import { inspectSetFor } from "../../web/src/viewmodel/inspects/index";
@@ -429,10 +429,13 @@ for (const def of GUNS) {
   const sil = bunnySilencerGeometry(def);
   if (sil) geometry(`tpsilencer:${def.id}`, onGunBones(sil));
 }
-// The web thumb stroke is periodic; keep its source period so the native idle loop closes without a jump.
+// The Bunnyfly's idle play repeats (bunnyfly.ts PLAY): bake one whole round so the native idle loop closes.
 const bunnyflySource = await readFile(resolve(import.meta.dir, "../../web/src/viewmodel/knives/bunnyfly.ts"), "utf8");
-const bunnyflyPeriod = Number(bunnyflySource.match(/const IDLE_PERIOD = ([\d.]+)/)?.[1]);
-if (!(bunnyflyPeriod > 0 && bunnyflyPeriod < 15)) throw new Error("Bunnyfly idle period missing");
+const bunnyflyRound = Number(bunnyflySource.match(/const PLAY = \{ every: ([\d.]+)/)?.[1]);
+if (!(bunnyflyRound > 0 && bunnyflyRound < 30)) throw new Error("Bunnyfly idle round missing");
+/** Samples a second: the long idle at half rate keeps it inside the client's frame limit per clip. */
+const KNIFE_CLIP_RATE = 60;
+const KNIFE_IDLE_RATE = 30;
 for (const glove of GLOVE_STYLE_IDS) {
   for (const def of KNIVES) {
     const proc = new VmProcedural(vr),
@@ -441,13 +444,17 @@ for (const glove of GLOVE_STYLE_IDS) {
       S = new Float32Array(W.length),
       clips = [];
     for (const action of ["idle", "draw", "slash1", "slash2", "stab"] as VmAction[]) {
-      const duration = action === "idle" ? (def.id === "bunnyfly" ? bunnyflyPeriod : 0) : PROC_DURATION[action],
-        frames = duration ? Math.ceil(duration * 60) + 1 : 1,
+      const duration = action === "idle" ? (def.id === "bunnyfly" ? bunnyflyRound : 0) : PROC_DURATION[action],
+        rate = action === "idle" ? KNIFE_IDLE_RATE : KNIFE_CLIP_RATE,
+        frames = duration ? Math.ceil(duration * rate) + 1 : 1,
         baked = new Float32Array(frames * S.length);
       for (let f = 0; f < frames; f++) {
-        const t = Math.min(duration, f / 60);
-        proc.pose(action, action === "idle" ? 0 : t, W);
+        const t = Math.min(duration, f / rate);
+        proc.pose(baseAction(action, def), action === "idle" ? 0 : t, W);
         hold.state.time = t;
+        // At rest since the clip began, its play at full strength; a still idle (no duration) has none.
+        hold.state.rest = action === "idle" ? t : 0;
+        hold.state.play = action === "idle" && duration ? 1 : 0;
         hold.apply(W, action, t, "procedural");
         finishPose(hold, W);
         for (let i = 0; i < vr.names.length; i++) concat(W, i * 12, vr.inv, i * 12, S, i * 12);
