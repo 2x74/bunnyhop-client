@@ -1,8 +1,10 @@
 // Menu events use the host mixer, sharing the same buses and custom sound pack.
 import { send, state } from "./bridge";
-import { SFX, STAND_INS, type SfxId, type SoundSet } from "../../web/src/audio/catalog";
+import { SFX, type SfxId, type SoundSet } from "../../web/src/audio/catalog";
 export type { SfxId };
 import { setNotifySound } from "../../web/src/notify";
+import { prefs } from "../../web/src/ui/settings";
+import { installUiSounds, SWITCH_OFF, SWITCH_ON } from "./ui-sounds";
 import type { AnnouncerEvent, AnnouncerLine } from "./audio-settings";
 import type { MusicEntry } from "../../web/src/audio/assets";
 export const UI_CUES = [
@@ -18,26 +20,14 @@ export const UI_CUES = [
   "ui_error",
   "map_open",
 ] as const;
-/**
- * The host has the website's Old sound set (Settings → Audio → Game sounds): what that set plays for a cue it has no
- * file for.
- */
+/** A cue within what the host takes. It plays it from the sound set in use (sound_sets.hpp). */
 export function hostCue(id: string, gain: number, rate: number): { id: string; gain: number; rate: number } {
-  const standIn = STAND_INS.old[id as SfxId];
-  const level = gain * (standIn?.gain ?? 1);
-  const pitch = rate * (standIn?.rate ?? 1);
-  return {
-    id: standIn?.id ?? id,
-    gain: Math.max(0, Math.min(1, level)),
-    rate: Math.max(0.25, Math.min(4, pitch)),
-  };
+  return { id, gain: Math.max(0, Math.min(1, gain)), rate: Math.max(0.25, Math.min(4, rate)) };
 }
 function sendCue(id: string, gain: number, rate: number): void {
   send({ type: "audioCue", ...hostCue(id, gain, rate) });
 }
-let installed = false,
-  lastHover: Element | null = null,
-  lastAt = 0;
+let installed = false;
 export function uiSound(id: unknown, gain = 1, rate = 1): void {
   if (
     typeof id !== "string" ||
@@ -70,7 +60,7 @@ export function announce(
   send({ type: "announce", event, ...(id ? { id } : {}), remote, ...(preview ? { preview } : {}) });
 }
 export function toggleSound(on: boolean): void {
-  uiSound("ui_switch", 0.8, on ? 1.12 : 0.88);
+  uiSound("ui_switch", 1, on ? SWITCH_ON : SWITCH_OFF);
 }
 export function rankGroupImproved(uid: string, index: number): boolean {
   try {
@@ -92,58 +82,26 @@ export function installNativeUiAudio(): void {
   if (installed) return;
   installed = true;
   setNotifySound(sfx);
-  document.addEventListener(
-    "pointerover",
-    (event) => {
-      const el = (event.target as Element | null)?.closest?.("button,a[href],select,input[type=checkbox]") ?? null;
-      if (el === lastHover) return;
-      lastHover = el;
-      const now = performance.now();
-      if (!el || (el as HTMLButtonElement).disabled || now - lastAt < 45) return;
-      lastAt = now;
-      uiSound("ui_hover", 0.65);
-    },
-    { capture: true },
-  );
-  document.addEventListener(
-    "pointerdown",
-    (event) => {
-      const el = (event.target as Element | null)?.closest?.("button,a[href]");
-      if (el && !(el as HTMLButtonElement).disabled) uiSound("ui_press", 0.65);
-    },
-    { capture: true },
-  );
-  document.addEventListener(
-    "click",
-    (event) => {
-      const el = (event.target as Element | null)?.closest?.("button,a[href]");
-      if (!el || (el as HTMLButtonElement).disabled) return;
-      uiSound(
-        el.matches(".back,[aria-label^=Back],[aria-label^=Close]")
-          ? "ui_back"
-          : el.matches(".primary")
-            ? "ui_confirm"
-            : "ui_click",
-        0.8,
-      );
-    },
-    { capture: true },
-  );
-  document.addEventListener(
-    "change",
-    (event) => {
-      const el = event.target;
-      if (el instanceof HTMLInputElement && el.type === "checkbox") uiSound("ui_switch", 0.8, el.checked ? 1.12 : 0.88);
-    },
-    { capture: true },
-  );
+  installUiSounds(uiSound);
 }
 
 // What the website's Settings → Audio reads from its audio engine; the host plays everything here.
-export const engine = { unlocked: true, loaded: Promise.resolve(), sounds: "old" as SoundSet };
-/** Speed notes' preview in the website's Audio section. The row is left out here (settings-gates.ts). */
+export const engine = {
+  unlocked: true,
+  loaded: Promise.resolve(),
+  get sounds(): SoundSet {
+    return prefs.get().audio.sounds === "old" ? "old" : "new";
+  },
+};
+const SPEED_NOTES_FROM = 400;
+/** Semitones over the first note, one per 100 u/s (web audio/index.ts SPEED_STEPS). */
+const SPEED_STEPS = [0, 2, 4, 7, 9, 12, 14, 16];
+/** Speed notes' preview in the website's Audio section. In a run the host plays them (run_cues.hpp). */
 export const runSounds = {
-  speed(_speed: number): void {},
+  speed(speed: number): void {
+    const semitones = SPEED_STEPS[Math.round((speed - SPEED_NOTES_FROM) / 100)];
+    if (semitones !== undefined) sfx("speed_up", 1, 2 ** (semitones / 12));
+  },
 };
 export const classic = {
   get available(): boolean {

@@ -860,6 +860,14 @@ public:
         delta_line.clear();
     }
 
+    // `delta` is how far the split is from your best run's, without one when there is nothing to compare with.
+    void split_reached(unsigned count, double seconds, std::optional<double> delta) {
+        std::array<char, 100> split{}, difference{};
+        std::snprintf(split.data(), split.size(), "Split %u  %.3fs", count, seconds);
+        if (delta) std::snprintf(difference.data(), difference.size(), "%+.3fs", *delta);
+        set_run_comparison(split.data(), difference.data(), delta && *delta <= 0);
+    }
+
     void set_run_comparison(const std::string &split, const std::string &delta, bool good = false) {
         split_line = split;
         delta_line = delta;

@@ -11,6 +11,7 @@
 #include "run_length.hpp"
 #include "run_session.hpp"
 #include "run_history.hpp"
+#include "split_book.hpp"
 #include "game_session.hpp"
 #include "base64.hpp"
 #include "replay_practice.hpp"
@@ -641,6 +642,8 @@ int run(const native::Options &opt) {
     constexpr double run_second_ns = 1'000'000'000;
     native::RunHistory run_history;
     run_history.load(cache / "run-history.json");
+    native::SplitBook split_book;
+    split_book.load(cache / "run-splits.json");
     activity.input(std::chrono::duration<double>(Clock::now().time_since_epoch()).count());
     auto activity_time = Clock::now();
     native::InputClock input_clock;
@@ -813,6 +816,10 @@ int run(const native::Options &opt) {
         trigger_menu.close();
         eye_camera.reset();
         stair_camera.reset();
+        // Restarting with time on the clock has its own sound; from the start zone it is silent.
+        BhRunState before{};
+        const bool had_time = !viewer.active && !room.spectator_target && bh_run_state(core.get(), &before)
+                              && before.status != 0;
         bh_record_end(core.get());
         room_events |= 8;
         practice.restart();
@@ -857,6 +864,7 @@ int run(const native::Options &opt) {
             renderer->set_cosmetics(outfit, held_knife.loadout(), charm_loadout);
         }
         audio.reset();
+        if (had_time) audio.restarted();
         hud.reset_history(true);
         viewer.camera.reset();
         prev = curr;
@@ -1212,6 +1220,7 @@ int run(const native::Options &opt) {
         auto next_renderer = map_preparation.renderer ? std::move(map_preparation.renderer)
                                                       : std::make_unique<native::Renderer>(gl, next.core.get(), assets);
         next_renderer->set_map_identity(id, detail.is_object() ? detail.value("sha256", std::string()) : std::string());
+        split_book.set_map(id, detail.is_object() ? detail.value("sha256", std::string()) : std::string());
         next_renderer->load_map_volumes(data_location::from_utf8(path));
         if (renderer) paint_store.flush(renderer->paint_marks(), json_writer);
         game.install(std::move(next.core), std::move(next_renderer), practice, audio);
@@ -4187,6 +4196,16 @@ int run(const native::Options &opt) {
             if (const auto pitch =
                         native::trainer_jump_sound(hud.preferences(), feedback.strafe_trainer.take_landing()))
                 audio.play("count_tick", 1.6f, *pitch);
+            std::optional<double> split_delta;
+            if (!viewer.active) {
+                if (timing.update_flags & (1 | 4)) split_book.start();
+                if (timing.update_flags & 16)
+                    split_delta = split_book.reach(
+                            active_style, timing.track, timing.split_count, timing.seconds, hud.extras.personal_best
+                    );
+                if (!room.spectator_target)
+                    audio.run_speed(timing.status == 1, std::hypot(curr.velocity[0], curr.velocity[1]));
+            }
             audio.tick(
                     state,
                     timing,
@@ -4195,12 +4214,11 @@ int run(const native::Options &opt) {
                     step_dt,
                     surfaces[std::clamp(surface.surface, 0, 5)],
                     water_depth,
-                    observed_jump ? &jump_observation : nullptr
+                    observed_jump ? &jump_observation : nullptr,
+                    split_delta
             );
             if (timing.update_flags & 16) {
-                char split[100];
-                std::snprintf(split, sizeof(split), "Split %u  %.3fs", timing.split_count, timing.seconds);
-                hud.set_run_comparison(split, "");
+                hud.split_reached(timing.split_count, timing.seconds, split_delta);
             }
             if (!viewer.active) kept_weapons.observe(weapon);
             const uint32_t slot = weapon.active == weapon.primary ? 1 : weapon.active == weapon.secondary ? 2 : 3;
@@ -4315,6 +4333,9 @@ int run(const native::Options &opt) {
                         practice.counts() && !turn_admission.local_only && !run_too_short
                 );
                 if (run_too_short && practice.counts()) hud.result.too_short(native::too_short_line);
+                const bool best_here = practice.counts() && !turn_admission.local_only && !run_too_short
+                                       && split_book.finish(active_style, run_state.track, run_state.seconds, epoch_ms());
+                if (best_here) json_writer.write(cache / "run-splits.json", split_book.snapshot());
             }
             const bool practice_attempt = !practice.counts();
             if (just_finished) recorder.finish();

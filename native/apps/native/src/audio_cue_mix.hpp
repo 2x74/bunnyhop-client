@@ -36,6 +36,8 @@ public:
         return found == cues_.end() ? defaults_ : found->second;
     }
 
+    bool has(const std::string &id) const { return cues_.contains(id); }
+
     float wind_gain() const { return wind_gain_; }
 
     float wind_high_gain() const { return wind_high_gain_; }

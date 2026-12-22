@@ -59,8 +59,52 @@ void saved_style_round_trips() {
         assert(!native::read_saved_style(bad));
 }
 
+// A hop heard one update apart (the core lands on one tick and jumps on the next) sounds like one on the same tick.
+void chained_hops_sound_as_one() {
+    constexpr double tick_seconds = .01, slow_frame_seconds = .05;
+    std::vector<std::string> heard;
+    const auto play = [&](const std::string &id, double gain, double) {
+        char line[64];
+        std::snprintf(line, sizeof(line), "%s %.3f", id.c_str(), gain);
+        heard.emplace_back(line);
+    };
+    const auto soften = [&](const std::string &id, double to) {
+        char line[64];
+        std::snprintf(line, sizeof(line), "%s to %.1f", id.c_str(), to);
+        heard.emplace_back(line);
+    };
+    native::MovementAudio movement;
+    movement.footsteps = false;
+    BhState falling{};
+    falling.velocity[2] = -300;
+    BhState landed{};
+    landed.events = 4;
+    landed.grounded = 1;
+    BhState jumped{};
+    jumped.events = 2;
+    jumped.velocity[2] = 300;
+    BhState standing{};
+    standing.grounded = 1;
+    const auto fly = [&](std::initializer_list<BhState> states, double seconds) {
+        heard.clear();
+        movement.reset();
+        for (const auto &state : states)
+            movement.tick(state, seconds, NAN, "wood", play, soften);
+        return heard;
+    };
+    using Heard = std::vector<std::string>;
+    const Heard hop = {"land_soft 0.649", "land_soft to 0.7", "jump 0.700"};
+    assert(fly({falling, landed, jumped}, tick_seconds) == hop);
+    assert(fly({falling, landed, standing, jumped}, tick_seconds) == hop);
+    assert(fly({falling, landed, jumped}, slow_frame_seconds) == hop);
+    // A landing that stays has its footstep once no jump can follow, and the next jump is an ordinary one.
+    const Heard stays = {"land_soft 0.649", "step_wood 0.250", "jump 0.800"};
+    assert(fly({falling, landed, standing, standing, standing, jumped}, tick_seconds) == stays);
+}
+
 int main() {
     saved_style_round_trips();
+    chained_hops_sound_as_one();
     native::MovementAudio movement;
     BhState state{};
 
@@ -80,7 +124,7 @@ int main() {
     state.velocity[2] = 300;
     movement.tick(state, .01, NAN, "wood", hear);
     assert(cues.size() == 2 && cues[0].id == "land_soft" && cues[1].id == "jump");
-    assert(std::abs(cues[0].gain - (.22 + 300. / 700) * .7) < 1e-9 && cues[1].gain == .55);
+    assert(std::abs(cues[0].gain - (.22 + 300. / 700) * .7) < 1e-9 && cues[1].gain == .7);
     cues.clear();
     state.events = 1 | 4;
     state.velocity[2] = 0;

@@ -105,6 +105,8 @@ export const REQUESTED_KEYS: readonly RequestedKey[] = [
   hud("audio.musicMode", choice("always", "menus", "off")),
   hud("audio.shuffle", boolean),
   hud("audio.perfHud", boolean),
+  hud("audio.sounds", choice("new", "old")),
+  hud("audio.speedNotes", boolean),
   hud("audio.keySounds.enabled", boolean),
   hud("audio.keySounds.set", choice("thock", "click", "wood", "blip")),
   hud("audio.keySounds.volume", number(0, 1)),

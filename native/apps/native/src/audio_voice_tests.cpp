@@ -79,8 +79,27 @@ size_t compare_voice(const native::AudioVoice &start, float volume, float bus_vo
 }
 }  // namespace
 
+// A softened voice glides to its new level without a step, and ends up exactly there.
+void check_softened_voice() {
+    const std::vector<float> samples(mixer_rate, 1.f);
+    native::AudioVoice voice;
+    voice.samples = &samples;
+    voice.gain = 1;
+    std::vector<float> output(mixer_rate / 10 * 2);
+    native::soften_voice(voice, .7f);
+    native::mix_voice(voice, output.data(), output.size() / 2, 1, 1, mixer_rate);
+    float previous = output[0], largest_step = 0;
+    for (size_t frame = 1; frame < output.size() / 2; ++frame) {
+        largest_step = std::max(largest_step, std::abs(output[2 * frame] - previous));
+        previous = output[2 * frame];
+    }
+    if (std::abs(previous / output[0] - .7f) > .02f) throw std::runtime_error("softened voice: wrong level");
+    if (largest_step > .01f) throw std::runtime_error("softened voice: a step in the level");
+}
+
 int main() {
     try {
+        check_softened_voice();
         const auto short_sound = noise_samples(300, 7);
         const auto long_sound = noise_samples(5000, 11);
         const std::vector<float> one_sample{.5f};

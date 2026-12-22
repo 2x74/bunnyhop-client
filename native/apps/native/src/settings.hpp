@@ -146,6 +146,9 @@ inline Json default_settings() {
             {"muteMap", false},
             {"muteInBackground", true},
             {"classicSounds", false},
+            // Which game sounds play: "new" or "old" (sound_sets.hpp).
+            {"audioSounds", "new"},
+            {"audioSpeedNotes", false},
             {"perfectTick", false},
             {"showHopFx", true},
             {"showPlayers", true},
@@ -435,7 +438,9 @@ inline Json hud_capabilities() {
              "audioPerfectSoundSet",
              "audioPerfectSoundVolume",
              "audioPerfectSoundStreak",
-             "audioPerfectSoundLength"}
+             "audioPerfectSoundLength",
+             "audioSounds",
+             "audioSpeedNotes"}
     );
 }
 
@@ -615,8 +620,9 @@ inline Json patch_settings(const Json &current, const Json &patch, bool switch_l
             if (!v.is_string() || (v != "tricks" && v != "quiet"))
                 throw std::runtime_error("Inspect style must be tricks or quiet");
         } else if (key == "audioKeySoundsSet" || key == "audioKeySoundsKeys" || key == "audioPerfectSoundSet"
-                   || key == "audioPerfectSoundLength") {
+                   || key == "audioPerfectSoundLength" || key == "audioSounds") {
             const auto choices = key == "audioKeySoundsSet"    ? std::set<std::string>{"thock", "click", "wood", "blip"}
+                                 : key == "audioSounds"        ? std::set<std::string>{"new", "old"}
                                  : key == "audioKeySoundsKeys" ? std::set<std::string>{"strafe", "movement"}
                                  : key == "audioPerfectSoundSet"
                                          ? std::set<std::string>{"ping", "marimba", "chime", "pop"}

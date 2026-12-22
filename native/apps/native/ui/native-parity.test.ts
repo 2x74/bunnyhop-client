@@ -668,11 +668,11 @@ test("menu clicks and switches emit bounded native interface audio cues", async 
     const before = await count(page);
     await page.getByRole("button", { name: "Settings", exact: true }).click();
     const clicked = (await messages(page)).slice(before).filter((m) => m.type === "audioCue");
-    expect(clicked.some((m) => m.id === "ui_click" && m.gain === 0.8 && m.rate === 1)).toBe(true);
+    expect(clicked.some((m) => m.id === "ui_press" && m.gain === 1 && m.rate === 1)).toBe(true);
     const toggled = await count(page);
     await page.getByRole("switch", { name: "Mute all", exact: true }).click();
     const cues = (await messages(page)).slice(toggled).filter((m) => m.type === "audioCue");
-    expect(cues.some((m) => m.id === "ui_switch" && m.gain === 0.8 && m.rate === 1.12)).toBe(true);
+    expect(cues.some((m) => m.id === "ui_switch" && m.gain === 1 && m.rate === 1.12)).toBe(true);
     expect(errors).toEqual([]);
   } finally {
     await browser.close();

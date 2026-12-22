@@ -290,6 +290,47 @@ int main(int argc, char **argv) {
         assert(audible(audio.render_samples(100)));
     }
     {
+        // The New sounds answer first and lend their stand-ins; Old plays the shipped files at their own levels.
+        auto sets = manifest;
+        sets["newSounds"] = {{"jump", {{"variants", 1}}}};
+        sets["mixNew"] = {{"jump", {{"bus", "sfx"}, {"gain", .5}, {"max", 2}}}};
+        sets["standIns"] = {
+                {"new", {{"ui_card", {{"id", "ui_click"}, {"gain", .5}}}}},
+                {"old", {{"restart", {{"id", "finish_pb"}, {"gain", .5}}}}}
+        };
+        const auto assets = dir / "sets";
+        std::filesystem::create_directories(assets);
+        std::filesystem::copy(dir / "audio", assets / "audio", std::filesystem::copy_options::recursive);
+        std::filesystem::create_directories(assets / "audio/new");
+        pcm(assets / "audio/new/jump-1.f32", .4f);
+        std::ofstream(assets / "audio.json") << sets;
+        native::Audio audio(assets, dir, native::AudioMode::offline);
+        assert(audio.load_error().empty());
+        auto settings = native::default_settings();
+        assert(settings.at("audioSounds") == "new" && settings.at("audioSpeedNotes") == false);
+        // Full volume on every channel, so a level is the file's times the cue's.
+        for (const char *volume : {"volume", "sfxVolume", "uiVolume"})
+            settings[volume] = 1;
+        const auto level = [&](const char *id, const char *set) {
+            settings["audioSounds"] = set;
+            audio.preferences(settings);
+            audio.reset();
+            audio.play(id);
+            return audio.render_samples(4)[0];
+        };
+        const auto near = [](float value, float expected) { return std::abs(value - expected) < .001f; };
+        const float full = level("ui_click", "new");
+        assert(near(level("jump", "new"), full * 2) && near(level("jump", "old"), full));
+        assert(near(level("ui_card", "new"), full * .5f) && level("ui_card", "old") == 0);
+        assert(near(level("restart", "old"), full * .5f) && level("restart", "new") == 0);
+        // A split is ahead of or behind the best run's; the speed notes are off until they're asked for.
+        settings["audioSpeedNotes"] = true;
+        audio.preferences(settings);
+        audio.reset();
+        audio.run_speed(true, 450);
+        assert(!audible(audio.render_samples(10)));  // no file for it here, and no crash
+    }
+    {
         native::Audio missing(dir / "missing", dir, native::AudioMode::offline);
         assert(!missing.load_error().empty());
     }
@@ -302,7 +343,11 @@ int main(int argc, char **argv) {
               "announcer_holyshit",
               "wind_high",
               "supporter_gift",
-              "gun_silencer_twist"})
+              "gun_silencer_twist",
+              "restart",
+              "speed_up",
+              "split_ahead",
+              "split_behind"})
             assert(shipped.has_cue(id));
         // The M4A1's suppressor (physics v25) sounds on its own 2.0 s schedule, seated at CS:S's 0.93 s; the USP keeps
         // its 3.08 s.

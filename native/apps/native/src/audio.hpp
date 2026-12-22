@@ -7,6 +7,8 @@
 #include "audio_voice.hpp"
 #include "map_audio_mix.hpp"
 #include "movement_audio.hpp"
+#include "run_cues.hpp"
+#include "sound_sets.hpp"
 #include "announcer.hpp"
 #include "infinite_flight.hpp"
 #include "impact_audio.hpp"
@@ -24,6 +26,7 @@
 #include <functional>
 #include <iostream>
 #include <limits>
+#include <optional>
 #include <unordered_map>
 #include <vector>
 
@@ -41,6 +44,9 @@ class Audio {
     static constexpr std::size_t max_custom_sfx_samples = 16u << 20;  // 64 MB as float
 
     std::unordered_map<std::string, std::vector<std::vector<float>>> sounds;
+    // The New game sounds' own files; the Old set and every other cue play from `sounds`.
+    std::unordered_map<std::string, std::vector<std::vector<float>>> new_sounds;
+    SoundSets sound_sets;
     // The player's own sound/ folder. Kept beside the shipped bank rather than
     // replacing it: supplying one jump.wav should change the jump, not silence
     // the eighty cues the player did not supply.
@@ -165,6 +171,8 @@ class Audio {
     } perfect_sound;
 
     PerfectStreak perfect_streak;
+    SpeedNotes speed_notes;
+    bool speed_notes_enabled = false;
     bool footsteps_enabled = true, weapon_sounds_enabled = true, wind_enabled = true, others_enabled = true,
          ghosts_enabled = true;
     std::array<float, 3> listener_position{};
@@ -245,8 +253,45 @@ class Audio {
             const auto found = classic_bank.find(id);
             if (found != classic_bank.end() && !found->second.empty()) return &found->second;
         }
+        if (!sound_sets.old()) {
+            const auto found = new_sounds.find(id);
+            if (found != new_sounds.end()) return &found->second;
+        }
         const auto found = sounds.find(id);
         return found == sounds.end() ? nullptr : &found->second;
+    }
+
+    // The player's own files and the CS:S ones answer for a cue before a set's stand-in does.
+    bool replaced(const std::string &id) const {
+        return (use_custom_sfx && custom.contains(id)) || (classic_wanted && classic_bank.contains(id));
+    }
+
+    // A replacement keeps the level it had before there were two sets.
+    const CueMix &mix_for(const std::string &id) const {
+        return replaced(id) ? cue_mix.find(id) : sound_sets.mix(id, cue_mix);
+    }
+
+    // Loads `entries` ({id: {variants}}) from `folder`; returns how many files were missing or damaged.
+    static size_t load_bank(const nlohmann::json &entries, const std::filesystem::path &folder, Bank &bank) {
+        constexpr unsigned maximum_variants = 32;
+        constexpr std::streamoff maximum_bytes = 32 * 1024 * 1024;
+        size_t missing = 0;
+        for (const auto &[id, entry] : entries.items()) {
+            const unsigned variants = std::min(entry.value("variants", 0u), maximum_variants);
+            for (unsigned i = 1; i <= variants; ++i) {
+                std::ifstream file(folder / (id + "-" + std::to_string(i) + ".f32"), std::ios::binary | std::ios::ate);
+                const std::streamoff size = file.tellg();
+                if (!file || size <= 0 || size > maximum_bytes || size % std::streamoff(sizeof(float))) {
+                    ++missing;
+                    continue;
+                }
+                std::vector<float> samples(size_t(size) / sizeof(float));
+                file.seekg(0);
+                file.read(reinterpret_cast<char *>(samples.data()), size);
+                if (file) bank[id].push_back(std::move(samples));
+            }
+        }
+        return missing;
     }
 
     // Voices hold raw pointers into whichever bank they came from, so the
@@ -343,23 +388,11 @@ public:
             weapon_audio = manifest.value("weaponAudio", nlohmann::json::array());
             classic_map = manifest.value("classic", nlohmann::json::object());
             ost = manifest.value("music", nlohmann::json::array());
-            size_t missing = 0;
-            for (auto it = manifest["sfx"].begin(); it != manifest["sfx"].end(); ++it) {
-                const unsigned n = std::min(it.value().value("variants", 0u), 32u);
-                for (unsigned i = 1; i <= n; ++i) {
-                    const auto file = assets / "audio" / (it.key() + "-" + std::to_string(i) + ".f32");
-                    std::ifstream f(file, std::ios::binary | std::ios::ate);
-                    const auto size = f.tellg();
-                    if (!f || size <= 0 || size > 32 * 1024 * 1024 || size % 4) {
-                        ++missing;
-                        continue;
-                    }
-                    std::vector<float> samples(size_t(size) / 4);
-                    f.seekg(0);
-                    f.read(reinterpret_cast<char *>(samples.data()), size);
-                    if (f) sounds[it.key()].push_back(std::move(samples));
-                }
-            }
+            sound_sets = SoundSets(manifest);
+            size_t missing = load_bank(manifest["sfx"], assets / "audio", sounds);
+            missing += load_bank(
+                    manifest.value("newSounds", nlohmann::json::object()), assets / "audio" / "new", new_sounds
+            );
             if (sounds.empty())
                 bank_error = "No sound effect assets loaded";
             else if (missing)
@@ -655,6 +688,8 @@ public:
                     p.value("audioPerfectSoundStreak", true),
                     p.value("audioPerfectSoundLength", std::string("long")) != "short"
             };
+            sound_sets.use_old(p.value("audioSounds", std::string("new")) == "old");
+            speed_notes_enabled = p.value("audioSpeedNotes", false);
             announcer_prefs = p.value("announcer", default_announcer());
             movement.footsteps = footsteps_enabled;
             if (mode_ == AudioMode::live) music.gain(volume * music_volume);
@@ -674,9 +709,11 @@ public:
 
     void play(const std::string &id, float gain = 1, double rate = 1, float pan = 0, bool positional = false) {
         if (!enabled_ || !std::isfinite(gain) || !std::isfinite(rate) || gain <= 0) return;
+        if (const auto *other = replaced(id) ? nullptr : sound_sets.stand_in(id))
+            return play(other->id, gain * other->gain, rate * other->rate, pan, positional);
         const auto *found = bank_for(id);
         if (!found || found->empty()) return;
-        const CueMix &def = cue_mix.find(id);
+        const CueMix &def = mix_for(id);
         {
             Lock lock(stream);
             const double now = double(rendered) / mixer_rate;
@@ -702,8 +739,25 @@ public:
                     std::clamp(pan, -1.f, 1.f),
                     id
             );
+            voice.positional = positional;
         }
         if (!def.layer.empty() && def.layer != id) play(def.layer, gain, rate, pan, positional);
+    }
+
+    // Turns down the `id` that just started, to `to` of its level: the landing as a chained jump goes off over it.
+    void soften(const std::string &id, float to, bool positional = false) {
+        constexpr double just_started_seconds = .08;
+        Lock lock(stream);
+        Voice *newest = nullptr;
+        double newest_age = just_started_seconds;
+        for (auto &voice : voices) {
+            if (!voice.samples || voice.id != id || voice.positional != positional) continue;
+            const double age = voice.cursor / voice.rate / mixer_rate;
+            if (age >= newest_age) continue;
+            newest_age = age;
+            newest = &voice;
+        }
+        if (newest) soften_voice(*newest, to);
     }
 
     // The voice a new `id` sound takes: the oldest of its own once `limit` of them ring, else a free one, else the
@@ -744,6 +798,17 @@ public:
         voice.id.assign(id);
         voice.cutoff = 0;
         voice.filtered = 0;
+        voice.fade = voice.fade_to = 1;
+        voice.positional = false;
+    }
+
+    // A restart with time on the clock (after reset(), which stops everything playing).
+    void restarted() { play("restart"); }
+
+    // Your own run's speed, each tick.
+    void run_speed(bool running, double speed) {
+        const auto pitch = speed_notes.tick(running, speed);
+        if (pitch && speed_notes_enabled) play("speed_up", 1, *pitch);
     }
 
     // A key sound or perfect jump sound (`key_*`, `perfect_*`) at its own volume under the master: up to six of one id
@@ -832,7 +897,8 @@ public:
                 surfaces[std::clamp(probe.surface, 0, 5)],
                 [&](const std::string &id, double gain, double rate) {
                     spatial(id, a.frame.position, float(gain) * (ghost ? .35f : .65f), rate);
-                }
+                },
+                [&](const std::string &id, double to) { soften(id, float(to), true); }
         );
         // Drew a gun (a switch or a pickup): its draw sound at them (net/players.ts).
         constexpr float draw_gain = .7f;
@@ -862,6 +928,7 @@ public:
     void reset() {
         offline_music.reset();
         movement.reset();
+        speed_notes.reset();
         longjumps.reset();
         spatial_states.clear();
         announcer.reset_attempt();
@@ -903,14 +970,20 @@ public:
          double dt,
          const std::string &surface = "concrete",
          double water_depth = std::numeric_limits<double>::quiet_NaN(),
-         const BhJumpObservation *jump_observation = nullptr) {
+         const BhJumpObservation *jump_observation = nullptr,
+         std::optional<double> split_delta = std::nullopt) {
         if (!enabled_) return;
         elapsed += dt;
         const auto &p = s.player;
         const double speed = std::hypot(p.velocity[0], p.velocity[1]);
-        movement.tick(p, dt, water_depth, surface, [&](const std::string &id, double gain, double rate) {
-            play(id, float(gain), rate);
-        });
+        movement.tick(
+                p,
+                dt,
+                water_depth,
+                surface,
+                [&](const std::string &id, double gain, double rate) { play(id, float(gain), rate); },
+                [&](const std::string &id, double to) { soften(id, float(to)); }
+        );
         const nlohmann::json *sounds_for_gun = nullptr;
         if (gun_sounds.is_array() && weapon.active < gun_sounds.size() && gun_sounds[weapon.active].is_object())
             sounds_for_gun = &gun_sounds[weapon.active];
@@ -938,7 +1011,7 @@ public:
             );
         }
         if (run.update_flags & 1) play("start_beep");
-        if (run.update_flags & 16) play("split");
+        if (run.update_flags & 16) play(split_cue(split_delta));
         if (run.update_flags & 2) {
             duck_music(.3f, 1.2);
             play("finish");

@@ -36,8 +36,6 @@ const BOUNCE = "Bounced light. The desktop client's Enhanced and Cinematic looks
 const STYLE_SENSITIVITY =
   "A sensitivity of a style's own (web mouse-settings.ts styleSensitivity). The desktop client turns with one " +
   "sensitivity in every style.";
-const SOUND_SETS =
-  "The website's New and Old sound sets. The desktop client has the Old set's files only, and always plays those.";
 const MENU_MAPS =
   "The maps behind the website's menu. The desktop client shows its own choice of maps there and can't change it yet.";
 const CLOUDS = "Volumetric clouds. The desktop client's Enhanced and Cinematic looks don't draw them yet.";
@@ -357,8 +355,8 @@ const ROWS: Record<string, Gate> = {
   "audio/Music/World record music": excluded(
     "The world record tunes play on the website only. The desktop client plays its world record sound.",
   ),
-  "audio/Sounds/Game sounds": excluded(SOUND_SETS),
-  "audio/Sounds/Speed notes": excluded(SOUND_SETS),
+  "audio/Sounds/Game sounds": needs("audioSounds"),
+  "audio/Sounds/Speed notes": needs("audioSpeedNotes"),
   "audio/Sounds/Footsteps": needs("footsteps"),
   "audio/Sounds/Wind": needs("wind"),
   "audio/Sounds/Other players": needs("othersAudio"),
