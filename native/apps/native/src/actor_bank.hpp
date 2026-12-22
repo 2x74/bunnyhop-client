@@ -1,8 +1,9 @@
 #pragma once
 // The bunny's bank into turns (web player/bunny/bank.ts): the view's yaw rate and the strafe key lean the whole body
 // toward the turn about its hips, up to carve_max_degrees at speed in the air, about a third of that running on the
-// ground, none standing. Poses held by hand (no carve) bank less and slower, up to bank_max_degrees. Only over the CS:S animations (`on`), eased in so content arriving mid-strafe brings it in
-// smoothly. Exponential smoothing throughout, so the bank is the same at any frame rate.
+// ground, none standing. Poses held by hand (no carve) bank less and slower, up to bank_max_degrees. Only over the
+// CS:S animations (`on`), eased in so content arriving mid-strafe brings it in smoothly. Exponential smoothing
+// throughout, so the bank is the same at any frame rate.
 #include <algorithm>
 #include <cmath>
 #include <limits>

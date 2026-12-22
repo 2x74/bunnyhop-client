@@ -221,7 +221,8 @@ private:
         const double speed = std::hypot(in.velocity[0], in.velocity[1]);
         const double per_speed = speed > 1 ? std::min(1., speed / h.full_trail_speed) / speed : 0;
         const double trail = per_speed * mix(h.legs) * share;
-        const double c = std::cos(in.yaw / posture_degrees_per_radian), s = std::sin(in.yaw / posture_degrees_per_radian);
+        const double yaw = in.yaw / posture_degrees_per_radian;
+        const double c = std::cos(yaw), s = std::sin(yaw);
         air = {(in.velocity[0] * c + in.velocity[1] * s) * trail,
                (-in.velocity[0] * s + in.velocity[1] * c) * trail,
                mix(h.legs_lift) * share};
