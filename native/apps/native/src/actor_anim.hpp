@@ -7,6 +7,7 @@
 #include "actor_legs.hpp"
 #include "actor_ticks.hpp"
 #include "actor_springs.hpp"
+#include "actor_hop.hpp"
 #include "actor_posture.hpp"
 #include "actor_animation_metadata.hpp"
 #include <vector>
@@ -505,6 +506,10 @@ struct Input {
     bool ducking = false, grounded = true, jumped = false;
     // On a ladder. Presentation only.
     bool ladder = false;
+    // A knife in the right hand (no gun, not an empty hand): the hand closes round its handle.
+    bool knife_in_hand = true;
+    // An inspect is posing the arms: the hop leaves them to it.
+    bool arms_busy = false;
     // The anim state's view of it (pose() fills these from the leg layer): no hop while climbing or swimming.
     bool climbing = false, swimming = false;
 };
@@ -610,6 +615,10 @@ struct State {
     Posture posture;
     FollowThrough follow;
     PoseContinuity continuity;
+    // The hop in the body, and the hand round the knife (actor_hop.hpp).
+    HopShape hop;
+    HopLimbs hopLimbs;
+    KnifeGrip knifeGrip;
     int px, py, pYaw, pPitch;
 
     enum SequenceKind : size_t { standing, walking, running, crouch_idle, crouch_walking, sequence_kind_count };
@@ -642,6 +651,8 @@ struct State {
         ears[1].side = -1;
         if (d.rig.contains("bind")) bind = d.rig["bind"].get<V>();
         upperBody = UpperBody(d.names, d.rigParents, d.csBones);
+        hopLimbs = HopLimbs(d.names, d.rigParents, d.csBones);
+        knifeGrip = KnifeGrip(d.names, d.bind);
         place_ears(false, true);
     }
 
@@ -924,7 +935,8 @@ struct State {
             if (e.bone < 0 || e.carrier < 0) continue;
             const float *H = out.data() + e.carrier * 12;
             std::array<double, 3> mb{}, md{}, wb{}, wd{}, target{}, bv{}, want = e.dir;
-            const double perk = acting && !e.hang ? (e.side > 0 ? acting->earL : acting->earR) : 0;
+            const double wanted_perk = !acting ? hop.ear_lift : e.side > 0 ? acting->earL : acting->earR;
+            const double perk = e.hang ? 0 : wanted_perk;
             if (perk) {
                 std::array<double, 3> to =
                         perk > 0 ? std::array<double, 3>{.08, .06, 1} : std::array<double, 3>{.32, .95, -.02};
@@ -965,6 +977,8 @@ struct State {
                 e.p[k] = wb[k] + direction[k] * 6.5;
                 e.wb[k] = wb[k];
             }
+            // Only what is drawn: the spring itself swings on. Acting ears are laid flat on purpose.
+            if (!e.hang && !acting) hold_ear_up(wd[2], dx, dy, dz);
             e.bvz = bv[2];
             e.has = true;
             double mx = cy * dx + sy * dy, my = -sy * dx + cy * dy;
@@ -980,6 +994,19 @@ struct State {
             swing(e.dir, bd, e.mid, e.hang ? .3 : .5, max_angle, m);
             concat(out.data() + e.bone * 12, m, out.data() + (e.bone + 1) * 12);
         }
+    }
+
+    // How far a standing ear may dip below its rest (as heights of its direction, 1 = straight up): it eases into the
+    // lowest instead of folding flat (web model.ts EAR_DIP). `rest_height` is its rest direction's height.
+    static void hold_ear_up(double rest_height, double &dx, double &dy, double &dz) {
+        constexpr double dip = .44, ease = .24, level = 1e-6;
+        const double low = rest_height - dip + ease;
+        if (dz >= low) return;
+        const double z = low - ease + ease * std::exp((dz - low) / ease);
+        const double f = std::sqrt((1 - z * z) / std::max(level, 1 - dz * dz));
+        dx *= f;
+        dy *= f;
+        dz = z;
     }
 
     // The ear's spring a = K (target - p) - Crel (v - bv) - Cabs v - G rests at p = target + (Crel bv - G) / K: a
@@ -1068,16 +1095,20 @@ struct State {
         upper_body(s, dt, seconds, resetNow, out, acting != nullptr);
         // The bank and legs come after the body animation, so planted feet stay put in the world whatever the body
         // does. Not on acting poses (avatar pictures and the onboarding scenes pose the body by hand).
+        const bool shaped = !acting;
+        const bool clear = !s.ducking && !s.ladder && s.water < swimming_water;
+        const double horizontal = std::hypot(s.velocity[0], s.velocity[1]);
         bank = bodyBank.update(
-                dt, s.yaw, s.grounded, std::hypot(s.velocity[0], s.velocity[1]), s.sidemove, true, resetNow, motion
+                dt, s.yaw, s.grounded, horizontal, s.sidemove, true, resetNow, motion, shaped, clear
         );
-        if (!acting) legs.apply(out, leg_input(s, dt, resetNow, seconds));
-        if (acting) {
-            actingPose(*acting, out);
-            for (size_t i = 0; i < d.map.size(); i++)
-                if (d.names[i] == "bunny.Knife" && d.rigParents[i] >= 0)
-                    std::copy_n(out.data() + d.rigParents[i] * 12, 12, out.data() + i * 12);
+        if (shaped) {
+            apply_carve(out, d.bind, upperBody, bank, hop.arms_weight);
+            legs.apply(out, leg_input(s, dt, resetNow, seconds));
+            hop.apply_feet(out, d.bind, hopLimbs);
         }
+        if (s.knife_in_hand) knifeGrip.apply(out);
+        if (acting) actingPose(*acting, out);
+        follow_parents(out);
         earPose(s, dt, seconds, resetNow, out, acting);
         shown = {feetYaw, bank, s.position};
         if (!acting) {
@@ -1092,10 +1123,12 @@ struct State {
     void present(double amount, V &out) { shown = ticks.present(amount, out); }
 
 private:
+    // The water level from which a bunny swims (Source).
+    static constexpr int swimming_water = 2;
     V framePose;
 
-    // The jump sequence's snaps eased out, the posture and the follow-through (actor_posture.hpp), then the bunny's own
-    // bones (the knife, the ears until earPose) follow their turned parents again.
+    // The jump sequence's snaps eased out, the posture and the follow-through (actor_posture.hpp), then the hop's
+    // shape (actor_hop.hpp).
     void upper_body(const Input &s, double dt, double seconds, bool snap, V &out, bool acting) {
         const double horizontal = std::hypot(s.velocity[0], s.velocity[1]);
         continuity.apply(out, size_t(d.csBones) * 12, activity, jumps, dt, snap);
@@ -1103,8 +1136,32 @@ private:
         posture.apply(out, d.bind, upperBody, s.pitch);
         follow.update(dt, snap, true, s.velocity[2], s.grounded, horizontal, seconds);
         if (!acting) follow.apply(out, d.bind, upperBody, motion);
+        hop.update(hop_input(s, dt, snap, acting));
+        if (!acting) hop.apply(out, d.bind, upperBody, hopLimbs);
+    }
+
+    // The bunny's own bones (the knife, the ears until earPose) ride on the CS:S bones that carry them, wherever the
+    // layers above turned those.
+    void follow_parents(V &out) const {
         for (size_t i = size_t(d.csBones); i < d.map.size(); i++)
             if (d.rigParents[i] >= 0) std::copy_n(out.data() + d.rigParents[i] * 12, 12, out.data() + i * 12);
+    }
+
+    // The hop reads the leg layer's verdict from the last frame, as on the website (it runs after the body).
+    HopInput hop_input(const Input &s, double dt, bool snap, bool acting) const {
+        HopInput in;
+        in.dt = dt;
+        in.snap = snap;
+        in.on = !acting;
+        in.ballistic = !s.grounded && !s.ladder && s.water < swimming_water && legs.mode != LegMode::floating;
+        in.crouched = s.ducking;
+        for (size_t k = 0; k < 3; k++)
+            in.velocity[k] = s.velocity[k];
+        in.yaw = feetYaw;
+        in.load = follow.load;
+        in.arms_busy = s.arms_busy;
+        in.motion = motion;
+        return in;
     }
 
     // The CS:S skeleton through the rig's inverse binds; the bunny's own bones follow their parents.
@@ -1140,6 +1197,8 @@ private:
         in.water = s.water;
         in.motion = motion;
         in.lift = posture.lift;
+        in.split = true;
+        in.air = hop.air;
         return in;
     }
 };

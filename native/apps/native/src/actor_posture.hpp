@@ -52,6 +52,23 @@ inline std::vector<int> bone_subtree(const std::vector<int> &parents, int cs_bon
     return out;
 }
 
+// A CS:S bone's index by its short name ("R_Hand"), or -1.
+inline int biped_bone(const std::vector<std::string> &names, const std::string &name) {
+    const auto at = std::find(names.begin(), names.end(), "ValveBiped.Bip01_" + name);
+    return at == names.end() ? -1 : int(at - names.begin());
+}
+
+// bone = m * bone for 3x4 transforms, summed in double and stored in float as the website's Float32Arrays are.
+inline void apply_turn(const float *m, float *bone) {
+    float v[12];
+    for (int r = 0; r < 3; r++)
+        for (int col = 0; col < 4; col++)
+            v[r * 4 + col] =
+                    float(double(m[r * 4]) * bone[col] + double(m[r * 4 + 1]) * bone[4 + col]
+                          + double(m[r * 4 + 2]) * bone[8 + col] + (col == 3 ? double(m[r * 4 + 3]) : 0));
+    std::copy(v, v + 12, bone);
+}
+
 // Rotates the bones `sub` by `degrees` about the level axis (ax, ay, 0) through `bone`'s posed joint (posture.ts
 // turnLevel). The rotation is kept in float, as the website's Float32Array is.
 inline void turn_level(
@@ -84,16 +101,8 @@ inline void turn_level(
     m[3] = float(px - (m[0] * px + m[1] * py + m[2] * pz));
     m[7] = float(py - (m[4] * px + m[5] * py + m[6] * pz));
     m[11] = float(pz - (m[8] * px + m[9] * py + m[10] * pz));
-    for (int i : sub) {
-        float *b = skin.data() + size_t(i) * 12;
-        float v[12];
-        for (int r = 0; r < 3; r++)
-            for (int col = 0; col < 4; col++)
-                v[r * 4 + col] =
-                        float(double(m[r * 4]) * b[col] + double(m[r * 4 + 1]) * b[4 + col]
-                              + double(m[r * 4 + 2]) * b[8 + col] + (col == 3 ? double(m[r * 4 + 3]) : 0));
-        std::copy(v, v + 12, b);
-    }
+    for (int i : sub)
+        apply_turn(m, skin.data() + size_t(i) * 12);
 }
 
 // The bones the posture and follow-through turn: two spine joints, the head and both upper arms, with their subtrees.
@@ -106,17 +115,13 @@ struct UpperBody {
     UpperBody() = default;
 
     UpperBody(const std::vector<std::string> &names, const std::vector<int> &parents, int cs_bones) {
-        const auto find = [&](const char *name) {
-            const auto at = std::find(names.begin(), names.end(), std::string("ValveBiped.Bip01_") + name);
-            return at == names.end() ? -1 : int(at - names.begin());
-        };
-        spine1 = find("Spine1");
-        spine2 = find("Spine2");
-        head = find("Head1");
+        spine1 = biped_bone(names, "Spine1");
+        spine2 = biped_bone(names, "Spine2");
+        head = biped_bone(names, "Head1");
         sub1 = bone_subtree(parents, cs_bones, spine1);
         sub2 = bone_subtree(parents, cs_bones, spine2);
         sub_head = bone_subtree(parents, cs_bones, head);
-        arms = {find("L_UpperArm"), find("R_UpperArm")};
+        arms = {biped_bone(names, "L_UpperArm"), biped_bone(names, "R_UpperArm")};
         for (size_t i = 0; i < 2; i++)
             sub_arms[i] = bone_subtree(parents, cs_bones, arms[i]);
     }

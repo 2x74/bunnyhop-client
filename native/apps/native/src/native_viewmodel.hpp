@@ -2158,6 +2158,8 @@ public:
                 input.water = int(actor.waterLevel);
                 input.sidemove = actor.sidemove;
                 input.jumped = actor.jumped;
+                input.knife_in_hand = !actor.emptyHand && !holds_gun(actor);
+                input.arms_busy = known != actorActions.end() && known->second.gesture.active();
                 state.hood(l.hoodDown, l.bodyLook == "bunny");
                 state.set_seed(actor_seed(actor, l));
                 state.motion = motionScale;

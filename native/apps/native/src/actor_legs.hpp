@@ -54,6 +54,10 @@ struct LegInput {
     // The posture's rise of the hips on the ground (units; actor_posture.hpp): the feet stay where the animation has
     // them.
     double lift = 0;
+    // Top of a hop: the free hand's knee leads and the knife's side trails back and down (off: both feet together).
+    bool split = false;
+    // The ankles' extra offset in the air (model units, already weighted: actor_hop.hpp HopShape::air).
+    std::array<double, 3> air{};
 };
 
 // Landing strength 0..1 from the vertical speed before touchdown: a plain jump landed ~0.35, a drop more.
@@ -126,7 +130,7 @@ public:
             foot.weight = 0;
         }
         steps = 0;
-        ground_time_ = contact_time_ = air_time_ = idle_time_ = climb_ = 0;
+        ground_time_ = contact_time_ = air_time_ = idle_time_ = climb_ = stride_ = 0;
         ground_frames_ = 0;
         landed_ = true;
         land_time_ = rebound_time_ = far_past;
@@ -233,6 +237,8 @@ private:
     double seed_ = 0;
     double ground_time_ = 0, contact_time_ = 0, air_time_ = 0, air_vz_ = 0, acceleration_vz_ = 0;
     double acceleration_age_ = 0, land_time_ = far_past, land_strength_ = 0, rebound_time_ = far_past;
+    // How far the legs are split over the top of a hop.
+    double stride_ = 0;
     double rebound_strength_ = 0, air_weight_ = 0, float_weight_ = 0, plant_weight_ = 0, idle_time_ = 0, climb_ = 0;
     // The pelvis's reach drop (units, <= 0) on slopes.
     double reach_ = 0;
@@ -281,6 +287,21 @@ private:
         const bool settled = stable(input);
         air_weight_ = dt > 0 ? toward(air_weight_, settled ? 0 : 1, settled ? 22 : 18, dt) : input.grounded ? 0 : 1;
         if (input.snap && !input.grounded) air_time_ = 1;
+        track_stride(input, dt);
+    }
+
+    // The split's size. It closes over a few frames when a high ledge ends the hop at its top; a level hop already
+    // reaches zero by touchdown.
+    void track_stride(const LegInput &input, double dt) {
+        constexpr double full_speed = 350, flat_speed = 290, close_rate = 36, unseen = .001;
+        if (input.split && !input.crouched && mode == LegMode::air) {
+            const double speed = std::hypot(input.velocity[0], input.velocity[1]);
+            stride_ = leg_smooth01(speed / full_speed) * (1 - leg_smooth01(std::abs(input.velocity[2]) / flat_speed))
+                      * input.motion;
+        } else if (!input.snap && input.split && mode == LegMode::ground && stride_ > unseen)
+            stride_ *= std::exp(-close_rate * dt);
+        else
+            stride_ = 0;
     }
 
     // Airborne without gravity (a ladder, water, a push lift): measured over at least acceleration_span, since the
@@ -469,12 +490,25 @@ private:
             oz = crouched_tuck;
         } else if (mode != LegMode::floating) {
             jump_phase(input, ox, oz);
+            split_legs(k, weight, ox, oz, target);
             // The hard rebound compresses the legs right after the contact.
             constexpr double rebound_share = .65;
             oz += pelvis.rebound * rebound_share;
         }
         target[0] += ox * weight;
         target[2] += oz * weight;
+        for (size_t axis = 0; axis < target.size(); axis++)
+            target[axis] += input.air[axis] * weight;
+    }
+
+    // Leads with the free hand's side (k 0) and drops the knife's side knee back from the blade.
+    void split_legs(size_t k, double weight, double &ox, double &oz, Vec &target) const {
+        constexpr double lead_ahead = 6, trail_back = -10, lead_drop = 1, trail_drop = 7, apart = 1.8;
+        if (!stride_) return;
+        const bool leading = k == 0;
+        ox += (leading ? lead_ahead : trail_back) * stride_;
+        oz -= (leading ? lead_drop : trail_drop) * stride_;
+        target[1] += (leading ? 1 : -1) * apart * stride_ * weight;
     }
 
     // Take-off: extend down and back; apex: tuck up and forward; descent: reach down and forward for the ground.
