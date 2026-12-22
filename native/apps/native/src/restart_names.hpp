@@ -20,6 +20,10 @@ inline std::optional<RestartNames> restart_names(std::string_view map, uint32_t 
     if (map == "bhop_shutdown") {
         return RestartNames{"asdf", ""};
     }
+    // The first gap's boost only takes this name, which the start hall's fail teleport gives.
+    if (map == "bhop_drop") {
+        return RestartNames{"activator_boost", ""};
+    }
     return std::nullopt;
 }
 }  // namespace native

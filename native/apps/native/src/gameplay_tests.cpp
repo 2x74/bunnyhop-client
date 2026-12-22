@@ -227,6 +227,9 @@ int main() {
     const auto shutdown = native::restart_names("bhop_shutdown", 0);
     assert(japan && std::string(japan->classname) == "beginner" && std::string(japan->targetname).empty());
     assert(shutdown && std::string(shutdown->targetname) == "asdf" && std::string(shutdown->classname).empty());
+    const auto drop = native::restart_names("bhop_drop", 0);
+    assert(drop && std::string(drop->targetname) == "activator_boost" && std::string(drop->classname).empty());
+    assert(!native::restart_names("bhop_drop", 1));
     assert(!native::restart_names("bhop_japan", 1) && !native::restart_names("bhop_shutdown", 1));
     assert(!native::restart_names("unknown", 0));
     native::ReplayCamera camera;
