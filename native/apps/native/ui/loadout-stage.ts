@@ -161,6 +161,12 @@ function itemLoadout(shown: CosmeticLoadout, spec: PreviewSpec | null): Cosmetic
   if (spec?.camo) loadout.camo = spec.camo;
   if (spec?.hat) loadout.hat = spec.hat;
   if (spec?.hop) loadout.hop = spec.hop;
+  if (spec?.worn) {
+    // Nothing else on, as on the website: a Robe or a bag would cover the item the tile is for.
+    loadout.worn = spec.worn;
+    loadout.back = "";
+    loadout.hat = "";
+  }
   if (spec?.back) {
     loadout.back = spec.back;
     loadout.capeLength = spec.cape?.length ?? undefined;
@@ -176,6 +182,7 @@ function itemLoadout(shown: CosmeticLoadout, spec: PreviewSpec | null): Cosmetic
 
 function thumbView(job: ThumbJob, spec: PreviewSpec | null): PreviewRequest["view"] {
   if (spec?.kind === "gun") return "gunside";
+  if (spec?.worn) return "worn";
   if (spec?.kind === "hat" || spec?.kind === "bunny" || spec?.kind === "back" || spec?.kind === "hop") return "bunny";
   if (spec?.kind === "ghost" || spec?.kind === "trail") return "ghost";
   if (job.kind === "knife" && job.focus === "hilt") return "hilt";

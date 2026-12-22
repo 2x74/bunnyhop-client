@@ -1,7 +1,7 @@
 // Native presentation transport for the web intro's scalar acting timeline. No Three/WebGL is loaded by the menu.
 import { requestPreview, cancelPreview, nativePreviewAvailable, type OnboardingPose } from "./loadout-preview";
 import { getOutfit, getLoadout } from "../../web/src/player/cosmetics";
-import { packLoadout } from "../../web/src/loadout";
+import { packLoadout, packLoadoutExt } from "../../web/src/loadout";
 import type { PlayerPose } from "../../web/src/player/model";
 import { sfx } from "./audio";
 import "./onboarding-preview.css";
@@ -95,6 +95,7 @@ export function bunnyStage(host: HTMLElement, o: { potato?: boolean } = {}): Bun
     request = requestPreview(
       {
         loadout: packLoadout(getLoadout()),
+        charm: packLoadoutExt(getLoadout()),
         outfit: getOutfit(),
         ghost: "ghost-gold",
         playerGlow: null,
