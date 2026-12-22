@@ -1,8 +1,8 @@
 diff --git a/apps/web/src/api.ts b/apps/web/src/api.ts
-index 5f48c42..9d582d1 100644
+index 8c1b61c..412a760 100644
 --- a/apps/web/src/api.ts
 +++ b/apps/web/src/api.ts
-@@ -1050,11 +1050,23 @@ const countWrite = (init: RequestInit) => {
+@@ -1128,13 +1128,25 @@ const countWrite = (init: RequestInit) => {
    if (m !== "GET" && m !== "HEAD") writes++;
  };
  
@@ -19,16 +19,18 @@ index 5f48c42..9d582d1 100644
 +async function request(path: string, init: ApiRequestInit = {}, dispatch?: RequestDispatch): Promise<Response> {
    countWrite(init);
    let res: Response;
+   const ctl = init.answerMs ? new AbortController() : null;
+   const limit = ctl && setTimeout(() => ctl.abort(), init.answerMs);
    try {
--    res = await fetch(base() + path, { credentials: "include", ...(await withDevice(init)) });
+-    res = await fetch(base() + path, { credentials: "include", ...(await withDevice(init)), ...(ctl ? { signal: ctl.signal } : {}) });
 +    const url = base() + path;
-+    const prepared = { credentials: "include" as const, ...(await withDevice(init)) };
++    const prepared = { credentials: "include" as const, ...(await withDevice(init)), ...(ctl ? { signal: ctl.signal } : {}) };
 +    const send = () => fetch(url, prepared);
 +    res = await (dispatch ? dispatch(send) : send());
    } catch (e) {
      if (e instanceof ApiUnavailable) throw e;
      throw new ApiUnavailable();
-@@ -1063,24 +1075,26 @@ async function request(path: string, init: ApiRequestInit = {}): Promise<Respons
+@@ -1145,24 +1157,26 @@ async function request(path: string, init: ApiRequestInit = {}): Promise<Respons
    return res;
  }
  
@@ -61,7 +63,7 @@ index 5f48c42..9d582d1 100644
    if (!res.ok) {
      if (!body?.error) throw new ApiUnavailable();
      throw new ApiError(res.status, body.error, body.message ?? `HTTP ${res.status}`, body as Record<string, unknown>);
-@@ -1253,19 +1267,19 @@ export const api = {
+@@ -1335,19 +1349,19 @@ export const api = {
     * reserved, ...), 409 "taken" / "held" (body.suggestion; registered players), 429 "rename_limit". Guests asking for a
     * taken name get a numbered variant: the result has nameAdjusted. oldNameHeld: the name left behind is kept for them.
     */
@@ -87,7 +89,7 @@ index 5f48c42..9d582d1 100644
      setMe(user);
      return user;
    },
-@@ -1289,12 +1303,12 @@ export const api = {
+@@ -1371,12 +1385,12 @@ export const api = {
      return json("/me/links", { cache: "no-cache" });
    },
    /** Strict: 400 bad_links names the platform (`body.platform`) and what's wrong. */
@@ -104,7 +106,7 @@ index 5f48c42..9d582d1 100644
    },
    /** Your support (Settings → Account, the Support page). 401 without a session. */
    async mySupport(): Promise<MySupport> {
-@@ -1303,17 +1317,17 @@ export const api = {
+@@ -1385,17 +1399,17 @@ export const api = {
    async giftWallet(): Promise<GiftWallet> {
      return json("/me/gifts", { cache: "no-store" });
    },
@@ -128,7 +130,7 @@ index 5f48c42..9d582d1 100644
    },
    /** May this player send stage zones for `map` (Contributors and zones.review staff; apps/api/src/zone-proposals.ts). */
    async zoneAccess(map: string): Promise<{ allowed: boolean; reason?: string; sha256?: string; base?: string }> {
-@@ -1324,16 +1338,16 @@ export const api = {
+@@ -1406,16 +1420,16 @@ export const api = {
      return json("/zones/proposals", post(p));
    },
    /** A supporter's name look, badge switch, About listing (403 not_supporter for everyone else). */
@@ -149,7 +151,7 @@ index 5f48c42..9d582d1 100644
    },
    /** The About page's thank-you list (names of supporters who opted in). */
    async supporters(): Promise<{ names: string[]; top: TopSupporter[] }> {
-@@ -1344,8 +1358,8 @@ export const api = {
+@@ -1426,8 +1440,8 @@ export const api = {
      return json<AccountView>("/me/account", { cache: "no-store" });
    },
    /** Removes a sign-in method (refused for the last one: ApiError 400 "last_method"). A password needs `current` (or the recovery window). */
@@ -160,7 +162,7 @@ index 5f48c42..9d582d1 100644
      setMe(v.user);
      return v;
    },
-@@ -1398,23 +1412,28 @@ export const api = {
+@@ -1480,23 +1494,28 @@ export const api = {
      return json<OnboardingState>("/me/onboarding", post(o));
    },
    /** Discord-linked players: show (or hide) their Discord avatar publicly. Off by default; there are no uploads. */
@@ -195,7 +197,7 @@ index 5f48c42..9d582d1 100644
    /**
     * `sync`: the player's average sync over their Normal PB runs, sent for your own stats and for a player who shows it
     * on their profile (else null). `syncPublic`: your own stats only, the "Show average sync on my profile" switch.
-@@ -1469,7 +1488,7 @@ export const api = {
+@@ -1552,7 +1571,7 @@ export const api = {
     * Uploads the server refuses outright (unranked map, zone/build mismatch, rate limit, ...) resolve to
     * { id: "", status: "rejected", reason, code } rather than throwing.
     */
@@ -204,16 +206,16 @@ index 5f48c42..9d582d1 100644
      // ?room=<id>: played in a multiplayer room, so the room announces the verified result (PB / top 10 / SR / WR).
      // &race=<id>: a run for the room's race you're in (net/race.ts): the room ties it to the race.
      // ?gauntlet=<attemptId>: a run in a gauntlet attempt (gauntlet/): the reply says whether it became the next split.
-@@ -1490,7 +1509,7 @@ export const api = {
+@@ -1573,7 +1592,7 @@ export const api = {
        if (opts.mouse) form.append("mouse", JSON.stringify(opts.mouse));
        init = { method: "POST", body: form };
      }
--    const res = await request(path, { ...init, device: true });
-+    const res = await request(path, { ...init, device: true }, opts.dispatch);
+-    const res = await request(path, { ...init, device: true, answerMs: uploadLimitMs(replay.byteLength) });
++    const res = await request(path, { ...init, device: true, answerMs: uploadLimitMs(replay.byteLength) }, opts.dispatch);
      const body = (await res.json().catch(() => null)) as (Submission & { error?: string; message?: string }) | null;
      // A 429 without our JSON (the edge's own limit) is still "not yet", not a verdict on the run (uploads.ts holds).
      if (!res.ok || !body) return { id: "", status: "rejected", reason: body?.message ?? `HTTP ${res.status}`, code: body?.error ?? (res.status === 429 ? "rate_limited" : "error") };
-@@ -1498,8 +1517,8 @@ export const api = {
+@@ -1581,8 +1600,8 @@ export const api = {
      return body;
    },
    /** A run-session heartbeat (run-clock.ts): the server signs what was recorded so far. */
@@ -224,7 +226,7 @@ index 5f48c42..9d582d1 100644
    },
    // --- the Daily Challenge
    async daily(): Promise<DailyView> {
-@@ -1644,16 +1663,16 @@ export const api = {
+@@ -1727,20 +1746,20 @@ export const api = {
      return json("/me/cosmetics", { cache: "no-cache" });
    },
    /** Partial update; throws ApiError(400, "bad_cosmetic") naming the slot when an item is locked or unknown. */
@@ -239,6 +241,12 @@ index 5f48c42..9d582d1 100644
 +  async saveFeatured(runs: string[], dispatch?: RequestDispatch): Promise<string[]> {
 +    return (await json<{ runs: string[] }>("/me/featured", post({ runs }), dispatch)).runs;
    },
+   /** Your page's status, favourite map and section order (profile-page.ts): only the fields named change, null clears one. */
+-  async savePage(patch: Partial<ProfilePage>): Promise<ProfilePage> {
+-    return (await json<{ page: ProfilePage }>("/me/page", post(patch))).page;
++  async savePage(patch: Partial<ProfilePage>, dispatch?: RequestDispatch): Promise<ProfilePage> {
++    return (await json<{ page: ProfilePage }>("/me/page", post(patch), dispatch)).page;
+   },
    /** Up to 3 earned achievement ids to showcase ([] = automatic). */
 -  async saveBadges(badges: string[]): Promise<string[]> {
 -    return (await json<{ badges: string[] }>("/me/badges", post({ badges }))).badges;
@@ -248,7 +256,7 @@ index 5f48c42..9d582d1 100644
    /** Public URL of a verified run's replay (watch links: ?replay=<url>). */
    replayUrl(runId: string): string {
 diff --git a/apps/web/src/assets/audio/manifest.json b/apps/web/src/assets/audio/manifest.json
-index 3031859..f9996e6 100644
+index d1b2c6d..ae71d5f 100644
 --- a/apps/web/src/assets/audio/manifest.json
 +++ b/apps/web/src/assets/audio/manifest.json
 @@ -740,24 +740,6 @@
@@ -276,15 +284,14 @@ index 3031859..f9996e6 100644
      "ui_press": {
        "variants": 1,
        "durations": [
-@@ -1203,7 +1185,14 @@
-   ],
+@@ -1204,9 +1186,16 @@
    "credits": [
      "Sound effects: original, generated with ElevenLabs Sound Effects for bunnyhop.lol",
--    "Music: original, generated with ElevenLabs Music for bunnyhop.lol",
+     "Music: original, generated with ElevenLabs Music for bunnyhop.lol",
+-    "New game sounds (0.1.0): original, generated with ElevenLabs Sound Effects, then cut, layered and pitched for bunnyhop.lol",
 -    "Classic UT/Quake announcer review samples: community UT/Quake & Headshot ULTIMATE Sound System archive uploaded by CrawiS ([CW]), Unreal Software file 4778. Original recording owners retain rights; distribution permission unresolved."
--  ]
-+    "Music: original, generated with ElevenLabs Music for bunnyhop.lol"
-+  ],
++    "New game sounds (0.1.0): original, generated with ElevenLabs Sound Effects, then cut, layered and pitched for bunnyhop.lol"
+   ],
 +  "omittedOptionalCues": {
 +    "ids": [
 +      "announcer_godlike",
@@ -292,10 +299,12 @@ index 3031859..f9996e6 100644
 +      "announcer_perfect"
 +    ],
 +    "reason": "Omitted from the public native distribution because sample distribution permission is unresolved."
-+  }
- }
++  },
+   "felt": {
+     "jump": {
+       "variants": 5,
 diff --git a/apps/web/src/core.ts b/apps/web/src/core.ts
-index 5f26778..1fd093a 100644
+index 0bd1007..e0791f7 100644
 --- a/apps/web/src/core.ts
 +++ b/apps/web/src/core.ts
 @@ -1,5 +1,6 @@
@@ -305,7 +314,7 @@ index 5f26778..1fd093a 100644
  
  export interface MeshGroup {
    model: number;
-@@ -513,6 +514,8 @@ export const FLIGHT_EXIT_CAP = 3510;
+@@ -515,6 +516,8 @@ export const FLIGHT_EXIT_CAP = 3510;
  
  interface Exports {
    memory: WebAssembly.Memory;
@@ -314,7 +323,7 @@ index 5f26778..1fd093a 100644
    alloc(len: number): number;
    load_map(ptr: number, len: number): number;
    load_map_physics?: (ptr: number, len: number) => number;
-@@ -597,6 +600,27 @@ const wasmLoaders = WebAssembly as unknown as WasmLoaders;
+@@ -599,6 +602,27 @@ const wasmLoaders = WebAssembly as unknown as WasmLoaders;
  
  export class Core {
    private constructor(private x: Exports) {}
@@ -342,7 +351,7 @@ index 5f26778..1fd093a 100644
  
    /** From wasm bytes, a fetch Response, or an already compiled module (Workers can't compile bytes at runtime). */
    static async create(source: BufferSource | WebAssembly.Module | Response | Promise<Response>): Promise<Core> {
-@@ -608,21 +632,21 @@ export class Core {
+@@ -628,21 +652,21 @@ export class Core {
    }
  
    private str(ptr: number, len: number): string {
@@ -368,7 +377,7 @@ index 5f26778..1fd093a 100644
      if (!this.x.load_map(ptr, bsp.length)) throw new Error(this.lastError());
    }
  
-@@ -633,7 +657,7 @@ export class Core {
+@@ -653,7 +677,7 @@ export class Core {
    loadMapPhysics(bsp: Uint8Array): void {
      this.addPhysicsContent();
      const ptr = this.x.alloc(bsp.length);
@@ -377,7 +386,7 @@ index 5f26778..1fd093a 100644
      this.commitPhysics(ptr, bsp.length);
    }
  
-@@ -649,7 +673,7 @@ export class Core {
+@@ -669,7 +693,7 @@ export class Core {
          if (done) break;
          if (off + value.length > len) throw new Error(`map stream longer than ${len} bytes`);
          // Re-take the view each chunk: memory.buffer is detached if the wasm memory grew.
@@ -386,7 +395,7 @@ index 5f26778..1fd093a 100644
          off += value.length;
        }
        if (off !== len) throw new Error(`map stream ended at ${off} of ${len} bytes`);
-@@ -937,7 +961,7 @@ export class Core {
+@@ -957,7 +981,7 @@ export class Core {
      const levels: TextureLevel[] = [];
      for (let i = 0; i < h[1]; i++) {
        const [width, height, offset, size] = h.subarray(2 + i * 4, 6 + i * 4);
@@ -395,7 +404,7 @@ index 5f26778..1fd093a 100644
      }
      return { format: h[0] as TextureFormat, levels };
    }
-@@ -946,7 +970,7 @@ export class Core {
+@@ -966,7 +990,7 @@ export class Core {
    lightmap(): Lightmap {
      const len = this.x.lightmap_size();
      const [width, height, hdr] = this.u32(this.x.scratch_u32_ptr(), len);
@@ -404,7 +413,7 @@ index 5f26778..1fd093a 100644
      return { width, height, data, scale: this.x.lightmap_scale(), hdr: hdr === 1 };
    }
  
-@@ -976,12 +1000,12 @@ export class Core {
+@@ -996,12 +1020,12 @@ export class Core {
    /** The BSP pakfile lump (a store-only zip of embedded content). */
    pakfile(): Uint8Array {
      const len = this.x.pak_len();
@@ -419,7 +428,7 @@ index 5f26778..1fd093a 100644
    }
  
    /**
-@@ -1222,7 +1246,7 @@ export class Core {
+@@ -1242,7 +1266,7 @@ export class Core {
    /** Copies bytes into a fresh wasm allocation (ownership passes to the callee). */
    private give(bytes: Uint8Array): [number, number] {
      const ptr = this.x.alloc(bytes.length);
@@ -428,7 +437,7 @@ index 5f26778..1fd093a 100644
      return [ptr, bytes.length];
    }
  
-@@ -1259,7 +1283,7 @@ export class Core {
+@@ -1279,7 +1303,7 @@ export class Core {
    /** Bytes of a file fetched via `contentProvide`/`contentAddFile` (assembled, CRC-checked), or null. */
    contentFile(path: string): Uint8Array | null {
      const len = this.cx.content_file(...this.giveStr(path));
@@ -437,7 +446,7 @@ index 5f26778..1fd093a 100644
    }
  
    /** Supplies bytes for a pending request (archive chunk for VPKs, whole file for listings). */
-@@ -1307,7 +1331,7 @@ export class Core {
+@@ -1327,7 +1351,7 @@ export class Core {
    /** Reads a file through the current VFS (pakfile → fetched → mounts), or null (a mount hit becomes pending). */
    contentRead(path: string): Uint8Array | null {
      if (!this.cx.content_read(...this.giveStr(path))) return null;
@@ -446,7 +455,7 @@ index 5f26778..1fd093a 100644
    }
  
    /** Pending requests of the current VFS (materials and anything read since the last `contentResolve`). */
-@@ -1527,7 +1551,7 @@ export class Core {
+@@ -1547,7 +1571,7 @@ export class Core {
      const levels: TextureLevel[] = [];
      for (let i = 0; i < h[1]; i++) {
        const [width, height, offset, size] = h.subarray(2 + i * 4, 6 + i * 4);
@@ -455,7 +464,7 @@ index 5f26778..1fd093a 100644
      }
      return { format: h[0] as TextureFormat, levels };
    }
-@@ -1611,6 +1635,8 @@ interface ContentExports {
+@@ -1631,6 +1655,8 @@ interface ContentExports {
  
  interface RestartExports {
    memory: WebAssembly.Memory;
@@ -464,7 +473,7 @@ index 5f26778..1fd093a 100644
    scratch_f32_ptr(): number;
    set_position?: (x: number, y: number, z: number, yaw: number) => void;
    restart_point?: () => number;
-@@ -1659,9 +1685,10 @@ export function setRestartNames(core: Core, targetname: string, classname: strin
+@@ -1679,9 +1705,10 @@ export function setRestartNames(core: Core, targetname: string, classname: strin
    const name = new TextEncoder().encode(targetname);
    const cls = new TextEncoder().encode(classname);
    const ptr = e.alloc(name.length + cls.length);
@@ -476,7 +485,7 @@ index 5f26778..1fd093a 100644
    e.set_restart_names(ptr, name.length, cls.length);
    RESTART_NAMES.set(core, { targetname, classname });
  }
-@@ -1678,7 +1705,7 @@ export function restartPoint(core: Core): RestartPoint | null {
+@@ -1698,7 +1725,7 @@ export function restartPoint(core: Core): RestartPoint | null {
    if (!e.restart_point) return null;
    const len = e.restart_point();
    if (len < 4) return null;
@@ -485,7 +494,7 @@ index 5f26778..1fd093a 100644
    const names = RESTART_NAMES.get(core);
    const p: RestartPoint = { position: [s[0], s[1], s[2]], yaw: s[3] };
    if (names?.targetname) p.targetname = names.targetname;
-@@ -1706,7 +1733,7 @@ export function propCollisionMesh(core: Core): Float32Array {
+@@ -1726,7 +1753,7 @@ export function propCollisionMesh(core: Core): Float32Array {
    const e = restartExports(core);
    if (!e.prop_collision_mesh) return new Float32Array(0);
    const len = e.prop_collision_mesh();
@@ -494,7 +503,7 @@ index 5f26778..1fd093a 100644
  }
  
  // ---- replay viewer wrappers (appended; exports at the end of crates/core/src/wasm.rs) ----
-@@ -1874,7 +1901,7 @@ export function attackReport(core: Core): AttackReport | null {
+@@ -1894,7 +1921,7 @@ export function attackReport(core: Core): AttackReport | null {
    if (!x.attack_report) return null;
    const len = x.attack_report();
    if (len < 13) return null;
@@ -503,7 +512,7 @@ index 5f26778..1fd093a 100644
    return {
      weapon: s[0],
      mode: s[1] === 2 ? 2 : 1,
-@@ -1979,7 +2006,7 @@ export function weaponReport(core: Core): WeaponReport | null {
+@@ -1999,7 +2026,7 @@ export function weaponReport(core: Core): WeaponReport | null {
    if (!x.weapon_report) return null;
    const len = x.weapon_report();
    if (len < 9) return null;
@@ -512,7 +521,7 @@ index 5f26778..1fd093a 100644
    return { flags: s[0], active: s[1], primary: s[2], secondary: s[3], knife: s[4] !== 0, clip: s[5], clipSize: s[6], reloadTicks: s[7], burst: s[8] !== 0, floorChanged: len > 9 && s[9] !== 0, silencer: len > 10 && s[10] !== 0, silencerTicks: len > 11 ? s[11] : 0 };
  }
  
-@@ -2006,6 +2033,7 @@ export function floorWeapons(core: Core): Float32Array {
+@@ -2026,6 +2053,7 @@ export function floorWeapons(core: Core): Float32Array {
    const len = x.floor_weapons ? x.floor_weapons() : 0;
    if (len === 0) return EMPTY_F32;
    const ptr = x.scratch_f32_ptr();
@@ -521,7 +530,7 @@ index 5f26778..1fd093a 100644
    if (!v || v.buffer !== x.memory.buffer || v.byteOffset !== ptr || v.length !== len) floorViews.set(core, (v = new Float32Array(x.memory.buffer, ptr, len)));
    return v;
 diff --git a/apps/web/src/feedback/modal.ts b/apps/web/src/feedback/modal.ts
-index ec626b5..a810ceb 100644
+index f867e48..0931257 100644
 --- a/apps/web/src/feedback/modal.ts
 +++ b/apps/web/src/feedback/modal.ts
 @@ -115,8 +115,28 @@ export function gameContext(fps: number | null): Record<string, unknown> {
@@ -555,10 +564,10 @@ index ec626b5..a810ceb 100644
      // In a room: how its connection held up on this map (net/room-health.ts: reconnects, the last drop's close code).
      ...(room ? { room, roomNet: roomHealth() } : {}),
 diff --git a/apps/web/src/feedback/state.ts b/apps/web/src/feedback/state.ts
-index 25201b9..a4ceaad 100644
+index 1937ab7..cb115d7 100644
 --- a/apps/web/src/feedback/state.ts
 +++ b/apps/web/src/feedback/state.ts
-@@ -44,12 +44,12 @@ let installed = false;
+@@ -47,12 +47,12 @@ let installed = false;
  function install(): void {
    if (installed || typeof window === "undefined") return;
    installed = true;
@@ -857,10 +866,10 @@ index 0000000..b8e4e12
 +  inspectHeld?: boolean;
 +}
 diff --git a/apps/web/src/social/dock.ts b/apps/web/src/social/dock.ts
-index b056f48..b83dff8 100644
+index 71585fb..eb262ab 100644
 --- a/apps/web/src/social/dock.ts
 +++ b/apps/web/src/social/dock.ts
-@@ -656,7 +656,7 @@ export function initDock(): void {
+@@ -746,7 +746,7 @@ export function initDock(): void {
    new MutationObserver(sync).observe(document.body, { attributes: true, attributeFilter: ["class", "data-screen"] });
    sync();
    // Esc closes the panel before the menu sees it.
@@ -870,19 +879,19 @@ index b056f48..b83dff8 100644
      (e) => {
        if (e.key !== "Escape" || !view || root!.hidden) return;
 diff --git a/apps/web/src/ui/account-name.ts b/apps/web/src/ui/account-name.ts
-index a67bee7..66410ea 100644
+index c80ff8e..2b9f869 100644
 --- a/apps/web/src/ui/account-name.ts
 +++ b/apps/web/src/ui/account-name.ts
-@@ -5,7 +5,7 @@
- // everything else once typing pauses, so "Dick" on the way to "Dickens" isn't flagged halfway. Availability comes
+@@ -6,7 +6,7 @@
  // from GET /names/check after the pause.
  
+ import { saveItem } from "../storage-guard";
 -import { api, ApiError, type User } from "../api";
 +import { api, type RequestDispatch, ApiError, type User } from "../api";
  import { cleanName, nameProblem, NAME_MAX, NAME_MESSAGES, suggestName, type NameError } from "../moderation/names";
  import { h } from "./dom";
  import { sfx } from "../audio";
-@@ -42,7 +42,7 @@ export function nameErrorMessage(e: unknown): string {
+@@ -43,7 +43,7 @@ export function nameErrorMessage(e: unknown): string {
   * today), keep the name on this device and carry on, as offline does. The intro uses it: without it its first question
   * can't be answered there (695 refused saves 10-28 to 11-10). Runs are kept on the device and the end-of-run card says why.
   */
@@ -891,13 +900,13 @@ index a67bee7..66410ea 100644
    const id = `name-field-${++uid}`;
    const input = h("input.nf-input", {
      id,
-@@ -156,7 +156,7 @@ export function nameField(o: { initial?: string; label?: string; autofocus?: boo
+@@ -157,7 +157,7 @@ export function nameField(o: { initial?: string; label?: string; autofocus?: boo
          return name;
        }
        try {
 -        const u = await api.setDisplayName(name);
 +        const u = await api.setDisplayName(name,o.dispatch);
-         localStorage.setItem(NAME_LOCAL_KEY, u.name);
+         saveItem(NAME_LOCAL_KEY, u.name);
          input.value = u.name;
          const kept = u.oldNameHeld ? ` ${u.oldNameHeld.name} stays yours until ${new Date(u.oldNameHeld.until).toLocaleDateString()} if you want it back.` : "";
 diff --git a/apps/web/src/ui/account-state.ts b/apps/web/src/ui/account-state.ts
@@ -915,7 +924,7 @@ index 6096588..e991496 100644
    });
    return p;
 diff --git a/apps/web/src/ui/card-editor.ts b/apps/web/src/ui/card-editor.ts
-index decc45d..a5520c1 100644
+index 13ad8cd..a52598e 100644
 --- a/apps/web/src/ui/card-editor.ts
 +++ b/apps/web/src/ui/card-editor.ts
 @@ -1,3 +1,4 @@
@@ -932,7 +941,7 @@ index decc45d..a5520c1 100644
  import { nameMarks } from "./marks";
  import { SPECIAL_BADGES, GIFTER_TIERS } from "../creators";
  import { linkIcon } from "./marks";
-@@ -57,6 +58,8 @@ export class Loadout {
+@@ -60,6 +61,8 @@ export class Loadout {
    readonly owned: Set<string>;
    readonly earned: Set<string>;
    status: Status = { kind: "idle", text: "" };
@@ -941,7 +950,7 @@ index decc45d..a5520c1 100644
    private saved: CosmeticChoice;
    private pending: Partial<CosmeticChoice> = {};
    private timer = 0;
-@@ -72,6 +75,7 @@ export class Loadout {
+@@ -75,6 +78,7 @@ export class Loadout {
    private mapBgsLoading = false;
  
    constructor(readonly p: Profile) {
@@ -949,7 +958,7 @@ index decc45d..a5520c1 100644
      this.choice = { ...DEFAULT_COSMETICS, ...p.cosmetics, ...(p.mapBgChoice !== undefined ? { mapBg: p.mapBgChoice } : {}) };
      this.saved = { ...this.choice };
      this.badges = [...p.badges];
-@@ -89,7 +93,7 @@ export class Loadout {
+@@ -92,7 +96,7 @@ export class Loadout {
  
    /** Your equipped knife / finish / gloves -> the viewmodel, your bunny, replays. */
    private syncLoadout(): void {
@@ -958,7 +967,7 @@ index decc45d..a5520c1 100644
      // (The Daily Medal's face: from the medals on the player's marks, as everywhere.)
      const l = loadoutFor(this.choice, crownOf(profileRanks(this.p)), this.choice.back === MEDAL_ITEM ? medalCountsOf(this.p.player.special) : null);
      setKnifePool(this.choice.knifePool ?? null);
-@@ -118,6 +122,7 @@ export class Loadout {
+@@ -121,6 +125,7 @@ export class Loadout {
    }
  
    equip(slot: CosmeticSlot, id: string | null): void {
@@ -966,7 +975,7 @@ index decc45d..a5520c1 100644
      const c = id ? COSMETICS.find((x) => x.id === id) : null;
      if (id && (!c || !this.owned.has(id) || !listedCosmetic(c))) return;
      // A background picked while a map is on: that background, not "under the map" (the server says the same).
-@@ -153,6 +158,7 @@ export class Loadout {
+@@ -156,6 +161,7 @@ export class Loadout {
  
    /** Changes several slots at once (Randomise / Reset); `label` + undo in the status line. */
    apply(patch: Partial<CosmeticChoice>, label?: string): void {
@@ -974,7 +983,7 @@ index decc45d..a5520c1 100644
      const before = { ...this.choice };
      this.choice = { ...this.choice, ...patch };
      Object.assign(this.pending, patch);
-@@ -166,12 +172,14 @@ export class Loadout {
+@@ -169,12 +175,14 @@ export class Loadout {
  
    private async flush(label?: string, undo?: () => void): Promise<void> {
      if (this.inflight) await this.inflight;
@@ -990,7 +999,7 @@ index decc45d..a5520c1 100644
          this.saved = res;
          // What's saved is the profile now (the Loadout screen builds from it); the page's cached own profile refetches.
          this.p.cosmetics = { ...res };
-@@ -183,6 +191,7 @@ export class Loadout {
+@@ -186,6 +194,7 @@ export class Loadout {
          this.syncLoadout();
          this.setStatus({ kind: "saved", text: label ? `${label} saved` : "Saved", undo });
        } catch (e) {
@@ -998,25 +1007,57 @@ index decc45d..a5520c1 100644
          this.choice = { ...this.saved };
          this.pending = {};
          this.syncLoadout();
-@@ -202,13 +211,15 @@ export class Loadout {
+@@ -212,13 +221,15 @@ export class Loadout {
    }
  
-   setBadges(next: string[]): void {
+   async setBadges(next: string[]): Promise<void> {
 +    if (!this.current()) return;
      const before = this.badges;
      this.badges = next;
      this.status = { kind: "saving", text: "Saving…" };
      this.emit();
--    api.saveBadges(next).then(
+-    await api.saveBadges(next).then(
 -      () => this.setStatus({ kind: "saved", text: "Saved" }),
-+    api.saveBadges(next,this.writes).then(
++    await api.saveBadges(next,this.writes).then(
 +      () => { if (this.current()) this.setStatus({ kind: "saved", text: "Saved" }); },
        (e) => {
 +        if (!this.current()) return;
          this.badges = before;
          this.setStatus({ kind: "error", text: e instanceof ApiError ? e.message : "Couldn't save" });
        },
-@@ -901,6 +912,7 @@ export function cardEditor(p: Profile, lo: Loadout, news: NewTracker, o: CardEdi
+@@ -558,6 +569,7 @@ export function cardEditor(p: Profile, lo: Loadout, news: NewTracker, o: CardEdi
+     refresh();
+   }
+   /** One save at a time, the newest last: clicks on the order's arrows come quicker than the answers. */
++  const pageWrites=profileWriteGuard(p.player.id);
+   let paging: Promise<void> = Promise.resolve();
+   function savePage(patch: Partial<ProfilePage>): Promise<void> {
+     const before = p.page ?? DEFAULT_PAGE;
+@@ -568,10 +580,12 @@ export function cardEditor(p: Profile, lo: Loadout, news: NewTracker, o: CardEdi
+     drawOthers();
+     return (paging = paging.then(async () => {
+       try {
+-        await api.savePage(patch);
++        await api.savePage(patch,pageWrites);
++        if(!pageWrites.current())return;
+         o.onPage();
+         say({ kind: "saved", text: "Saved" });
+       } catch (e) {
++        if(!pageWrites.current())return;
+         p.page = { ...p.page!, ...Object.fromEntries(Object.keys(patch).map((k) => [k, before[k as keyof ProfilePage]])) };
+         mark(false);
+         if (part === "page") drawBody();
+@@ -872,7 +886,8 @@ export function cardEditor(p: Profile, lo: Loadout, news: NewTracker, o: CardEdi
+     flags?.mark(code);
+     say({ kind: "saving", text: "Saving…" });
+     try {
+-      const r = await api.setCountry(code);
++      const r = await api.setCountry(code,pageWrites);
++      if(!pageWrites.current())return;
+       p.player.country = r.country;
+       o.onFlag?.(r.country);
+       mark(true);
+@@ -1045,6 +1060,7 @@ export function cardEditor(p: Profile, lo: Loadout, news: NewTracker, o: CardEdi
  // boosts the Discord server (the API sends boosterSettings then); the server decides who has the badge.
  
  function boosterSwitch(p: Profile, onBooster?: (show: boolean) => void): HTMLElement | null {
@@ -1024,7 +1065,7 @@ index decc45d..a5520c1 100644
    if (!p.boosterSettings) return null;
    let show = p.boosterSettings.show;
    const toggle = h("input.switch", { type: "checkbox", checked: show }) as HTMLInputElement;
-@@ -910,7 +922,8 @@ function boosterSwitch(p: Profile, onBooster?: (show: boolean) => void): HTMLEle
+@@ -1054,7 +1070,8 @@ function boosterSwitch(p: Profile, onBooster?: (show: boolean) => void): HTMLEle
      status.className = "pf-status saving";
      status.textContent = "Saving…";
      try {
@@ -1034,7 +1075,7 @@ index decc45d..a5520c1 100644
        p.boosterSettings = { show };
        status.className = "pf-status saved";
        status.replaceChildren(h("span.pf-status-ok", { html: CHECK_SVG }), "Saved");
-@@ -950,6 +963,7 @@ interface SupporterEditor {
+@@ -1094,6 +1111,7 @@ interface SupporterEditor {
  }
  
  function supporterEditor(p: Profile, onSaved?: (s: SupporterSettings) => void): SupporterEditor | null {
@@ -1042,7 +1083,7 @@ index decc45d..a5520c1 100644
    if (!p.supporterSettings) return null;
    const status = () => h("span.pf-status", { role: "status", "aria-live": "polite" });
    const badgeStatus = status();
-@@ -963,7 +977,8 @@ function supporterEditor(p: Profile, onSaved?: (s: SupporterSettings) => void):
+@@ -1107,7 +1125,8 @@ function supporterEditor(p: Profile, onSaved?: (s: SupporterSettings) => void):
    const save = async (patch: SupporterPatch, el: HTMLElement | null = null): Promise<void> => {
      if (el) say(el, "saving", "Saving…");
      try {
@@ -1052,7 +1093,7 @@ index decc45d..a5520c1 100644
        p.supporterSettings = s;
        badge.checked = s.showBadge;
        board.checked = s.showOnBoard;
-@@ -999,6 +1014,7 @@ function supporterEditor(p: Profile, onSaved?: (s: SupporterSettings) => void):
+@@ -1143,6 +1162,7 @@ function supporterEditor(p: Profile, onSaved?: (s: SupporterSettings) => void):
  const LINK_PLACEHOLDER: Record<LinkPlatform, string> = { youtube: "@yourchannel", twitch: "yourchannel", x: "@yourhandle", tiktok: "@yourhandle" };
  
  function linksEditor(p: Profile, onLinks?: (links: ProfileLinks, show: boolean) => void): { el: HTMLElement; count: () => string; onCount: () => void } {
@@ -1060,7 +1101,7 @@ index decc45d..a5520c1 100644
    let saved: ProfileLinks = { ...(p.linkSettings?.links ?? {}) };
    let show = p.linkSettings?.show ?? false;
    const out = { el: h("div.lk-editor"), count: () => (Object.keys(saved).length ? `${Object.keys(saved).length}${show ? "" : " · off"}` : "none"), onCount: () => {} };
-@@ -1015,7 +1031,8 @@ function linksEditor(p: Profile, onLinks?: (links: ProfileLinks, show: boolean)
+@@ -1159,7 +1179,8 @@ function linksEditor(p: Profile, onLinks?: (links: ProfileLinks, show: boolean)
      say("saving", "Saving…");
      for (const r of rows.values()) r.err.textContent = "";
      try {
@@ -1070,7 +1111,7 @@ index decc45d..a5520c1 100644
        saved = { ...r.links };
        show = r.show;
        toggle.checked = show;
-@@ -1083,6 +1100,7 @@ function linksEditor(p: Profile, onLinks?: (links: ProfileLinks, show: boolean)
+@@ -1227,6 +1248,7 @@ function linksEditor(p: Profile, onLinks?: (links: ProfileLinks, show: boolean)
  
  /** The badges after your name (Edit card → Badges): Verified, Creator, Server Booster, Supporter, your Gifter tier. */
  function nameBadgeEditor(p: Profile, changed: () => void): HTMLElement {
@@ -1078,7 +1119,7 @@ index decc45d..a5520c1 100644
    const root = h("section.ce-name-badges", { "aria-label": "Badges after your name" });
    let busy = false;
    let feedback = "";
-@@ -1122,7 +1140,8 @@ function nameBadgeEditor(p: Profile, changed: () => void): HTMLElement {
+@@ -1266,7 +1288,8 @@ function nameBadgeEditor(p: Profile, changed: () => void): HTMLElement {
      const status = root.querySelector(".ce-name-status");
      if (status) status.textContent = feedback;
      try {
@@ -1089,7 +1130,7 @@ index decc45d..a5520c1 100644
        Object.assign(p.player, next, {
          supporter: next.nameBadges.includes("supporter") && next.owned.includes("supporter"),
 diff --git a/apps/web/src/ui/country-picker.ts b/apps/web/src/ui/country-picker.ts
-index 8806f8a..8cccc52 100644
+index 577fced..d76e5c7 100644
 --- a/apps/web/src/ui/country-picker.ts
 +++ b/apps/web/src/ui/country-picker.ts
 @@ -1,4 +1,5 @@
@@ -1099,7 +1140,7 @@ index 8806f8a..8cccc52 100644
  import { COUNTRIES, countryCode, flagName, PRIDE_FLAGS } from "../countries";
  import { countryFlag } from "./country-flag";
  import { arrowNav, h } from "./dom";
-@@ -102,6 +103,7 @@ export function flagList(o: FlagListOpts): FlagList {
+@@ -103,6 +104,7 @@ export function flagList(o: FlagListOpts): FlagList {
  
  /** Detection is a shortcut only; nothing is published until Save. A pride flag is picked instead of a country. */
  export function countryPicker(current: string | null | undefined, saved: (code: string | null) => void): void {
@@ -1107,7 +1148,7 @@ index 8806f8a..8cccc52 100644
    let selected = countryCode(current);
    let busy = false;
    const dialog = h("dialog.acct-dialog.country-dialog", { "aria-labelledby": "country-title" });
-@@ -128,8 +130,9 @@ export function countryPicker(current: string | null | undefined, saved: (code:
+@@ -129,8 +131,9 @@ export function countryPicker(current: string | null | undefined, saved: (code:
      controls.disabled = save.disabled = true;
      status.textContent = "Saving…";
      try {
@@ -1119,21 +1160,22 @@ index 8806f8a..8cccc52 100644
      } catch (error) {
        status.textContent = error instanceof Error ? error.message : "Couldn't save your flag. Try again.";
 diff --git a/apps/web/src/ui/gifting.ts b/apps/web/src/ui/gifting.ts
-index bde35a6..d13cd1e 100644
+index 259bc05..af5bada 100644
 --- a/apps/web/src/ui/gifting.ts
 +++ b/apps/web/src/ui/gifting.ts
-@@ -3,8 +3,9 @@ import "./account.css";
+@@ -3,9 +3,10 @@ import "./account.css";
  import { api, ApiError } from "../api";
  import { GIFTER_BOW, GIFTER_PATH, GIFTER_TIERS } from "../creators";
  import { GIFT_MAX_RECIPIENTS, type GiftPreview, type GiftTarget, type GiftWallet } from "../gifting";
 -import { me, refreshMyProfile } from "./account-state";
 +import { me, refreshMyProfile, accountGeneration, onAccountChange } from "./account-state";
  import { h } from "./dom";
+ import { icon } from "./icons";
 +import { profileWriteGuard } from "./profile-write";
  import { dismissOutside } from "./dismiss";
  
  /** A small credit coin, distinct from the transparent earned Gifter badge. */
-@@ -48,11 +49,14 @@ export function openGiftDialog(o: GiftDialogOptions = {}): void {
+@@ -52,11 +53,14 @@ export function openGiftDialog(o: GiftDialogOptions = {}): void {
    document.exitPointerLock?.();
    const dialog = h("dialog.acct-dialog.gift-dialog", { "aria-labelledby": "gift-title" });
    current = dialog;
@@ -1148,7 +1190,7 @@ index bde35a6..d13cd1e 100644
    let wallet: GiftWallet | null = null;
    const status = h("p.gift-status", { role: "status", "aria-live": "polite" }, "Loading your gift credits…");
    const balance = h("span.gift-balance", { "aria-label": "Available gift credits" });
-@@ -137,14 +141,15 @@ export function openGiftDialog(o: GiftDialogOptions = {}): void {
+@@ -141,14 +145,15 @@ export function openGiftDialog(o: GiftDialogOptions = {}): void {
    };
    quantity.addEventListener("input", invalidate);
    choose.addEventListener("click", async () => {
@@ -1166,7 +1208,7 @@ index bde35a6..d13cd1e 100644
        reviewed = wanted;
        balance.replaceChildren(giftCreditCoin(), `${preview.credits} credit${preview.credits === 1 ? "" : "s"} available`);
        const players = `${preview.cost} ${wanted.mode === "random" ? "random " : ""}player${preview.cost === 1 ? "" : "s"}`;
-@@ -163,6 +168,7 @@ export function openGiftDialog(o: GiftDialogOptions = {}): void {
+@@ -167,6 +172,7 @@ export function openGiftDialog(o: GiftDialogOptions = {}): void {
      } finally { setBusy(false); }
    });
    send.addEventListener("click", async () => {
@@ -1174,7 +1216,7 @@ index bde35a6..d13cd1e 100644
      if (busy || !reviewed || !preview?.canDeliver || !userId) return;
      const key = operationKey(reviewed);
      const operation = pendingGift(key) ?? { id: crypto.randomUUID(), maxCost: preview.cost };
-@@ -170,7 +176,8 @@ export function openGiftDialog(o: GiftDialogOptions = {}): void {
+@@ -174,7 +180,8 @@ export function openGiftDialog(o: GiftDialogOptions = {}): void {
      setBusy(true);
      status.textContent = "Sending…";
      try {
@@ -1184,7 +1226,7 @@ index bde35a6..d13cd1e 100644
        rememberGift(key, null);
        showWallet(delivered.wallet);
        review.replaceChildren(h("strong", null, `${delivered.cost === 1 ? "Gift" : `${delivered.cost} gifts`} sent. Thank you!`), h("p", null, delivered.delivered.map((p) => p.name).join(", ")));
-@@ -222,13 +229,15 @@ export function openGiftDialog(o: GiftDialogOptions = {}): void {
+@@ -226,14 +233,16 @@ export function openGiftDialog(o: GiftDialogOptions = {}): void {
    dismissOutside(dialog, () => { if (!busy) dialog.close(); });
    dialog.addEventListener("close", () => { revision++; current = null; dialog.remove(); });
    document.body.append(dialog);
@@ -1196,13 +1238,14 @@ index bde35a6..d13cd1e 100644
 -    userId = u.id;
 +    if(!currentAccount()||!dialog.isConnected)return;
 +    userId = u.id;write=profileWriteGuard(userId);
-     const w = await api.giftWallet();
+     const w = (await api.giftWallet()) as GiftWallet | null;
+     if (!w) throw new Error("Couldn't load your gift credits. Close this and try again.");
 -    if (!dialog.isConnected) return;
 +    if (!dialog.isConnected || !currentAccount()) return;
      showWallet(w);
      controls.disabled = false;
      invalidate();
-@@ -248,7 +257,9 @@ export function giftWalletPanel(signal?: AbortSignal): HTMLElement {
+@@ -253,7 +262,9 @@ export function giftWalletPanel(signal?: AbortSignal): HTMLElement {
    const detail = h("p.gift-wallet-note", null, "Loading…");
    const open = h("button.btn.primary", { type: "button", disabled: true, onclick: () => openGiftDialog() }, "Gift Supporter");
    const panel = h("section.sp-gifts", { "aria-label": "Your gift credits" }, h("div.sp-gifts-top", null, amount, open), track, detail);
@@ -1213,7 +1256,7 @@ index bde35a6..d13cd1e 100644
      if (!w) { track.hidden = true; detail.hidden = false; detail.textContent = "Sign in to see your gift credits."; return; }
      amount.replaceChildren(giftCreditCoin(), `${w.credits} gift credit${w.credits === 1 ? "" : "s"}`);
      const next = GIFTER_TIERS.find(t => t.goal === w.nextTier);
-@@ -260,9 +271,10 @@ export function giftWalletPanel(signal?: AbortSignal): HTMLElement {
+@@ -265,9 +276,10 @@ export function giftWalletPanel(signal?: AbortSignal): HTMLElement {
      track.hidden = false;
      detail.hidden = true;
      open.disabled = false;
@@ -1272,24 +1315,24 @@ index 0000000..dfd1a56
 + * API can apply response side effects. Native keeps its document across logins. */
 +export function profileWriteGuard(owner:string):RequestDispatch&{current():boolean} {return captureProfileWrite(owner,{generation:accountGeneration,owner:()=>lastKnownMe()?.id??null});}
 diff --git a/apps/web/src/ui/profile.ts b/apps/web/src/ui/profile.ts
-index d01740c..80d2bc4 100644
+index 0e94d40..6e2b62d 100644
 --- a/apps/web/src/ui/profile.ts
 +++ b/apps/web/src/ui/profile.ts
 @@ -1,3 +1,4 @@
 +import {profileWriteGuard} from "./profile-write";
  import { whisper } from "../notify";
  import { playerGlowControls } from "./player-glow-controls";
- import { DOTS } from "../social/dock";
-@@ -38,7 +39,7 @@ import "./profile.css";
- import { mouseFromPrefs } from "../mouse-settings";
- import { prefs } from "./settings";
- import { mouseProfileEditor, mouseProfileStats } from "./mouse-profile";
+ import { DOTS, openFriendChat } from "../social/dock";
+@@ -49,7 +50,7 @@ import { pagePart, runsPart } from "./card-arrange";
+ import { MAX_PINS, togglePinned } from "./card-history";
+ import { hoverCardBody } from "./hover-card";
+ import { favouriteMap } from "./profile-map";
 -import { profileFor, refreshMyProfile } from "./account-state";
 +import { accountGeneration, profileFor, refreshMyProfile } from "./account-state";
  import { countryPicker } from "./country-picker";
  import { api, ApiError, ApiUnavailable, lastKnownMe, type PlayerGauntlets, type PointsPage, type Profile, type RunCard } from "../api";
  import { COSMETICS, supporterItem, type CosmeticChoice } from "../progression";
-@@ -177,12 +178,15 @@ export function profileScreen(id: string, a: ProfileActions, open: ProfileOpen =
+@@ -194,12 +195,15 @@ export function profileScreen(id: string, a: ProfileActions, open: ProfileOpen =
      root.removeAttribute("aria-busy");
      return root;
    }
@@ -1305,7 +1348,7 @@ index d01740c..80d2bc4 100644
          render(root, p, a, open, tabs, p.player.id === early.id ? early : { id: p.player.id });
          if (ownTabs) root.prepend(tabs);
        })
-@@ -210,6 +214,7 @@ export function profileScreen(id: string, a: ProfileActions, open: ProfileOpen =
+@@ -227,6 +231,7 @@ export function profileScreen(id: string, a: ProfileActions, open: ProfileOpen =
  // ---------------------------------------------------------------------------------------------
  
  function render(root: HTMLElement, p: Profile, a: ProfileActions, open: ProfileOpen, tabsHost: HTMLElement, early: EarlyReads): void {
@@ -1313,19 +1356,19 @@ index d01740c..80d2bc4 100644
    const lo = new Loadout(p);
    const news = NewTracker.forProfile(p);
    let featuredIds = p.featuredAuto ? [] : p.featured.map((r) => r.runId);
-@@ -579,9 +584,11 @@ function render(root: HTMLElement, p: Profile, a: ProfileActions, open: ProfileO
-     known.set(run.runId, run);
-     const next = featuredIds.includes(run.runId) ? featuredIds.filter((x) => x !== run.runId) : [...featuredIds, run.runId].slice(-5);
-     try {
--      featuredIds = await api.saveFeatured(next);
-+      featuredIds = await api.saveFeatured(next,writes);
-+      if(!writes.current())return;
-       if (featuredIds.length) featured = featuredIds.map((x) => known.get(x)).filter((x): x is RunCard => !!x);
-       else featured = (await api.profile(p.player.id)).featured;
-+      if(!writes.current())return;
-       drawCard();
-       runs?.refresh();
-       whisper(featuredIds.includes(run.runId) ? "Pinned" : "Unpinned");
+@@ -624,9 +629,11 @@ function render(root: HTMLElement, p: Profile, a: ProfileActions, open: ProfileO
+   /** The card's automatic runs, once known (the profile's own when nothing was pinned). */
+   let autoRuns: RunCard[] | null = p.featuredAuto ? p.featured : null;
+   async function savePins(ids: string[]): Promise<void> {
+-    featuredIds = await api.saveFeatured(ids);
++    featuredIds = await api.saveFeatured(ids,writes);
++    if(!writes.current())return;
+     if (featuredIds.length) featured = featuredIds.map((x) => known.get(x)).filter((x): x is RunCard => !!x);
+     else featured = autoRuns ??= (await api.profile(p.player.id)).featured;
++    if(!writes.current())return;
+     p.featured = featured;
+     p.featuredAuto = !featuredIds.length;
+     refreshMyProfile();
 diff --git a/apps/web/src/ui/run-stats.ts b/apps/web/src/ui/run-stats.ts
 index 6d41e56..c5d1cef 100644
 --- a/apps/web/src/ui/run-stats.ts
@@ -1359,7 +1402,7 @@ index 6d41e56..c5d1cef 100644
  
  const rowOf = (t: EventTarget | null): HTMLElement | null => (t instanceof Element ? t.closest<HTMLElement>("tr[data-run]") : null);
 diff --git a/apps/web/src/ui/support.ts b/apps/web/src/ui/support.ts
-index 87db3c1..c6ca3f0 100644
+index d596309..4116c7b 100644
 --- a/apps/web/src/ui/support.ts
 +++ b/apps/web/src/ui/support.ts
 @@ -35,7 +35,7 @@ import { playerGlowControls } from "./player-glow-controls";
@@ -1371,14 +1414,14 @@ index 87db3c1..c6ca3f0 100644
  import { GIFT_CENTS, giftCreditsGained, type GiftWallet } from "../gifting";
  import { askOf, supportStatus } from "../support-ask";
  import { lookSaver, savedPicks } from "../support-look";
-@@ -51,6 +51,7 @@ import { nameAttrs, supporterMark } from "./marks";
+@@ -50,6 +50,7 @@ import { nameAttrs, supporterMark } from "./marks";
  import { navigate } from "./nav";
  import { scrollCue } from "./scroll-cue";
  import { cardOwner, cardSection, cardShowcase, lookState, type CardSection } from "./support-card";
 +import { profileWriteGuard } from "./profile-write";
  import { supportGifting } from "./support-gifting";
+ import { supporterPerks } from "./supporter-perks";
  import { loadoutSection, type LoadoutSection } from "./support-loadout";
- // The look rows' choices and swatches are Edit card's, one implementation (ui/supporter-pickers.ts: FONT_CHOICES,
 @@ -122,7 +123,7 @@ export function supportScreen(o: SupportScreenOpts): HTMLElement {
      nameStatus.className = `pf-status ${kind}`;
    };

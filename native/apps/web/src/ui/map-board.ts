@@ -1,18 +1,21 @@
-// The map list's board (ui/maps.ts, tutorial/learn.ts): the selected map's top runs in the selected style, the WR
-// first and your row pinned under them when it's further down, from the same GET /leaderboards read as the full board
-// (ui/leaderboard.ts). One request per map the player settles on (callers debounce), aborted when they move on, cached
-// for 30 s (shared-reads.ts: the WR ghost and the viewer's compare take the WR from it). Rows that don't fit the panel
-// are left out rather than scrolled.
+// The map panel's board (ui/maps.ts, tutorial/learn.ts): your place with the two players ahead of you, then the fastest
+// times, from the same GET /leaderboards read as the full board (ui/leaderboard.ts). One request per map the player
+// settles on (callers debounce), aborted when they move on, cached for 30 s (shared-reads.ts: the pause menu, the WR
+// ghost and the viewer's compare take it from there). Rows that don't fit the panel are left out rather than scrolled.
 
-import { api, ApiUnavailable, type Leaderboard, type LeaderboardEntry } from "../api";
-import { getPB } from "../pb";
-import { topBoard } from "../shared-reads";
+import { api, ApiUnavailable, type Leaderboard } from "../api";
+import { getPB, placeOf } from "../pb";
+import { TOP_ROWS, topBoard } from "../shared-reads";
 import { formatTime } from "../timer";
-import { gapTime, playerCell } from "./board-pager";
 import { h } from "./dom";
-import { icon } from "./icons";
-import { navigate } from "./nav";
-import { bindRunStats, runPointsAttr } from "./run-stats";
+import { playerRow } from "./player-row";
+import { bindRunStats } from "./run-stats";
+import { fullLink, placeRows, placeText, skeletonRows } from "./your-place";
+
+/** Your place gets its own rows when you're further down than this. */
+const NEAR_TOP = 5;
+/** The fastest times under it: as many of these as the panel has room for. */
+const FASTEST = TOP_ROWS;
 
 let inflight: AbortController | null = null;
 
@@ -38,10 +41,12 @@ export interface MapBoardOptions {
   track?: number;
   /** false: an unranked map (no board at all); null: not known (offline API answer). */
   ranked: boolean | null;
-  /** Heading (default "Leaderboard"). */
+  /** Heading over the fastest times (default "Fastest"). */
   title?: string;
-  /** Next to the heading, e.g. the style's name. */
+  /** Next to it, e.g. the style's name. */
   label?: string;
+  /** Next to it as well: how many players are on the board. */
+  count?: boolean;
   /** "Full leaderboard": the paged board in a dialog. */
   onFull?: (() => void) | null;
 }
@@ -57,76 +62,74 @@ const state = (title: string, text: string | null, cls = "") => h(`div.mbd-state
 
 export function mapBoard(o: MapBoardOptions): HTMLElement {
   const track = o.track ?? 0;
-  const meta = h("span.mbd-count");
-  const full = o.onFull && o.ranked !== false && api.available() ? h("button.link-btn.mbd-full", { type: "button", onclick: o.onFull }, "Full leaderboard", icon("chevronRight")) : null;
-  const body = h("div.mbd-body");
+  const online = o.ranked !== false && api.available();
   const local = getPB(o.map, o.style, track);
+  const known = placeOf(o.map, o.style, track);
   const localLine = (prefix: string) => (local ? h("p.mbd-local", null, prefix, h("b", null, formatTime(local.time))) : "");
-  const root = h("section.mbd-board", { "aria-label": o.title ?? "Leaderboard" }, h("header.mbd-head", null, h("h4", null, o.title ?? "Leaderboard"), meta, full), body);
-  if (o.label) meta.textContent = o.label;
+  const table = (label: string, rows: HTMLElement) => {
+    const t = h("table.rb-table.pr-table.mbd-table", { "aria-label": label }, rows);
+    bindRunStats(t); // hover / focus / hold a row: its stats card (ui/run-stats.ts)
+    return t;
+  };
+
+  // Your place, over the fastest times: only when you're further down than those.
+  const yourRows = h("tbody", null, ...skeletonRows(3));
+  const yourSub = h("span.sec-sub", null, known ? placeText(known.rank, known.players) : "");
+  const yours = h("div.mbd-yours", null, h("header.sec-head", null, h("h4", null, "Your place"), yourSub), table(`Your place on ${o.map}`, yourRows));
+  yours.hidden = !online || !known || known.rank <= NEAR_TOP;
+
+  const sub = h("span.sec-sub", null, o.label ?? "");
+  const rows = h("tbody", null, ...skeletonRows(5));
+  const body = h("div.mbd-body", null, table(`${o.map} leaderboard`, rows));
+  const root = h("section.mbd-board", { "aria-label": o.title ?? "Leaderboard" }, yours, h("header.sec-head", null, h("h4", null, o.title ?? "Fastest"), sub, o.onFull && online ? fullLink("Full leaderboard", o.onFull) : null), body);
+  const instead = (state: HTMLElement, prefix = "Your PB ") => {
+    yours.hidden = true;
+    body.replaceChildren(state, localLine(prefix));
+  };
 
   if (o.ranked === false) {
-    body.append(state("Unranked", "Runs on this map aren't submitted, so it has no leaderboard. Your PBs are kept in this browser.", "unranked"), localLine("Your PB "));
+    instead(state("Unranked", "Runs on this map aren't submitted, so it has no leaderboard. Your PBs are kept in this browser.", "unranked"));
     return root;
   }
   if (!api.available()) {
-    body.append(state("Leaderboards are offline", "Your runs are saved in this browser until the server is back.", "offline"), localLine("Your PB "));
+    instead(state("Leaderboards are offline", "Your runs are saved in this browser until the server is back.", "offline"));
     return root;
   }
 
-  const table = h("table.rb-table.mbd-table", { "aria-label": `${o.map} leaderboard` });
-  const rows = h("tbody");
-  const you = h("tfoot");
-  table.append(rows, you);
-  // Skeleton rows of the final size while the board loads (nothing jumps when it arrives).
-  rows.append(...Array.from({ length: 5 }, () => h("tr.rb-skel", { "aria-hidden": "true" }, h("td", null, h("span.rb-sk")), h("td", null, h("span.rb-sk")), h("td", null, h("span.rb-sk")))));
-  body.append(table);
-  bindRunStats(table); // hover / focus / hold a row: its stats card (ui/run-stats.ts)
-
-  const row = (e: LeaderboardEntry, first: LeaderboardEntry | null, mine: boolean) => {
-    const gap = first && e.runId !== first.runId ? gapTime(e.time - first.time) : null;
-    return h(
-      "tr.rb-row",
-      { class: [e.rank <= 3 ? `top${e.rank}` : "", mine ? "me" : ""].filter(Boolean).join(" ") || null, "data-run": e.runId, "data-run-title": `#${e.rank} · ${e.player.name}`, "data-run-points": runPointsAttr(e.points) },
-      h("td.rb-rank", null, String(e.rank)),
-      playerCell(e.player, () => navigate({ screen: "profile", id: e.player.id })),
-      h("td.num.mbd-time", { title: gap ? `${gap.slice(1)} behind the world record` : e.rank === 1 ? "World record" : null }, h("b", null, formatTime(e.time)), gap ? h("small", null, gap) : null),
-    );
-  };
-
   void load(o.map, o.style, track).then(
     (lb) => {
-      meta.textContent = [o.label, lb.total ? `${lb.total.toLocaleString("en-US")} ${lb.total === 1 ? "runner" : "runners"}` : null].filter(Boolean).join(" · ");
-      if (!lb.entries.length) {
-        body.replaceChildren(state("No records yet", `Finish a run to set the first ${o.label ? o.label + " " : ""}record.`, "empty"), localLine("Your PB "));
-        return;
+      sub.textContent = [o.label, o.count && lb.total ? `${lb.total.toLocaleString("en-US")} ${lb.total === 1 ? "player" : "players"}` : null].filter(Boolean).join(", ");
+      if (!lb.entries.length) return instead(state("No records yet", `Finish a run to set the first ${o.label ? o.label + " " : ""}record.`, "empty"));
+      const me = lb.me;
+      const inTop = !!me && me.rank <= NEAR_TOP;
+      // (Not the rows that Your place already shows.)
+      const top = lb.entries.filter((e) => !me || inTop || e.rank < me.rank - (lb.near?.ahead.length ?? 0)).slice(0, FASTEST);
+      yours.hidden = !me || inTop;
+      if (me && !inTop) {
+        yourSub.textContent = placeText(me.rank, lb.total);
+        yourRows.replaceChildren(...placeRows(lb));
       }
-      const first = lb.wr ?? lb.entries[0];
-      const meId = lb.me?.player.id;
-      rows.replaceChildren(...lb.entries.map((e) => row(e, first, e.player.id === meId)));
-      if (lb.me && !lb.entries.some((e) => e.player.id === meId)) you.replaceChildren(row(lb.me, first, true));
-      else you.replaceChildren();
-      const line = !lb.me && local ? localLine("Your PB in this browser ") : null;
+      // Gaps are to you once you have a time here, else to the record.
+      const to = me ?? lb.wr ?? top[0];
+      rows.replaceChildren(...top.map((e) => playerRow(e, { to, mine: e.runId === me?.runId })));
+      const line = !me && local ? localLine("Your PB in this browser ") : null;
       if (line) body.append(line);
       requestAnimationFrame(fit);
     },
     (e: unknown) => {
       if (!root.isConnected) return; // replaced (and its request aborted) before it answered
-      body.replaceChildren(
-        e instanceof ApiUnavailable ? state("Leaderboards are offline", "Your runs are saved in this browser until the server is back.", "offline") : state("Couldn't load the leaderboard", null, "error"),
-        localLine("Your PB "),
-      );
+      instead(e instanceof ApiUnavailable ? state("Leaderboards are offline", "Your runs are saved in this browser until the server is back.", "offline") : state("Couldn't load the leaderboard", null, "error"));
     },
   );
 
-  // Rows past the panel's height are hidden (your pinned row always stays). Only when the panel bounds the board
-  // (desktop); on a phone the sheet scrolls and every row shows. The map list calls it again when its panel resizes.
+  // Rows past the panel's height are hidden (your place always stays). Only when the panel bounds the board (desktop);
+  // on a phone the sheet scrolls and every row shows. The map list calls it again when its panel resizes.
   function fit(): void {
     const list = [...rows.rows];
     for (const r of list) r.hidden = false;
     if (!body.isConnected || getComputedStyle(body).overflowY !== "hidden") return;
-    const avail = body.clientHeight - you.getBoundingClientRect().height - ((body.querySelector(".mbd-local") as HTMLElement | null)?.offsetHeight ?? 0);
-    const rh = (list[0]?.getBoundingClientRect().height ?? 0) + 2;
+    const avail = body.clientHeight - ((body.querySelector(".mbd-local") as HTMLElement | null)?.offsetHeight ?? 0);
+    const rh = list[0]?.getBoundingClientRect().height ?? 0;
     if (!rh) return;
     const n = Math.max(1, Math.floor(avail / rh));
     list.forEach((r, i) => (r.hidden = i >= n));

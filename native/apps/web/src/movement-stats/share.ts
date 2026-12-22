@@ -1,6 +1,7 @@
-// Last jump (!ljlast, Settings → HUD → Longjump stats): the last clean jump as a card to copy or save. Local only: no
+// Last jump (!ljlast, Settings → Trainer & stats → Longjump stats): the last clean jump as a card to copy or save. Local only: no
 // submission, no network broadcast, no Discord posting; the player shares it themselves.
 import { h } from "../ui/dom";
+import { icon } from "../ui/icons";
 import { dismissOutside } from "../ui/dismiss";
 import { guardSideMouseButtons } from "../binds";
 import { toast } from "../notify";
@@ -71,7 +72,7 @@ let open: HTMLDialogElement | null = null;
 
 /** The Last jump dialog: the card, Copy image and Save image. Play pauses under it, as under !ssj. */
 export function openLastJump(): void {
-  if (!last) { toast("No jump yet. Turn on Longjump stats in Settings → HUD, then land a clean, same-height jump.", { ms: 5000 }); return; }
+  if (!last) { toast("No jump yet. Turn on Longjump stats in Settings → Trainer & stats, then land a clean, same-height jump.", { ms: 5000 }); return; }
   if (open) return;
   const result = structuredClone(last);
   const relock = !!document.pointerLockElement || takeFreeCursor();
@@ -113,7 +114,7 @@ export function openLastJump(): void {
   }) }, "Save image");
   const close = () => ((viaClick = true), d.close());
   d.append(
-    h("header.acct-head", null, h("h2", null, "Last jump"), h("button.acct-close", { type: "button", "aria-label": "Close", onclick: close }, "×")),
+    h("header.acct-head", null, h("h2", null, "Last jump"), h("button.acct-close", { type: "button", "aria-label": "Close", onclick: close }, icon("close"))),
     h("div.acct-body", null, shot, h("div.lj-actions", null, copy, save, status)),
   );
   void jumpCard(result).then((canvas) => {

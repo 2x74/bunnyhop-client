@@ -5,6 +5,7 @@ import { GIFTER_BOW, GIFTER_PATH, GIFTER_TIERS } from "../creators";
 import { GIFT_MAX_RECIPIENTS, type GiftPreview, type GiftTarget, type GiftWallet } from "../gifting";
 import { me, refreshMyProfile, accountGeneration, onAccountChange } from "./account-state";
 import { h } from "./dom";
+import { icon } from "./icons";
 import { profileWriteGuard } from "./profile-write";
 import { dismissOutside } from "./dismiss";
 
@@ -42,6 +43,9 @@ function rememberGift(key: string, operation: { id: string; maxCost: number } | 
     else sessionStorage.removeItem(`bunnyhop:gift:${key}`);
   } catch { /* In-memory fallback. */ }
 }
+
+/** What to say when something failed: the server's words or this dialog's own; never a browser's ("Failed to fetch"). */
+const said = (e: unknown, otherwise: string): string => (e instanceof ApiError || (e instanceof Error && e.constructor === Error) ? e.message : otherwise);
 
 /** A server-priced confirmation, never a gift on the first click. */
 export function openGiftDialog(o: GiftDialogOptions = {}): void {
@@ -87,7 +91,7 @@ export function openGiftDialog(o: GiftDialogOptions = {}): void {
     h("div.gift-stepper", null, h("button.btn", { type: "button", "aria-label": "One fewer", onclick: () => step(-1) }, "−"), quantity, h("button.btn", { type: "button", "aria-label": "One more", onclick: () => step(1) }, "+")));
   const choose = h("button.btn.primary", { type: "button" }, "Continue");
   const send = h("button.btn.primary", { type: "button", hidden: true }, "Send gift");
-  const close = h("button.acct-close", { type: "button", "aria-label": "Close", onclick: () => { if (!busy) dialog.close(); } }, "×");
+  const close = h("button.acct-close", { type: "button", "aria-label": "Close", onclick: () => { if (!busy) dialog.close(); } }, icon("close"));
   const target = (): GiftTarget => {
     if (mode.value === "direct" && o.recipientId) return { mode: "direct", recipientId: o.recipientId };
     if (mode.value === "lobby" && o.roomId) return { mode: "lobby", roomId: o.roomId };
@@ -164,7 +168,7 @@ export function openGiftDialog(o: GiftDialogOptions = {}): void {
       status.textContent = ok ? "" : preview.eligibleCount === 0 ? (wanted.mode === "direct" ? "They can't get a gift: they're already a supporter or not eligible." : "Nobody can get a gift right now. Supporters are skipped.") : preview.eligibleCount < preview.cost ? `Only ${preview.eligibleCount} player${preview.eligibleCount === 1 ? " is" : "s are"} eligible. Choose fewer gifts.` : `Not enough credits: you have ${preview.credits}.`;
       if (!send.hidden) send.focus();
     } catch (error) {
-      status.textContent = error instanceof Error ? error.message : "Couldn't review this gift. Try again.";
+      status.textContent = said(error, "Couldn't check this gift. Try again.");
     } finally { setBusy(false); }
   });
   send.addEventListener("click", async () => {
@@ -236,13 +240,14 @@ export function openGiftDialog(o: GiftDialogOptions = {}): void {
     if (!u) throw new Error("Connect to your account to use gifting.");
     if(!currentAccount()||!dialog.isConnected)return;
     userId = u.id;write=profileWriteGuard(userId);
-    const w = await api.giftWallet();
+    const w = (await api.giftWallet()) as GiftWallet | null;
+    if (!w) throw new Error("Couldn't load your gift credits. Close this and try again.");
     if (!dialog.isConnected || !currentAccount()) return;
     showWallet(w);
     controls.disabled = false;
     invalidate();
     status.textContent = reviewed || wallet?.credits ? "" : "No gift credits yet. Every full $5 you give after your first $5 is one.";
-  }).catch((error: unknown) => { if (dialog.isConnected) status.textContent = error instanceof Error ? error.message : "Couldn't load your gift credits."; });
+  }).catch((error: unknown) => { if (dialog.isConnected) status.textContent = said(error, "Couldn't load your gift credits. Close this and try again."); });
 }
 
 /**

@@ -9,7 +9,7 @@ import type { KnifeDef } from "../knives/types";
 import type { VmRig } from "../rig";
 import { liveCharmAnchors, liveDesign, liveMeshes } from "../hilts/live/index";
 import { charmFit, charmHang, charmPlaces, sampleTri, setHiltCharmAnchors, type CharmFit, type CharmHang } from "./anchors";
-import { charmClamp } from "./places";
+import { charmClamp, tieOf } from "./places";
 import { PointCloud, type CloudInput, type Collider, type V3 } from "./physics";
 import { CharmRig, charmOptions, type CharmInput } from "./rig";
 
@@ -50,6 +50,8 @@ export class KnifeCharm {
   private colliders: Collider[] = [];
   /** What the charm rests against (anchors.ts CharmFit.solid / hands), in the knife's frame; this frame's list. */
   private solid: PointCloud | null = null;
+  /** The knot's side in a right hand (+1 left of the knife, beside the fingers; 0: the pommel, or a knot on the far side). */
+  private side = 0;
   private hands: PointCloud | null = null;
   private clouds: CloudInput[] = [];
   private Ei = new Float32Array(12);
@@ -95,6 +97,7 @@ export class KnifeCharm {
     const fit = this.fit;
     this.hang = charmHang(fit, this.rig.pommel);
     this.hangKey = key;
+    this.side = this.hang === fit.guard && Math.abs(tieOf(this.knife?.id).guard.turn ?? 0) < 90 ? 1 : 0;
     this.rig.setMount(this.hang.mount);
     this.rig.reset();
     return this.hang;
@@ -154,7 +157,7 @@ export class KnifeCharm {
       if (c.b && c.boneB) concat(M, 0, W, r.bone(c.boneB) * 12, this.C, 0);
       out.push({ a: pa, b: c.b ? xf(this.C, c.b) : null, r: c.r });
     }
-    this.rig.update(dt, s, { bone: this.E, at: hang.at, colliders: out, clouds }, clock);
+    this.rig.update(dt, s, { bone: this.E, at: hang.at, colliders: out, clouds, side: held ? (left ? -this.side : this.side) : 0 }, clock);
   }
 
   /** Before the viewmodel's scene renders: the eye's frame -> world (camera * conv), the knife's material. */

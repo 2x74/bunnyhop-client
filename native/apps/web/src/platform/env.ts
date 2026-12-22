@@ -15,7 +15,7 @@ export const WAVEDASH_GAME_URL = "https://wavedash.com/games/bunnyhop-lol";
  * The site's own root-relative paths the game asks for: the API, map index / zones / tutorial data, map files and
  * images. Anything else root-relative (the build's /assets, Wavedash's own /auth/..., /sw-embed.js) stays on the frame.
  */
-const SITE_PATH = /^\/(?:api\/|thumbs\/|icons\/|og\/|index\.json(?:$|\?)|[\w.-]+\.(?:bsp|zones\.json|tutorial\.json)(?:$|\?))/;
+const SITE_PATH = /^\/(?:api\/|thumbs\/|icons\/|og\/|index(?:-list|-art)?\.json(?:$|\?)|[\w.-]+\.(?:bsp|zones\.json|tutorial\.json)(?:$|\?))/;
 
 /**
  * A site path ("/thumbs/x.jpg", "/index.json", "/api/bsp/<sha>.bsp") as a URL that works in this build: unchanged on

@@ -6,7 +6,7 @@
 // so "f u c k", "Shi t", "N1gg3r", "niiiigger" and "fUCK" are caught while "Scunthorpe", "Nigel", "Dickens", "Assassin",
 // "Cocktail" and "Hancock" pass.
 
-import { ALLOW, BRAND, DIGIT_TERMS, INSIDE, LDNOOBW_EXCEPTIONS, PREFIXES, RESERVED, SEVERE, SKELETONS, SUFFIXES, WHOLE, WHOLE_ONLY, type Category } from "./blocklist";
+import { ALLOW, BRAND, DIGIT_TERMS, INSIDE, LDNOOBW_EXCEPTIONS, PREFIXES, RESERVED, SEVERE, SKELETONS, STRETCHED_OK, SUFFIXES, WHOLE, WHOLE_ONLY, type Category } from "./blocklist";
 import { LDNOOBW_EN } from "./ldnoobw-en";
 
 /** A term as a pattern that sees through stretched letters: any run of a single letter ("Niigger", "Shiiit"). A double
@@ -117,6 +117,8 @@ export function compileMatcher(o: MatchOptions): Matcher {
   const extraWhole = o.extra?.whole.length ? re(`^(?:${alt(o.extra.whole, strict)})$`) : NEVER;
   const ld = o.ldnoobw ? LDNOOBW_SET : new Set<string>();
 
+  const isWhole = (f: string) => WHOLE_RE.test(f) && !STRETCHED_OK.test(f);
+
   const word = (w: string): boolean => {
     // A number tacked on doesn't hide a whole-word term ("R4pe67", "Nazi88"): check the word without it too.
     const core = w.replace(/[0-9]+$/, "");
@@ -126,7 +128,7 @@ export function compileMatcher(o: MatchOptions): Matcher {
     // Vowel-dropped / digit-masked slurs (blocklist.ts SKELETONS), like SEVERE: every filter level.
     if (SKELETONS.some((s) => (s.raw ? s.re.test(w) : severe.map(allowed).some((f) => s.re.test(f))))) return true;
     if (plain.map(allowed).some((f) => INSIDE_RE.test(f) || extraInside.test(f))) return true;
-    if (plain.some((f) => WHOLE_RE.test(f) || extraWhole.test(f) || ld.has(f))) return true;
+    if (plain.some((f) => isWhole(f) || extraWhole.test(f) || ld.has(f))) return true;
     return ld.has(w.replace(/[^a-z0-9]/g, ""));
   };
   const phrase = (joined: string): boolean => {
@@ -153,7 +155,7 @@ export function compileMatcher(o: MatchOptions): Matcher {
       // the whole name with separators squeezed out: "S.E.X", "N4z_1", "Mod Team", and admin terms anywhere
       const squashed = flat.join("");
       const { plain, severe } = readings(squashed);
-      if (plain.some((f) => WHOLE_RE.test(f) || RESERVED_RE.test(f) || extraWhole.test(f) || ld.has(f) || WHOLE_ONLY.includes(f))) return true;
+      if (plain.some((f) => isWhole(f) || RESERVED_RE.test(f) || extraWhole.test(f) || ld.has(f) || WHOLE_ONLY.includes(f))) return true;
       if (severe.some((f) => extraInside.test(f))) return true;
       if (DIGIT_TERMS.some((d) => squashed.includes(d))) return true; // "1488", "Clan 14 88", "rule34"
       // brand impersonation: "BunnyHop.lol", "Bunnyh0p lol"

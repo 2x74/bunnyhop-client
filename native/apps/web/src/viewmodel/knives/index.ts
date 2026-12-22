@@ -7,6 +7,7 @@
 //
 // Each file: knives/<id>.ts (mesh builder in the knife-local frame, first-person hold, per-action pose, pivots).
 
+import { brush } from "./brush";
 import { bunnyfly } from "./bunnyfly";
 import { candycane } from "./candycane";
 import { carrot } from "./carrot";
@@ -14,18 +15,21 @@ import { carrotBayonet } from "./carrotbayonet";
 import { cleaver } from "./cleaver";
 import { daikon } from "./daikon";
 import { golden } from "./golden";
+import { hammer } from "./hammer";
 import { karrotbit } from "./karrotbit";
 import { leek } from "./leek";
 import { parsnip } from "./parsnip";
 import { radish } from "./radish";
+import { snips } from "./snips";
+import { spoon } from "./spoon";
 import { sprouts } from "./sprouts";
 import { thistle } from "./thistle";
 import { thornback } from "./thornback";
 import { whirligig } from "./whirligig";
 import type { KnifeDef } from "./types";
 
-// Catalogue order (progression.ts), the Supporter knives last.
-export const KNIVES: readonly KnifeDef[] = [carrot, carrotBayonet, parsnip, karrotbit, radish, cleaver, bunnyfly, daikon, candycane, golden, whirligig, thornback, thistle, leek, sprouts];
+// Catalogue order (progression.ts, item-set.ts).
+export const KNIVES: readonly KnifeDef[] = [carrot, carrotBayonet, parsnip, karrotbit, radish, cleaver, bunnyfly, daikon, candycane, golden, whirligig, thornback, thistle, leek, sprouts, spoon, hammer, brush, snips];
 
 const byId = new Map(KNIVES.flatMap((k) => [[k.id, k] as const, [k.cosmeticId, k] as const]));
 

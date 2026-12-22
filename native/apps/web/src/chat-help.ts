@@ -174,7 +174,7 @@ const TOPICS: readonly Topic[] = [
     names: ["replays", "replay", "watch", "ghost", "ghosts", "closest", "closestpos"],
     lines: () => [
       "Every finished run has a replay: V right after it, or Esc → Leaderboard → Watch. In servers, !spec (N) watches a player live.",
-      "While you run with a ghost, the split shows your time against it and the number beside your speed how much faster or slower you are, both at the closest point on its route. Settings → Ghost picks the ghost.",
+      "While you run with a ghost, the split shows your time against it and the number beside your speed how much faster or slower you are, both at the closest point on its route. Settings → Ghosts & players picks the ghost.",
     ],
   },
   {

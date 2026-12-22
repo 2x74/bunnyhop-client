@@ -1,5 +1,6 @@
 import type { HexGlowColor } from "../player/glow-config";
 import { h } from "./dom";
+import { icon } from "./icons";
 import { hexToHsv, hsvToHex, pickerHex } from "./glow-color-model";
 import "./account.css";
 import "./glow-color-picker.css";
@@ -106,7 +107,7 @@ export function glowColorPicker(options: PickerOptions): HTMLDialogElement {
     error,
     h("div.gc-actions", null, h("button.btn", { type: "button", onclick: close }, "Cancel"), apply),
   );
-  dialog.append(h("header.acct-head", null, h("h2", { id: `${id}-title` }, options.title ?? "Glow colour"), h("button.acct-close", { type: "button", "aria-label": "Close color picker", onclick: close }, "×")), form);
+  dialog.append(h("header.acct-head", null, h("h2", { id: `${id}-title` }, options.title ?? "Glow colour"), h("button.acct-close", { type: "button", "aria-label": "Close color picker", onclick: close }, icon("close"))), form);
   dialog.addEventListener("keydown", event => event.stopPropagation());
   dismissOutside(dialog, close);
   dialog.addEventListener("close", () => { options.closed(); dialog.remove(); }, { once: true });

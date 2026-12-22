@@ -2,9 +2,9 @@
 // Esc pause / resume, and the leave-page guard against Ctrl+W.
 //
 // Resume (Play / Resume / Esc on the pause menu / clicking the menu backdrop or the "Click to resume" veil):
-//  - With user activation (a click): fullscreen on <html> (Settings → Graphics → Fullscreen when playing, default on;
-//    menus, the map browser and the replay viewer are overlays, so they stay fullscreen too), then
-//    navigator.keyboard.lock(LOCK_KEYS) (Chromium; only active while fullscreen), then pointer lock.
+//  - Pointer lock, then with user activation (a click) fullscreen on <html> (Settings → Graphics → Fullscreen when
+//    playing, default on; menus, the map browser and the replay viewer are overlays, so they stay fullscreen too), then
+//    navigator.keyboard.lock(LOCK_KEYS) (Chromium; only active while fullscreen). In that order: play-enter.ts.
 //  - Pointer lock can be refused: Esc is not user activation, so once the browser itself released the lock (native
 //    Esc) a request from an Esc keydown fails, and Chrome refuses every request for ~1 s after the player leaves the
 //    lock. Then the pause menu closes onto a "Click to resume" veil (a click anywhere resumes, Esc brings the menu
@@ -34,9 +34,11 @@
 // zoom and passive (compositor) scrolling. OS-level zoom (macOS "Use scroll gesture with modifier keys to zoom")
 // happens before the browser and can't be blocked from a page.
 
-import type { Input } from "./input";
+import { guardBrowserKeys } from "./browser-keys";
+import { isTextField, type Input } from "./input";
 import type { GuardAction } from "./run-guard";
 import { setPauseMenuVisible } from "./menu";
+import { enterPlay, isSafari } from "./play-enter";
 import { h } from "./ui/dom";
 import { keyLabel, prefs } from "./ui/settings";
 
@@ -115,6 +117,7 @@ export function initPlayLock(input: Input): void {
   document.addEventListener("fullscreenchange", onFullscreenChange);
   // Window capture: before the game's and the replay viewer's own key handlers.
   addEventListener("keydown", onKeyDown, true);
+  guardBrowserKeys(window, locked, () => isTextField(document.activeElement));
   // In-app navigations come from menu clicks / Enter; the leave guard lets those through.
   const gesture = (e: Event) => {
     if (!locked() && !(e instanceof KeyboardEvent && e.key !== "Enter" && e.key !== " ")) S.lastUiGesture = performance.now();
@@ -164,14 +167,14 @@ export async function resumePlay(): Promise<void> {
   const input = S.input;
   if (!input || input.locked) return;
   clearTimeout(S.retry);
-  // Fullscreen needs user activation (a click / Enter; Esc doesn't count): ask first, in the same task, then lock the
-  // pointer (Chromium grants that after a fullscreen request in the same click; Firefox needs the same handler).
-  if (activated()) enterFullscreen();
+  // The mouse, then fullscreen, which needs user activation (a click / Enter; Esc doesn't count): play-enter.ts.
+  const enter = () =>
+    enterPlay({ fullscreenFirst: isSafari(navigator.userAgent), lock: () => input.lock(), locked: () => input.pointerLocked, fullscreen: () => void (activated() && enterFullscreen()) });
   const lostAt = S.lockLostAt;
-  if (await input.lock()) return;
+  if (await enter()) return;
   showVeil();
   const since = performance.now() - lostAt;
-  if (since < RELOCK_COOLDOWN_MS) S.retry = window.setTimeout(() => veilUp() && void input.lock(), RELOCK_COOLDOWN_MS - since);
+  if (since < RELOCK_COOLDOWN_MS) S.retry = window.setTimeout(() => veilUp() && void enter(), RELOCK_COOLDOWN_MS - since);
 }
 
 // ---------------------------------------------------------------------------------------------

@@ -166,6 +166,7 @@ export function profileSocial(p: Profile) {
     counts,
     rel: () => followState(id),
     followControl,
+    canMessage: () => !!friendsView()?.canMessage && !blocked,
     signedIn: () => !!you || !!friendsView(),
     blocked: () => blocked,
     setBlocked: (on: boolean) => void setBlocked(on),

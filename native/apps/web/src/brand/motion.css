@@ -1,0 +1,100 @@
+/* The mark in motion: the CSS-only pieces (brand/motion.ts has the rest). Transform and opacity only. Reduced motion is
+   off by the page's own rule (style.css), Potato below. */
+
+/* ---- the loader (motion.ts hopLoader): the mark, dim; each arch lights as the ball goes over it, then one long hop back.
+   1em = the name's em, so its font size sets it. */
+.hop-loader { position: relative; width: 1.075em; height: 0.708em; color: var(--accent); }
+.hop-loader svg { position: absolute; inset: 0; width: 100%; height: 100%; }
+.hl-base { position: absolute; inset: 0; opacity: 0.3; }
+.hl-go, .hl-go i { position: absolute; left: 0; bottom: 0; width: 0.14em; height: 0.14em; }
+.hl-go { margin-left: -0.07em; transform: translateX(1.0047em); }
+.hl-go i i { border-radius: 50%; background: var(--dot); transform-origin: 50% 100%; }
+@media (prefers-reduced-motion: no-preference) {
+  body:not(.potato) .hop-loader > svg { animation: hl-lit-0 1460ms infinite; }
+  body:not(.potato) .hop-loader > svg:nth-of-type(2) { animation-name: hl-lit-1; }
+  body:not(.potato) .hop-loader > svg:nth-of-type(3) { animation-name: hl-lit-2; }
+  body:not(.potato) .hl-go { animation: hl-go 1460ms linear infinite; }
+  body:not(.potato) .hl-go > i { animation: hl-up 1460ms infinite; }
+  body:not(.potato) .hl-go i i { animation: hl-squash 1460ms linear infinite; }
+}
+@keyframes hl-lit-0 { 0%, 0% { opacity: 0; } 7.53%, 78.08% { opacity: 1; } 100% { opacity: 0; } }
+@keyframes hl-lit-1 { 0%, 17.12% { opacity: 0; } 24.66%, 78.08% { opacity: 1; } 100% { opacity: 0; } }
+@keyframes hl-lit-2 { 0%, 37.67% { opacity: 0; } 45.21%, 78.08% { opacity: 1; } 100% { opacity: 0; } }
+@keyframes hl-go {
+  0% { transform: translateX(0.0593em); }
+  17.12% { transform: translateX(0.296em); }
+  37.67% { transform: translateX(0.5527em); }
+  61.64% { transform: translateX(0.8314em); }
+  100% { transform: translateX(0.0593em); }
+}
+@keyframes hl-up {
+  0% { transform: none; animation-timing-function: cubic-bezier(.333,.667,.667,1); }
+  8.56% { transform: translateY(-0.349em); animation-timing-function: cubic-bezier(.333,0,.667,.333); }
+  17.12% { transform: none; animation-timing-function: cubic-bezier(.333,.667,.667,1); }
+  27.4% { transform: translateY(-0.539em); animation-timing-function: cubic-bezier(.333,0,.667,.333); }
+  37.67% { transform: none; animation-timing-function: cubic-bezier(.333,.667,.667,1); }
+  49.66% { transform: translateY(-0.757em); animation-timing-function: cubic-bezier(.333,0,.667,.333); }
+  61.64% { transform: none; animation-timing-function: cubic-bezier(.333,.667,.667,1); }
+  80.82% { transform: translateY(-0.876em); animation-timing-function: cubic-bezier(.333,0,.667,.333); }
+  100% { transform: none; }
+}
+@keyframes hl-squash {
+  0%, 100% { transform: scale(1.28, .7); }
+  2.74%, 15.07% { transform: scale(.94, 1.08); }
+  17.12% { transform: scale(1.28, .7); }
+  19.86%, 35.62% { transform: scale(.94, 1.08); }
+  37.67% { transform: scale(1.28, .7); }
+  40.41%, 59.59% { transform: scale(.94, 1.08); }
+  61.64% { transform: scale(1.28, .7); }
+  64.38%, 97.95% { transform: scale(.94, 1.08); }
+}
+/* On the loading screen, over the name, while there is no progress to show (the line's own dot is off then). */
+.load-text > .hop-loader { font-size: 3.4rem; margin-bottom: 1.1rem; opacity: 0; transition: opacity 0.2s; }
+.loading:has(.load-bar.indeterminate) .hop-loader { opacity: 1; }
+.loading:not(:has(.load-bar.indeterminate)) .hop-loader * { animation: none !important; }
+
+/* ---- a personal best and the record (motion.ts bestBall, recordMark): the ball is the time's decimal point */
+.time-ball { position: absolute; width: 0; height: 0; }
+.time-ball > i { position: absolute; }
+.time-ball > i > i { position: absolute; left: -0.08em; bottom: 0; width: 0.16em; height: 0.16em; border-radius: 50%; background: #fff; box-shadow: 0 0.04em 0 rgba(0, 0, 0, 0.5); transform-origin: 50% 100%; }
+#hud-endcard.pb .time-ball > i > i { background: var(--amber); }
+.wr-mark { position: absolute; left: -1.375em; width: 1.075em; height: 0.708em; translate: 0 -100%; overflow: visible; filter: drop-shadow(0 0.04em 0 rgba(0, 0, 0, 0.5)); }
+
+/* ---- Play into a map (motion.ts leapIntoMap) */
+.leap-ball { position: fixed; z-index: calc(var(--z-overlay) + 3); pointer-events: none; }
+.leap-ball i { display: block; width: 100%; height: 100%; border-radius: 50%; background: var(--dot); }
+
+/* ---- nothing here (.rb-state.empty): the ball comes down on an empty floor, bounces out and rests. Couldn't load
+   (.load-failed): it hops for the next ledge and falls short; Try again throws it up there. */
+.rb-state:is(.empty, .load-failed)::before { content: ""; order: -2; width: 0.7rem; height: 0.7rem; border-radius: 50%; background: var(--dot); transform-origin: 50% 100%; margin-top: 2.2rem; }
+.rb-state:is(.empty, .load-failed)::after { content: ""; order: -1; width: 7rem; height: 2px; margin: -0.35rem 0 0.9rem; background: var(--line-2); }
+.rb-state.load-failed::after { margin-bottom: 1.8rem; background: linear-gradient(90deg, var(--line-2) 2.3rem, transparent 0 4.7rem, var(--line-2) 0); }
+.rb-state.load-failed::before { translate: 0 0.9rem; }
+@media (prefers-reduced-motion: no-preference) {
+  body:not(.potato) .rb-state.empty::before { animation: ball-drop 591ms both; }
+  body:not(.potato) .rb-state.load-failed::before { animation: ball-short-x 640ms linear both, ball-short-y 640ms both; }
+  body:not(.potato) .rb-state.load-failed.retry::before { animation: ball-out-x 200ms linear both, ball-out-y 200ms both; }
+}
+@keyframes ball-drop {
+  0% { opacity: 0; transform: translateY(-3.6rem); animation-timing-function: cubic-bezier(.333,0,.667,.333); }
+  29.52% { opacity: 1; transform: none; animation-timing-function: cubic-bezier(.333,.667,.667,1); }
+  47.94% { transform: translateY(-1.4rem); animation-timing-function: cubic-bezier(.333,0,.667,.333); }
+  66.35% { opacity: 1; transform: none; animation-timing-function: cubic-bezier(.333,.667,.667,1); }
+  77.35% { transform: translateY(-0.5rem); animation-timing-function: cubic-bezier(.333,0,.667,.333); }
+  88.36% { opacity: 1; transform: none; animation-timing-function: cubic-bezier(.333,.667,.667,1); }
+  94.18% { transform: translateY(-0.14rem); animation-timing-function: cubic-bezier(.333,0,.667,.333); }
+  100% { transform: none; }
+}
+/* (Along by translate, up and down by transform: the two halves of a hop need their own easing.) */
+@keyframes ball-short-x { 0% { translate: -4.6rem 0.9rem; } 42% { translate: -1.9rem 0.9rem; } 80%, 100% { translate: 0 0.9rem; } }
+@keyframes ball-short-y {
+  0% { transform: translateY(-0.9rem); animation-timing-function: cubic-bezier(.333,.667,.667,1); }
+  21% { transform: translateY(-2.1rem); animation-timing-function: cubic-bezier(.333,0,.667,.333); }
+  42% { transform: translateY(-0.9rem); animation-timing-function: cubic-bezier(.333,.667,.667,1); }
+  62% { transform: translateY(-2.5rem); animation-timing-function: cubic-bezier(.333,0,.667,.333); }
+  92% { transform: none; }
+  96% { transform: translateY(-0.12rem); }
+  100% { transform: none; }
+}
+@keyframes ball-out-x { from { translate: 0 0.9rem; } to { translate: 2.4rem 0.9rem; } }
+@keyframes ball-out-y { 0% { transform: none; animation-timing-function: cubic-bezier(.333,.667,.667,1); } 62% { transform: translateY(-2.4rem); animation-timing-function: cubic-bezier(.333,0,.667,.333); } 100% { transform: translateY(-0.9rem); } }

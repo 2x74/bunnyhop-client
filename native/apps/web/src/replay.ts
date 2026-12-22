@@ -92,7 +92,7 @@
 //                No version bump (older decoders stop before it); a malformed one is an error.
 //   loadout, continued  optional trailer after the segments, the last of all (absent when the loadout has nothing past
 //                packLoadout's fields): u32 "BHLX", str8 of loadout.ts packLoadoutExt (v0.0.43: the knife's charm and
-//                its options). Its own trailer so packLoadout's text, which every older reader drops past 200
+//                its options; v0.1.0: the accessory after them). Its own trailer so packLoadout's text, which every older reader drops past 200
 //                characters, never grows; at the end because older readers stop at the first magic they don't know
 //                in a trailer's place and ignore whatever follows the segments. Cosmetic: never verified, dropped
 //                when malformed, only read when the loadout trailer is there.
@@ -564,6 +564,12 @@ export class ReplayRecorder {
     if (this.forward[i] !== forward || this.side[i] !== side || this.buttons[i] !== buttons || this.yaw[i] !== yaw || this.pitch[i] !== pitch) {
       throw new Error(`replay: command at tick ${i} not representable (forward/side must be i16, yaw/pitch f32, buttons u32)`);
     }
+  }
+
+  /** Some recorded command holds one of the buttons in `mask`. */
+  pressed(mask: number): boolean {
+    for (let i = 0; i < this.n; i++) if (this.buttons[i] & mask) return true;
+    return false;
   }
 
   /** Folds recorded commands [from, to) into a run hash (run-hash.ts; run sessions, run-clock.ts). */

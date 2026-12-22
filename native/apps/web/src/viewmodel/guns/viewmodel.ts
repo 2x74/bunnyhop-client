@@ -9,7 +9,7 @@
 import * as THREE from "three";
 import { RobeSleeves } from "../robe-sleeves";
 import { playerUniforms, type PlayerUniforms } from "../../player/materials";
-import { colourway, paletteOf } from "../../player/bunny/palettes";
+import { setViewmodelOutfit, setViewmodelSleeve } from "../outfit";
 import { getLoadout, getOutfit, onLoadout, onOutfit } from "../../player/cosmetics";
 import { gloveStyle, type CosmeticLoadout, type GloveStyleId } from "../../loadout";
 import { applyLoadoutUniforms, NO_LOOK, sameLook, type MaterialLook } from "../finishes/shader";
@@ -147,10 +147,8 @@ export class GunViewmodel {
   }
 
   private applyColours(id: string | null | undefined): void {
-    const c = colourway(id);
-    const pal = paletteOf(c);
-    this.uniforms.uPalette.value.forEach((col, i) => col.set(pal[i]));
-    this.uniforms.uAccent.value.set(c.accent);
+    setViewmodelOutfit(this.uniforms, id);
+    setViewmodelSleeve(this.uniforms, this.loadout?.worn);
     this.robe.tones();
   }
 
@@ -169,6 +167,7 @@ export class GunViewmodel {
   }
 
   private refreshLook(force = false): void {
+    setViewmodelSleeve(this.uniforms, this.loadout.worn);
     // The first-person detail shading (finishes/detail.ts) on the gloves, as on the knife viewmodel.
     const look = applyLoadoutUniforms(this.uniforms, { ...this.loadout, finish: "fin-garden", hilt: undefined }, undefined, true);
     const camo = camoStyle(this.loadout.camo) ? this.loadout.camo! : null;

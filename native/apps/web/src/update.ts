@@ -16,6 +16,7 @@ import { appHref } from "./platform/navigation";
 import { api } from "./api";
 import { toast } from "./notify";
 import { allowLeave } from "./play-lock";
+import { CHUNK_ERROR } from "./start-error";
 import { selectedStyle } from "./ui/style-picker";
 import { compareVersions, STAGE, VERSION } from "./version";
 
@@ -101,9 +102,17 @@ export function reloadUrl(href = appHref(), style: string = selectedStyle()): st
   return u.toString();
 }
 
+/** A run upload is in flight (holdReload). */
+export const uploadInFlight = (): boolean => S.holds.size > 0;
+
+/** Before a page change: the uploads in flight, HOLD_MAX_MS at most. */
+export async function uploadsSettled(): Promise<void> {
+  if (S.holds.size) await Promise.race([Promise.allSettled([...S.holds]), new Promise((r) => setTimeout(r, HOLD_MAX_MS))]);
+}
+
 /** Reloads into the new build (after any upload in flight, HOLD_MAX_MS at most). */
 export async function reload(): Promise<void> {
-  if (S.holds.size) await Promise.race([Promise.allSettled([...S.holds]), new Promise((r) => setTimeout(r, HOLD_MAX_MS))]);
+  await uploadsSettled();
   allowLeave(); // a deliberate navigation: no "Leave site?" prompt
   const url = reloadUrl();
   if (url === appHref()) location.reload();
@@ -161,7 +170,7 @@ export function initUpdateCheck(): void {
 /** Chunk load failures: Vite's preload helper, and dynamic imports rejected by the browser (Chromium, Firefox, Safari). */
 export function isChunkLoadError(e: unknown): boolean {
   const m = e instanceof Error ? e.message : typeof e === "string" ? e : "";
-  return /Failed to fetch dynamically imported module|error loading dynamically imported module|Importing a module script failed|Unable to preload CSS|Failed to load module script/i.test(m);
+  return CHUNK_ERROR.test(m);
 }
 
 const CHUNK_RELOAD_KEY = "bh_chunk_reload";

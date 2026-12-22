@@ -1,0 +1,62 @@
+/* A world record you lost (social/lost-records.ts): one slab in the menu, like a notice (notify.css), in the page's flow. */
+.lost-slot[hidden] { display: none; }
+.lost-note {
+  position: relative; display: grid; grid-template: "art what what" "art map acts" "art time acts" / auto minmax(0, 1fr) auto; align-items: center; gap: 0.1rem 0.8rem;
+  padding: 0.7rem 0.75rem; border-radius: var(--r-2); background: var(--ink-1); color: var(--cream); text-shadow: none;
+  animation: lost-in 0.24s var(--ease-glide) both;
+}
+.lost-note.many { grid-template: "art what what" "art map acts" / auto minmax(0, 1fr) auto; }
+.lost-note p { margin: 0; min-width: 0; }
+.lost-note .run-art { grid-area: art; width: 5.8rem; }
+.lost-what { grid-area: what; padding-right: 1.6rem; font-size: var(--fs-sm); font-weight: 600; display: flex; gap: 0.3em; white-space: nowrap; }
+.lost-what b { min-width: 0; font-weight: 700; overflow: hidden; text-overflow: ellipsis; }
+.lost-what span { flex: none; }
+.lost-map { grid-area: map; }
+.lost-time { grid-area: time; font-variant-numeric: tabular-nums; }
+.lost-map, .lost-time { display: flex; align-items: baseline; gap: 0.45rem; font-size: var(--fs-sm); color: var(--dim); }
+.lost-map > :first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lost-map b { color: var(--text); font-weight: 650; }
+.lost-map small { flex: none; font-size: var(--fs-xs); }
+.lost-time span { white-space: nowrap; }
+.lost-time b { color: var(--wr); font-weight: 700; }
+.lost-acts { grid-area: acts; display: flex; gap: 0.35rem; align-self: end; }
+.lost-x { position: absolute; top: 0.3rem; right: 0.3rem; display: inline-flex; padding: 0.4rem; border: 0; border-radius: var(--r-1); background: none; color: var(--dim); cursor: pointer; }
+.lost-x:hover, .lost-x:focus-visible { color: var(--text); }
+.lost-x:focus-visible { outline: 2px solid var(--amber); }
+@keyframes lost-in { from { opacity: 0; transform: translateY(6px); } }
+@media (prefers-reduced-motion: reduce) { .lost-note { animation: none; } }
+body.potato .lost-note { animation: none; }
+
+/* The pause menu's rail is narrow: the buttons go under the words. */
+.lost-pause { flex: none; margin: 0.4rem 0; }
+.lost-pause .lost-note { grid-template: "what what" "art map" "art time" "acts acts" / auto minmax(0, 1fr); background: var(--raise); }
+.lost-pause .lost-note.many { grid-template: "what what" "art map" "acts acts" / auto minmax(0, 1fr); }
+.lost-pause .lost-what { margin-bottom: 0.25rem; }
+.lost-pause .run-art { width: 4.2rem; }
+.lost-pause .lost-time span { font-size: var(--fs-xs); }
+.lost-pause .lost-acts { margin-top: 0.45rem; }
+.lost-pause .lost-acts .btn { flex: 1; }
+
+/* Home: on windows without the room to spare the notice takes the place of the list's last two records. */
+@media (min-width: 58.01rem) and (max-height: 1260px) {
+  #menu .home-right:has(> .lost-home:not([hidden])):not(:has(#home-daily)) .home-rec:nth-child(n + 5) { display: none; }
+  #menu .home-right:has(> .lost-home:not([hidden])):has(> #home-live:not([hidden])) #home-records .home-rec:nth-child(n + 3) { display: none; }
+}
+@media (min-width: 58.01rem) and (max-height: 980px) { #menu .home-right:has(> .lost-home:not([hidden])) #home-records .home-rec:nth-child(n + 5) { display: none; } }
+@media (min-width: 58.01rem) and (max-height: 860px) {
+  #menu .home-right:has(> .lost-home:not([hidden])) #home-records .home-rec:nth-child(n + 4) { display: none; }
+  #menu .home-right:has(> .lost-home:not([hidden])):not(:has(#home-daily)) #home-records .home-rec:nth-child(n + 3) { display: none; }
+  #menu .home-right:has(> .lost-home:not([hidden])):has(> #home-live:not([hidden])) #home-records { display: none; }
+}
+@media (min-width: 58.01rem) and (max-height: 760px) { #menu .home-right:has(> .lost-home:not([hidden])):not(:has(#home-daily)) #home-records .home-rec:nth-child(n + 2) { display: none; } }
+/* One column (phones): first under the menu, and the page's fade over the dock starts below it. */
+@media (max-width: 58rem) {
+  .lost-home { order: -1; width: 100%; max-width: 34rem; margin-top: -0.75rem; }
+  #menu.screen-home:has(.lost-home:not([hidden])) { mask-image: linear-gradient(#000 calc(100% - 4.4rem), transparent calc(100% - 3.4rem)); }
+}
+@media (max-width: 30rem) {
+  .lost-home .lost-note { gap: 0.1rem 0.6rem; padding: 0.6rem; }
+  .lost-home .run-art { width: 4.2rem; }
+  .lost-home .lost-acts .btn { padding-inline: 0.6em; }
+  .lost-home .lost-time span { font-size: var(--fs-xs); white-space: nowrap; }
+}

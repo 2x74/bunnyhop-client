@@ -1,5 +1,8 @@
 // Every sound the game plays: id -> bus, mix level and voice rules. The files themselves (variants, durations) come
 // from src/assets/audio/manifest.json (written by tools/audio/process.ts); ids missing there are silently skipped.
+//
+// Movement, menus, start, finish and records come in two sets (Settings → Audio → Game sounds): New (FELT, v0.1.0) and
+// Old. Everything else is the same in both.
 
 import type { BusId } from "./engine";
 
@@ -22,16 +25,23 @@ export type SfxId =
   | "water_exit"
   | "swim"
   // run feedback
+  | "restart"
   | "announcer_perfect"
   | "announcer_godlike"
   | "announcer_holyshit"
   | "start_beep"
+  | "speed_up"
   | "split"
+  | "split_ahead"
+  | "split_behind"
   | "finish"
   | "finish_pb"
   | "finish_wr"
+  | "place_up"
   | "rank_up"
   | "achievement"
+  | "achievement_rare"
+  | "unlock"
   | "level_up"
   // UI
   | "ui_hover"
@@ -46,6 +56,7 @@ export type SfxId =
   | "ui_switch"
   | "ui_open"
   | "ui_close"
+  | "map_open"
   | "countdown_tick"
   | "countdown_go"
   // notifications (notify/)
@@ -128,6 +139,83 @@ export interface SfxDef {
 
 const d = (bus: BusId, gain: number, max: number, jitter = 0, gap = 0): SfxDef => ({ bus, gain, max, jitter, gap });
 
+/**
+ * The New sounds' levels (files: sfx/felt, tools/audio/felt.ts), set against the ones they replace on K-weighted
+ * loudness: about level with them, the start 6 dB under, splits / confirm / switch / error 3 to 4 dB under, panels
+ * opening 3 dB over. The restart sits at -24 dB (the old one played at about -33).
+ */
+export const FELT: Partial<Record<SfxId, SfxDef>> = {
+  jump: d("sfx", 0.363, 2, 0.05, 0.05),
+  land_soft: d("sfx", 0.621, 2, 0.05, 0.05),
+  land_hard: d("sfx", 0.912, 2, 0.05, 0.1),
+  start_beep: d("sfx", 0.658, 1, 0, 0.1),
+  restart: d("sfx", 0.355, 1, 0.04, 0.15),
+  // Each 100 u/s in a run (hud.ts), off by default: no louder than the jump of a chained hop.
+  speed_up: d("sfx", 0.2, 1, 0, 0.1),
+  split: d("sfx", 0.72, 2, 0),
+  split_ahead: d("sfx", 0.586, 2, 0),
+  split_behind: d("sfx", 0.626, 2, 0),
+  finish: d("sfx", 0.502, 1, 0),
+  finish_pb: d("sfx", 0.99, 1, 0),
+  finish_wr: d("sfx", 0.963, 1, 0),
+  level_up: d("ui", 0.628, 1, 0, 1),
+  // What a run earned (hud/earned.ts), told apart by ear: places in wood, a title as three hops and a landing (cut to its
+  // picture: 170, 200 and 250 ms), a badge pinned on, a box opened. Until v0.1.0 a badge and an item shared the last one.
+  place_up: d("ui", 0.575, 1, 0, 0.5),
+  rank_up: d("ui", 0.954, 1, 0, 1),
+  achievement: d("ui", 0.957, 1, 0, 0.8),
+  achievement_rare: d("ui", 0.932, 1, 0, 0.8),
+  unlock: d("ui", 0.93, 1, 0, 0.8),
+  count_tick: d("ui", 0.316, 2, 0.01, 0.05),
+  stamp: d("ui", 0.293, 1, 0.04, 0.1),
+  toast_pop: d("ui", 0.317, 1, 0.04, 0.15),
+  ui_hover: d("ui", 0.639, 2, 0.005, 0.035),
+  ui_press: d("ui", 0.592, 2, 0.03, 0.03),
+  ui_confirm: d("ui", 0.489, 1, 0, 0.05),
+  ui_back: d("ui", 0.624, 1, 0.02, 0.05),
+  ui_switch: d("ui", 0.45, 2, 0.01, 0.03),
+  ui_open: d("ui", 0.587, 1, 0.03, 0.12),
+  ui_error: d("ui", 0.854, 1, 0, 0.3),
+  map_open: d("ui", 0.945, 1, 0, 0.5),
+};
+
+export type SoundSet = "new" | "old";
+export const SOUND_SETS: [SoundSet, string][] = [
+  ["new", "New"],
+  ["old", "Old"],
+];
+
+/** What a set plays for an id it has no file for: another sound of that set at a level and pitch. */
+export interface StandIn {
+  id: SfxId;
+  gain: number;
+  rate: number;
+}
+const as = (id: SfxId, gain = 1, rate = 1): StandIn => ({ id, gain, rate });
+export const STAND_INS: Record<SoundSet, Partial<Record<SfxId, StandIn>>> = {
+  new: {
+    ui_close: as("ui_open", 1, 0.85),
+    ui_click: as("ui_press"),
+    // A map card: the press knocked on the way down, this one answers a little higher.
+    ui_card: as("ui_press", 0.7, 1.25),
+    // The camera settling into first person on arrival.
+    ui_land: as("ui_press", 0.8, 0.7),
+  },
+  // Exactly what played before there were two sets.
+  old: {
+    restart: as("teleport", 0.18, 1.25),
+    split_ahead: as("split", 1, 1.1225),
+    split_behind: as("split", 1, 0.8909),
+    map_open: as("ui_land", 0.55),
+    // (New with the New sounds, off by default: the counter's tick.)
+    speed_up: as("count_tick", 1.6),
+    // An item and a rare badge played the achievement's sound, as they still do here; places gained are new.
+    unlock: as("achievement"),
+    achievement_rare: as("achievement"),
+    place_up: as("level_up", 0.5, 1.12),
+  },
+};
+
 export const SFX: Record<SfxId, SfxDef> = {
   jump: d("sfx", 0.3, 2, 0.06, 0.05),
   land_soft: d("sfx", 0.45, 2, 0.06, 0.05),
@@ -150,9 +238,16 @@ export const SFX: Record<SfxId, SfxDef> = {
   announcer_holyshit: d("sfx", 0.85, 1),
   start_beep: d("sfx", 0.5, 1, 0, 0.1),
   split: d("sfx", 0.55, 2, 0),
+  restart: FELT.restart!,
+  speed_up: FELT.speed_up!,
+  split_ahead: FELT.split_ahead!,
+  split_behind: FELT.split_behind!,
   finish: d("sfx", 0.7, 1, 0),
   finish_pb: d("sfx", 0.8, 1, 0),
   finish_wr: d("sfx", 0.85, 1, 0),
+  place_up: FELT.place_up!,
+  achievement_rare: FELT.achievement_rare!,
+  unlock: FELT.unlock!,
   rank_up: d("ui", 0.75, 1, 0, 1),
   achievement: d("ui", 0.75, 1, 0, 1),
   level_up: d("ui", 0.75, 1, 0, 1),
@@ -178,6 +273,7 @@ export const SFX: Record<SfxId, SfxDef> = {
   // 180 ms band-passed wind puff for screens opening; ui_close is it reversed.
   ui_open: d("ui", 0.17, 1, 0.03, 0.12),
   ui_close: d("ui", 0.17, 1, 0.03, 0.12),
+  map_open: FELT.map_open!,
   countdown_tick: d("ui", 0.5, 1, 0),
   countdown_go: d("ui", 0.6, 1, 0),
   // Notification accents: quiet (around footstep level, under chat / clicks and well under the fanfares they sit with).
@@ -255,6 +351,11 @@ export const SFX: Record<SfxId, SfxDef> = {
 };
 
 export const SFX_IDS = Object.keys(SFX) as SfxId[];
+
+/** Level and voice rules of a sound in a set. */
+export const soundDef = (id: SfxId, set: SoundSet): SfxDef => (set === "new" ? FELT[id] : undefined) ?? SFX[id];
+/** Only one set plays these: their files load with that set. */
+export const inSets = (id: SfxId): boolean => !!FELT[id] || !!STAND_INS.new[id];
 
 /** Walkable surface classes (footsteps). */
 export type Surface = "concrete" | "metal" | "wood" | "grass" | "tile" | "water";

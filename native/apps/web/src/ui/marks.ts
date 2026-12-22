@@ -3,6 +3,7 @@
 // file just draws them. Styles: ./marks.css.
 
 import "./marks.css";
+import { keepShining } from "./shine";
 import "./name-fonts.css";
 import { nameFontOf, nameStyleShown } from "../supporter-looks";
 import { faceClasses, faceKey, nameFit } from "./name-fit";
@@ -28,6 +29,8 @@ import {
 } from "../creators";
 import { h } from "./dom";
 import { LIVE_PLATFORM_NAME, type LiveStream } from "../live";
+
+if (typeof document !== "undefined" && typeof document.addEventListener === "function") keepShining(document);
 
 const svg = (inner: string) => `<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">${inner}</svg>`;
 

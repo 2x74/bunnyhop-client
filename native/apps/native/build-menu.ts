@@ -50,8 +50,8 @@ if (scripts.length !== 1) throw new Error(`Expected one inline menu script; got 
 // rather than asking WKWebView to load a local directory or a network stylesheet.
 const flagsRoot = resolve(dirname(Bun.resolveSync("flag-icons/package.json", root)), "css");
 /** Plain text: a third smaller than base64, and it compresses in the download. */
-const flagImage = async (path: string): Promise<string> => {
-  const svg = await Bun.file(resolve(flagsRoot, path)).text();
+const svgImage = async (file: string): Promise<string> => {
+  const svg = await Bun.file(file).text();
   const escaped = (char: string) => `%${char.charCodeAt(0).toString(16).padStart(2, "0")}`;
   return `data:image/svg+xml,${svg.trim().replace(/[%#"()\\\r\n\t]/g, escaped)}`;
 };
@@ -61,15 +61,16 @@ for (let index = 0; index < styles.length; index++) {
   const urls = [
     ...new Set([...styles[index].matchAll(/url\(["']?(\.\.\/flags\/[\w/.-]+\.svg)["']?\)/g)].map((match) => match[1])),
   ];
-  const images = new Map(await Promise.all(urls.map(async (path) => [path, await flagImage(path)] as const)));
+  const images = new Map(await Promise.all(urls.map(async (path) => [path, await svgImage(resolve(flagsRoot, path))] as const)));
   styles[index] = styles[index].replace(
     /url\(["']?(\.\.\/flags\/[\w/.-]+\.svg)["']?\)/g,
     (_, path: string) => `url("${images.get(path)}")`,
   );
-  // Supporter name fonts (web ui/name-fonts.css): about 180 KB of WOFF2, embedded like the flags.
+  // Supporter name fonts (web ui/name-fonts.css), the menu font and the wordmark (web ui/fonts.css), embedded like the
+  // flags.
   const fonts = [
     ...new Set(
-      [...styles[index].matchAll(/url\(["']?(\.\.\/assets\/name-fonts\/[\w-]+\.woff2)["']?\)/g)].map(
+      [...styles[index].matchAll(/url\(["']?(\.\.\/assets\/(?:name-)?fonts\/[\w-]+\.woff2)["']?\)/g)].map(
         (match) => match[1],
       ),
     ),
@@ -78,9 +79,13 @@ for (let index = 0; index < styles.length; index++) {
     const bytes = await Bun.file(resolve(root, "apps/web/src/ui", path)).arrayBuffer();
     styles[index] = styles[index].replaceAll(path, `data:font/woff2;base64,${Buffer.from(bytes).toString("base64")}`);
   }
+  // The mark behind the profile card (web ui/profile.css).
+  const mark = await svgImage(resolve(root, "apps/web/src/brand/mark-white.svg"));
+  styles[index] = styles[index].replace(/url\(["']?\.\.\/brand\/mark-white\.svg["']?\)/g, `url("${mark}")`);
   for (const match of styles[index].matchAll(/url\(([^)]*)\)/g)) {
     const url = match[1].trim().replace(/^["']|["']$/g, "");
-    if (!/^(?:data:|#|https:)/.test(url)) throw new Error(`Menu stylesheet contains an external asset: ${url}`);
+    // (`%23` is the `#` of a reference inside an SVG that is itself a data URL.)
+    if (!/^(?:data:|#|%23|https:)/.test(url)) throw new Error(`Menu stylesheet contains an external asset: ${url}`);
   }
 }
 // The shared screens write the address bar (/ranks, /gauntlets) for the website's sake. The native menu has no address

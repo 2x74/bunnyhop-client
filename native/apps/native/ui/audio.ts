@@ -1,6 +1,6 @@
 // Menu events use the host mixer, sharing the same buses and custom sound pack.
 import { send, state } from "./bridge";
-import { SFX } from "../../web/src/audio/catalog";
+import { SFX, STAND_INS, type SfxId, type SoundSet } from "../../web/src/audio/catalog";
 import { setNotifySound } from "../../web/src/notify";
 import type { AnnouncerEvent, AnnouncerLine } from "./audio-settings";
 import type { MusicEntry } from "../../web/src/audio/assets";
@@ -15,7 +15,24 @@ export const UI_CUES = [
   "ui_open",
   "ui_close",
   "ui_error",
+  "map_open",
 ] as const;
+/**
+ * The host has the website's Old sound set (Settings → Audio → Game sounds): what that set plays for a cue it has no
+ * file for.
+ */
+function sendCue(id: string, gain: number, rate: number): void {
+  const standIn = STAND_INS.old[id as SfxId];
+  const cue = standIn?.id ?? id;
+  const level = gain * (standIn?.gain ?? 1);
+  const pitch = rate * (standIn?.rate ?? 1);
+  send({
+    type: "audioCue",
+    id: cue,
+    gain: Math.max(0, Math.min(1, level)),
+    rate: Math.max(0.25, Math.min(4, pitch)),
+  });
+}
 let installed = false,
   lastHover: Element | null = null,
   lastAt = 0;
@@ -27,7 +44,7 @@ export function uiSound(id: unknown, gain = 1, rate = 1): void {
     !Number.isFinite(rate)
   )
     return;
-  send({ type: "audioCue", id, gain: Math.max(0, Math.min(1, gain)), rate: Math.max(0.25, Math.min(4, rate)) });
+  sendCue(id, gain, rate);
 }
 /** The website's key sound and perfect jump sound players (audio/keysounds.ts): the host plays them at their own volumes. */
 const feedbackPlayer = {
@@ -40,7 +57,7 @@ export const keySounds = feedbackPlayer;
 export const perfectSounds = feedbackPlayer;
 export function sfx(id: unknown, gain = 1, rate = 1): void {
   if (typeof id !== "string" || !Object.hasOwn(SFX, id) || !Number.isFinite(gain) || !Number.isFinite(rate)) return;
-  send({ type: "audioCue", id, gain: Math.max(0, Math.min(1, gain)), rate: Math.max(0.25, Math.min(4, rate)) });
+  sendCue(id, gain, rate);
 }
 export function announce(
   event: AnnouncerEvent,
@@ -121,7 +138,11 @@ export function installNativeUiAudio(): void {
 }
 
 // What the website's Settings → Audio reads from its audio engine; the host plays everything here.
-export const engine = { unlocked: true };
+export const engine = { unlocked: true, loaded: Promise.resolve(), sounds: "old" as SoundSet };
+/** Speed notes' preview in the website's Audio section. The row is left out here (settings-gates.ts). */
+export const runSounds = {
+  speed(_speed: number): void {},
+};
 export const classic = {
   get available(): boolean {
     return !!state.audio && !state.audio.error;

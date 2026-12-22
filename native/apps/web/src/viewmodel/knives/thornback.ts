@@ -92,8 +92,9 @@ export const thornback: KnifeDef = withHilt({
   // and its crown.
   hilt: { guard: "guard", muzzle: { role: "guard", alt: [ACCENT] }, grip: { role: "grip", alt: [GRIP_RIB] }, pommel: "pommel", nub: { role: "pommel", alt: [ACCENT] } },
   pivots: { guard: { p: [0, 0, 1.68], axis: [1, 0, 0] }, balance: { p: [0, 0, 3.2], axis: [1, 0, 0] } },
-  tp: { o: [3.16, -1.24, 1.34], z: [0.53, 0.1, -0.84], y: [1, 0, 0], s: 1.6 },
+  tp: { o: [4, -1.4, 0], z: [0.53, 0.1, -0.84], y: [1, 0, 0], s: 1.6 },
   hold: bayonetHold([0, 0, 0.12]),
+  habits: ["look", "regrip"],
   pose(action, t, s) {
     if (action === "idle") return idleSway(s, 1.1);
     if (action === "draw") {

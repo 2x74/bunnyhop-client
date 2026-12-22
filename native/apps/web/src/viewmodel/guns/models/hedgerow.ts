@@ -71,11 +71,11 @@ function build(k: KnifeCtx): void {
   const b0 = BACK0;
   // The grip: thin at the top (the firing index runs along it to the trigger), full depth below the guard where the
   // other three fingers wrap it (a palm swell), as two slabs (a notched outline doesn't cap as one).
-  slab(k, [along(b0, 0, -0.05), along(b0, -0.05, 0.35), [0.1, -0.45], [-0.08, -0.98], along(b0, 0.8, -0.05)], -0.6, 0.6, { paint: RECV_LO, part: PART.grip, round: 0.18, bevel: 0.14 });
-  slab(k, [along(b0, 0.7, -0.05), [-0.12, -0.92], along(b0, 0.85, GRIP_DEPTH), along(b0, GRIP_LEN, GRIP_DEPTH - 0.1), along(b0, GRIP_LEN, 0.05), along(b0, 1.5, -0.05)], -0.6, 0.6, { paint: RECV_LO, part: PART.grip, round: 0.25, bevel: 0.15 });
+  slab(k, [along(b0, 0, -0.05), along(b0, -0.05, 0.35), [0.1, -0.45], [-0.08, -0.98], along(b0, 0.8, -0.05)], -0.6, 0.6, { paint: RECV_LO, part: PART.grip, round: 0.04, bevel: 0.14, edge: false });
+  slab(k, [along(b0, 0.7, -0.05), [-0.12, -0.92], along(b0, 0.85, GRIP_DEPTH), along(b0, GRIP_LEN, GRIP_DEPTH - 0.1), along(b0, GRIP_LEN, 0.05), along(b0, 1.5, -0.05)], -0.6, 0.6, { paint: RECV_LO, part: PART.grip, round: [0.02, 0.02, 0.25, 0.25, 0.25, 0.25], bevel: 0.15 });
   if (fp) for (const y of [-1, 1]) slab(k, [along(b0, 1.3, 0.3), along(b0, 1.3, GRIP_DEPTH - 0.4), along(b0, GRIP_LEN - 0.3, GRIP_DEPTH - 0.4), along(b0, GRIP_LEN - 0.3, 0.3)], y > 0 ? 0.58 : -0.62, y > 0 ? 0.62 : -0.58, { paint: GRIP, part: PART.grip, round: 0.15, bevel: 0.02 });
-  guard(k, [[-0.85, 1.55], [-6.5, 1.25], [-6.6, -1.6], [-2.2, -1.0], [-0.9, -0.5]], 0.22, { paint: RECV_LO });
-  box(k, [-6.6, 0, -0.15], [0.35, 0.55, 1.75], { paint: PAD, round: 0.25 });
+  guard(k, [[-0.85, 1.55], [-8.5, 1.2], [-8.6, -1.7], [-2.2, -1.0], [-0.9, -0.5]], 0.22, { paint: RECV_LO });
+  box(k, [-8.6, 0, -0.25], [0.35, 0.55, 1.75], { paint: PAD, round: 0.25 });
   // --- The shell the left hand loads (Aux, hidden until a reload): red hull, brass base.
   lathe(k, [[1.6, 0.33], [1.72, 0.33], [1.72, 0.3], [2.85, 0.29], [2.9, 0.2]], { c: [0, TZ], paint: (i) => (i < 1 ? BRASS : HULL), sides: 10, bone: "Aux" });
 }
@@ -116,13 +116,15 @@ export const hedgerow: GunDef = {
     middle: { c: [64, 84, 64] },
     ring: { c: [68, 86, 64] },
     pinky: { c: [72, 86, 64] },
-    thumb: { c: [14, 40, 40], spread: -6 },
-    wrap: ["Index", "Middle", "Ring", "Pinky", "Thumb"],
+    // Along the near side of the fore-end, resting on it (tools/viewmodel/gun-thumb-fit.ts): it stood up beside it.
+    thumb: { c: [10, 10, 30], spread: -10 },
+    wrap: ["Index", "Middle", "Ring", "Pinky"],
     seat: -0.12,
   },
   places: {
     port: { o: [2.1, 0, -1.3], up: [1, 0, 0], fwd: [0, -1, 0.3] },
-    rack: { o: [3.2, 2.2, 1.3], up: [0, 0, 1], fwd: [1, 0, 0] },
+    // (Knuckles 45 deg across: the forearm comes from the lower left, not from the lens.)
+    rack: { o: [3.2, 2.2, 1.3], up: [0, 0, 1], fwd: [0.707, -0.707, 0] },
   },
   frame: { o: [16, -6.2, -6.0], a: [-1, 4, -4] },
   trigger: TRIGGER,

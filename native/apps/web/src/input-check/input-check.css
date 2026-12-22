@@ -21,7 +21,7 @@ dialog.acct-dialog.ic-dialog { width: min(38rem, 94vw); }
 .ic-row { padding: var(--sp-2) 0; border-top: 1px solid var(--line); display: flex; flex-direction: column; gap: 0.2rem; }
 .ic-row:first-child { border-top: 0; }
 .ic-row-head { display: flex; align-items: baseline; gap: var(--sp-2); flex-wrap: wrap; }
-.ic-state { font-size: var(--fs-xs); font-weight: 700; letter-spacing: 0.02em; text-transform: uppercase; color: var(--faint); min-width: 9.5em; }
+.ic-state { font-size: var(--fs-xs); font-weight: 700; color: var(--faint); min-width: 9.5em; }
 .ic-row[data-state="note"] .ic-state { color: var(--amber); }
 .ic-row[data-state="problem"] .ic-state { color: var(--loss); }
 .ic-row-text, .ic-row-advice { margin: 0; line-height: 1.4; }

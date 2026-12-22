@@ -17,7 +17,7 @@
 .fd-btn:hover, .fd-btn.on { color: var(--text); background: var(--ink-3); }
 .fd-btn:focus-visible { outline: none; box-shadow: var(--ring); }
 .fd-btn small { color: var(--gain); font-weight: 600; font-size: var(--fs-xs); }
-.fd-bell { width: 2.3rem; padding: 0; justify-content: center; }
+.fd-btn.fd-bell { width: 2.3rem; padding: 0; justify-content: center; }
 .fd-badge {
   min-width: 1.05rem; height: 1.05rem; padding: 0 0.28rem; box-sizing: border-box; border-radius: 0.55rem;
   background: var(--accent); color: var(--accent-ink); font-size: 0.66rem; font-weight: 800; line-height: 1.05rem; text-align: center;
@@ -115,7 +115,11 @@
 .fd-more summary { padding: 0.55rem 0.6rem; color: var(--dim); font-size: var(--fs-xs); font-weight: 650; cursor: pointer; list-style-position: inside; }
 .fd-more summary:hover { color: var(--text); }
 .fd-more .fd-list { padding: 0; }
-.fd-hide { display: flex; align-items: center; gap: 0.6rem; margin-top: auto; padding: 0.7rem 1rem 0.85rem; color: var(--dim); font-size: var(--fs-sm); cursor: pointer; }
+.fd-rec > .fd-act { margin-right: 0.5rem; }
+.fd-foot { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 0 1rem; margin-top: auto; padding: 0 1rem; color: var(--dim); font-size: var(--fs-sm); }
+.fd-hide { display: flex; align-items: center; gap: 0.6rem; padding: 0.7rem 0 0.85rem; cursor: pointer; }
+.fd-contact { white-space: nowrap; }
+.fd-contact .link-btn { padding: 0.3rem 0; font-size: inherit; color: var(--text); font-weight: 650; }
 
 .fd-tabs { display: flex; gap: 0.2rem; padding: 0 0.9rem 0.45rem; }
 .fd-tabs button { border: 0; background: none; color: var(--faint); font: inherit; font-size: var(--fs-xs); font-weight: 650; padding: 0.3rem 0.5rem; border-radius: var(--radius-sm); cursor: pointer; }
@@ -193,8 +197,11 @@ body.potato .pp-panel { animation: none; }
 .chat-friend { color: #9fd3ff; font-weight: 700; }
 
 @media (max-width: 40rem) {
-  .fd-friends > span, .fd-friends > small { display: none; }
-  .fd-friends { width: 2.3rem; padding: 0; justify-content: center; }
+  /* (.fd-btn: the open panel carries fd-friends too, and shrank to the button's width on a phone.) */
+  .fd-btn.fd-friends > span, .fd-btn.fd-friends > small { display: none; }
+  .fd-btn.fd-friends { width: 2.3rem; padding: 0; justify-content: center; }
+  /* The panel takes the width of the screen, past the speaker button it otherwise stops at. */
+  .fd-panel { width: calc(100vw - 1.4rem); margin-right: -2.95rem; }
 }
 
 /* A follow landing (social/land.ts): the seal stamped on the pressed button's corner, above every panel. */

@@ -15,6 +15,8 @@
 import { clampTier, MAX_TIER, TIERS, tierLabel, tierNum, type Tier } from "./tiers";
 import { earnsProgression, isStyleId, STYLE_DEFS } from "./styles";
 import { rankColorOf } from "./ranking";
+import { SET_ACHIEVEMENTS, type SetStats } from "./achievement-set";
+import { ITEM_SET } from "./item-set";
 
 // ---------------------------------------------------------------------------------------------
 // XP
@@ -231,6 +233,8 @@ export interface ProgressStats {
    * mapper's own. Never the player's own maps.
    */
   beatMapper?: number;
+  /** What the v0.1.0 achievements read (achievement-set.ts). Absent = nothing yet. */
+  set?: SetStats;
 }
 
 /**
@@ -914,6 +918,9 @@ ACHIEVEMENTS.push({
   progress: (s) => at(s.beatMapper ?? 0, 1),
 });
 
+// v0.1.0: the missing steps (achievement-set.ts).
+ACHIEVEMENTS.push(...SET_ACHIEVEMENTS);
+
 const ACH_BY_ID = new Map(ACHIEVEMENTS.map((a) => [a.id, a]));
 export const achievement = (id: string) => ACH_BY_ID.get(id) ?? null;
 
@@ -949,7 +956,7 @@ export function earnedAchievements(s: ProgressStats): string[] {
 // ---------------------------------------------------------------------------------------------
 // Cosmetics (all unlocked by playing; card editor + ghost settings)
 
-export type CosmeticSlot = "background" | "frame" | "title" | "ghost" | "trail" | "shape" | "outfit" | "knife" | "finish" | "glove" | "hilt" | "hat" | "body" | "camo" | "back" | "hop" | "charm";
+export type CosmeticSlot = "background" | "frame" | "title" | "ghost" | "trail" | "shape" | "outfit" | "knife" | "finish" | "glove" | "hilt" | "hat" | "body" | "camo" | "back" | "worn" | "hop" | "charm";
 
 /**
  * The first-person loadout slots (apps/web/src/loadout.ts): what you hold, what its blade is painted with, its hilt (one
@@ -1084,6 +1091,8 @@ export interface CosmeticDef {
   id: string;
   slot: CosmeticSlot;
   name: string;
+  /** One line on what it is (the tile's hover text in the Loadout), never how to get it. The v0.1.0 items have one. */
+  desc?: string;
   unlock: Unlock;
   /** Ghost / trail colour, or the swatch for card backgrounds and frames. */
   color?: string;
@@ -1859,6 +1868,9 @@ COSMETICS.push(
   // A four-leaf clover in green enamel in a thin gold rim.
   { id: "charm-clover", slot: "charm", name: "Clover", unlock: ach(SUPPORTER), color: "#3f9a4a" },
 );
+// v0.1.0: the worn slot (a tail, a sock, slippers, a scarf, leg warmers) and new hats, back items, knives, finishes and
+// charms. Names and how each is earned: item-set.ts, the one place to change either.
+COSMETICS.push(...ITEM_SET);
 for (const c of COSMETICS) if (c.slot === "hop" && c.set) {
   const st = SUPPORTER_SETS.find((x) => x.id === c.set);
   if (st && !st.items.includes(c.id)) (st.items as string[]).push(c.id);
@@ -1910,6 +1922,8 @@ export const DEFAULT_COSMETICS: Record<CosmeticSlot, string | null> = {
   camo: null,
   /** null = nothing on the bunny's back (v0.0.42; player/bunny/backs.ts). */
   back: null,
+  /** null = nothing worn (v0.1.0; player/bunny/wear.ts). */
+  worn: null,
   /** null = no hop effect (v0.0.42; player/hop-fx.ts). */
   hop: null,
   /** null = no charm on the knife (v0.0.43; viewmodel/charms/). */
@@ -2348,7 +2362,7 @@ export function cosmeticsProblem(raw: unknown, level: number, achievements: read
       continue;
     }
     if (!(slot in DEFAULT_COSMETICS)) return { slot, reason: "unknown slot" };
-    if (v === null && (slot === "title" || slot === "hat" || slot === "camo" || slot === "back" || slot === "hop" || slot === "charm")) continue;
+    if (v === null && (slot === "title" || slot === "hat" || slot === "camo" || slot === "back" || slot === "worn" || slot === "hop" || slot === "charm")) continue;
     const c = typeof v === "string" ? cosmetic(v) : null;
     // A staff item its sender doesn't hold reads exactly like an id that doesn't exist (staffItem).
     if (!c || c.slot !== slot || !listedFor(c, staff)) return { slot, reason: "unknown item" };

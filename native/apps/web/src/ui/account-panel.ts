@@ -13,6 +13,7 @@ import { emailSignIn, reloadWithToast } from "./account-email";
 import { nameField, NAME_LOCAL_KEY } from "./account-name";
 import { markPasswordReset, NO_RESET, passwordForm, passwordSignIn, takePasswordReset } from "./account-password";
 import { h } from "./dom";
+import { icon } from "./icons";
 import { cleanName, isDefaultName } from "../moderation/names";
 import { holdButton } from "./hold";
 import { nameAttrs, nameMarks } from "./marks";
@@ -59,7 +60,7 @@ export function openAccountPanel(section: AccountSection = null): void {
   open = d;
   const body = h("div.acct-body", null, h("p.dim", null, "Loading…"));
   d.append(
-    h("header.acct-head", null, h("h2", null, "Account"), h("button.acct-close", { type: "button", "aria-label": "Close", onclick: () => d.close() }, "×")),
+    h("header.acct-head", null, h("h2", null, "Account"), h("button.acct-close", { type: "button", "aria-label": "Close", onclick: () => d.close() }, icon("close"))),
     body,
   );
   d.showModal();

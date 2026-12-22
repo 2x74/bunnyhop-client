@@ -9,7 +9,7 @@
 
 /* ---- toolbar */
 .mb-bar { display: flex; align-items: center; gap: var(--sp-2) var(--sp-5); flex-wrap: wrap; }
-.mb-search { position: relative; flex: 1 1 20rem; min-width: 0; display: flex; align-items: center; }
+.mb-search { position: relative; flex: 1 1 20rem; max-width: 34rem; min-width: 0; display: flex; align-items: center; }
 .mb-q { width: 100%; box-sizing: border-box; padding: 0.55rem 7rem 0.55rem 2.3rem; font-size: var(--fs-md); border-radius: var(--radius-sm); outline: none; }
 .mb-q::placeholder { color: var(--faint); }
 .mb-q::-webkit-search-cancel-button { -webkit-appearance: none; display: none; }
@@ -24,32 +24,35 @@
 .mb-tiers .mb-tier[class*=" t"] { color: var(--tc); }
 .mb-tiers .mb-tier.on { background: var(--raise-3); color: var(--text); }
 .mb-tiers .mb-tier.on[class*=" t"] { background: color-mix(in srgb, var(--tc) 26%, transparent); color: var(--text); }
-/* Set, sort and style: text menus at the end of the one toolbar row (no boxes; the chevron says it's a menu). */
-.mb-menus { display: flex; align-items: center; gap: 0.2rem 1.4rem; margin-left: auto; flex-wrap: wrap; }
-.mb-menus select { field-sizing: content; max-width: 14rem; padding: 0.4rem 1.3rem 0.4rem 0; border: 0; border-radius: 0; background-color: transparent; background-position: right 0 center; color: var(--cream-2); font-weight: 650; font-size: var(--fs-sm); }
-.mb-menus .mb-set { max-width: 17rem; }
-.mb-menus select:hover { background-color: transparent; color: #fff; }
-.mb-menus select:focus-visible { box-shadow: 0 2px 0 var(--amber); }
-.mb-menus .mb-stylesel { color: var(--cream); }
-/* The die (a random map from the list): an icon in the menus' colour. */
-.mb-random { display: inline-flex; align-items: center; padding: 0.35rem 0.1rem; border: 0; background: none; cursor: pointer; color: var(--cream-2); font-size: 1.15rem; line-height: 1; }
-.mb-random:hover { color: #fff; }
-.mb-random:focus-visible { box-shadow: 0 2px 0 var(--amber); outline: none; }
-/* The way to the gauntlets: a word like the menus beside it, with a chevron. */
-.mb-gauntlets { display: inline-flex; align-items: center; gap: 0.1rem; padding: 0.4rem 0; color: var(--cream-2); font-weight: 650; }
-.mb-gauntlets:hover { color: #fff; text-decoration: none; }
+/* Style and the die at the end of the row; the sets and the sort over the list: words (ui/style-picker.css). */
+.mb-menus { display: flex; align-items: center; gap: 0.2rem var(--sp-2); margin-left: auto; margin-right: -0.6rem; }
+.mb-random { display: inline-flex; align-items: center; gap: 0.4rem; }
+.mb-random .icon { font-size: 1.1rem; }
+.mb-for-you { flex: none; margin-bottom: var(--sp-3); padding: 2px 2px 0; }
+.mb-for-you[hidden] { display: none; }
+.mb-for-you .sec-head { margin-bottom: var(--sp-2); }
+.mb-filters { flex: none; display: flex; align-items: center; justify-content: space-between; gap: 0 var(--sp-4); margin-bottom: var(--sp-2); }
+.mb-filters .mb-set { margin-left: -0.1rem; }
+.mb-sort { flex: none; }
+.mb-sort .pick-word { padding-right: 0.9rem; }
 
 /* ---- list + panel */
 .mb-body { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) minmax(24rem, 30rem); gap: var(--sp-6); }
 .mb-col { min-width: 0; min-height: 0; display: flex; flex-direction: column; container: mbcol / inline-size; }
-.mb-head, .mb-row { display: grid; grid-template-columns: 5.4rem minmax(0, 1fr) 2.4rem 6.6rem 5.6rem; align-items: center; column-gap: var(--sp-4); }
+.mb-head, .mb-row { display: grid; grid-template-columns: 5.4rem minmax(0, 1fr) 2.2rem 3.6rem 5.4rem 5.6rem 3.8rem; align-items: center; column-gap: var(--sp-4); }
 .mb-head { padding: 0 1.3rem 0.4rem 0.5rem; font-size: var(--fs-xs); font-weight: 600; color: var(--faint); }
 .mb-head > :first-child { grid-column: 1 / 3; }
-.mb-head .mb-c-pb, .mb-head .mb-c-wr { text-align: right; color: inherit; font-size: inherit; }
+.mb-head :is(.mb-c-players, .mb-c-pb, .mb-c-wr, .mb-c-place) { text-align: right; color: inherit; font-size: inherit; }
 .mb-list { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 2px; overflow: hidden auto; overscroll-behavior: contain; padding-right: 0.4rem; scrollbar-gutter: stable; outline: none; }
 .mb-row { position: relative; flex: none; padding: 0.4rem 0.9rem 0.4rem 0.45rem; background: var(--raise); cursor: pointer; user-select: none; transition: background var(--t-fast); content-visibility: auto; contain-intrinsic-size: auto 3.85rem; }
-.mb-list > .mb-row:first-child, .mb-row.pinned + .mb-row { border-top-left-radius: var(--radius-sm); border-top-right-radius: var(--radius-sm); }
+.mb-list > .mb-row:first-child, .mb-row.pinned + .mb-row, .mb-tier-head + .mb-row { border-top-left-radius: var(--radius-sm); border-top-right-radius: var(--radius-sm); }
 .mb-list > .mb-row:last-child { border-bottom-left-radius: var(--radius-sm); border-bottom-right-radius: var(--radius-sm); }
+/* A tier's heading in the list: its name in its colour, how many you've done, and a line filled that far. */
+.mb-tier-head { flex: none; display: flex; align-items: center; gap: var(--sp-3); padding: 0.75rem 0.9rem 0.45rem 0.5rem; font-size: var(--fs-sm); color: var(--dim); font-variant-numeric: tabular-nums; }
+.mb-tier-head:first-child { padding-top: 0.25rem; }
+.mb-tier-head b { font-size: var(--fs-md); font-weight: 700; color: var(--tc, var(--tier-x)); }
+.mb-tier-head i { position: relative; flex: 1; height: 2px; background: var(--raise-3); overflow: hidden; }
+.mb-tier-head i::before { content: ""; position: absolute; inset: 0; background: var(--tc, var(--tier-x)); transform: scaleX(var(--done, 0)); transform-origin: left; }
 .mb-row.pinned { margin-bottom: var(--sp-3); border-radius: var(--radius-sm); }
 .mb-row:hover { background: var(--raise-2); }
 .mb-row[aria-selected="true"] { background: var(--raise-3); }
@@ -77,9 +80,10 @@
 .mb-row .mb-c-tier { font-size: var(--fs-sm); font-weight: 750; color: var(--tc, var(--tier-x)); }
 /* "CS:GO" on a CS:GO map's row and panel: the tier pill's outline, in the quiet text colour. */
 .mb-csgo { flex: none; align-self: center; font-size: var(--fs-xs); font-weight: 700; line-height: 1.3; padding: 0 0.3rem; border-radius: var(--r-1); color: var(--dim); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--dim) 45%, transparent); cursor: default; }
-.mb-c-pb, .mb-c-wr { text-align: right; white-space: nowrap; font-size: var(--fs-sm); font-variant-numeric: tabular-nums; }
+.mb-c-players, .mb-c-pb, .mb-c-wr, .mb-c-place { text-align: right; white-space: nowrap; font-size: var(--fs-sm); font-variant-numeric: tabular-nums; }
 .mb-c-pb b { color: var(--accent); font-weight: 700; }
-.mb-c-wr { color: var(--dim); }
+.mb-c-wr, .mb-c-players { color: var(--dim); }
+.mb-c-place { color: var(--text); font-weight: 600; }
 .mb-c-pb small, .mb-c-wr small { font-size: var(--fs-xs); color: var(--faint); }
 .mb-wr-mark { margin-right: 0.4rem; font-size: var(--fs-2xs); font-weight: 800; color: #ffd45e; }
 .mb-row.skeleton { height: 3.85rem; box-sizing: border-box; cursor: default; animation: mb-pulse 1.4s ease-in-out infinite; }
@@ -91,12 +95,10 @@
 .mb-empty { flex: 1; margin: var(--sp-6) 0; text-align: center; color: var(--dim); }
 .mb-empty .link-btn { padding: 0; font-size: inherit; color: var(--text); }
 
-/* the tutorial's picture: the logo's hop arcs on a warm dark plate */
-.tut-art { background: radial-gradient(120% 140% at 15% 100%, rgba(255, 180, 58, 0.24), transparent 60%), linear-gradient(160deg, #2a2117, #14161d 70%); }
+/* the tutorial's picture: the mark on a warm dark plate */
+.tut-art { background: linear-gradient(160deg, #2a2117, #14161d 70%); }
 .tut-art::after { display: none; }
-.tut-art svg { position: absolute; inset: 0; width: 100%; height: 100%; }
-.tut-trail { fill: none; stroke: var(--accent); stroke-width: 2.2; stroke-linecap: round; stroke-dasharray: 0.1 5.5; }
-.tut-dot { fill: #fff; filter: drop-shadow(0 0 3px rgba(255, 180, 58, 0.9)); }
+.tut-art svg { position: absolute; inset: 0; width: 100%; height: 100%; color: var(--accent); }
 
 /* ---- the selected map's panel */
 .mb-detail-wrap { min-width: 0; min-height: 0; display: flex; flex-direction: column; }
@@ -120,27 +122,10 @@
 .mbd-tier { font-weight: 650; color: var(--tc, var(--tier-x)); }
 .mbd-zone-warn { color: var(--amber); }
 
+.mbd-tracks { flex: none; margin-top: calc(-1 * var(--sp-2)); }
 .mbd-board { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: var(--sp-2); }
-.mbd-head { display: flex; align-items: baseline; gap: 0.75rem; min-width: 0; }
-.mbd-head h4 { margin: 0; font-size: var(--fs-md); font-weight: 700; }
-.mbd-count { font-size: var(--fs-sm); color: var(--dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
-.mbd-full { margin-left: auto; flex: none; display: inline-flex; align-items: center; gap: 0.15rem; padding: 0; color: var(--dim); font-weight: 650; }
-.mbd-full:hover { color: var(--text); text-decoration: none; }
-.mbd-full .icon { transition: transform var(--t-fast) var(--ease); }
-.mbd-full:hover .icon { transform: translateX(2px); }
+.mbd-yours { flex: none; margin-bottom: var(--sp-2); }
 .mbd-body { flex: 1 1 0; min-height: 0; overflow: hidden; display: flex; flex-direction: column; }
-.mbd-table { font-size: var(--fs-sm); }
-.mbd-table td { height: 2.15rem; padding: 0 0.6rem; background: rgba(255, 255, 255, 0.035); }
-.mbd-table td.rb-rank { width: 2rem; padding-right: 0.2rem; }
-.mbd-table .rb-av { width: 1.3rem; height: 1.3rem; }
-.mbd-time { white-space: nowrap; }
-.mbd-time b { font-weight: 700; }
-.mbd-time small { margin-left: 0.55rem; font-size: var(--fs-xs); color: var(--faint); }
-.mbd-table tr.me td { background: rgba(255, 180, 58, 0.1); }
-.mbd-table tr.me td:first-child { box-shadow: inset 3px 0 0 var(--accent); }
-.mbd-table tr.me .rb-name { color: var(--accent); }
-.mbd-table tfoot tr td { border-top: 0.45rem solid transparent; background-clip: padding-box; }
-.mbd-table tr.rb-skel td { background: rgba(255, 255, 255, 0.03); }
 .mbd-state { display: flex; flex-direction: column; gap: 0.3rem; padding: var(--sp-4); border-radius: var(--radius-sm); background: rgba(0, 0, 0, 0.2); font-size: var(--fs-sm); color: var(--dim); line-height: 1.45; }
 .mbd-state b { display: inline-flex; align-items: center; gap: 0.5rem; font-size: var(--fs-md); color: var(--text); }
 .mbd-state.unranked b::before, .mbd-state.offline b::before { content: ""; width: 7px; height: 7px; border-radius: 2px; background: var(--faint); }
@@ -159,17 +144,22 @@
 .tut-hide { flex: none; color: var(--faint); }
 .tut-hide:hover { color: var(--text); }
 
+@container mbcol (max-width: 46rem) {
+  .mb-head, .mb-row { grid-template-columns: 5rem minmax(0, 1fr) 2.2rem 5.4rem 5.6rem 3.8rem; column-gap: var(--sp-3); }
+  .mb-c-players { display: none; }
+}
 @container mbcol (max-width: 36rem) {
   .mb-head, .mb-row { grid-template-columns: 4.4rem minmax(0, 1fr) 2rem 5.2rem; column-gap: var(--sp-3); }
   .mb-head { padding-right: 0.9rem; }
-  .mb-c-wr { display: none; }
+  .mb-c-wr, .mb-c-place { display: none; }
   .mb-row { padding-right: 0.7rem; }
 }
 
 /* ---- short screens (1280×720): a shorter picture, the board keeps its rows */
 @media (max-height: 820px) {
-  .mbd-inner > .mbd-art { aspect-ratio: 16 / 6; }
+  .mbd-inner > .mbd-art { aspect-ratio: 16 / 5; }
   .mbd-tut > .mbd-art { aspect-ratio: 16 / 3.5; }
+  .mb-for-you .map-tile-art { aspect-ratio: 16 / 7; }
   .mbd-main { gap: var(--sp-3); padding: var(--sp-3) var(--sp-4) var(--sp-4); }
 }
 
@@ -178,12 +168,19 @@
   .panel-maps .screen-head { margin-bottom: var(--sp-3); }
   .mb-bar { gap: var(--sp-2) var(--sp-3); }
   .mb-search { flex-basis: 100%; }
-  .mb-menus { margin-left: 0; }
+  .mb-search { max-width: none; }
+  /* The tiles in one line that scrolls sideways. */
+  .mb-for-you .map-tiles { display: flex; margin: -2px; padding: 2px; overflow: auto hidden; scrollbar-width: none; }
+  .mb-for-you .map-tile { flex: 0 0 44%; }
+  /* The sets scroll sideways in one line, the sort stays at its end. */
+  .mb-filters .mb-set { flex-wrap: nowrap; overflow: auto hidden; scrollbar-width: none; }
   .mb-body { grid-template-columns: minmax(0, 1fr); }
   .mb-head, .mb-row { grid-template-columns: 4.4rem minmax(0, 1fr) 2rem 5.2rem; column-gap: var(--sp-3); }
   .mb-head { padding-right: 0.9rem; }
-  .mb-c-wr { display: none; }
+  .mb-c-players, .mb-c-wr, .mb-c-place { display: none; }
   .mb-row { padding-right: 0.7rem; }
+  /* (A tap on a row opens its panel, which has the star.) */
+  .mb-star:not(.on) { display: none; }
   .mb-detail-wrap { display: none; }
   .map-browser.show-detail .mb-detail-wrap { display: flex; position: absolute; inset: 0; z-index: 3; background: var(--panel-solid); overflow: hidden auto; overscroll-behavior: contain; }
   .mb-detail { flex: none; overflow: visible; }
@@ -191,4 +188,6 @@
   .mbd-main { flex: none; }
   .mbd-board { flex: none; }
   .mbd-body { flex: none; overflow: visible; }
+  /* Play stays in reach under a long board. */
+  .mbd-actions { position: sticky; bottom: 0; margin: 0 calc(-1 * var(--sp-5)) calc(-1 * var(--sp-5)); padding: var(--sp-3) var(--sp-5); background: var(--panel-solid); }
 }

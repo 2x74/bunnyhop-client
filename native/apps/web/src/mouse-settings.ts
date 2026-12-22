@@ -1,4 +1,5 @@
-import { cssEquivalent, M_YAW, roundSens } from "./sens-convert";
+import { clampSens, cssEquivalent, M_YAW, roundSens } from "./sens-convert";
+import type { StyleId } from "./styles";
 
 export const DEFAULT_MOUSE_DPI = 800;
 
@@ -18,6 +19,21 @@ export function mouseFromPrefs(p: { sensitivity: number; mYaw?: number; dpi: num
   const sensitivity = yaw === M_YAW ? p.sensitivity : roundSens(cssEquivalent(p.sensitivity, yaw));
   return { sensitivity, dpi: !p.dpiHidden && (p.dpiConfirmed || p.dpi !== DEFAULT_MOUSE_DPI) ? p.dpi : null };
 }
+/**
+ * "Own sensitivity for this style" (Settings → Mouse & view, prefs.styleSens): by style, 0 = the same as Sensitivity.
+ * Every style is listed, so a saved setup, an import and the console (bh_sens_<style>) treat them like any setting.
+ */
+export const DEFAULT_STYLE_SENS: Record<StyleId, number> = { autohop: 0, legit: 0, scroll: 0, wonly: 0, sideways: 0, hsw: 0, backwards: 0, adonly: 0, lowgrav: 0, segmented: 0, infinite: 0, autostrafe: 0 };
+
+/**
+ * The sensitivity `style` is played at. The session applies it when a run's style changes, which is always a restart
+ * (session.ts setRunStyle), so it never moves during a run by itself; editing the setting works like editing Sensitivity.
+ */
+export function styleSensitivity(p: { sensitivity: number; mYaw: number; styleSens?: Partial<Record<StyleId, number>> }, style: StyleId): number {
+  const own = p.styleSens?.[style] ?? 0;
+  return own > 0 ? clampSens(own, p.mYaw) : p.sensitivity;
+}
+
 /** Only constant settings belong in per-run comparisons. A mid-run change invalidates that snapshot. */
 export class RunMouseSettings {
   private initial: MouseSettings | null = null;

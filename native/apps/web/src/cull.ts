@@ -33,15 +33,35 @@ export const CELL_MIN_TRIANGLES = 4096;
 
 const v = new THREE.Vector3();
 
+/** Work that can stop now and then (every `yield`), for CellCuller.prepare; `all` does it in one go. */
+type InSteps<T> = Generator<void, T, void>;
+/** Corners or triangles between two stops: well under a millisecond. */
+const STEP = 4096;
+function all<T>(work: InSteps<T>): T {
+  for (;;) {
+    const step = work.next();
+    if (step.done) return step.value;
+  }
+}
+
 /** Bounding box and sphere of the triangles `geo`'s groups draw (local space), set on the geometry. */
 export function boundGeometry(geo: THREE.BufferGeometry): void {
+  all(boundInSteps(geo));
+}
+
+function* boundInSteps(geo: THREE.BufferGeometry): InSteps<void> {
   const pos = geo.getAttribute("position");
   const index = geo.getIndex();
   if (!pos || !index) return;
   const box = new THREE.Box3();
   const idx = index.array;
   const ranges = geo.groups.length ? geo.groups : [{ start: 0, count: idx.length }];
-  for (const g of ranges) for (let k = g.start; k < g.start + g.count; k++) box.expandByPoint(v.fromBufferAttribute(pos, idx[k]));
+  let steps = 0;
+  for (const g of ranges)
+    for (let k = g.start; k < g.start + g.count; k++) {
+      box.expandByPoint(v.fromBufferAttribute(pos, idx[k]));
+      if (++steps % STEP === 0) yield;
+    }
   if (box.isEmpty()) box.setFromCenterAndSize(new THREE.Vector3(), new THREE.Vector3());
   geo.boundingBox = box;
   geo.boundingSphere = box.getBoundingSphere(new THREE.Sphere());
@@ -100,11 +120,16 @@ function cellOrder(x: number, y: number, z: number): number {
  * (`keep`) keep their triangle order (it's their blend order) and are always drawn, unless `orderedBlend` says the
  * group may be cut into in-order runs (see the top).
  */
-function split(geo: THREE.BufferGeometry, keep: (materialIndex: number) => boolean, orderedBlend: false | ((materialIndex: number) => boolean) = false): Culled {
+function* split(geo: THREE.BufferGeometry, keep: (materialIndex: number) => boolean, orderedBlend: false | ((materialIndex: number) => boolean) = false): InSteps<Culled> {
   const pos = geo.getAttribute("position");
   const src = geo.getIndex()!.array;
   const box = new THREE.Box3();
-  for (const g of geo.groups) for (let k = g.start; k < g.start + g.count; k++) box.expandByPoint(v.fromBufferAttribute(pos, src[k]));
+  let steps = 0;
+  for (const g of geo.groups)
+    for (let k = g.start; k < g.start + g.count; k++) {
+      box.expandByPoint(v.fromBufferAttribute(pos, src[k]));
+      if (++steps % STEP === 0) yield;
+    }
   const min = box.min;
   const cellOf = new Map<number, number>();
   const cellBoxes: THREE.Box3[] = [];
@@ -145,6 +170,7 @@ function split(geo: THREE.BufferGeometry, keep: (materialIndex: number) => boole
         out[at++] = src[t];
         out[at++] = src[t + 1];
         out[at++] = src[t + 2];
+        if (++steps % STEP === 0) yield;
       }
       groups.push({ materialIndex: g.materialIndex ?? 0, runs });
       continue;
@@ -166,7 +192,9 @@ function split(geo: THREE.BufferGeometry, keep: (materialIndex: number) => boole
       }
       cellBoxes[cell].expandByPoint(a).expandByPoint(b).expandByPoint(c);
       tris.push({ cell, t });
+      if (++steps % STEP === 0) yield;
     }
+    yield;
     tris.sort((p, q) => keys[p.cell] - keys[q.cell] || p.t - q.t);
     const runs: Run[] = [];
     for (const { cell, t } of tris) {
@@ -176,11 +204,12 @@ function split(geo: THREE.BufferGeometry, keep: (materialIndex: number) => boole
       out[at++] = src[t];
       out[at++] = src[t + 1];
       out[at++] = src[t + 2];
+      if (++steps % STEP === 0) yield;
     }
     groups.push({ materialIndex: g.materialIndex ?? 0, runs });
   }
   geo.setIndex(new THREE.BufferAttribute(out, 1));
-  boundGeometry(geo);
+  yield* boundInSteps(geo);
   const cells: Cell[] = cellBoxes.map((bx) => ({ sphere: bx.getBoundingSphere(new THREE.Sphere()), visible: true }));
   for (const i of ordered) cells[i].ordered = true;
   return { cells, groups };
@@ -219,6 +248,34 @@ export class CellCuller {
     if (orderedBlend) this.orderedBlend.add(mesh);
   }
 
+  private splitOf(mesh: THREE.Mesh, geo: THREE.BufferGeometry): InSteps<Culled> {
+    const mats = mesh.material;
+    const anyOrder = this.anyOrder.has(mesh);
+    const mat = (i: number) => (Array.isArray(mats) ? mats[i] : mats);
+    // A double-sided blended material is drawn in two passes per draw range (three: all its back faces, then all
+    // its front faces), so cutting its group would change the blend order: those groups stay whole.
+    // Only plain alpha blending is cut: the proof saw 1/255 differences from cutting an additive group (draw
+    // boundaries change the GPU's rounding there), so other blend modes stay whole too.
+    const cuttable = (i: number) => (mat(i)?.side !== THREE.DoubleSide || !!mat(i)?.forceSinglePass) && mat(i)?.blending === THREE.NormalBlending;
+    return split(geo, (i) => !anyOrder && !!mat(i)?.transparent, this.orderedBlend.has(mesh) && !this.wholeBlend.has(geo) && cuttable);
+  }
+
+  /** Sorts the meshes into their cells ahead of the first `cull`, in short steps with `pace` between them. */
+  async prepare(pace: () => Promise<void>): Promise<void> {
+    for (const mesh of this.meshes) {
+      const geo = mesh.geometry;
+      if (this.data.has(geo) || !geo.getIndex() || !geo.groups.length) continue;
+      const work = this.splitOf(mesh, geo);
+      for (let step = work.next(); ; step = work.next()) {
+        if (step.done) {
+          this.data.set(geo, step.value);
+          break;
+        }
+        await pace();
+      }
+    }
+  }
+
   /** Rewrites each mesh's groups to the cells `camera` sees. Call before projecting (scene.onBeforeRender). */
   cull(camera: THREE.Camera): void {
     frustum.setFromProjectionMatrix(m4.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
@@ -231,15 +288,7 @@ export class CellCuller {
       let d = this.data.get(geo);
       if (!d) {
         if (!geo.getIndex() || !geo.groups.length) continue;
-        const mats = mesh.material;
-        const anyOrder = this.anyOrder.has(mesh);
-        const mat = (i: number) => (Array.isArray(mats) ? mats[i] : mats);
-        // A double-sided blended material is drawn in two passes per draw range (three: all its back faces, then all
-        // its front faces), so cutting its group would change the blend order: those groups stay whole.
-        // Only plain alpha blending is cut: the proof saw 1/255 differences from cutting an additive group (draw
-        // boundaries change the GPU's rounding there), so other blend modes stay whole too.
-        const cuttable = (i: number) => (mat(i)?.side !== THREE.DoubleSide || !!mat(i)?.forceSinglePass) && mat(i)?.blending === THREE.NormalBlending;
-        this.data.set(geo, (d = split(geo, (i) => !anyOrder && !!mat(i)?.transparent, this.orderedBlend.has(mesh) && !this.wholeBlend.has(geo) && cuttable)));
+        this.data.set(geo, (d = all(this.splitOf(mesh, geo))));
       }
       if (!mesh.visible) continue;
       mesh.updateWorldMatrix(true, false);

@@ -34,6 +34,7 @@ import { MapSounds } from "./map-sounds";
 import { KeySounds, PerfectSounds } from "./keysounds";
 import { PERFECT_SOUND_SETS, perfectSoundId, perfSoundArg, type PerfectSoundSet } from "./perfect-policy";
 import { KEY_SOUND_SETS, keySoundId, keySoundsArg, type KeySoundSet } from "./keysound-policy";
+import { awayMuted } from "./background";
 
 export type { SfxId } from "./catalog";
 export { viewmodelEvents } from "./events";
@@ -89,7 +90,7 @@ function muteKey(): string | null {
 
 function applyPrefs(p: Prefs): void {
   const a = p.audio;
-  const off = a.muted || (document.hidden && a.muteInBackground);
+  const off = a.muted || awayMuted(a);
   engine.setLevels({
     master: off ? 0 : sliderGain(p.volume),
     music: a.mute.music ? 0 : sliderGain(a.music),
@@ -100,6 +101,7 @@ function applyPrefs(p: Prefs): void {
   });
   music.setOptions(a.musicMode, a.shuffle);
   classic.set(a.classic);
+  engine.useSounds(a.sounds === "old" ? "old" : "new");
   for (const t of trackers) t.footsteps = a.footsteps;
   chrome?.setMuted(a.muted, muteKey());
   nowPlaying?.setEnabled(musicAudible(p));
@@ -142,6 +144,7 @@ function sceneFromBody(): MusicScene {
 export function initAudio(): void {
   if (started || typeof window === "undefined") return;
   started = true;
+  engine.useSounds(prefs.get().audio.sounds === "old" ? "old" : "new"); // before init: only that set's files load
   engine.init();
   chrome = mountAudioChrome(() => toggleMute(), (el) => engine.consumeUnlockPress(el));
   engine.onState(() => chrome?.setLocked(!engine.unlocked));
@@ -167,9 +170,10 @@ export function initAudio(): void {
   };
   // Media autoplay can be refused even with WebAudio running (WebKit): any later gesture retries the track.
   for (const t of ["pointerdown", "keydown", "touchend", "click"]) addEventListener(t, (e) => e.isTrusted && music.retryBlocked(), true);
-  document.addEventListener("visibilitychange", () => {
-    applyPrefs(prefs.get());
-  });
+  const away = () => applyPrefs(prefs.get());
+  document.addEventListener("visibilitychange", away);
+  addEventListener("focus", away);
+  addEventListener("blur", away);
   // Mute / next track work everywhere (menus, game, replay viewer); capture phase so the viewer's key handler
   // (registered later, stops propagation) doesn't swallow them. In game the Input dispatch for them is ignored.
   addEventListener(
@@ -236,7 +240,7 @@ export function initAudio(): void {
   setNotifySound((id, gain = 1, rate = 1) => {
     sfx(id as SfxId, gain, rate);
     if (id === "finish_wr") duckMusic(0.25, 3);
-    else if (id === "achievement" || id === "level_up" || id === "rank_up") duckMusic(0.3, 2.5);
+    else if (id === "achievement" || id === "achievement_rare" || id === "unlock" || id === "level_up" || id === "rank_up") duckMusic(0.3, 2.5);
   });
   viewmodelEvents.on((ev, d) => {
     const g = d?.strength ?? 1;
@@ -268,8 +272,8 @@ export function setListenerFromCamera(camera: THREE.Camera): void {
 // -------------------------------------------------------------------------------------------------
 // Movers
 
-export const flatSink: SoundSink = { play: (id, g, r) => engine.play(id, g, r) };
-export const spatialSink: SoundSink = { play: (id, g, r, x, y, z) => engine.playAt(id, x, y, z + 8, g, r) };
+export const flatSink: SoundSink = { play: (id, g, r) => engine.play(id, g, r), soften: (id, to) => engine.soften(id, to) };
+export const spatialSink: SoundSink = { play: (id, g, r, x, y, z) => engine.playAt(id, x, y, z + 8, g, r), soften: (id, to) => engine.soften(id, to, true) };
 
 /** A movement tracker that follows the Footsteps setting and Classic CS:S sounds. */
 export function tracker(sink: SoundSink): MoveSounds {
@@ -344,6 +348,10 @@ export class SpatialMover {
 // -------------------------------------------------------------------------------------------------
 // Run feedback + progression
 
+/** Speed notes start here (u/s) and climb a pentatonic scale, in semitones; past its top (1,100) they stop. */
+const SPEED_NOTES_FROM = 400;
+const SPEED_STEPS = [0, 2, 4, 7, 9, 12, 14, 16];
+
 export const runSounds = {
   /** Timer started (left the start zone). */
   start(): void {
@@ -351,8 +359,12 @@ export const runSounds = {
   },
   /** Split reached; `delta` seconds vs the PB's split (negative = ahead), null without a PB. */
   split(delta: number | null): void {
-    // Ahead: up a whole tone; behind: down one; no PB: neutral.
-    sfx("split", 1, delta === null ? 1 : delta <= 0 ? 1.1225 : 0.8909);
+    sfx(delta === null ? "split" : delta <= 0 ? "split_ahead" : "split_behind");
+  },
+  /** Speed notes (Settings → Audio, off by default): a run reached `speed`, a multiple of 100 from SPEED_NOTES_FROM. */
+  speed(speed: number): void {
+    const semitones = SPEED_STEPS[Math.round((speed - SPEED_NOTES_FROM) / 100)];
+    if (semitones !== undefined) sfx("speed_up", 1, 2 ** (semitones / 12));
   },
   finish(kind: "normal" | "pb" | "wr"): void {
     sfx(kind === "wr" ? "finish_wr" : kind === "pb" ? "finish_pb" : "finish");

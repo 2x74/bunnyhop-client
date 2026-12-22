@@ -7,10 +7,11 @@
 
 import * as THREE from "three";
 import type { LessonGeometry, Rect, TutorialData } from "./data";
+import { UI_FONT } from "../ui/fonts";
 
 /** Source (x, y, z) -> three (x, z, -y). */
 const toThree = (x: number, y: number, z: number) => new THREE.Vector3(x, z, -y);
-const FONT = '"Inter", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif';
+const FONT = UI_FONT;
 const ACCENT = "#ffb43a";
 const still = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
 

@@ -23,11 +23,13 @@ import { bune } from "./set/bune";
 import { carrot } from "./set/carrot";
 import { clover } from "./set/clover";
 import { duck } from "./set/duck";
+import { eggtimer } from "./set/eggtimer";
 import { frog } from "./set/frog";
 import { heart } from "./set/heart";
 import { lantern } from "./set/lantern";
 import { loaf } from "./set/loaf";
 import { moon } from "./set/moon";
+import { seeds } from "./set/seeds";
 import { snail } from "./set/snail";
 import { star } from "./set/star";
 import { toadstool } from "./set/toadstool";
@@ -37,13 +39,13 @@ export type { MountSpec };
 
 /** A charm's own motion on bone 4 (rig.ts charmLife): what moves, about where (charm-local), and how. */
 export interface CharmLife {
-  kind: "spin" | "lag" | "flick" | "beat" | "blink" | "bob" | "rock";
+  kind: "spin" | "lag" | "flick" | "beat" | "blink" | "bob" | "rock" | "tick";
   /** Pivot (charm-local) and axis of the moving part. */
   at: V3;
   axis: V3;
   /**
    * Rate (seconds between turns / beats / blinks / flicks; Hz for lag / bob / rock) and size (rad, a scale, or for a
-   * spin the seconds one turn takes).
+   * spin the seconds one turn takes; for a tick the seconds between ticks and the turn of one, rad).
    */
   rate: number;
   amount: number;
@@ -54,11 +56,13 @@ export interface CharmDef {
   /** The charm's top (charm-local z as built) where the bail's cap sits on it; default: measured (its highest point near x 0). */
   top?: number;
   life?: CharmLife;
+  /** How many balls it rests on (charmMetrics), when its height over its width gives too few: square corners. */
+  balls?: number;
   build(c: CharmCtx): void;
 }
 
-/** The set, in catalogue order (progression.ts). */
-export const CHARMS: readonly CharmDef[] = [carrot, bun, snail, star, moon, heart, loaf, bell, lantern, duck, frog, toadstool, bune, clover];
+/** The set, in catalogue order (progression.ts, item-set.ts). */
+export const CHARMS: readonly CharmDef[] = [carrot, bun, snail, star, moon, heart, loaf, bell, lantern, duck, frog, toadstool, bune, clover, seeds, eggtimer];
 const BY_ID = new Map(CHARMS.map((c) => [c.id, c]));
 export const charmDef = (id: string | null | undefined): CharmDef | null => (id ? (BY_ID.get(id) ?? null) : null);
 
@@ -117,7 +121,7 @@ export function charmMetrics(def: CharmDef): CharmMetrics {
   // (The collision radius is a little under the charm's half size: a round charm may graze what it rests on.)
   // Balls down its axis: as many as cover its height at about its own width, each as wide as the charm is there.
   const H = hi[2] - lo[2], wide = Math.max(hi[0], -lo[0], hi[1], -lo[1]);
-  const nb = Math.max(2, Math.min(4, Math.round(H / (1.3 * wide))));
+  const nb = def.balls ?? Math.max(2, Math.min(4, Math.round(H / (1.3 * wide))));
   const balls: { d: number; r: number }[] = [];
   for (let j = 0; j < nb; j++) {
     const z1 = hi[2] - (H * j) / nb, z0 = hi[2] - (H * (j + 1)) / nb;

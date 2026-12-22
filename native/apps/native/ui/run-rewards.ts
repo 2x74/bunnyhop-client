@@ -47,6 +47,7 @@ const SLOT_NAMES: Record<CosmeticSlot, string> = {
   hat: "hat",
   body: "player model",
   back: "back item",
+  worn: "accessory",
   hop: "hop effect",
   charm: "charm",
 };

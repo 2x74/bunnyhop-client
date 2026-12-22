@@ -3,6 +3,7 @@ import { api, ApiError, type PrivacyRequestKind } from "../api";
 import { NOTE_REQUIRED, privacyRequestProblem } from "../privacy-request";
 import { modal } from "./account-panel";
 import { h } from "./dom";
+import { icon } from "./icons";
 import { SITE_ORIGIN, WAVEDASH } from "../platform/env";
 import "../feedback/feedback.css";
 import "./privacy.css";
@@ -86,7 +87,7 @@ export function openPrivacyDialog(): void {
       for (const input of [...form.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>("input, textarea")]) input.disabled = false;
     }
   });
-  d.append(h("header.acct-head", null, h("h2", null, "Privacy & data"), h("button.acct-close", { type: "button", "aria-label": "Close", onclick: () => d.close() }, "×")), h("div.acct-body", null, form));
+  d.append(h("header.acct-head", null, h("h2", null, "Privacy & data"), h("button.acct-close", { type: "button", "aria-label": "Close", onclick: () => d.close() }, icon("close"))), h("div.acct-body", null, form));
   d.showModal();
   radios[0].querySelector("input")?.focus();
   void api.me().then((user) => {

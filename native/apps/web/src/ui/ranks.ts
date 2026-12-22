@@ -8,7 +8,8 @@ import { appLocation } from "../platform/navigation";
 import { api, type RankBoard, type RankEntry } from "../api";
 import { fmtPoints, isRankedStyle, topPercent } from "../ranking";
 import { pointsGuide } from "./points-guide";
-import { STYLE_DEFS, styleLabel } from "../styles";
+import { STYLE_DEFS, styleLabel, type StyleId } from "../styles";
+import { styleWords } from "./style-picker";
 import { h } from "./dom";
 import { icon } from "./icons";
 import { navigate } from "./nav";
@@ -160,14 +161,10 @@ export function ranksScreen(initial = "all", o: RanksOptions = {}): HTMLElement 
     },
   });
 
-  const tabs = h("div.seg.rk-tabs", { role: "radiogroup", "aria-label": "Ranking" });
+  const tabs = h("div.rk-tabs");
   const drawTabs = () => {
     const had = tabs.contains(document.activeElement);
-    tabs.replaceChildren(
-      ...SCOPES.map((s) =>
-        h(`button${s === scope ? ".on" : ""}`, { type: "button", role: "radio", "aria-checked": String(s === scope), onclick: () => s !== scope && ((scope = s), drawTabs(), show(1)) }, scopeName(s)),
-      ),
-    );
+    tabs.replaceChildren(styleWords({ value: scope, lead: [["all", scopeName("all")]], styles: SCOPES.slice(1) as StyleId[], label: "Ranking", onPick: (s) => ((scope = s), drawTabs(), show(1)) }));
     if (had) tabs.querySelector<HTMLElement>("button.on")?.focus();
   };
   board.controls.append(tabs);

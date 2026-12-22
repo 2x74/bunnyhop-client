@@ -33,11 +33,11 @@ import * as THREE from "three";
 import { playerUniforms, solidMaterial, type PlayerUniforms } from "../player/materials";
 import { RobeSleeves } from "./robe-sleeves";
 import { KnifeCharm } from "./charms/knife";
-import { colourway, paletteOf } from "../player/bunny/palettes";
+import { setViewmodelOutfit, setViewmodelSleeve } from "./outfit";
 import { getHeldLoadout, getOutfit, getPlayerGlow, onHeldLoadout, onOutfit } from "../player/cosmetics";
 import { PlayerGlowShell } from "../player/glow";
 import { DEFAULT_LOADOUT, gloveStyle, type CosmeticLoadout } from "../loadout";
-import { applyLoadoutUniforms, lookDefines, NO_LOOK, sameLook, type FinishSpec, type MaterialLook } from "./finishes/shader";
+import { applyLoadoutUniforms, lookDefines, NO_LOOK, sameLook, setFinishShape, type FinishSpec, type MaterialLook } from "./finishes/shader";
 import { compileModel, prebuildViewmodels } from "../player/bunny/prebuild";
 import type { GloveStyleId } from "../loadout";
 import { wantsReflection } from "./finishes/detail";
@@ -57,12 +57,12 @@ import { KnifeHold, prewarmGrips } from "./knives/hold";
 import { knifeById, KNIVES } from "./knives/index";
 import { carrot } from "./knives/carrot";
 import type { KnifeDef } from "./knives/types";
-import { PROC_DURATION, VmProcedural, type VmAction } from "./procedural";
+import { baseAction, PROC_DURATION, VmProcedural, type VmAction } from "./procedural";
 import { vmRig } from "./rig";
 import { VmInspect } from "./inspects/runtime";
 import { clampFingers } from "./fingers";
 import { motionScale, ViewFeel } from "./feel";
-import { angleMatrix } from "./math";
+import { angleMatrix, smooth } from "./math";
 import { HandIdle } from "./idle";
 import { poseLeftThumb } from "./leftthumb";
 import { VIEWMODEL_BOB } from "./defaults";
@@ -84,6 +84,10 @@ export const ATTACK_BLEND = 0.05;
  * long while the gun comes up, instead of vanishing. The gun's draw starts below the screen, so the two overlap.
  */
 export const KNIFE_HOLSTER = 0.15;
+/** How fast the idle play leaves when something else starts (s). */
+const REST_OUT = 0.09;
+/** How long a swing takes to leave a draw it cuts short (s). */
+const DRAW_OUT = 0.16;
 
 /** Sequence names per action (v_knife_t). */
 const SEQ: Record<VmAction, string> = { idle: "idle", draw: "draw", slash1: "midslash1", slash2: "midslash2", stab: "stab_miss" };
@@ -171,6 +175,12 @@ export class Viewmodel {
 
   /** The hand's own idle and settle (idle.ts): wrist and grip, not the screen. */
   private handIdle = new HandIdle();
+  /** The idle's own play (KnifeState.rest / .play): how long the hand has been at rest, and its fade. */
+  private restT = 0;
+  private restW = 0;
+  /** A knife's own draw cut short (KnifeState.drawT / .drawW). */
+  private drawT = 0;
+  private drawW = 0;
   // Movement feel (bob, lag, tilt, crouch, landing dip, breathing; feel.ts)
   private feelState = new ViewFeel();
   private V = this.feelState.V;
@@ -298,6 +308,7 @@ export class Viewmodel {
   }
 
   private refreshLook(): void {
+    setViewmodelSleeve(this.uniforms, this.loadout.worn);
     this.refreshHold();
     const g = this.geometryFor(this.knifeDef);
     if (this.mesh.geometry !== g) this.mesh.geometry = g;
@@ -306,6 +317,7 @@ export class Viewmodel {
     // The first-person detail shading (finishes/detail.ts); the scene reflection only runs for reflective hardware or a
     // painted finish (its metallic / glossy parts; the metal finishes, 22+, keep their own capture alive).
     const look = applyLoadoutUniforms(this.uniforms, this.loadout, this.finishOverride, true);
+    setFinishShape(this.uniforms, this.knifeDef?.cosmeticId);
     this.uniforms.uCosEnv.want = wantsReflection(g) || (look.finish > 0 && look.finish < 22);
     if (sameLook(look, this.look)) return;
     this.look = look;
@@ -364,10 +376,8 @@ export class Viewmodel {
   }
 
   private applyColours(id: string | null | undefined): void {
-    const c = colourway(id);
-    const pal = paletteOf(c);
-    this.uniforms.uPalette.value.forEach((col, i) => col.set(pal[i]));
-    this.uniforms.uAccent.value.set(c.accent);
+    setViewmodelOutfit(this.uniforms, id);
+    setViewmodelSleeve(this.uniforms, this.loadout?.worn);
     this.robe.tones();
   }
 
@@ -449,6 +459,7 @@ export class Viewmodel {
   idle(): void {
     this.holsterT = Infinity;
     this.handIdle.reset();
+    this.restT = this.restW = this.drawW = 0;
     this.feelState.reset();
     this.live.reset();
     this.inspects.reset();
@@ -488,12 +499,15 @@ export class Viewmodel {
     }
     this.inspects.seek(-1, 0);
     this.setAction(a);
+    this.drawW = 0;
     this.actionT = t;
     this.play.prevSeq = -1;
     if (this.cs) this.play.cycle = clamp(t * this.rate(this.play.seq), 0, 1);
   }
 
   private setAction(a: VmAction): void {
+    if (this.action === "draw" && a !== "draw" && this.knifeDef?.ownDraw) (this.drawT = this.actionT), (this.drawW = 1);
+    else if (a === "draw") this.drawW = 0;
     this.action = a;
     this.actionT = 0;
     this.startSeq(a, 0);
@@ -502,7 +516,9 @@ export class Viewmodel {
   private startSeq(a: VmAction, t: number): void {
     const cs = this.cs;
     if (!cs) return;
-    const seq = cs.seqs[a] >= 0 ? cs.seqs[a] : cs.seqs.idle;
+    // A knife's own draw (KnifeDef.ownDraw) is posed over the resting arm.
+    const base = baseAction(a, this.knifeDef);
+    const seq = cs.seqs[base] >= 0 ? cs.seqs[base] : cs.seqs.idle;
     const p = this.play;
     const next = cs.d.seqs[seq];
     const snap = (next.flags & STUDIO_SNAP) !== 0 || p.seq < 0;
@@ -602,7 +618,14 @@ export class Viewmodel {
     if (this.action !== "idle" && this.actionT >= this.duration(this.action)) this.setAction("idle");
     else if (this.action === "idle" && this.actionT >= this.duration("idle")) this.setAction("idle");
     this.inspects.update(dt, held.inspect ?? false);
-    this.handIdle.update(dt, this.action === "idle" && !this.inspects.active);
+    this.drawT += dt;
+    this.drawW = Math.max(0, this.drawW - dt / DRAW_OUT);
+    const resting = this.action === "idle" && !this.inspects.active;
+    this.handIdle.update(dt, resting);
+    // The knife's own idle play stops where it is and leaves within a blink; the next rest starts afresh.
+    if (resting) this.restT += dt;
+    this.restW = resting ? Math.min(1, this.restW + dt / 0.25) : Math.max(0, this.restW - dt / REST_OUT);
+    if (!resting && this.restW === 0) this.restT = 0;
     this.pose(dt);
     this.feel(dt, s);
     this.live.update(dt, this.now, s, this.inspects.active, prefs.get().viewmodel.hand === "left");
@@ -613,6 +636,11 @@ export class Viewmodel {
       this.charm.update(dt, s, this.W, this.r, this.lowering ? this.lowered(this.holsterT / KNIFE_HOLSTER) : this.V, [vp.y, left ? vp.x : -vp.x, vp.z], left, this.now);
     }
     this.lastUpdateMs = performance.now() - t0;
+  }
+
+  /** How much idle life shows: the bob setting (0 = still), less with reduced motion. */
+  private idleAmount(): number {
+    return Math.min(1.5, prefs.get().viewmodel.bob / VIEWMODEL_BOB) * motionScale();
   }
 
   private pose(dt: number): void {
@@ -648,15 +676,19 @@ export class Viewmodel {
       // The left thumb's last joint back on its hinge (leftthumb.ts); the rest of the left arm is the sequence's.
       poseLeftThumb(W, r);
     } else {
-      this.proc.pose(this.action, this.actionT, W);
+      this.proc.pose(baseAction(this.action, this.knifeDef), this.actionT, W);
     }
     // Knife hold (non-carrot knives): fingers + knife follow the hand, per-action tweaks; extra bones after the inspect.
-    if (this.knifeHold) this.knifeHold.state.time = this.now;
+    if (this.knifeHold) {
+      const s = this.knifeHold.state;
+      s.time = this.now, s.rest = this.restT, s.play = smooth(this.restW) * Math.min(1, this.idleAmount());
+      s.drawT = this.drawT, s.drawW = smooth(this.drawW);
+    }
     this.knifeHold?.apply(W, this.action, this.actionT, cs ? "cs" : "procedural");
     this.inspects.apply(W);
     this.knifeHold?.solve(W);
     // The hand's idle and settle (idle.ts), scaled like the bob (0 = still) and by reduced motion.
-    this.handIdle.apply(W, this.inspects.arm, this.now, Math.min(1.5, prefs.get().viewmodel.bob / VIEWMODEL_BOB) * motionScale());
+    this.handIdle.apply(W, this.inspects.arm, this.now, this.idleAmount());
     // Safety net: no finger joint past its anatomical range, whatever the layers above did (fingers.ts).
     clampFingers(W, this.r);
     // Skinning matrices: animated bone-to-model * inverse bind, written column-major for three.js.

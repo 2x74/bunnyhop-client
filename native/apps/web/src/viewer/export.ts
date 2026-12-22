@@ -19,6 +19,7 @@
 // surfaces it draws after the final pass); in Source / Plain viewer/frame-blend.ts averages the finished subframes.
 // The in-eye weapon (viewer/arms.ts), HUD and cards are drawn once per frame on top: always sharp.
 
+import { saveItem } from "../storage-guard";
 import * as THREE from "three";
 import { cinematicSampleSchedule, withCameraJitter } from "../graphics/cinematic-sampling";
 import { restoreRenderState } from "../graphics/render-state";
@@ -513,13 +514,12 @@ export function openExportDialog(src: ExportSource, parent: HTMLElement, auto?: 
     modal.remove();
     document.removeEventListener("keydown", onKey, true);
     // Rebuild controls without triggering the automation export path.
-    localStorage.setItem(PREFS_KEY, JSON.stringify({ ...o, weapon: undefined, smoothStairs: undefined }));
+    saveItem(PREFS_KEY, JSON.stringify({ ...o, weapon: undefined, smoothStairs: undefined }));
     openExportDialog(src, parent);
   };
   const mine = loadMine();
   const saveMine = h("button.rv-btn.rv-chip.rv-ex-save", { type: "button", onclick: () => {
-    localStorage.setItem(MINE_KEY, JSON.stringify(savedSettings(o)));
-    saveMine.textContent = "Saved";
+    saveMine.textContent = saveItem(MINE_KEY, JSON.stringify(savedSettings(o))) ? "Saved" : "Browser storage is full";
   } }, mine ? "Update my settings" : "Save as my settings");
   const motion = () => {
     const m = motionBlurOf(o);
@@ -642,7 +642,7 @@ export function openExportDialog(src: ExportSource, parent: HTMLElement, auto?: 
     preview.style.width = o.format === "portrait" ? "min(100%, 25.3125vh)" : "100%";
     preview.style.maxHeight = "45vh";
     preview.style.objectFit = "contain";
-    localStorage.setItem(PREFS_KEY, JSON.stringify({ ...o, weapon: undefined, smoothStairs: undefined }));
+    saveItem(PREFS_KEY, JSON.stringify({ ...o, weapon: undefined, smoothStairs: undefined }));
     running = true;
     stop = false;
     body.hidden = true;

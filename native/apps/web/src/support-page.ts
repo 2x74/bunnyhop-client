@@ -43,6 +43,7 @@ export const SLOT_SECTION: Record<CosmeticSlot, SupportSection> = {
   body: "loadout",
   hat: "loadout",
   back: "loadout",
+  worn: "loadout",
   ghost: "loadout",
   trail: "loadout",
   shape: "loadout",

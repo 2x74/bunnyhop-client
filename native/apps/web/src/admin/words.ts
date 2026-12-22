@@ -65,6 +65,8 @@ export const ACTION_WORDS: Record<string, [string, string]> = {
   "map-retire": ["Retired a map", "warn"],
   "map-unretire": ["Put a map back", "ok"],
   "map-card-art-off": ["Took a map off cards", "warn"],
+  "desktop-update-open": ["Opened a desktop app update", "warn"],
+  "desktop-update-pause": ["Paused desktop app updates", "warn"],
   "map-card-art-on": ["Put a map back on cards", "ok"],
   "lobby-close": ["Closed a lobby", "bad"],
 };
@@ -150,6 +152,10 @@ export function detailSentence(action: string, raw: string | null, room?: string
     case "map-card-art-off":
     case "map-card-art-on":
       if (s("map")) parts.push(`${s("map")}.`);
+      break;
+    case "desktop-update-open":
+    case "desktop-update-pause":
+      parts.push(`${s("version")}${d.rollout === undefined ? "" : `, ${d.rollout}% of computers`}.`);
       break;
     case "lobby-close":
       parts.push(`${d.players ?? 0} sent out.`);

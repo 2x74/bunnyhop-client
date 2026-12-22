@@ -41,13 +41,13 @@ body.in-game:not(.menu-open):has(#hud-endcard:not([hidden])) #nt-toasts { top: 4
 
 .nt-toast {
   position: relative; pointer-events: auto; display: flex; align-items: center; gap: 0.6rem; box-sizing: border-box; max-width: 100%;
-  z-index: 0; min-height: 2.5rem; padding: 0.5rem 1rem 0.5rem calc(0.95rem + var(--nt-lean)); --nt-lean: 0.5rem; --nt-face: var(--ink-1);
+  z-index: 0; min-height: 2.5rem; padding: 0.5rem 1rem 0.5rem 1rem; --nt-face: var(--ink-1);
   font-size: 0.9rem; font-weight: 560; line-height: 1.3; touch-action: pan-y;
 }
-.nt-toast::before { content: ""; position: absolute; inset: 0; z-index: -1; background: var(--nt-face); clip-path: polygon(var(--nt-lean) 0, 100% 0, 100% 100%, 0 100%); }
+.nt-toast::before { content: ""; position: absolute; inset: 0; z-index: -1; border-radius: var(--r-2); background: var(--nt-face); }
 .nt-toast::after { content: ""; position: absolute; z-index: -2; left: 6%; right: 3%; bottom: -0.35rem; height: 0.9rem; background: rgba(0, 0, 0, 0.6); filter: blur(10px); pointer-events: none; }
 .nt-toast.tone-bad::before { box-shadow: inset 0 -2px 0 var(--loss); }
-.nt-toast:has(> .nt-glyph, > .nt-lead) { padding-left: calc(0.7rem + var(--nt-lean)); }
+.nt-toast:has(> .nt-glyph, > .nt-lead) { padding-left: 0.8rem; }
 .nt-toast.nt-leaving { position: fixed; z-index: var(--z-toast); margin: 0; max-width: none; pointer-events: none; }
 /* The lead: a glyph carrying the tone (↻ an update, a red ! an error) or the friend's avatar. */
 .nt-glyph { flex: none; display: grid; place-items: center; width: 1.1rem; color: var(--accent); font-style: normal; font-size: 1.15rem; font-weight: 800; line-height: 1; }
@@ -75,20 +75,24 @@ body.in-game.menu-open[data-screen="pause"]:not(.viewer-open) #nt-cels { bottom:
 .nt-cel { --c: var(--accent); position: relative; pointer-events: auto; padding-top: 2rem; touch-action: pan-y; cursor: pointer; }
 .nt-cel-slab {
   position: relative; z-index: 1; display: flex; align-items: center; gap: 0.85rem; box-sizing: border-box;
-  --nt-lean: 0.85rem; min-width: 19rem; max-width: min(31rem, calc(100vw - 1.5rem)); padding: 0.7rem 1rem 0.9rem calc(0.7rem + var(--nt-lean));
+  min-width: 19rem; max-width: min(31rem, calc(100vw - 1.5rem)); padding: 0.7rem 1rem 0.9rem 1.1rem;
 }
 .nt-cel-slab::before {
-  content: ""; position: absolute; inset: 0; z-index: -1; clip-path: polygon(var(--nt-lean) 0, 100% 0, 100% 100%, 0 100%);
+  content: ""; position: absolute; inset: 0; z-index: -1; border-radius: var(--r-2);
   background: linear-gradient(100deg, color-mix(in srgb, var(--c) 17%, var(--ink-1)), var(--ink-1) 46%); box-shadow: inset 0 -3px 0 var(--c);
 }
 .nt-cel-slab::after { content: ""; position: absolute; z-index: -2; left: 5%; right: 3%; bottom: -0.5rem; height: 1.3rem; background: rgba(0, 0, 0, 0.7); filter: blur(14px); pointer-events: none; }
 .nt-cel-emblem-wrap { position: relative; flex: none; display: grid; place-items: center; width: 4.4rem; height: 4.4rem; margin-top: -2.6rem; }
 /* No disc and no ring behind the reward: the thing itself stands there (round only so the shine sweeps a round token). */
 .nt-cel-emblem { position: relative; display: grid; place-items: center; width: 100%; height: 100%; border-radius: 50%; overflow: hidden; }
-/* A level-up: the number on a small plate of its own, leaning like the rest. */
+/* A level-up: the number on a small plate of its own. */
 .nt-cel-emblem-wrap.is-level { width: 3.9rem; height: 3.5rem; margin-top: -1.7rem; }
-.nt-cel-emblem.is-level { border-radius: 0; background: var(--c); clip-path: polygon(0.5rem 0, 100% 0, 100% 100%, 0 100%); box-shadow: inset 0 -3px 0 color-mix(in srgb, var(--c) 68%, #000); }
-.nt-cel-emblem.is-level .nt-level-n { color: var(--amber-ink); padding-left: 0.3rem; }
+.nt-cel-emblem.is-level { border-radius: var(--r-2); background: var(--c); }
+.nt-cel-emblem.is-level .nt-level-n { color: var(--amber-ink); }
+/* A new rank title: the mark's arches, on the plate and not over its edge. */
+.nt-cel-emblem-wrap:has(.nt-arches) { width: 3.6rem; height: 2.6rem; margin-top: 0; }
+.nt-cel-emblem:has(.nt-arches) { border-radius: 0; overflow: visible; }
+.nt-arches svg { display: block; width: 3.4rem; }
 .nt-cel-emblem .tk { transform: scale(1.25); }
 .nt-cel-emblem .pf-sw { width: 78%; height: 78%; }
 /* A live 3D model of the reward (item3d.ts) stands on the disc and breaks out of it; the disc's own icon and shine hide
@@ -108,10 +112,10 @@ body.in-game.menu-open[data-screen="pause"]:not(.viewer-open) #nt-cels { bottom:
 .nt-cel-kicker { font-size: 0.8rem; font-weight: 700; color: color-mix(in srgb, var(--c) 82%, #fff); }
 .nt-cel-title { font-size: 1.22rem; font-weight: 800; font-stretch: 104%; letter-spacing: -0.012em; overflow-wrap: anywhere; }
 .nt-cel-detail { margin-top: 0.1rem; font-size: 0.82rem; color: var(--dim); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
-/* The one action is the site's primary button (amber, leaning), whatever the moment's colour. */
-.nt-cel .nt-act, .nt-stage .nt-act { align-self: center; margin: 0; padding: 0.42rem 0.9rem 0.45rem calc(0.9rem + var(--lean) * 0.6); border-radius: 0; background: var(--amber); color: var(--amber-ink); font-weight: 750; clip-path: polygon(var(--lean) 0, 100% 0, 100% 100%, 0 100%); box-shadow: inset 0 -3px 0 var(--amber-deep); }
-.nt-cel .nt-act:hover, .nt-stage .nt-act:hover { background: var(--amber-hi); }
-.nt-cel .nt-act:focus-visible, .nt-stage .nt-act:focus-visible { box-shadow: inset 0 -3px 0 var(--amber-deep), inset 0 0 0 2px var(--amber-ink); }
+/* The one action is the site's primary button, whatever the moment's colour. */
+.nt-cel .nt-act, .nt-stage .nt-act { align-self: center; margin: 0; padding: 0.44rem 0.9rem; border-radius: var(--r-2); background: var(--press); color: var(--press-ink); font-weight: 700; }
+.nt-cel .nt-act:hover, .nt-stage .nt-act:hover { background: var(--press-hi); }
+.nt-cel .nt-act:focus-visible, .nt-stage .nt-act:focus-visible { box-shadow: var(--ring); }
 .mascot.nt-cel-mascot { --m-size: 4.6rem; position: absolute; z-index: 0; right: 2.4rem; top: -2.1rem; }
 /* In game the HUD's speed, timer and run stats sit right above the slab: the bunny stands beside it instead of peeking
    over it, so it never covers them (or the tutorial's lines). */

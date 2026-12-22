@@ -45,6 +45,14 @@ export function onBackdropWanted(fn: () => void): () => void {
   return () => wanted.delete(fn);
 }
 
+const thawed = new Set<() => void>();
+
+/** Loops that stop while backdropLive() says no: called when a frame is wanted again. */
+export function onBackdropThaw(fn: () => void): () => void {
+  thawed.add(fn);
+  return () => thawed.delete(fn);
+}
+
 /** Menu screens: freeze (or thaw) the scene behind. Cheap to call on every screen change. */
 export function setBackdropFrozen(on: boolean, look: BackdropLook): void {
   if (on === S.want && (!on || S.look === look)) return;
@@ -54,6 +62,7 @@ export function setBackdropFrozen(on: boolean, look: BackdropLook): void {
   if (S.frozen) {
     S.frozen = false;
     document.body.classList.remove("bg-frozen");
+    for (const fn of thawed) fn();
   }
   if (on) for (const fn of wanted) fn();
 }
@@ -70,6 +79,7 @@ export function backdropLive(): boolean {
 /** Lets one frame through while frozen (feedback/modal.ts captures the game view). */
 export function backdropFrame(): void {
   S.once = true;
+  for (const fn of thawed) fn();
 }
 
 /**

@@ -99,10 +99,11 @@ export function clampJoints(a: number[]): void {
  * While the fingers are open for a flip (k 0..1), the thumb and index roll the knife about its long axis so the plane
  * the handles swing in lies flat to the palm (on this hold the pin axis is ~35 deg off the palm normal, so a part
  * swinging round the heel of the hand would climb into the palm), and hold it a little off the palm. Knife-local
- * transform (KnifeState.local / post-multiplied onto Knife_Handle). `n`: the palm normal, knife-local.
+ * transform (KnifeState.local / post-multiplied onto Knife_Handle). `n`: the palm normal, knife-local; `off`: further off
+ * the palm still (units).
  */
-export function flipClear(k: number, n: readonly number[], out: Float32Array): Float32Array {
-  const a = Math.atan2(n[1], n[0]) * k, c = Math.cos(a), s = Math.sin(a), d = FLIP_LIFT * k;
+export function flipClear(k: number, n: readonly number[], out: Float32Array, off = 0): Float32Array {
+  const a = Math.atan2(n[1], n[0]) * k, c = Math.cos(a), s = Math.sin(a), d = FLIP_LIFT * k + off;
   out[0] = c, out[1] = -s, out[2] = 0, out[3] = n[0] * d;
   out[4] = s, out[5] = c, out[6] = 0, out[7] = n[1] * d;
   out[8] = 0, out[9] = 0, out[10] = 1, out[11] = n[2] * d;
@@ -110,3 +111,99 @@ export function flipClear(k: number, n: readonly number[], out: Float32Array): F
 }
 /** How far off the palm (units) the knife rides while the fingers are open for a flip. */
 export const FLIP_LIFT = 0.45;
+
+// -------------------------------------------------------------------------------------------------
+// The hand. The fingers keep the safe handle through every flip: they only make way while the bite handle passes them,
+// a little ahead of it, little finger first, and take the handle again behind it. The thumb lies across both handles, so
+// it stays up while anything swings. All of it comes from the joints, so a hand always fits the flip it is doing.
+
+/** A flip, as functions of time (s): the blade's and the bite handle's joints, and a turn of the whole knife about its pins. */
+export interface Flip {
+  /** Everything is at rest by then (s). */
+  len: number;
+  blade(t: number): number;
+  bite(t: number): number;
+  /** Whole turns about the pinch (deg, + the opening way round; 360 = home). */
+  roll?(t: number): number;
+}
+
+/** What the hand does at a moment of a flip: how far each finger and the thumb are open (0..1), how far the knife is off the palm (0..1), the wrist's throw (deg, + the opening way round). */
+export interface FlipHand {
+  index: number;
+  middle: number;
+  ring: number;
+  pinky: number;
+  thumb: number;
+  /** All the way open under a roll. */
+  open: number;
+  lift: number;
+  throw: number;
+}
+export const flipHand = (): FlipHand => ({ index: 0, middle: 0, ring: 0, pinky: 0, thumb: 0, open: 0, lift: 0, throw: 0 });
+
+const s01 = (x: number) => ((x = clamp(x, 0, 1)), x * x * (3 - 2 * x));
+/** How far the bite handle is in the fingers' way (leaving them, or coming back). */
+function crossing(f: Flip, t: number): number {
+  const turn = f.blade(t) + f.bite(t);
+  return s01((turn - 1) / 8) * (1 - s01((turn - 70) / 50));
+}
+/** The knife rolling over the fingers. */
+function rolling(f: Flip, t: number): number {
+  const roll = f.roll ? f.roll(t) % 360 : 0;
+  return s01((roll - 20) / 90) * (1 - s01((roll - 325) / 35));
+}
+/** Anything out of its place at all. */
+function moving(f: Flip, t: number): number {
+  const b = f.blade(t), turn = b + f.bite(t), roll = f.roll ? f.roll(t) % 360 : 0;
+  return Math.max(s01(Math.min(turn, 360 - turn) / 6), s01(Math.min(b, 180 - b) / 6), s01(Math.min(roll, 360 - roll) / 10));
+}
+/** The fingers' grip on the safe handle while the knife rides off the palm: not quite the fist. */
+const RIDE = { index: 0.24, middle: 0.25, ring: 0.2, pinky: 0.19 };
+const CHANNELS = ["index", "middle", "ring", "pinky", "thumb", "open", "lift", "throw"] as const;
+/** Baked hands: samples per second, and the rest before a flip's start that is baked with it (s). */
+const RATE = 240, PRE = 0.25;
+const baked = new WeakMap<Flip, Float32Array>();
+
+/** A flip's hand over its whole length, once (well under a millisecond): what handFor reads. */
+function bake(f: Flip): Float32Array {
+  const n = Math.ceil((f.len + 2 * PRE) * RATE) + 1;
+  const time = (i: number) => i / RATE - PRE;
+  const of = (g: (f: Flip, t: number) => number) => Float64Array.from({ length: n }, (_, i) => g(f, time(i)));
+  const cross = of(crossing), move = of(moving), roll = of(rolling), turn = of((q, t) => (q.roll ? q.roll(t) : 0) - q.blade(t) - q.bite(t));
+  // `g` averaged round i + lead under a bell this wide (s): the hand moves smoothly and starts before the handle does.
+  const eased = (g: Float64Array, i: number, lead: number, width: number): number => {
+    const c = i + lead * RATE, h = (width * RATE) / 2;
+    let sum = 0, w = 0;
+    for (let j = Math.ceil(c - h); j <= c + h; j++) {
+      const k = 1 + Math.cos((Math.PI * (j - c)) / h);
+      sum += k * g[j < 0 ? 0 : j >= n ? n - 1 : j], w += k;
+    }
+    return sum / w;
+  };
+  const out = new Float32Array(n * CHANNELS.length);
+  for (let i = 0; i < n; i++) {
+    const o = i * CHANNELS.length, up = Math.max(eased(move, i, 0.05, 0.17), eased(move, i, -0.06, 0.17));
+    const way = (ride: number, lead: number) => ride * up + (1 - ride * up) * Math.max(eased(cross, i, lead, 0.15), eased(cross, i, -0.012, 0.1));
+    out[o] = way(RIDE.index, 0.052);
+    out[o + 1] = way(RIDE.middle, 0.058);
+    out[o + 2] = way(RIDE.ring, 0.064);
+    out[o + 3] = way(RIDE.pinky, 0.07);
+    // (Up before anything moves, down only when it has landed: the parts come round through where it lies.)
+    out[o + 4] = Math.max(eased(move, i, 0.05, 0.17), eased(move, i, -0.035, 0.17));
+    out[o + 5] = f.roll ? eased(roll, i, 0.03, 0.16) : 0;
+    out[o + 6] = up;
+    // The wrist throws ahead of the parts, and gives back as they land.
+    const throwing = eased(turn, i, 0.1, 0.12) - eased(turn, i, 0.04, 0.12), landing = eased(turn, i, -0.02, 0.12) - eased(turn, i, -0.08, 0.12);
+    out[o + 7] = clamp(0.24 * throwing - 0.09 * landing, -24, 24);
+  }
+  return out;
+}
+
+export function handFor(f: Flip, t: number, out: FlipHand): FlipHand {
+  let b = baked.get(f);
+  if (!b) baked.set(f, (b = bake(f)));
+  const n = b.length / CHANNELS.length, x = clamp((t + PRE) * RATE, 0, n - 1), i = Math.min(n - 2, Math.floor(x)), k = x - i;
+  const o = i * CHANNELS.length, p = o + CHANNELS.length;
+  for (let c = 0; c < CHANNELS.length; c++) out[CHANNELS[c]] = b[o + c] + (b[p + c] - b[o + c]) * k;
+  return out;
+}

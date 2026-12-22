@@ -10,6 +10,7 @@ import { InputStats, EV_SPIKE } from "../mouse-filter";
 import { plausibleStamp } from "../timed-input";
 import { runTicks } from "../practice-mode/timescale";
 import { summary } from "../input-debug";
+import { gpuLatency } from "../gpu-latency";
 import { prefs, type Prefs } from "../ui/settings";
 import { gpuInfo } from "../gpu-info";
 import { nativeClient } from "../client-bridge";
@@ -374,6 +375,7 @@ export class BrowserInputCheck implements InputCheckSource {
     const p = prefs.get();
     const g = p.graphics;
     const gpu = gpuInfo(true);
+    const lag = gpuLatency.summary();
     const on = (v: boolean) => (v ? "on" : "off");
     return [
       `game: v${VERSION}${nativeClient() ? " (desktop app)" : ""}`,
@@ -383,6 +385,7 @@ export class BrowserInputCheck implements InputCheckSource {
       `screen: ${screen.width}x${screen.height} · window ${innerWidth}x${innerHeight} · pixel ratio ${Math.round(devicePixelRatio * 100) / 100}`,
       `mouse: sensitivity ${p.sensitivity} · m_yaw ${p.mYaw} · ${p.dpi} DPI${p.dpiConfirmed ? "" : " (not set)"} · raw input ${on(p.rawInput)} · spike filter ${on(p.spikeFilter)} · timestamped input ${on(p.timedInput)}`,
       `frames: Exceed monitor FPS ${on(g.uncapped)} · FPS limit ${g.fpsLimit || "none"} · low-latency canvas ${on(g.lowLatency)}`,
+      ...(lag ? [`gpu delay: ${lag.gpuP50} ms · p95 ${lag.gpuP95} · max ${lag.gpuMax} · first minute ${lag.gpuFirst}`] : []),
       `keys: null binds ${on(p.nullBinds)} · release W on jump ${on(p.wRelease)}`,
     ];
   }

@@ -10,7 +10,7 @@ import { replayAudioTicks, replayAudioWindTick } from "./replay-timing";
 import { EVENT_JUMPED, EVENT_LANDED, EVENT_TELEPORTED } from "../core";
 import { F_CROUCHED, F_GROUNDED, F_JUMPED, F_LADDER, F_LANDED, F_RESTARTED, F_TELEPORTED, STATUS_FINISHED, STATUS_IDLE, STATUS_RUNNING, type RunData } from "../viewer/player";
 import { prefs } from "../ui/settings";
-import { SFX, type SfxId } from "./catalog";
+import { SFX, soundDef, type SfxId } from "./catalog";
 import { loadAsset } from "./engine";
 import { musicPath, manifest, type MusicEntry } from "./assets";
 import { MoveSounds, windFor, type SoundSink } from "./movement";
@@ -157,21 +157,26 @@ export async function renderReplayAudio(d: RunData, o: ReplayMixOptions): Promis
   const timeOf = (k: number) => o.lead + (k - o.from) / d.tickrate;
   let now = 0;
   let finishAt = -1;
+  let landing: { p: AudioParam; level: number } | null = null; // the last one scheduled, for soften
   const schedule = (id: SfxId, gain: number, rate: number) => {
     const bufs = engine.buffers(id);
     if (!bufs || gain <= 0 || now < 0 || now >= o.seconds) return;
-    const def = SFX[id];
+    const def = soundDef(id, engine.sounds);
     const src = ctx.createBufferSource();
     src.buffer = bufs[Math.floor(rng() * bufs.length)];
     src.playbackRate.value = rate * (1 + (rng() * 2 - 1) * def.jitter);
     const g = ctx.createGain();
     g.gain.value = def.gain * gain;
+    if (id === "land_soft") landing = { p: g.gain, level: def.gain * gain };
     src.connect(g);
     g.connect(def.bus === "ambience" ? ambBus : sfxBus);
     src.start(now);
   };
   if (o.sfx) {
-    const sink: SoundSink = { play: (id, g, r) => schedule(id, g, r) };
+    const sink: SoundSink = {
+      play: (id, g, r) => schedule(id, g, r),
+      soften: (id, to) => id === "land_soft" && landing?.p.setTargetAtTime(landing.level * to, Math.max(0, now), 0.004),
+    };
     const moves = new MoveSounds(sink);
     moves.footsteps = a.footsteps;
     moves.classic = classic.active;

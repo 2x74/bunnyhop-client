@@ -2,6 +2,7 @@
 // far you got, the final course's board, Start, and "Hide" (flag.ts tutorialHidden). Hidden, the row goes; the
 // home screen's "Tutorial" link and the map list's search still find it.
 
+import { markShapes } from "../brand/mark";
 import { TUTORIAL_BONUS_STYLE } from "../styles";
 import { h } from "../ui/dom";
 import { mapBoard } from "../ui/map-board";
@@ -17,10 +18,10 @@ export function matchesTutorial(q: string): boolean {
   return q.length >= 3 && WORDS.some((w) => w.includes(q));
 }
 
-/** The logo's hop arcs (home screen) on a dark panel: the tutorial's picture in the list and its panel. */
+/** The mark on a dark panel: the tutorial's picture in the list and its panel. */
 export function tutorialArt(cls: string): HTMLElement {
   const el = h(`div.card-art.tut-art.${cls}`, { "aria-hidden": "true" });
-  el.innerHTML = `<svg viewBox="0 0 160 90" preserveAspectRatio="xMidYMid meet"><path class="tut-trail" d="M8 70 Q22 56 36 70 Q55 46 74 70 Q99 36 124 70 Q140 44 156 58"/><circle class="tut-dot" cx="156" cy="58" r="3.4"/></svg>`;
+  el.innerHTML = `<svg viewBox="0 0 160 90" preserveAspectRatio="xMidYMid meet"><g transform="translate(45 68) scale(0.065)">${markShapes()}</g></svg>`;
   return el;
 }
 

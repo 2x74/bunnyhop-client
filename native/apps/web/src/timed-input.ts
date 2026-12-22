@@ -21,9 +21,17 @@
 //
 // CLOCKS (prod diagnostics 10-26..10-28). Chromium stamps events on the page clock, about 1-2 ms before they reach
 // the page. 8% of Firefox runs had event times that aren't on it at all (input age up to 10^6 ms), and Safari's run
-// ~24 ms behind. A time more than MAX_AGE_MS old (or in the future) counts as received now, never as late. If reports
+// ~24 ms behind. A time more than MAX_AGE_MS old (or in the future) counts as received now, never as late (after a
+// freeze, see FREEZES, it can be true). If reports
 // still arrive late at the largest holdback (STUCK_WINDOWS windows over GIVE_UP_SHARE), the stamps are no use here:
 // the session goes back to arrival times, i.e. each command takes what had arrived, as before timed input (holdback 0).
+//
+// FREEZES. While the main thread is blocked nothing ticks and nothing arrives; then everything made meanwhile arrives at
+// once, up to the freeze's length old. Counted as received now, the turn of a 400 ms freeze went into one command (426
+// counts where a tick has 10) after 25 catch-up commands without any. The newest command's cutoff says how long the game
+// stood still, so a stamp over MAX_AGE_MS old is believed when it is no older than that (stamp(), FREEZE_MAX_AGE_MS). A
+// clock that is simply behind stays "received now": while the game runs, the newest cutoff is a frame ago, not 250 ms.
+// main.ts catches up 250 ms at most, so input from before that is in the first catch-up command, with its time gone.
 
 /** Movement direction bits (input.ts IN_FORWARD | IN_BACK | IN_MOVELEFT | IN_MOVERIGHT): timed like the mouse. */
 export const TIMED_KEY_BITS = (1 << 3) | (1 << 4) | (1 << 9) | (1 << 10);
@@ -54,6 +62,14 @@ const RAISE_MS = 0.5;
 const LOWER_MS = 0.25;
 /** A timestamp older than this (ms before it was received) is treated as received now: a clock that isn't the page's. */
 export const MAX_AGE_MS = 250;
+/** After a freeze a stamp up to this old is believed, if no command has run since it was made (see FREEZES). */
+export const FREEZE_MAX_AGE_MS = 2000;
+/**
+ * ...or it was made at most this long before the newest command's cutoff: a report still on its way when that command
+ * ran. Without it one such report, the first of the event a freeze hands over, would count as now and take the reports
+ * after it along (input.ts keeps an event's reports in order). Well under MAX_AGE_MS, or a clock that far behind passes.
+ */
+export const FREEZE_GRACE_MS = 50;
 /** Late share at HOLDBACK_MAX, over this many windows in a row, that gives timed input up for the session. */
 export const GIVE_UP_SHARE = 0.05;
 const STUCK_WINDOWS = 3;
@@ -151,7 +167,12 @@ export class TimedInput {
   /** `t` as a usable report time on the performance.now() clock it was received at (`now`). */
   stamp(t: number, now: number): number {
     if (this.unreliable) return now;
-    return plausibleStamp(t, now) ? Math.min(t, now) : now;
+    return plausibleStamp(t, now) || this.frozenSince(t, now) ? Math.min(t, now) : now;
+  }
+
+  /** Was `t`, too old for plausibleStamp, made while the game stood still (see FREEZES)? Not before the first command. */
+  private frozenSince(t: number, now: number): boolean {
+    return this.cut > -Infinity && t > this.cut - FREEZE_GRACE_MS && t <= now && now - t <= FREEZE_MAX_AGE_MS;
   }
 
   get pending(): number {

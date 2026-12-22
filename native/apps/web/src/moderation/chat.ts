@@ -32,6 +32,12 @@ function core(token: string): string {
   return [...fold(token).toLowerCase()].map((c) => SYMBOL_LEET[c] ?? c).join("").replace(/[^a-z0-9]/g, "");
 }
 
+/**
+ * "lol i fell", "lol 1 more": two words of ordinary chat, not a split "loli". Of the words in a dictionary, "lol" is the
+ * only everyday one a loose "i" or "a" turns into a term, so everything else is still joined ("shi t", "naz i").
+ */
+const lolI = (a: string, b: string) => /^l+[o0]+l+$/.test(a) && /^[i1]$/.test(b);
+
 /** Masks blocked words in a chat line. `extra` are exact words (case-insensitive, leetspeak folded) from CHAT_BLOCKLIST. */
 export function maskChat(text: string, level: ChatFilterLevel, extra: ReadonlySet<string> = new Set()): { text: string; masked: boolean } {
   const m = matcher(level);
@@ -59,7 +65,7 @@ export function maskChat(text: string, level: ChatFilterLevel, extra: ReadonlySe
         }
       }
       // A detached letter ("shi t", "c unt") or spelled-out letters ("f u c k").
-      if (i + 1 < tokens.length && clean(i, i + 1) && (tokens[i].core.length === 1 || tokens[i + 1].core.length === 1) && m.word(tokens[i].core + tokens[i + 1].core)) hit[i] = hit[i + 1] = true;
+      if (i + 1 < tokens.length && clean(i, i + 1) && (tokens[i].core.length === 1 || tokens[i + 1].core.length === 1) && !lolI(tokens[i].core, tokens[i + 1].core) && m.word(tokens[i].core + tokens[i + 1].core)) hit[i] = hit[i + 1] = true;
       let run = i;
       while (run < tokens.length && tokens[run].core.length === 1) run++;
       if (run - i >= 3 && m.word(tokens.slice(i, run).map((t) => t.core).join(""))) for (let k = i; k < run; k++) hit[k] = true;

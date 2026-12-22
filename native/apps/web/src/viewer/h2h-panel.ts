@@ -13,6 +13,7 @@
 import type { Rect } from "../h2h/layout";
 import { countWord } from "../hud/time-face";
 import { formatTime } from "../timer";
+import { HUD_FONT } from "../ui/fonts";
 import type { H2HSide } from "./h2h";
 import { finalRunTime, type RunData } from "./player";
 
@@ -27,7 +28,7 @@ const IN_MOVELEFT = 1 << 9;
 const IN_MOVERIGHT = 1 << 10;
 const BG = "#0c0c0f";
 const DIM = "rgba(239, 233, 221, 0.55)";
-const FONT = "ui-sans-serif, system-ui, sans-serif";
+const FONT = HUD_FONT;
 
 /** What both panels share. */
 export interface PanelScale {

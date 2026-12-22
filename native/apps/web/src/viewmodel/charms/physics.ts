@@ -35,6 +35,12 @@ export const OMEGA_MAX = 25;
 export const OMEGA_TAU = 0.03;
 /** Most acceleration the forces may give a point (u/s^2, ~16 g): a backstop, never reached in play. */
 export const MAX_ACCEL = 6000;
+/**
+ * A charm that has come down on top of the hand holding the knife (over the thumb, against the guard) instead of beside
+ * it: after `wait` s there (longer than any swing across) it is slid back to its own side, `side` and `up` u/s^2; one
+ * wedged for `free` s goes through whatever holds it (a blink of clipping, not a charm stuck for good).
+ */
+export const OVER = { wait: 0.6, free: 1.2, past: 0.15, clear: 0.6, side: 1100, up: 500 } as const;
 /** Constraint iterations per step. */
 export const ITER = 3;
 /** The charm's twist about its cord: spring (Hz), damping, how much a turn of the view kicks it, its limit (rad). */
@@ -140,6 +146,8 @@ export interface ChainInput {
   pitch: number;
   /** Player velocity (u/s, world). */
   velocity: ArrayLike<number>;
+  /** Which way from the ring the charm belongs, off the hand (+1 left, -1 right; 0 or absent: either). */
+  side?: number;
   colliders?: readonly Collider[];
   clouds?: readonly CloudInput[];
 }
@@ -170,6 +178,9 @@ export class CharmChain {
   /** Smoothed view rate (rad/s: yaw, pitch); the player's velocity change not yet given to the steps (world). */
   private om: [number, number] = [0, 0];
   private dv: V3 = [0, 0, 0];
+  /** Which side it belongs on this frame (ChainInput.side), and how long it has been over the hand (s). */
+  private side = 0;
+  private over = 0;
   /** Shape and tune (set by the owner; a change takes effect at the next step). */
   shape: ChainShape = { cord: 1.6, link: 0.8, radius: 0.8 };
   tune: ChainTune = tuneOf(30);
@@ -185,7 +196,7 @@ export class CharmChain {
     for (let i = 0; i < 4; i++) for (let k = 0; k < 3; k++) this.p[i * 3 + k] = this.q[i * 3 + k] = this.last[i * 3 + k] = anchor[k] + g[k] * L[i];
     this.out.set(this.p);
     this.twist = this.twistV = this.lastTwist = this.twistOut = 0;
-    this.acc = 0;
+    this.acc = this.over = 0;
     this.prevAnchor = [anchor[0], anchor[1], anchor[2]];
     this.prevYaw = yaw;
     this.prevPitch = pitch;
@@ -229,6 +240,8 @@ export class CharmChain {
       this.dv[k] += vk - this.prevVel[k];
       this.prevVel[k] = vk;
     }
+
+    this.side = s.side ?? 0;
 
     // Fixed steps through the frame: the anchor, the view and its rate interpolated to each step's time.
     this.acc += dt;
@@ -282,6 +295,10 @@ export class CharmChain {
     // Damping: ζ of the pendulum's own frequency.
     const w0 = Math.sqrt(GRAVITY / Math.max(0.3, S.cord + S.link)), keep = Math.exp(-2 * T.zeta * w0 * h);
     const kR = T.kRot, kL = T.kLin;
+    // (Once it is being brought back, all the way: until it hangs well on its own side.)
+    this.over = this.side && (p[10] - p[1]) * this.side < (this.over > OVER.wait ? OVER.clear : -OVER.past) ? this.over + h : 0;
+    const off = this.over > OVER.wait;
+    if (this.over > OVER.free) colliders = clouds = undefined;
     for (let i = 1; i < 4; i++) {
       const o = i * 3;
       const r: V3 = [p[o], p[o + 1], p[o + 2]];
@@ -292,6 +309,7 @@ export class CharmChain {
       for (let k = 0; k < 3; k++) acc[k] = g[k] - kR * (e[k] + 2 * c[k] + cf[k]);
       const am = Math.hypot(acc[0], acc[1], acc[2]);
       if (am > MAX_ACCEL) for (let k = 0; k < 3; k++) acc[k] *= MAX_ACCEL / am;
+      if (off && i > 1) (acc[1] += OVER.side * this.side), (acc[2] += OVER.up);
       for (let k = 0; k < 3; k++) {
         // The eye's frame took the player's change of velocity; the point, being free, keeps its own: relative to the
         // eye it changes by minus that (times kLin).

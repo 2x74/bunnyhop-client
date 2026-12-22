@@ -94,7 +94,7 @@ export const twirl: InspectClip = {
     const roll = track([[1.3, 0], [1.6, -75, E.whip], [1.75, -75], [2.05, 0, E.io]])(t);
     // The chiburi: all of it through the arm (pitch / yaw about the elbow, the forearm's roll, the fist's travel).
     const r = cbReady(t), c = cbCut(t), e = cbEdge(t);
-    arm(W, ctx, p, roll - 12 * r + 30 * c + 6 * e, -6 * dip + 9 * r - 8 * c, -16 * c, [0.4 * c, -0.6 * c, -0.5 * dip + 0.5 * r - 0.2 * c], 10 * dip - 12 * ext, 0);
+    arm(W, ctx, p, roll - 12 * r + 30 * c + 6 * e, -6 * dip + 9 * r - 8 * c + 0.12 * roll, -16 * c, [0.4 * c, -0.6 * c, -0.5 * dip + 0.5 * r - 0.2 * c], 10 * dip - 12 * ext, 0);
     hands(W, ctx, t, TW.release - 0.04, twLand + 0.1);
     turn(W, ctx, twSpin(t), twHop(t));
   },

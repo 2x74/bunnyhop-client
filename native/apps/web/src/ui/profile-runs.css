@@ -1,0 +1,40 @@
+/* Rows with a map's picture on the player page: best runs (ui/profile-points.ts), maps in common (ui/profile-common.ts). */
+.pfb-rows { display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto auto; column-gap: 0.9rem; }
+.pfb-row { grid-column: 1 / -1; display: grid; grid-template-columns: subgrid; align-items: center; min-height: 3.6rem; padding: 0.3rem 0.3rem 0.3rem 0; border-bottom: 1px solid var(--ink-3); font-variant-numeric: tabular-nums; transition: background var(--t-step); }
+.pfb-row:hover, .pfb-row:focus-within { background: var(--ink-2); }
+.pfb-row .run-art { width: 5rem; }
+.pfb-map { display: grid; gap: 0.1rem; min-width: 0; }
+.pfb-map .link-btn { padding: 0; min-width: 0; color: var(--cream); font-weight: 650; font-size: 0.95rem; text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pfb-row small { font-family: var(--font-text); font-size: var(--fs-xs); color: var(--cream-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pfb-map small b { margin-right: 0.45rem; color: var(--tc, var(--tier-x)); font-weight: 750; }
+.pfb-num { display: grid; gap: 0.1rem; min-width: 0; max-width: 8rem; text-align: right; }
+.pfb-num b { font-weight: 700; font-size: 0.95rem; }
+.pfb-num.is-wr > b { color: var(--wr); }
+.pfb-num .place { font-weight: 650; }
+.pfb-pts b { color: var(--cream-2); font-weight: 650; }
+.pfb-acts { display: flex; gap: 0.9rem; justify-content: flex-end; }
+.pfb-acts .link-btn { padding: 0.35rem 0; font-size: 0.8rem; font-weight: 700; color: var(--cream-3); }
+.pfb-row:hover .pfb-acts .link-btn { color: var(--cream); }
+.pfb-acts .link-btn:hover, .pfb-acts .link-btn:focus-visible { color: var(--amber); }
+.pfb-style { display: inline-flex; align-items: center; gap: 0.35rem; }
+.pfc-line { margin: 0 0 0.5rem; font-size: var(--fs-sm); color: var(--cream-2); }
+.pfc-bar { margin-bottom: 0.4rem; }
+.pfc-gap { font-weight: 700; }
+.pfc-gap.ahead { color: var(--gain); }
+.pfc-gap.behind { color: var(--behind-soft); }
+.pfc-sk { width: 60%; height: 1rem; }
+.pfb-row.is-loading { grid-template-columns: auto minmax(0, 1fr); column-gap: 0.9rem; }
+@container (max-width: 34rem) {
+  .pfb-rows { grid-template-columns: auto minmax(0, 1fr) auto; column-gap: 0.7rem; }
+  .pfb-row { row-gap: 0.1rem; padding-block: 0.5rem; }
+  .pfb-row .run-art { width: 4.4rem; }
+  .pfb-num.pfb-pts { display: none; }
+  .pfb-acts { grid-column: 2 / -1; gap: 1.2rem; }
+  .pfm .pfb-acts { grid-column: 3; }
+  /* In common: your time and theirs under the name, the buttons on the right. */
+  .pfc .pfb-row .run-art { grid-row: 1 / 3; align-self: start; }
+  .pfc .pfb-map { grid-column: 2 / -1; }
+  .pfc .pfb-num { text-align: left; }
+  .pfc .pfb-acts { grid-column: 1 / -1; }
+}
+.pf-challenges .rcm-row { padding-inline: 0 0.3rem; }

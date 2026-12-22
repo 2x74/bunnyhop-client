@@ -2,6 +2,7 @@
 // pass at another preset fairly, since Antialiasing, the biggest difference between High and Medium, only changes on a
 // reload). The results screen says so, and nothing changes without the player confirming (bench/view.ts).
 
+import { nativeClient } from "../client-bridge";
 import type { GraphicsPreset } from "../ui/settings";
 import { PRESET_NAME } from "../ui/preset-changes";
 import type { BenchRun } from "./types";
@@ -37,7 +38,7 @@ export function adviseAfter(run: BenchRun, current: GraphicsPreset | null, detec
   const sceneFloor = cap ? Math.min(SCENE_FLOOR, cap * 0.6) : SCENE_FLOOR;
   if (run.overall.low1Fps < floor || worst.low1Fps < sceneFloor) {
     if (at <= 0)
-      return { preset: null, text: `Your 1% lows fell to ${lows} FPS (${worst.title}) even on Lowest. Lowering the Resolution helps most from here, and check that your browser uses your graphics card (hardware acceleration).` };
+      return { preset: null, text: `Your 1% lows fell to ${lows} FPS (${worst.title}) even on Lowest. Lowering the Resolution helps most from here, and check that ${nativeClient() ? "the app uses your graphics card (F10, GPU backend)" : "your browser uses your graphics card (hardware acceleration)"}.` };
     const down = ORDER[at - 1];
     return { preset: down, text: `Your 1% lows fell to ${lows} FPS (${worst.title}). ${PRESET_NAME[down]} usually runs smoother. This is a rule of thumb from these numbers, not a measurement: run the benchmark again after changing to see the difference.` };
   }

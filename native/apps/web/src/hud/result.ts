@@ -8,24 +8,34 @@
 //   - faster than the world record we know of (session.ts fetches it once per map / style / track): the time turns gold
 //     at once and breathes slowly while the server checks it. Verified as the record, it slams (stamp, one sheen,
 //     confetti from the time itself, the WR sting or the world record tune) and the word becomes "World record". No separate banner in game.
-// Under it: one quiet submission line, the reward reel (hud/reel.ts) and, after two seconds, "R to go again".
+// Under it: one quiet submission line with the XP (hud/reel.ts), what the run earned in rows that land one after another
+// (hud/earned.ts) and, after two seconds, "R to go again". A restart cuts all of it off at once.
 // While it's up its bottom edge is published as --endcard-bottom (it grows as lines arrive: the submission, a mode's
 // line, the reel), and in-game whispers (notify.css: "♪ track", "Flashlight on") sit under it instead of on it.
 // Everything is one-shot WAAPI on transform / opacity after the run; reduced motion lands it all at once (sounds stay).
 
+import { bestBall, recordMark } from "../brand/motion";
 import { h } from "../ui/dom";
 import { formatTime } from "../timer";
+import { api } from "../api";
+import { finishMark, MARK_SVG, markFor } from "../finish-mark";
 import { sfx, wrMusic } from "../audio";
 import { countUp, landIn, ring, stamp } from "../notify";
 import { burst } from "../notify/confetti";
 import { spring, SPRINGS } from "../notify/spring";
-import { noteVerifiedRun } from "../ui/share";
-import { celebrateRun, openCustomise, runRewards } from "../ui/unlocks";
+import { rewardsShown, runRewards } from "../ui/unlocks";
 import { hideUiHint, hideUiKey, uiHidden } from "../ui/hide-ui";
 import { countWord, formatDelta, splitLead } from "./time-face";
 import { rankChange } from "./rank-change";
-import { hasRewards, playReel } from "./reel";
+import { closeLevel } from "../next-steps";
+import { hasRewards, noteReel, playReel } from "./reel";
+import { Earned, noteEarned, tellLater } from "./earned";
+import { rewardBeats } from "./earned-plan";
+import { onStandingNews } from "../overall";
 import { playedText } from "../map-time";
+import { tierWord, type TileMap } from "../ui/map-tile";
+import { mapArt } from "../ui/thumbs";
+import type { Behind } from "../board-place";
 import type { Submission } from "../api";
 import { outdatedRefusal } from "../uploads";
 import type { RunResult, SubmissionView } from "../hud";
@@ -42,15 +52,28 @@ export interface ShowOptions {
   restartKey: string;
 }
 
+/** The rows under the numbers (next-map-mode.ts). */
+export interface ResultNext {
+  /** The map Enter goes to; null: only "Go again". */
+  map: TileMap | null;
+  /** Who the run is just behind, when it's known. */
+  behind: Behind | null;
+}
+
 export class ResultCard {
   readonly el = h("div#hud-endcard", { role: "status", "aria-live": "polite", hidden: true });
   private sub = h("div.endcard-sub");
   private reel = h("div.endcard-reel", { hidden: true });
+  private earned = new Earned();
   private extra = h("div.endcard-extra", { hidden: true });
   /** One line of text, never a control: the pointer is locked here (ui/keep-run.ts). */
   private keep = h("div.ec-keep", { hidden: true });
+  private next = h("div.ec-next", { hidden: true });
+  private restartKey = "R";
   private time: HTMLElement | null = null;
   private word: HTMLElement | null = null;
+  /** The time's digits after the leading zeros (they hold the decimal point). */
+  private digits: Text | null = null;
   private note: HTMLElement | null = null;
   private hint: HTMLElement | null = null;
   private result: RunResult | null = null;
@@ -60,18 +83,29 @@ export class ResultCard {
   private stopReel: (() => void) | null = null;
   private progressSince: number | null = null;
   private lastVerified = "";
-  private lastReward = "";
+  private rewarded = new Set<string>();
   /** Follows the card's height while it's up (publishBottom). */
   private sizes = typeof ResizeObserver === "function" ? new ResizeObserver(() => this.publishBottom()) : null;
   /** Called when a verified world record lands (the HUD keeps the new record time). */
   onRecord: ((time: number) => void) | null = null;
 
+  constructor() {
+    // The overall standing comes a moment after the verdict (online.ts). A result that's gone by then: a card later.
+    onStandingNews((n) => this.earned.standing(n));
+  }
+
   get shown(): boolean {
     return !this.el.hidden;
   }
 
+  get isPB(): boolean {
+    return !!this.result?.newPB && !this.result.tooShort;
+  }
+
   show(r: RunResult, o: ShowOptions): void {
     this.cancel();
+    this.setNext(null);
+    this.restartKey = o.restartKey;
     this.result = r;
     this.lastVerified = "";
     // A finish under the leaderboard's minimum (stacked zones) has no time worth showing: "Too short", no PB, no delta.
@@ -109,17 +143,21 @@ export class ResultCard {
     this.reel.replaceChildren();
     this.keep.hidden = true;
     // The time (and its PB / WR word) floats over the world; the rest sits in one quiet card under it.
-    const card = h("div.ec-card", null, stats, this.sub, this.reel, this.extra, this.keep);
+    const card = h("div.ec-card", null, stats, this.sub, this.reel, this.earned.el, this.extra, this.keep, this.next);
     this.hint = h("div.ec-hint", null, `${o.restartKey} to go again`);
     const parts: (HTMLElement | null)[] = [r.track ? h("div.ec-track", null, r.track) : null, time, deltaRow, this.note, card, this.hint];
     this.el.replaceChildren(...parts.filter((e): e is HTMLElement => !!e));
     this.el.hidden = false;
+    this.drawMark(time, pb);
     this.sizes?.observe(this.el);
     this.publishBottom();
+    this.digits = restNode;
     if (reduced()) {
       sfx("count_tick", 1, 1.12);
       return;
     }
+    // A PB: the ball lands as the decimal point once the digits have locked (measured here, before anything moves).
+    if (pb) bestBall(time, restNode);
     // 0 ms: the time flies up from the HUD timer (FLIP: the same number, so the eye follows it) with a flash.
     const to = time.getBoundingClientRect();
     if (o.from && to.height > 0) {
@@ -140,6 +178,24 @@ export class ResultCard {
     if (this.word) stamp(this.word, 430);
     if (this.note) landIn(this.note, "translateY(-4px)", 520);
     card.animate({ opacity: [0, 1], transform: ["translateY(6px)", "none"] }, { duration: 260, delay: 380, easing: "ease-out", fill: "backwards" });
+  }
+
+  /** A supporter's finish mark under the time of a personal best (finish-mark.ts; nothing while its switch is off). */
+  private drawMark(time: HTMLElement, pb: boolean): void {
+    const pick = finishMark();
+    if (!markFor({ pb, supporter: true, pick })) return;
+    void api.me().then((me) => {
+      const id = markFor({ pb, supporter: !!me?.supporter, pick });
+      if (!id || !time.isConnected || this.time !== time) return;
+      const mark = h(`span.ec-mark.ec-mark-${id}`, { "aria-hidden": "true", html: MARK_SVG[id] });
+      time.after(mark);
+      if (reduced() || potato()) return;
+      // Drawn left to right once the digits have locked; Sparks come up together.
+      mark.animate(
+        id === "sparks" ? { opacity: [0, 1], transform: ["translateY(0.35em) scale(0.8)", "none"] } : { clipPath: ["inset(-20% 100% -20% 0)", "inset(-20% 0 -20% 0)"] },
+        { duration: id === "sparks" ? 420 : 620, delay: 420, easing: "cubic-bezier(0.3, 0.7, 0.2, 1)", fill: "backwards" },
+      );
+    });
   }
 
   /** The digits of `rest` spin, then lock in three groups ("1:31" / ".42" / "0"-ish: up to each separator). */
@@ -170,8 +226,12 @@ export class ResultCard {
     this.raf = requestAnimationFrame(frame);
   }
 
-  /** Updates the submission line (queued -> verifying -> verified #3), the WR moment and the reward reel. */
-  setSubmission(s: SubmissionView): void {
+  /**
+   * Updates the submission line (queued -> verifying -> verified #3), the WR moment and what the run earned. `mine`
+   * false: the news is about an earlier run than the one shown, whose rewards wait for a card of their own.
+   */
+  setSubmission(s: SubmissionView, mine = true): void {
+    if (!mine && s.status !== "verified") return;
     let text = "";
     let cls = "";
     let progress: number | null = null;
@@ -201,22 +261,12 @@ export class ResultCard {
         if (progress !== null) text = `Verifying replay… ${Math.floor(progress * 100)}%`;
         break;
       case "verified":
-        noteVerifiedRun(s.id); // Esc → Replays → Share this run
         if ("rank" in s && s.id !== this.lastVerified) {
           this.lastVerified = s.id;
-          this.showVerified(s);
+          if (mine) this.showVerified(s);
         }
-        if ("xp" in s && s.xp !== undefined && s.id !== this.lastReward) {
-          this.lastReward = s.id;
-          const r = runRewards(s);
-          // Achievements and unlocks: the cards at the bottom (ui/unlocks.ts). XP and the level: the reel, here.
-          celebrateRun(r, openCustomise);
-          const d = { xp: s.xp ?? 0, levelUp: r.levelUp };
-          if (hasRewards(d)) {
-            this.stopReel?.();
-            this.stopReel = playReel(this.reel, d, 420);
-          }
-        }
+        this.reward(s, mine);
+        if (!mine) return;
         if (this.sub.querySelector(".ec-n, .ec-rank")) return; // the counted line (showVerified) stays
         text = "Verified";
         cls = "ok";
@@ -281,8 +331,8 @@ export class ResultCard {
   }
 
   /**
-   * "Rank #3   +120 pts": the place stamps (a top-10 place rings once), the points count up. A WR slams the time. A PB
-   * that moved you up reads "Rank #16 → #3": the old place quiet, the new one stamps as always (hud/rank-change.ts).
+   * "Map rank #3   +120 pts": the place stamps (a top-10 place rings once), the points count up. A WR slams the time. A PB
+   * that moved you up reads "Map rank #16 → #3": the old place quiet, the new one stamps as always (hud/rank-change.ts).
    */
   private showVerified(s: Submission): void {
     const r = this.result;
@@ -292,7 +342,7 @@ export class ResultCard {
     const was = moved ? [h("span.ec-was", null, `#${moved.from}`), " → "] : [];
     const pts = s.points ? h("b.ec-n", null, "+0") : null;
     this.sub.className = "endcard-sub ok";
-    this.sub.replaceChildren(...(rank ? ["Rank ", ...was, rank] : ["Verified"]), ...(pts ? [h("span.ec-gap"), pts, " pts"] : []));
+    this.sub.replaceChildren(...(rank ? ["Map rank ", ...was, rank, ...(!moved && s.rankOf ? [h("span.ec-of", null, ` of ${s.rankOf.toLocaleString("en-US")}`)] : [])] : ["Verified"]), ...(pts ? [h("span.ec-gap"), pts, " pts"] : []));
     if (rank) {
       stamp(rank, 80);
       if (!wr && s.rank! <= 10) window.setTimeout(() => rank.isConnected && ring(rank, "var(--gain)"), 300);
@@ -307,7 +357,8 @@ export class ResultCard {
     const time = this.time;
     if (!time) return;
     this.provisional = false;
-    this.el.className = "wr";
+    this.el.classList.remove("wr-prov", "pb", "slow", "practice");
+    this.el.classList.add("wr");
     this.note?.remove();
     this.note = null;
     if (this.word) this.word.textContent = "World record";
@@ -319,6 +370,8 @@ export class ResultCard {
     wrMusic.worldRecord(s.announcer === "wr");
     const t = this.result?.time ?? s.time;
     if (t !== undefined) this.onRecord?.(t);
+    // The mark beside the time, its ball leaping into the decimal point (brand/motion.ts; still with reduced motion).
+    if (this.digits && !this.el.hidden) recordMark(time, this.digits);
     if (reduced()) return;
     stamp(time);
     stamp(this.word, 140);
@@ -345,11 +398,48 @@ export class ResultCard {
     this.note = null;
   }
 
+  /** What a verified run earned: here in turn while its result is up and can be seen, else on one card later. */
+  private reward(s: SubmissionView, mine: boolean): void {
+    if (!("xp" in s) || s.xp === undefined || this.rewarded.has(s.id)) return;
+    this.rewarded.add(s.id);
+    const r = rewardsShown(runRewards(s));
+    const left = s.level ? Math.max(0, Math.ceil(s.level.need - s.level.into)) : 0;
+    const beats = rewardBeats(r, left);
+    const d = { xp: s.xp, next: s.level && !r.levelUp ? closeLevel(s.level) : null };
+    noteReel(d);
+    noteEarned(s.id, beats);
+    if (!mine || !this.shown || uiHidden()) return tellLater(s.id, beats, true);
+    if (hasRewards(d)) {
+      this.stopReel?.();
+      this.stopReel = playReel(this.reel, d, 420);
+    }
+    this.earned.begin(s.id, beats, this.el.classList.contains("wr"));
+  }
+
   /** The last line ("R to go again"): another text, or hidden (null). The next result has the usual one. */
   setHint(text: string | null): void {
     if (!this.hint) return;
     this.hint.hidden = text === null;
     if (text !== null) this.hint.textContent = text;
+  }
+
+  /**
+   * What to press now, as rows in the card: go again (with who is just ahead, when it's known), and the
+   * next map. They take over from the "R to go again" line. Null: neither.
+   */
+  setNext(n: ResultNext | null): void {
+    this.next.hidden = !n;
+    this.el.classList.toggle("has-next", !!n);
+    this.next.replaceChildren();
+    if (!n) return;
+    this.setHint(null);
+    const again = n.behind ? `${n.behind.gap.toFixed(3)} s behind ${n.behind.name}, #${n.behind.rank}` : null;
+    const row = (key: string, name: Node, sub: string | null, art: Node | null) =>
+      this.next.append(h("div.ec-row", null, h("span.ec-key", null, h("kbd", null, key)), h("div.ec-go", null, name, sub ? h("span", null, sub) : null), art));
+    row(this.restartKey, h("b", null, "Go again"), again, null);
+    const m = n.map;
+    if (!m) return;
+    row("Enter", h("b", null, m.name, " ", tierWord(m.tier)), m.record === null ? "Next map" : `Next map, record ${formatTime(m.record)}`, mapArt(m.name, m.thumbnail, { className: "ec-art", eager: true }));
   }
 
   /** Extra content under the stats, set by a mode (the tutorial's final-course board); null: none. */
@@ -371,11 +461,13 @@ export class ResultCard {
     this.raf = 0;
     this.stopReel?.();
     this.stopReel = null;
+    this.earned.stop();
   }
 
   hide(): void {
     this.cancel();
     this.setExtra(null);
+    this.setNext(null);
     this.el.hidden = true;
     this.sizes?.unobserve(this.el);
     this.publishBottom();

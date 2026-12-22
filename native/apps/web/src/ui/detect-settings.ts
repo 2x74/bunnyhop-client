@@ -2,6 +2,8 @@
 // device memory) on demand. It says what it found and why, what the preset would change, and changes nothing until
 // the player confirms. The benchmark's results offer the same (bench/view.ts).
 
+import { nativeClient } from "../client-bridge";
+import { APP_GPU_FIX } from "../gpu-help";
 import { bestPreset, type DetectReason } from "../gfx-auto";
 import { gpuInfo } from "../gpu-info";
 import { gpuLabel } from "../bench/env";
@@ -30,6 +32,7 @@ export function reasonText(reason: DetectReason, gpu: string, memory?: number): 
   const chip = gpu || "This graphics chip";
   switch (reason) {
     case "software":
+      if (nativeClient()) return `${chip} means the game is drawing without your graphics card (software rendering). Only Lowest runs well like that. ${APP_GPU_FIX}`;
       return `${chip} means your browser is drawing without your graphics card (software rendering). Only Lowest runs well like that; turning on hardware acceleration in your browser's settings helps far more.`;
     case "weak":
       return `${chip} is a low-power graphics chip, like a phone's or a Chromebook's.`;

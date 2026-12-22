@@ -154,8 +154,10 @@ export const whirligig: KnifeDef = withHilt({
   // crook: where it rides on the index finger in its finger spins (the collar, under the spinner on the edge side);
   // whirl: the spinner's axle.
   pivots: { crook: { p: [0, -0.62, G1 + 0.12], axis: [1, 0, 0] }, whirl: { p: [0, YC, ZC], axis: [1, 0, 0] } },
-  tp: { o: [3.16, -1.24, 1.34], z: [0.53, 0.1, -0.84], y: [1, 0, 0], s: 1.6 },
+  tp: { o: [4, -1.4, 0], z: [0.53, 0.1, -0.84], y: [1, 0, 0], s: 1.6 },
   hold: bayonetHold([0, 0, 0.18]),
+  // (It flicks its blades instead.)
+  habits: [],
   pose(action, t, s) {
     const rm = reducedMotion();
     // The spinner: the idle's thumb flicks (not with reduced motion), plus a kick on the draw and on every swing.

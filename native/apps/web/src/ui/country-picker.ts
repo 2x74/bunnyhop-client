@@ -3,6 +3,7 @@ import { api,lastKnownMe } from "../api";
 import { COUNTRIES, countryCode, flagName, PRIDE_FLAGS } from "../countries";
 import { countryFlag } from "./country-flag";
 import { arrowNav, h } from "./dom";
+import { icon } from "./icons";
 import { dismissOutside } from "./dismiss";
 
 export interface FlagListOpts {
@@ -142,7 +143,7 @@ export function countryPicker(current: string | null | undefined, saved: (code: 
     }
   } }, h("p.dim.country-intro", null, "Shown before your name on leaderboards, your player card and the server scoreboard. Pick a country or a pride flag, or leave it off."), controls, status,
   h("div.country-footer", null, preview, h("div.country-actions", null, h("button.btn", { type: "button", onclick: close }, "Cancel"), save)));
-  dialog.append(h("header.acct-head", null, h("h2#country-title", null, "Profile flag"), h("button.acct-close", { type: "button", "aria-label": "Close", onclick: close }, "×")), form);
+  dialog.append(h("header.acct-head", null, h("h2#country-title", null, "Profile flag"), h("button.acct-close", { type: "button", "aria-label": "Close", onclick: close }, icon("close"))), form);
   dialog.addEventListener("close", () => dialog.remove());
   dialog.addEventListener("cancel", (e) => { if (busy) e.preventDefault(); });
   dismissOutside(dialog, close);

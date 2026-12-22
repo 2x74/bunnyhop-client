@@ -39,13 +39,12 @@ body.potato .pc { transform: none; }
   --icut-w: calc(var(--cut-w) + var(--band) * var(--kw)); --icut-h: calc(var(--cut-h) + var(--band) * var(--kh));
   clip-path: polygon(var(--icut-w) 0, 100% 0, 100% calc(100% - var(--icut-h)), calc(100% - var(--icut-w)) 100%, 0 100%, 0 var(--icut-h));
 }
-/* The logo's hop arcs, faint, behind everything. */
-.pc-art { position: absolute; inset: 0; pointer-events: none; opacity: 0.11;
-  background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 888 560'%3E%3Cpath d='M-20 470 Q60 380 140 470 Q260 300 380 470 Q560 200 740 470 Q840 330 940 470' fill='none' stroke='white' stroke-width='14' stroke-linecap='round'/%3E%3C/svg%3E") center / cover no-repeat; }
+/* The mark, very large and faint, standing on the card's bottom edge. */
+.pc-art { position: absolute; inset: 0; pointer-events: none; opacity: 0.05; background: url("../brand/mark-white.svg") center bottom / auto 112% no-repeat; }
 .pc-head { position: relative; display: flex; align-items: center; gap: calc(10 * var(--u)); }
-.pc-mark { width: calc(34 * var(--u)); height: calc(34 * var(--u)); color: var(--accent); }
-.pc-mark svg { width: 100%; height: 100%; }
-.pc-brand { font-weight: 800; letter-spacing: -0.03em; font-size: calc(24 * var(--u)); }
+.pc-head { align-items: baseline; }
+.pc-mark { font-size: calc(26 * var(--u)); color: var(--accent); }
+.pc-brand { font: 400 calc(26 * var(--u)) "bunnyhop wordmark", var(--font-ui); font-stretch: normal; margin-left: calc(-3 * var(--u)); }
 .pc-brand b { color: var(--accent); }
 .pc-level { margin-left: auto; display: grid; grid-template-columns: auto auto; align-items: baseline; column-gap: calc(8 * var(--u)); row-gap: calc(4 * var(--u)); }
 .pc-level small { font-size: calc(16 * var(--u)); color: var(--dim); font-weight: 650; }
@@ -333,6 +332,8 @@ html body[data-screen="profile"] #menu { overflow: hidden; }
 .pf-actions .btn-ghost.menu-on { color: #fff; background: var(--ink-3); }
 
 /* Followers / following / friends right under the card: numbers you can open, then where a friend is. */
+.pf-said { margin: -0.2rem 0 0; color: var(--cream); font-weight: 650; }
+.pf-said:empty { display: none; }
 .pf-social { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.2rem 1.15rem; margin: -0.25rem 0 -0.1rem; font-size: var(--fs-sm); color: var(--cream-2); }
 .pf-count { padding: 0.1rem 0; border: 0; background: none; color: inherit; font: inherit; cursor: pointer; white-space: nowrap; }
 .pf-count b { display: inline-block; color: var(--cream); font-weight: 750; font-variant-numeric: tabular-nums; }
@@ -350,6 +351,7 @@ button.pf-count:focus-visible { outline: none; box-shadow: var(--ring); border-r
 .pf-where.on i { background: var(--gain); }
 .pf-nudge { align-self: flex-start; padding: 0; color: var(--amber); font-size: var(--fs-sm); font-weight: 600; }
 .pf-nudge:hover { color: var(--amber-hi); }
+.pf-since { margin: 0; font-size: var(--fs-sm); color: var(--cream-2); }
 .pf-fresh { margin: 0; font-family: var(--font-text); color: var(--cream-2); }
 /* Sensitivity / DPI: bare numbers, no box. */
 .pf-hero .pf-mouse { padding: 0.2rem 0 0; border: 0; border-radius: 0; }
@@ -483,6 +485,7 @@ button.pf-count:focus-visible { outline: none; box-shadow: var(--ring); border-r
 .place small { font-weight: 500; }
 .place.wr-word { color: var(--wr); font-size: 0.8rem; }
 
+.pf-next-tiles { --tiles: 3; }
 .pf-next-row { position: relative; display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: var(--sp-3); width: 100%; min-height: 2.6rem; padding: 0.2rem 0.3rem 0.2rem 0.85rem; border: 0; border-bottom: 1px solid var(--ink-3); border-radius: 0; background: none; color: var(--cream); font: inherit; text-align: left; cursor: pointer; }
 .pf-next-row::before { content: ""; position: absolute; left: 0; top: 0.45rem; bottom: 0.45rem; width: 3px; border-radius: 2px; background: var(--tc, var(--tier-x)); }
 .pf-next-row:hover { background: var(--ink-2); }
@@ -621,6 +624,29 @@ button.pf-count:focus-visible { outline: none; box-shadow: var(--ring); border-r
    sentence so a longer one moves nothing. */
 .ce-foot { display: flex; align-items: flex-start; gap: var(--sp-4); }
 .ce-note { flex: 1; min-width: 0; min-height: 2.9em; margin: 0; font-size: var(--fs-sm); line-height: 1.45; color: var(--dim); }
+.ce-foot { flex-wrap: wrap; }
+.ce-tools { display: flex; align-items: baseline; gap: 1.1rem; min-height: 2.4rem; }
+.ce-tools .link-btn { padding: 0.55rem 0; font-size: var(--fs-sm); }
+.ce-tools .link-btn:disabled { color: var(--faint); cursor: default; }
+.ce-tools .link-btn[aria-expanded="true"] { color: var(--accent); }
+.ce-others { flex: 1 0 100%; }
+.ce-others[hidden] { display: none; }
+.ce-others .hc { width: min(22rem, 100%); }
+@media (max-width: 34rem) { .ce-note { flex-basis: 100%; min-height: 0; } .ce-tools { flex: 1; } }
+/* No room for both: the small card takes the big one's place while it is open. */
+@media (min-width: 60.01rem) and (min-height: 31.01rem) and (max-height: 66rem) {
+  .pf-hero.editing:has(.ce-others:not([hidden])) > .pf-card { display: none; }
+}
+/* Runs and favourite map: rows with the map's picture. */
+.ce-grid-runs { grid-template-columns: repeat(auto-fill, minmax(12.5rem, 1fr)); }
+.ce-grid-runs .run-art, .ce-grid-runs .pf-sw-auto { flex: none; width: 3.4rem; height: auto; aspect-ratio: 16 / 9; }
+/* The page's sections: each with its place's arrows. */
+.ce-order-h { display: flex; align-items: baseline; justify-content: space-between; gap: 1rem; }
+.ce-order { list-style: none; margin: 0; padding: 0; counter-reset: ce-order; }
+.ce-order li { display: flex; align-items: center; gap: 0.3rem; min-height: 2.5rem; padding-left: 0.45rem; border-bottom: 1px solid var(--ink-3); }
+.ce-order li > span { flex: 1; min-width: 0; }
+.ce-move { display: grid; place-items: center; width: 2.3rem; height: 2.3rem; padding: 0; font-size: 1rem; }
+.ce-move:disabled { opacity: 0.25; cursor: default; }
 .ce-note.trying { color: var(--text); }
 .ce-note .pf-status { margin: 0 0 0 0.5rem; font-size: inherit; vertical-align: baseline; }
 .ce-note .lo-goal-link { color: var(--accent); white-space: nowrap; }
@@ -699,8 +725,17 @@ button.pf-count:focus-visible { outline: none; box-shadow: var(--ring); border-r
   .panel-profile { height: auto; }
   .pf-layout { grid-template-columns: 1fr; }
   .pf-hero { overflow: visible; max-width: 34rem; }
+  /* One column: the card (on Overview with its actions), the chosen tab, then everything else about the player: the ranks
+     and rank history used to come first and push the tab off a phone. */
+  .pf-layout:not([data-editing], [data-tab="loadout"]) { gap: 0.9rem; align-content: start; }
+  .pf-layout:not([data-editing], [data-tab="loadout"]) > .pf-hero { display: contents; }
+  .pf-layout:not([data-editing], [data-tab="loadout"]) > .pf-hero > * { max-width: 34rem; }
+  .pf-layout:not([data-editing], [data-tab="loadout"]) > .pf-main { order: 1; margin-top: 0.8rem; }
+  .pf-layout:not([data-editing], [data-tab="loadout"]) > .pf-hero > :is(.pf-hero-secs, .pf-links, .pf-since, .pf-mouse) { order: 2; }
+  .pf-layout:not([data-editing], [data-tab="overview"], [data-tab="loadout"]) > .pf-hero > :not(.pf-card) { order: 2; }
   .pf-panel > * { flex: none; }
-  .pf-vlist, .pf-ov { max-height: 70vh; }
+  .pf-vlist { max-height: 70vh; }
+  .pf-ov { overflow: visible; }
   .pf-hero.editing { display: flex; overflow: visible; }
   .ce-body { max-height: 50vh; }
   .ce-foot { order: 1; }
@@ -717,6 +752,19 @@ button.pf-count:focus-visible { outline: none; box-shadow: var(--ring); border-r
 @container lo (max-width: 44rem) {
   /* Stacked: the stage is on top at its 16:10 size, not sticky (it would cover the grid). */
   .pf-panel[data-tab="loadout"] .lo-stage { position: relative; top: auto; height: auto; }
+}
+/* A phone: the action row stays one row (Compare is a tab right above it). */
+@media (max-width: 34rem) {
+  /* Compare: the map's name over the times (it had no width left), its buttons beside it. */
+  .pf-cmp-row, .pf-cmp-list:not([data-view="both"]) .pf-cmp-row { --cols: 1fr 1fr 1fr; row-gap: 0.15rem; padding-block: 0.4rem; }
+  .pf-cmp-row > :first-child { grid-area: 1 / 1 / auto / 3; }
+  .pf-cmp-row > .pf-cmp-acts { grid-area: 1 / 3; }
+  .pf-cmp-row > :is(.pf-cmp-t, .pf-cmp-gap) { grid-row: 2; text-align: left; }
+  .pf-cmp-head > :first-child, .pf-cmp-head > :last-child { display: none; }
+  .pf-cmp-head > .pf-cmp-t { grid-row: 1; }
+  .pf-actions { flex-wrap: nowrap; gap: 0.35rem; }
+  .pf-actions > .btn:not(.pf-icon) { min-width: 0; padding-inline: 0.8em; }
+  .pf-actions > [data-act="compare"] { display: none; }
 }
 /* Narrow right column (e.g. 1024 px wide, before the stacked layout kicks in): the fixed columns left the map name a
    letter wide. Same trims as the stacked layout, by the column's own width. */
@@ -799,16 +847,9 @@ button.pf-count:focus-visible { outline: none; box-shadow: var(--ring); border-r
 .ce-showcase-heading h4 { margin: 0; font-size: var(--fs-sm); }
 .ce-showcase-heading p { margin: 0.2rem 0 0; font-size: var(--fs-xs); }
 
-/* Top points (ui/profile-points.ts): run rows with place and two numbers. */
-.pf-pts .pf-seg { margin-bottom: 0.5rem; }
 @container (max-width: 34rem) { .pf-run, .pf-run.mini { --cols: minmax(0, 1fr) 5rem 5rem auto; } }
-.pf-pts-row { --cols: minmax(0, 1fr) 5rem 4.2rem 4.2rem 4.2rem; }
-.pf-pts-row .pf-run-pts { display: block; }
-.pf-pts-row .pf-pts-max { color: var(--cream-3); }
 .pf-pts-more { display: block; margin: 0.5rem auto 0; font-size: var(--fs-sm); }
 .pf-pts-more[hidden] { display: none; }
-.pf-pts-row.pf-run-head, .pf-pts-row.pf-run-head:hover { position: static; background: none; }
-.pf-pts-row .pf-pts-counted { color: var(--cream); font-weight: 650; }
 
 /* Overview rows (Recent personal bests): the hover actions sit before the time, so the time and the place end at the
    column's right edge and line up with the Ranks values below (UI audit, 11-05). The Runs tab keeps its own columns.

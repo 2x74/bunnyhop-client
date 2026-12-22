@@ -9,11 +9,18 @@
 // can't be answered; an announcement ends with a quiet "Questions? Send feedback". A new report goes through the
 // feedback form (the "Send feedback" button here), and every report shows up below with its status.
 //
+// Runs and challenges from other players (social/cards.ts) sit in the same list by date, answered on the row itself;
+// opening the inbox is what reads them.
+//
 // All text from the server is set with textContent (h() children), never as HTML.
 
-import { api, ApiError, type InboxThread } from "../api";
+import { api, ApiError, type InboxThread, type RunCardMsg } from "../api";
+import { cardRow } from "../social/cards";
+import { noteChallenges } from "../social/open-challenges";
+import { myPlayerId } from "../social/state";
 import { modal } from "../ui/account-panel";
 import { h } from "../ui/dom";
+import { icon } from "../ui/icons";
 import { openFeedback } from "../feedback/state";
 import { setInboxUnread } from "./state";
 import { mascot, type Mood } from "../notify";
@@ -116,6 +123,7 @@ let current: HTMLDialogElement | null = null;
 export function showInbox(): void {
   if (current) return;
   let rows: Row[] = [];
+  let cards: RunCardMsg[] = [];
   let open: Row | null = null;
   let seq = 0;
   /** Unsent replies by ticket id, kept while the inbox is open. */
@@ -137,7 +145,7 @@ export function showInbox(): void {
     h(
       "div.ib-foot",
       null,
-      h("small.dim", null, "Replies to your feedback show up here."),
+      h("small.dim", null, "Runs, challenges and replies to your feedback show up here."),
       h("button.btn.btn-sm", { type: "button", onclick: () => (d.close(), openFeedback()) }, "Send feedback"),
     ),
   );
@@ -151,7 +159,7 @@ export function showInbox(): void {
     }
     // ↑ / ↓ walk the rows.
     if ((e.key === "ArrowDown" || e.key === "ArrowUp") && !open) {
-      const items = [...list.querySelectorAll<HTMLElement>(".ib-row")];
+      const items = [...list.querySelectorAll<HTMLElement>(".ib-row, .rcm-acts > :first-child")];
       if (!items.length) return;
       const i = items.indexOf(document.activeElement as HTMLElement);
       const next = items[Math.min(items.length - 1, Math.max(0, i < 0 ? 0 : i + (e.key === "ArrowDown" ? 1 : -1)))];
@@ -174,10 +182,11 @@ export function showInbox(): void {
   };
 
   const drawList = () => {
-    if (!rows.length) return status("Nothing here yet.", undefined, "sleepy");
+    if (!rows.length && !cards.length) return status("Nothing here yet.", undefined, "sleepy");
     const now = Date.now();
-    list.replaceChildren(
-      ...rows.map((r) =>
+    const letters = rows.map((r) => ({
+      at: r.at,
+      el: () =>
         h(
           `button.ib-row${r.unread.length ? ".is-unread" : ""}`,
           { type: "button", role: "listitem", "data-key": r.key, onclick: () => openRow(r) },
@@ -196,8 +205,9 @@ export function showInbox(): void {
             r.unread.length ? h("span.ib-dot", { role: "img", "aria-label": "Unread" }) : null,
           ),
         ),
-      ),
-    );
+    }));
+    const runs = cards.map((c) => ({ at: c.at, el: () => cardRow(c, { when: ago(c.at, now), remove: () => ((cards = cards.filter((x) => x !== c)), drawList()), close: () => d.close() }) }));
+    list.replaceChildren(...[...letters, ...runs].sort((a, b) => b.at - a.at).map((x) => x.el()));
     drawCount();
   };
 
@@ -355,12 +365,16 @@ export function showInbox(): void {
       setInboxUnread(v.unread);
       if (!v.signedIn) return status("Play a run and your inbox opens.", undefined, "waving");
       rows = v.threads.map(rowOf);
+      cards = v.cards ?? [];
+      if (myPlayerId()) noteChallenges(myPlayerId()!, cards);
+      const fresh = cards.filter((c) => c.unread).length;
+      if (fresh) void api.cardsSeen().then(() => setInboxUnread(rows.reduce((a, r) => a + r.unread.length, 0)), () => {});
       if (open) {
         const again = rows.find((r) => r.key === open!.key);
         if (again) return openRow(again);
       }
       drawList();
-      list.querySelector<HTMLElement>(".ib-row")?.focus({ preventScroll: true });
+      list.querySelector<HTMLElement>(".ib-row, .rcm-acts > :first-child")?.focus({ preventScroll: true });
     } catch (e) {
       if (s !== seq) return;
       status(e instanceof ApiError && e.status === 429 ? "The inbox was checked a lot just now." : "Couldn't reach the server.", "Try again in a moment.", "sad");
@@ -368,7 +382,7 @@ export function showInbox(): void {
   };
 
   d.append(
-    h("header.acct-head", null, h("div.ib-head", null, back, title), h("button.acct-close", { type: "button", "aria-label": "Close", onclick: () => d.close() }, "×")),
+    h("header.acct-head", null, h("div.ib-head", null, back, title), h("button.acct-close", { type: "button", "aria-label": "Close", onclick: () => d.close() }, icon("close"))),
     h("div.acct-body.ib-body-wrap", null, listPane, letter),
   );
   d.showModal();

@@ -287,7 +287,7 @@ export function showFeedback(o: FeedbackOpen = {}): void {
   // ---- head: back, the title, close
   const title = h("h2", null, "Send feedback");
   const back = h("button.fb-back", { type: "button", "aria-label": "Back", hidden: true, onclick: () => show("pick") }, icon("chevronLeft", { size: "1.1rem" }));
-  const head = h("header.acct-head.fb-head", null, back, title, h("button.acct-close", { type: "button", "aria-label": "Close", onclick: () => d.close() }, "×"));
+  const head = h("header.acct-head.fb-head", null, back, title, h("button.acct-close", { type: "button", "aria-label": "Close", onclick: () => d.close() }, icon("close")));
 
   // ---- step 1: what's it about
   const kinds = h(

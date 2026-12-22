@@ -234,7 +234,7 @@ function openHand(): void {
   });
 }
 
-/** The bunny with a glove + knife (procedural idle). Shots: full, hand, side, back, low. */
+/** The bunny with a glove + knife (procedural idle; &state=run|duck|air). Shots: full, body, hand, side, back, inside, front, under, low. */
 async function thirdPerson(): Promise<void> {
   const cs = q.get("cs") === "1";
   if (cs) {
@@ -259,7 +259,8 @@ async function thirdPerson(): Promise<void> {
     let m = models.get(id);
     if (!m) {
       m = new PlayerModel({ style: "solid", knife: k, model: "bunny", outfit: cellOutfit || outfit, loadout: loadoutOf(glove, k, cellHilt) });
-      m.setState({ position: [0, 0, 0], velocity: [0, 0, 0], yaw, pitch: 0, crouched: false, grounded: true });
+      const st = q.get("state"), a = (yaw * Math.PI) / 180, v = st === "run" || st === "air" ? 250 : 0;
+      m.setState({ position: [0, 0, 0], velocity: [Math.cos(a) * v, Math.sin(a) * v, st === "air" ? 60 : 0], yaw, pitch: 0, crouched: st === "duck", grounded: st !== "air" });
       m.snap();
       m.update(1 / 30);
       models.set(id, m);
@@ -319,6 +320,9 @@ async function thirdPerson(): Promise<void> {
           hand: { at: hand, from: at(30, 22, 8, hand), fov: 22 },
           side: { at: hand, from: at(4, 38, 4, hand), fov: 22 },
           back: { at: hand, from: at(-24, 26, 10, hand), fov: 22 },
+          inside: { at: hand, from: at(22, -30, 6, hand), fov: 22 },
+          front: { at: hand, from: at(38, 0, -2, hand), fov: 22 },
+          under: { at: hand, from: at(8, 6, -36, hand), fov: 22 },
           low: { at: hand, from: at(26, 10, -14, hand), fov: 22 },
         };
         const sh = shots[shot] ?? shots.full;
@@ -373,7 +377,7 @@ async function valveKnife(vm: Viewmodel): Promise<{ mesh: THREE.SkinnedMesh; pos
     for (let k = 0; k < 3; k++) (wts[i * 4 + k] = v[o + 12 + k]), (idx[i * 4 + k] = v[o + 15 + k]), (s += v[o + 12 + k]);
     if (s <= 0) wts[i * 4] = 1;
   }
-  g.setAttribute("skinIndex", new THREE.Uint16BufferAttribute(idx, 4));
+  g.setAttribute("skinIndex", new THREE.Float32BufferAttribute(idx, 4)); // floats: player/bunny/builder.ts geometry()
   g.setAttribute("skinWeight", new THREE.Float32BufferAttribute(wts, 4));
   g.setIndex(new THREE.BufferAttribute(d.indices, 1));
   d.info.groups.forEach((gr, gi) => g.addGroup(gr[1], gr[2], gi));

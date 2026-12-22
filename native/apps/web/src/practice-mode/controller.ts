@@ -122,6 +122,9 @@ export class Practice {
   /** Kept checkpoints came back: KEPT_CHECKPOINTS_LINE is owed (null: never, or said). */
   private keptNote: "owed" | "said" | null = null;
 
+  /** The last tick touched the ground from the air (afterTick, while No slide is on). */
+  private landed = false;
+
   constructor(private h: PracticeHost) {
     const core = h.core;
     this.unavailable = practiceUnavailable(h) ?? (hasNoclip(core) && hasStateSnapshots(core) ? null : "Practice mode needs a newer game build. Reload the page.");
@@ -264,20 +267,23 @@ export class Practice {
   }
 
   /**
-   * After each simulated tick (main.ts applyTick): No slide stops a landing dead in practice mode (rules.ts
-   * noSlideLanding). True when it did; `state`'s horizontal speed is zeroed to match the core.
+   * After each simulated tick (main.ts applyTick): No slide stops a landing dead in practice mode, on the tick after
+   * it unless that one jumps (rules.ts noSlideLanding). True when it did; `state`'s horizontal speed is zeroed to match the core.
    */
   afterTick(prev: { grounded: boolean }, state: { grounded: boolean; velocity: number[] }, events: number): boolean {
     // Every tick for every player: nothing read or built unless practice mode and No slide are both on.
-    if (!this.on || !prefs.get().practice.noSlide) return false;
+    if (!this.on || !prefs.get().practice.noSlide) return (this.landed = false);
     const v = state.velocity;
+    const teleported = (events & (EVENT_TELEPORTED | EVENT_RESPAWNED)) !== 0;
+    const justLanded = this.landed;
+    this.landed = !prev.grounded && state.grounded && !teleported;
     const go = noSlideLanding({
       enabled: true,
       practiceMode: this.on && this.h.session.practicing,
-      wasGrounded: prev.grounded,
+      justLanded,
       grounded: state.grounded,
       jumped: (events & EVENT_JUMPED) !== 0,
-      teleported: (events & (EVENT_TELEPORTED | EVENT_RESPAWNED)) !== 0,
+      teleported,
       speed: Math.hypot(v[0], v[1]),
     });
     if (!go) return false;

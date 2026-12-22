@@ -87,6 +87,8 @@ body.potato .lo-rim { display: none; }
 /* The nameplate, top left and small: the item has the middle of the stage. (Bottom left is where the other hand
    shows in first person.) */
 .lo-cap { position: absolute; left: clamp(1rem, 3%, 2rem); top: clamp(0.9rem, 3%, 1.8rem); right: 45%; z-index: 2; display: flex; flex-direction: column; gap: 0.25rem; pointer-events: none; }
+/* Beside a standing bunny: the lines break before its ears. */
+.lo-stage[data-view="bunny"] .lo-cap, .lo-stage[data-view="ghost"] .lo-cap { right: 68%; }
 .lo-cap-name { margin: 0; display: flex; flex-direction: column; gap: 0.1rem; font-size: clamp(1.3rem, 2.1cqi, 2rem); font-weight: 780; letter-spacing: -0.015em; line-height: 1.05; text-shadow: 0 2px 18px rgba(0, 0, 0, 0.5); }
 .lo-cap-fin { font-size: 0.6em; font-weight: 560; letter-spacing: -0.01em; color: var(--dim); }
 .lo-cap-meta { margin: 0.25rem 0 0; display: flex; flex-wrap: wrap; align-items: center; gap: 0.35rem 0.9rem; font-size: var(--fs-sm); }

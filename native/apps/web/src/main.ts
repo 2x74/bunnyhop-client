@@ -1,4 +1,7 @@
-// The Wavedash build's fetch / socket / image / page-load patches, before any other module runs (platform/boot.ts).
+// Before anything reads localStorage: a stand-in where the browser blocks it. Then the watch over this module's own start.
+import { saveItem, storageBlocked } from "./storage-guard";
+import { setStartErrorScreen } from "./start";
+// The Wavedash build's fetch / socket / image / page-load patches, before any other module of the game runs (platform/boot.ts).
 import { appLocation } from "./platform/navigation";
 import "./platform/boot";
 import { voice } from "./voice/client";
@@ -11,14 +14,21 @@ import { GraphicsPipeline } from "./graphics/pipeline";
 import { drawHiddenPrograms, warmPrograms } from "./graphics/warm-programs";
 import { stalls } from "./stall-log";
 // First: the feedback form's client error log (ring buffer of uncaught errors / rejections / console.error).
-import { openFeedback, setGameInfo } from "./feedback/state";
+import { noteError, openFeedback, setGameInfo } from "./feedback/state";
+import { GlLoss } from "./gl-loss";
+import { glLossNotice } from "./ui/gl-loss-notice";
+import { gpuInfo } from "./gpu-info";
+import { softwareGpuText } from "./gpu-help";
+import { WebGLUnavailable } from "./start-error";
 import * as THREE from "three";
 import { clientPresence, nativeClient, watchClientSettings, type ClientRoom } from "./client-bridge";
 import { FrameBenchmark } from "./benchmark";
 import { roomActions, roomUrl } from "./net/presence";
 import { mapImages } from "./ui/thumbs";
-import wasmUrl from "./wasm/bunnyhop_core.wasm?url";
+import { coreWasm } from "./wasm-bytes";
 import { Attract } from "./attract";
+import { exitHeld } from "./exit-game";
+import { initPageCache } from "./page-cache";
 import { Arrival } from "./arrival";
 import { backdropLive, backdropRendered } from "./ui/backdrop";
 import { takeLocalPop } from "./ui/nav";
@@ -31,7 +41,7 @@ import type { SampledInput, SamplerSource } from "./input-sampler";
 import { InputDebug, summary as inputSummary } from "./input-debug";
 import { initInputCheck, openInputCheck } from "./input-check/screen";
 import { setLivePlay } from "./live-play";
-import { allowLeave, attemptInProgress, initPlayLock, resumePlay, setPlayAttempt, setRunGuard, showStartPrompt } from "./play-lock";
+import { allowLeave, attemptInProgress, initPlayLock, modalOpen, resumePlay, setPlayAttempt, setRunGuard, showStartPrompt } from "./play-lock";
 import { benchWhileHome, isBenchMenuPage, setBenchLeave, takeBenchParam } from "./bench/runner";
 import { webBenchRunner, type WebBenchRunner } from "./bench/web-runner";
 import { describeHere } from "./bench/env";
@@ -41,8 +51,8 @@ import { ShowPos, type ShowPosState } from "./hud/showpos";
 import { buildWorld, type WorldView } from "./render";
 import { setMapVolumes, volumesOf } from "./player/map-volumes";
 import { debugHookOptIn, RunSession } from "./session";
-import { fetchMapIndex, goToMainMenu, initMenu, openMap, revealGame, showError, showHome, showLoading, showReady } from "./menu";
-import { gameView, graphicsPreset, keyLabel, PRECIPITATION_DENSITY, prefs, verticalFov } from "./ui/settings";
+import { fetchMapIndex, goToMainMenu, initMenu, openMap, revealGame, showError, showHome, showLoading, showOpening, showReady } from "./menu";
+import { bindLabel, gameView, graphicsPreset, keyLabel, PRECIPITATION_DENSITY, prefs, verticalFov } from "./ui/settings";
 import { applyPalette } from "./palette";
 import { setUiHidden, uiHidden } from "./ui/hide-ui";
 import { isSegmented, isStyleId, styleDef, styleLabel, styleSettings, type StyleId } from "./styles";
@@ -52,6 +62,7 @@ import { nullBindsAllowed } from "./null-binds";
 import { wReleaseAllowed, type WReleaseContext } from "./w-release";
 import { resolveGauntlet, startGauntletMode } from "./gauntlet/mode";
 import { readQueue, settleQueue } from "./map-queue";
+import { startNextMapMode } from "./next-map-mode";
 import { startQueueMode } from "./queue-mode";
 import { GAUNTLET_STYLE } from "./gauntlet/state";
 import { startDailyMode } from "./daily/mode";
@@ -64,8 +75,9 @@ import { STUCK_LINE, StuckHint } from "./ui/stuck-hint";
 import { OS_ACCEL_LINE, sayOsAccelOnce } from "./lock-path";
 import { STANDING_JUMP_LINE, StandingJumpHint } from "./standing-jump-hint";
 import { tutorialProgress } from "./tutorial/flag";
-import { api, ApiError } from "./api";
+import { api, ApiError, lastKnownMe } from "./api";
 import { goToLobby, lobbyIdFromParam } from "./net/lobby";
+import type { Multiplayer } from "./net/mp";
 import { decodeReplay, sha256Hex, INSPECT_HOLD, INSPECT_RELEASE, YAW_SET_PUSHER, YAW_SET_SPAWN, YAW_SET_TELEPORT } from "./replay";
 import { clearEyeZ, hullTop, type TraceFn } from "./viewer/cameras";
 import { StairCamera } from "./viewer/stair-smooth";
@@ -94,13 +106,15 @@ import { fetchBytes, withTimeout } from "./content/fetch";
 import { bspUrl, indexSha, mapParam } from "./content/map-url";
 import { MapFile } from "./content/map-file";
 import { BIG_MAP_NOTICE, bigForDevice } from "./low-memory";
-import { contentLoading, loadErrorActions, playingWithoutTextures } from "./content/load-screen";
-import { prefetchMapContent, type ContentPrefetch } from "./content";
+import { collisionLostActions, contentLoading, loadErrorActions, playingWithoutCollision, playingWithoutTextures } from "./content/load-screen";
+import { mapContentStatus, prefetchMapContent, type ContentPrefetch } from "./content";
 import { RestartGuard, type GuardedAction } from "./restart-guard";
 import { CONFIRM_MS, LeaveHold } from "./leave-confirm";
 import { SoloChat } from "./solo-chat";
 import { chatGame } from "./chat-game";
 import { copyRunStart, setCopyStartHandler } from "./copy-start-request";
+import { listenForErrors } from "./client-errors";
+import { NAME_LOCAL_KEY } from "./ui/account-name";
 import { initChunkRecovery, initUpdateCheck, setUpdateBusy } from "./update";
 import { WAVEDASH } from "./platform/env";
 import { initPlatform } from "./platform/hooks";
@@ -112,7 +126,7 @@ import { registerSocialCommands } from "./social/commands";
 import { setSharedRenderer } from "./shared-gl";
 import { Practice } from "./practice-mode/controller";
 import { practiceMenuView } from "./practice-mode/menu-view";
-import { isPracticeTool, practiceUnavailable, thirdPersonBlocked } from "./practice-mode/rules";
+import { isPracticeTool, practiceUnavailable, thirdPersonBlocked, thirdPersonLine } from "./practice-mode/rules";
 import { guardNeeded, type GuardAction, type RunState } from "./run-guard";
 import { giveWeapon, initWeaponCommands, menuOwnsKey, openGunPicker, registerWeaponChatCommands, weaponsAfterRestart, weaponsAfterTick, weaponsBeforeTick } from "./weapon-commands";
 import { startPlaytime } from "./playtime";
@@ -130,6 +144,7 @@ import { initLookMenu, registerLookCommands } from "./look-menu";
 import { initTriggerOverlay, triggerOverlayFrame } from "./triggers";
 import { hideLanding, initLanding, landingFrame } from "./landing";
 import { FrameLoop, GpuFence } from "./frame-loop";
+import { gpuLatency } from "./gpu-latency";
 import { autoTuneGraphics } from "./gfx-auto";
 import { toast, whisper } from "./notify";
 import { clearPaint, initPaint, paintFrame, paintVisible, registerPaint, requestPaint } from "./paint";
@@ -137,6 +152,7 @@ import { registerMovementStats } from "./movement-stats";
 import { openLastJump } from "./movement-stats/share";
 import { clearMeasure, initMeasure, measureFrame, measureVisible, registerMeasure, requestMeasure } from "./measure";
 
+setStartErrorScreen(showError); // whatever throws from here on is said (start.ts)
 const canvas = document.getElementById("game") as HTMLCanvasElement;
 const canvasVideoGrade = new CanvasVideoGrade();
 // Sounds + music: preloads now, starts on the first click / key press (autoplay rules). Never touches the sim.
@@ -149,6 +165,18 @@ registerMovementStats();
 registerMeasure();
 // Before anything loads lazily: a tab older than the deploy reloads (or says so) instead of failing on a missing chunk.
 initChunkRecovery();
+// Uncaught errors go to the server, cleaned (client-errors.ts). The room's `mp` may not exist yet: then no names.
+listenForErrors({
+  screen: () => (document.body.classList.contains("viewer-open") ? "replay" : document.body.dataset.screen || "game"),
+  names: () => {
+    const mine = [lastKnownMe()?.name ?? "", localStorage.getItem(NAME_LOCAL_KEY) ?? ""];
+    try {
+      return [...mine, ...(mp?.names() ?? [])];
+    } catch {
+      return mine;
+    }
+  },
+});
 const params = appLocation().searchParams;
 // A link with an empty ?map= names no map: the rest of the page reads it as absent (mapParam).
 if (params.has("map") && !mapParam(params)) {
@@ -158,12 +186,15 @@ if (params.has("map") && !mapParam(params)) {
   history.replaceState(history.state, "", clean.pathname + clean.search + clean.hash);
 }
 
+// The maps you came from, still whole in the browser's back/forward cache, are let go before this page loads its own.
+initPageCache({ busy: exitHeld });
+
 // A software renderer (no GPU) seen for the first time: Lowest graphics before the context is made (gfx-auto.ts).
 const gfxAuto = autoTuneGraphics();
 // Antialiasing (Settings → Graphics) applies from the next page load: a context can't change it. So does the low-latency
 // canvas: a desynchronized context, so frames past the refresh rate reach the screen (frame-loop.ts). Its context is made here (three.js has no option for it) with three's own attributes, alpha
 // off as three renders it anyway.
-const renderer = new THREE.WebGLRenderer({ canvas, antialias: prefs.get().graphics.antialias, powerPreference: "high-performance", context: lowLatencyContext() });
+const renderer = makeRenderer();
 // A stalled frame says how many shader programs it made (stall-log.ts).
 stalls.programs = () => renderer.info.programs?.length ?? 0;
 // The canvas's MSAA samples (0 = off), for run diagnostics (session.graphics): fixed when the context is made
@@ -177,12 +208,23 @@ const canvasSamples = (() => {
   }
 })();
 const graphicsPipeline = new GraphicsPipeline(renderer);
+function makeRenderer(): THREE.WebGLRenderer {
+  try {
+    return new THREE.WebGLRenderer({ canvas, antialias: prefs.get().graphics.antialias, powerPreference: "high-performance", context: lowLatencyContext() });
+  } catch (e) {
+    throw new WebGLUnavailable(String((e as Error)?.message ?? e)); // start.ts says it in words
+  }
+}
 function lowLatencyContext(): WebGL2RenderingContext | undefined {
   if (!prefs.get().graphics.lowLatency) return undefined;
   const attrs = { alpha: false, depth: true, stencil: false, antialias: prefs.get().graphics.antialias, premultipliedAlpha: true, preserveDrawingBuffer: true, powerPreference: "high-performance", desynchronized: true } as WebGLContextAttributes;
   return canvas.getContext("webgl2", attrs) ?? undefined;
 }
 const gpuFence = new GpuFence(renderer.getContext());
+gpuLatency.use(renderer.getContext());
+gpuInfo(); // read while there is a context: a report sent after a loss still names the card
+// The graphics driver restarting mid-game (gl-loss.ts): paused, and said, until there is a picture again.
+const glLoss = new GlLoss(canvas, { ...glLossNotice(), note: noteError, pause: () => void (document.pointerLockElement && document.exitPointerLock()) });
 // Unlock cards draw their little 3D models with it (notify/item3d.ts): no second context.
 setSharedRenderer(renderer);
 const scene = new THREE.Scene();
@@ -257,6 +299,10 @@ const experimentWeapons = new ExperimentWeapons(input);
 input.onSamplerDelivery = (d) => experimentCapture.record("delivery", d);
 input.onSamplerReset = (r) => experimentCapture.record("reset", r);
 let run: RunSession | null = null;
+// Up here because the pause menu asks for both while the game is still starting (test/boot-order.test.ts). `mp`: the
+// room (net/mp.ts), null in solo play and until its code is here.
+let mp: Multiplayer | null = null;
+const timescale = new Timescale();
 let world: WorldView | null = null;
 /** The map this page plays or replays (set once it's known): its own Brightness / Fullbright apply (map-look.ts). */
 let lookMap: string | null = null;
@@ -264,7 +310,8 @@ let lookMap: string | null = null;
 // Client preferences, applied live (none of these touch the simulation).
 prefs.watch((p) => {
   canvasVideoGrade.set({ ...p.graphics, brightness: mapLook(p, lookMap).brightness });
-  input.settings.sensitivity = p.sensitivity;
+  if (run) run.applySensitivity(); // (the style being played may have its own)
+  else input.settings.sensitivity = p.sensitivity;
   input.settings.verticalSensitivityEnabled = p.verticalSensitivityEnabled;
   input.settings.verticalSensitivity = p.verticalSensitivity;
   input.settings.m_yaw = p.mYaw;
@@ -322,12 +369,18 @@ initMenu({
 if (!WAVEDASH) initUpdateCheck();
 // Settings kept with the account; the Wavedash build's SDK, stats and outside links (platform/hooks.ts).
 initPlatform();
-if (gfxAuto.software)
-  toast(gfxAuto.tuned ? "Your browser isn't using your graphics card, so graphics are on Lowest. Turn on hardware acceleration for much higher FPS." : "Your browser isn't using your graphics card. Turn on hardware acceleration for much higher FPS.", {
-    key: "software-gl",
-    ms: 16_000,
-    action: { label: "How", run: () => toast("In your browser's settings, search for “hardware acceleration”, turn it on, then restart the browser.", { key: "software-gl-how", ms: 14_000 }) },
-  });
+if (gfxAuto.software) {
+  const t = softwareGpuText(gfxAuto.tuned);
+  toast(t.text, { key: "software-gl", ms: 16_000, action: { label: "How", run: () => toast(t.how, { key: "software-gl-how", ms: 14_000 }) } });
+}
+// Said once nothing covers it (the first visit's name dialog comes up over the home screen).
+if (storageBlocked()) {
+  const say = () => {
+    if (modalOpen()) return void setTimeout(say, 1000);
+    toast("Your browser blocks site data for bunnyhop.lol, so your settings and times won't be saved. Allow cookies and site data for it to keep them.", { key: "storage-blocked", ms: 16_000 });
+  };
+  setTimeout(say, 1500);
+}
 initMouseProfileSync();
 void myProfile(); // Hydrate account-owned cosmetics even when a map or replay opens directly.
 initPresence(); // the Discord server's Online count (anonymous, every 10 min)
@@ -342,8 +395,7 @@ void deviceIdSettled();
 addEventListener("popstate", () => takeLocalPop() || location.reload());
 
 // Downloads time out and retry (content/fetch.ts): a stalled request shows an error with Retry instead of loading forever.
-const wasmBytesP = fetchBytes(wasmUrl) as Promise<Uint8Array<ArrayBuffer>>;
-wasmBytesP.catch(() => {}); // reported by the map load that awaits it
+const wasmBytesP = coreWasm(); // (a failure is reported by the map load that awaits it)
 
 /**
  * Downloads a BSP with progress against the map index's (uncompressed) size: the edge compresses map downloads, so
@@ -385,6 +437,16 @@ async function downloadMap(name: string, onProgress: (got: number, total: number
   }
 }
 
+/** A link's answer from the server, with the loading screen up when it doesn't come at once. */
+async function opening<T>(title: string, answer: Promise<T>): Promise<T> {
+  const t = setTimeout(() => showOpening(title), 400);
+  try {
+    return await answer;
+  } finally {
+    clearTimeout(t);
+  }
+}
+
 // Replay viewer URLs (/replay/<runId>, ?replay=run:<id> | pb | pending | <url>; viewer/request.ts): the replay's
 // header names the map to load; the viewer opens once the map is ready.
 let viewerStart: ViewerRequest | null = null;
@@ -400,7 +462,7 @@ if (urlViewer) {
       const r = await fetch(tg.url);
       if (r.ok) bytes = new Uint8Array(await r.arrayBuffer());
     } else if ("runId" in tg) {
-      bytes = await api.replay(tg.runId);
+      bytes = await opening("Opening replay", api.replay(tg.runId));
       name = tg.name ?? "";
     }
     if (bytes) {
@@ -430,10 +492,10 @@ let replayBuild: string | null = null;
 const urlWatch = urlViewer ? null : watchFromUrl();
 if (urlWatch) {
   try {
-    const plan = await api.gauntletWatch(urlWatch.attemptId);
+    const plan = await opening("Opening gauntlet run", api.gauntletWatch(urlWatch.attemptId));
     const split = plan.splits[Math.min(urlWatch.idx, plan.splits.length - 1)];
     if (!split || plan.gauntlet.slug !== urlWatch.slug) throw new Error("This attempt has no runs to watch.");
-    const bytes = await api.replay(split.runId);
+    const bytes = await opening("Opening gauntlet run", api.replay(split.runId));
     replayMap = (await decodeReplay(bytes)).header.map;
     replayBuild = /^[0-9a-f]{64}$/.test(split.mapSha256) ? split.mapSha256 : null;
     viewerStart = { ...preloadedViewerRequest(bytes, plan.gauntlet.title, split.runId), gauntlet: { plan, idx: split.idx } };
@@ -449,7 +511,7 @@ if (urlWatch) {
 const lobbyId = params.get("server") ? null : lobbyIdFromParam(params.get("lobby"));
 if (lobbyId) {
   try {
-    await goToLobby(lobbyId);
+    await opening("Joining lobby", goToLobby(lobbyId));
     await new Promise(() => {}); // navigating
   } catch (e) {
     history.replaceState(null, "", "/");
@@ -463,7 +525,7 @@ if (lobbyId) {
 const bareServer = params.get("server") && !params.get("map") && !replayMap ? params.get("server")! : null;
 if (bareServer) {
   try {
-    const room = (await api.servers()).find((r) => r.id === bareServer);
+    const room = (await opening("Joining server", api.servers())).find((r) => r.id === bareServer);
     const map = room?.online ? (room.changing ?? room.map) : null;
     if (!room || !map) throw new ApiError(404, "not_found", "no such server");
     location.replace(roomUrl(room.id, map, { daily: room.daily?.day }));
@@ -478,12 +540,12 @@ if (bareServer) {
 
 // A gauntlet attempt (?gauntlet=<id>, gauntlet/mode.ts): a page on another map than the attempt's current one goes there
 // (a reload or a crash resumes the attempt), a finished attempt to its result.
-const gauntletStart = await resolveGauntlet(params);
+const gauntletStart = await (params.has("gauntlet") ? opening("Opening gauntlet", resolveGauntlet(params)) : null);
 // Playing a set in order (map-queue.ts): it goes on only on the map it's waiting for, played solo. Any other page ends it.
 const queued = settleQueue(gauntletStart || params.get("server") || params.get("replay") ? null : params.get("map"));
 
 // Main menu: the featured map plays in the background (attract.ts) until the chosen map is built.
-let attract: Attract | null = params.get("map") || replayMap ? null : Attract.start(renderer, wasmBytesP, (name) => downloadMap(name, () => {}), (s, c, t) => graphicsPipeline.render(s, c, t));
+let attract: Attract | null = params.get("map") || replayMap ? null : Attract.start(renderer, wasmBytesP, (name) => downloadMap(name, () => {}), (s, c, t) => graphicsPipeline.render(s, c, t), (s) => graphicsPipeline.compileNext(s));
 // Settings → Graphics → Run benchmark (bench/): on the main-menu page the web runner plays its scenes through this
 // renderer and pipeline, in place of the menu background, while the home screen is up (benchWhileHome below: no run,
 // room or replay exists then). A map page, or this page once a map is picked, sends the player to a fresh menu page
@@ -503,7 +565,7 @@ if (isBenchMenuPage(params, !!replayMap)) {
       resize();
     },
     giveBack: () => {
-      if (!attract && !params.get("map")) attract = Attract.start(renderer, wasmBytesP, (name) => downloadMap(name, () => {}), (s, c, t) => graphicsPipeline.render(s, c, t));
+      if (!attract && !params.get("map")) attract = Attract.start(renderer, wasmBytesP, (name) => downloadMap(name, () => {}), (s, c, t) => graphicsPipeline.render(s, c, t), (s) => graphicsPipeline.compileNext(s));
     },
     anisotropy: (root) => applyAnisotropy(root, prefs.get().graphics.anisotropy),
     describe: describeHere,
@@ -551,7 +613,7 @@ const dayStyle = dailyRoom ? await withTimeout(dailyNow().then((v) => (v.enabled
 // (Gauntlets are Normal only, a daily is its day's style: this session runs it without changing the style you picked
 // for other maps.)
 const style = gauntletStart ? (GAUNTLET_STYLE as StyleId) : dailyEntry ? dailyStyle(dayStyle ?? appLocation().searchParams.get("style")) : selectedStyle();
-localStorage.setItem("bunnyhop:last-map", mapName);
+saveItem("bunnyhop:last-map", mapName); // (a full storage must not stop the map)
 lookMap = mapName;
 setLookMapNow(mapName);
 canvasVideoGrade.set({ ...prefs.get().graphics, brightness: mapLook(prefs.get(), lookMap).brightness });
@@ -586,6 +648,8 @@ let mapFile: MapFile | undefined;
 let mapSha256 = "";
 let wasmBytes: Uint8Array<ArrayBuffer>;
 let content: ReturnType<typeof contentLoading> | null = null;
+/** Prop models whose collision didn't download: the load stops there, unless the player chose to go on unranked. */
+let propsLost = 0;
 let worldPrograms: Promise<void> = Promise.resolve();
 /** The world's objects as its programs were warmed (the scene's warm-up skips them; anything added later it doesn't). */
 const worldWarmed = new Set<THREE.Object3D>();
@@ -621,6 +685,9 @@ try {
   content = contentLoading(loading, 0.82, 0.92);
   mapSha256 = await bspSha;
   world = await buildWorld(core, renderer, { bsp, mapSha256, content: { ...content.options, early: contentEarly } });
+  propsLost = mapContentStatus()?.collisionLost ?? 0;
+  if (propsLost && !playingWithoutCollision())
+    throw Object.assign(new Error(`${propsLost} prop model${propsLost === 1 ? "" : "s"} without collision`), { download: "collision" });
   setMapVolumes(volumesOf(bsp)); // water + ladders for the bunnies' swim / climb (player/map-volumes.ts)
   content.done();
   attract?.stop();
@@ -655,11 +722,12 @@ try {
   const why = (e as { download?: string })?.download;
   const cause = String((e as Error)?.message ?? e);
   if (firstPlay) {
-    firstPlay.outcome = why === "missing" ? "missing" : why === "network" ? "network" : "build";
+    firstPlay.outcome = why === "missing" ? "missing" : why === "network" || why === "collision" ? "network" : "build";
     firstPlay.send();
   }
   if (why === "missing") showError("That map didn't load", "It isn't on the server.", [], { cause, back: "maps" });
   else if (why === "network") showError("That map didn't load", "The download stopped. Check your connection and try again.", loadErrorActions(false), { cause });
+  else if (why === "collision") showError("Part of this map didn't load", "Some of its objects would let you fall through them, so runs wouldn't count. Check your connection and try again.", collisionLostActions(), { cause });
   else showError("That map didn't load", "Something went wrong while building it.", loadErrorActions(!!mapFile), { cause });
   throw e;
 }
@@ -781,11 +849,13 @@ run = await RunSession.create({
   mainTrackOnly: !!gauntletStart,
   zoneWarning: (await withTimeout(fetchMapIndex(), 1500, [])).find((m) => m.name === mapName)?.zoneWarning ?? null,
   practiceSpawns: !practiceUnavailable({ inRoom: !!params.get("server"), tutorial: mapName === TUTORIAL_MAP, gauntlet: !!gauntletStart }),
+  propsMissing: propsLost > 0,
   onResync: () => { prev = curr = core.state(); stairs.reset(); input.resetSampler(performance.now(), "session-resync"); },
   restart,
   tick,
 });
 const session = run;
+session.applySensitivity(); // (settings may have changed while it was made: the style's own goes back in)
 // Everything that parses the map during its load has it now: from here on only a Blob of it is kept (content/map-file.ts).
 mapFile!.release();
 // The renderer's per-map choices (lighting profiles, the Ambience showcase) from the first frame, not after the ready screen.
@@ -882,6 +952,8 @@ if (gauntletStart) startGauntletMode(gauntletStart, session);
 else if (mapName !== TUTORIAL_MAP && !viewerStart && !replayMap) startDailyMode({ session, map: mapName, entry: dailyParam, inRoom: !!params.get("server"), dailyRoom });
 // A set played in order: the next map after a finish (queue-mode.ts).
 startQueueMode({ session, map: mapName, arrived: queued, gauntlet: !!gauntletStart });
+// The result's Enter: the next map (next-map-mode.ts).
+if (mapName !== TUTORIAL_MAP && !viewerStart && !replayMap) startNextMapMode({ session, map: mapName, gauntlet: !!gauntletStart, bound: (code) => input.isBound(code) });
 // Tutorial mode on the tutorial map: lessons, strafe guide, demos (tutorial/mode.ts, loaded on demand).
 const tutorial = mapName === TUTORIAL_MAP ? await (await import("./tutorial/mode")).startTutorialMode({ session, core, input, scene, bsp: mapFile!, wasmBytes, renderer, camera, restart }) : null;
 if (import.meta.env.DEV && tutorial) Object.assign(window, { __tutorial: tutorial });
@@ -915,8 +987,8 @@ const hopLayerMesh = hopLayerOf(scene)?.mesh;
 if (hopLayerMesh) worldWarmed.add(hopLayerMesh);
 await Promise.race([
   // (The gun viewmodel is its own scene, drawn over this one: warmed here on a map with floor guns. So is the knife
-  // viewmodel, every map: its program linked in the first frame after Ready.)
-  Promise.all([worldPrograms, warmPrograms(renderer, scene, camera, scene, true, worldWarmed).catch(() => {}), gunView.warm(renderer).catch(() => {}), warmPrograms(renderer, vm.scene, vm.camera, vm.scene).catch(() => {}), hopWarm])
+  // viewmodel, every map: its program linked in the first frame after Ready. And the tutorial's demo ghosts.)
+  Promise.all([worldPrograms, warmPrograms(renderer, scene, camera, scene, true, worldWarmed).catch(() => {}), gunView.warm(renderer).catch(() => {}), warmPrograms(renderer, vm.scene, vm.camera, vm.scene).catch(() => {}), hopWarm, tutorial?.prepared])
     .then(() => graphicsPipeline.warmDraw(scene, camera))
     .catch((e) => console.warn("warm draw:", e)),
   new Promise((r) => setTimeout(r, 10_000)),
@@ -1019,7 +1091,7 @@ if (params.has("spectate")) {
   url.searchParams.delete("spectate");
   history.replaceState(history.state, "", url.pathname + url.search + url.hash);
 }
-const mp = serverId ? (await import("./net/mp")).startMultiplayer({ serverId, map: mapName, scene, core, input, session, restart, impacts: gunView.impacts, game, renderer, spectate: spectateId, spectateGuard: () => (guardAsks("spectate") ? guardRun().runSeconds : null) }) : null;
+if (serverId) mp = (await import("./net/mp")).startMultiplayer({ serverId, map: mapName, scene, core, input, session, restart, impacts: gunView.impacts, game, renderer, spectate: spectateId, spectateGuard: () => (guardAsks("spectate") ? guardRun().runSeconds : null) });
 // Chat in solo play (solo-chat.ts): the chat key (Y) types the same commands as in rooms (!r, !setstart, !help; chat-commands.ts).
 // Not on the tutorial map, whose lessons own the restart keys.
 const soloChat = mp || tutorial ? null : new SoloChat({ input, session, restart: (t) => restart(t), enabled: () => !replayViewer.active, game });
@@ -1354,8 +1426,10 @@ function runAction(a: BindAction, code: string): void {
     // An attempt is practice while third person is on; turned off before the run starts, the attempt is clean again.
     if (on) session.practice = true;
     else if (!t.started) session.practice = false;
-    if (on && !session.practicing) session.hud.toast("Third person. This run won't count.", 3000);
-    else whisper(on ? "Third person" : "First person", { key: "toggle" });
+    // A command bind (binds.ts) can hold it too: then the key just pressed is the one that goes back.
+    const back = bindLabel("thirdPerson") ?? (code ? keyLabel(code) : null);
+    if (on) session.hud.toast(thirdPersonLine({ key: back, counts: !session.practicing }), 4000);
+    else whisper("First person", { key: "toggle" });
     return;
   }
   if (a === "attack" || a === "attack2") {
@@ -1406,7 +1480,6 @@ const tickMs = DEFAULT_SETTINGS.tickInterval * 1000;
 const potatoHint = new PotatoHint();
 let accumulator = 0;
 let last = performance.now();
-const timescale = new Timescale();
 function timescaleContext(): TimescaleContext {
   return {
     // Rooms allow it since 0.0.46 (net/slow-clock.ts stretches what the others see), never while spectating or racing.
@@ -1548,6 +1621,16 @@ function frame(now: number) {
     });
   }
   input.frame(now);
+  // No WebGL context (gl-loss.ts): nothing can be drawn, so nothing runs, whatever holds the mouse. As while the viewer
+  // is open, the run stays paused where it is and its heartbeats say so.
+  if (glLoss.lost) {
+    session.frameHeld();
+    input.simulationStopped();
+    playerAudio.frame(0, true, false);
+    last = now;
+    accumulator = 0;
+    return;
+  }
   inputDebug.frame(now);
   restartGuard.frame(now, replayViewer.active);
   leaveHold.frame(now, replayViewer.active || !input.locked || isTextField(document.activeElement));
@@ -1753,6 +1836,7 @@ function frame(now: number) {
     gunView.render(renderer, camera);
     backdropRendered(renderer.domElement);
     if (frameLoop.uncappedActive || browserUncapped) gpuFence.mark();
+    if (input.locked && !replayViewer.active) gpuLatency.frame();
     drawn(now);
   }
   setListenerFromCamera(camera);

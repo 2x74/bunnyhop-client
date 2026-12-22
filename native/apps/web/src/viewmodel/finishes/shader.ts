@@ -19,8 +19,8 @@
 // and Spectrum (a halftone hex grid with broad colour bands drifting through it); High Roller's Gold Leaf (torn gold
 // leaf on black lacquer, a crossing sheen) and Borealis's Aurora (rippling curtains of light over faint stars), and
 // the Supporter metals (polishedShade below: Emerald, Ruby and Sapphire Steel, Pearl, Chromatic, Chrome), shaded as
-// polished metal rather than painted, their look in a view-fixed reflection. Wide blades (the Clover Cleaver)
-// stretch every pattern across, since pattern space is the carrot's. Self-lit parts
+// polished metal rather than painted, their look in a view-fixed reflection. Broad blades (the Clover Cleaver)
+// give their own half width (FIN_HALF), so a pattern lies on them at its own proportions instead of stretched across. Self-lit parts
 // come back in `emit` and skip the lighting. Potato mode holds the clock still (setCosmeticsStill). A future
 // player tint (loadout.ts CosmeticLoadout.tint) would arrive as one more uniform set in setFinishUniforms and read by
 // the recipes that opt in; nothing reads it yet.
@@ -37,7 +37,7 @@ export { HILT_FRAGMENT_ALBEDO, HILT_FRAGMENT_LIGHT } from "../hilts/glsl";
 export { GLOVE_FRAGMENT_ALBEDO, GLOVE_FRAGMENT_LIGHT } from "../gloves/glsl";
 
 /** `#define FINISH n` per design (0 = no finish code at all). */
-export const FINISH_CODE: Record<FinishKind, number> = { none: 0, sunset: 1, ember: 2, tigerlily: 3, nebula: 4, dewweb: 5, frost: 6, heartbeet: 7, fourleaf: 8, founder: 9, geode: 10, rift: 11, spectrum: 12, goldleaf: 13, aurora: 14, contour: 15, meteor: 16, hourglass: 17, lantern: 18, wildflower: 19, tally: 20, devgrid: 21, emerald: 22, ruby: 23, sapphire: 24, pearl: 25, chromatic: 26, chrome: 27, ruler: 28, linework: 29, sunray: 30, packice: 31 };
+export const FINISH_CODE: Record<FinishKind, number> = { none: 0, sunset: 1, ember: 2, tigerlily: 3, nebula: 4, dewweb: 5, frost: 6, heartbeet: 7, fourleaf: 8, founder: 9, geode: 10, rift: 11, spectrum: 12, goldleaf: 13, aurora: 14, contour: 15, meteor: 16, hourglass: 17, lantern: 18, wildflower: 19, tally: 20, devgrid: 21, emerald: 22, ruby: 23, sapphire: 24, pearl: 25, chromatic: 26, chrome: 27, ruler: 28, linework: 29, sunray: 30, packice: 31, egg: 32, claydip: 33, gingham: 34, birch: 35, sticker: 36, missing: 37 };
 
 /** One finished item, as the shader sees it: which design. */
 export interface FinishSpec {
@@ -91,6 +91,8 @@ export function lookDefines(l: MaterialLook): Record<string, number> {
 
 export interface FinishUniforms {
   uFinTime: THREE.IUniform<number>;
+  /** The blade's half width in pattern units at the guard and the tip (FIN_HALF); 0 = the carrot's taper. */
+  uFinHalf: THREE.IUniform<THREE.Vector2>;
   /** Glove colour slots (gloves/paint.ts SLOT_G: base, fingers, tips, strap, detail; linear colours). */
   uGlove: THREE.IUniform<THREE.Color[]>;
   /** The metal finishes' scene reflection on the composer looks (environment.ts; shared, read-only). */
@@ -156,6 +158,7 @@ const FIN_TIME: THREE.IUniform<number> = {
 export function finishUniforms(): FinishUniforms {
   return {
     uFinTime: FIN_TIME,
+    uFinHalf: { value: new THREE.Vector2() },
     uGlove: { value: [new THREE.Color(), new THREE.Color(), new THREE.Color(), new THREE.Color(), new THREE.Color()] },
     ...FIN_ENV_UNIFORMS,
     uCosTier: COS_TIER,
@@ -179,6 +182,24 @@ export function setGloveUniforms(u: PlayerUniforms, g: GloveStyle | null): void 
   u.uGlove.value.forEach((c, i) => c.setHex(cs[i]));
 }
 
+/**
+ * Broad blades: half width at the guard and the tip, in pattern units (the blade's length = 8.9, the carrot's). Every
+ * other knife is near enough the carrot's taper and keeps it.
+ */
+const FIN_HALF: Record<string, readonly [number, number]> = {
+  "knife-cleaver": [1.7, 1.6],
+  // Not in the game (viewmodel/proposals.ts):
+  "knife-spoon": [1.6, 1.9],
+  "knife-hammer": [1.4, 1.1],
+  "knife-brush": [4.2, 4.2],
+};
+
+/** Which knife the finish lies on (its cosmetic id). */
+export function setFinishShape(u: PlayerUniforms, knife: string | null | undefined): void {
+  const h = (knife && FIN_HALF[knife]) || null;
+  u.uFinHalf.value.set(h ? h[0] : 0, h ? h[1] : 0);
+}
+
 /** A hilt skin (loadout.ts HILT_SKIN) onto a uniform block; null leaves them (no HILT program reads them). */
 export function setHiltUniforms(u: PlayerUniforms, s: HiltSkin | null): void {
   if (!s) return;
@@ -199,6 +220,7 @@ export function applyLoadoutUniforms(u: PlayerUniforms, l: CosmeticLoadout | nul
   const glove = l ? gloveStyle(l.glove) : null;
   const hilt = l ? hiltSkin(l.hilt) : null;
   setFinishUniforms(u, spec);
+  setFinishShape(u, l?.knife);
   setGloveUniforms(u, glove);
   setHiltUniforms(u, hilt);
   return lookOf(spec && spec.kind !== "none" ? spec : null, glove, detail, hilt);
@@ -226,7 +248,7 @@ export const VERTEX_MAIN = /* glsl */ `
 ${GLOVE_VERTEX_MAIN}
 ${HILT_VERTEX_MAIN}`;
 
-/** Fragment: declarations + the finish recipes (FINISH 1..21) + the glove materials (GLOVE). */
+/** Fragment: declarations + the finish recipes (FINISH 1..21, 28..37) + the glove materials (GLOVE). */
 export const FRAGMENT_PARS = /* glsl */ `
 uniform float uCosTier;
 #if defined(FINISH) || defined(GLOVE) || defined(HILT)
@@ -239,9 +261,13 @@ ${HILT_FRAGMENT_PARS}
 #ifdef FINISH
 varying vec4 vFin;
 uniform float uFinTime;
+uniform vec2 uFinHalf;
 vec2 finRot(vec2 p, float a) { float c = cos(a), s = sin(a); return vec2(c * p.x - s * p.y, s * p.x + c * p.y); }
-// The carrot blade's half width along it (viewmodel/knives carrot): turns across -1..1 back into pattern units.
-float finRad(float u) { return 0.8 * pow(max(1.0 - u, 0.0), 0.85) + 0.04; }
+// The blade's half width along it, the carrot's (viewmodel/knives carrot) or a broad blade's own: turns across -1..1 back
+// into pattern units.
+float finRad(float u) { return uFinHalf.x > 0.0 ? mix(uFinHalf.x, uFinHalf.y, u) : 0.8 * pow(max(1.0 - u, 0.0), 0.85) + 0.04; }
+// For the recipes drawn long to suit a narrow blade: undoes that on a broad one, so their marks come out round there.
+float finAcross() { return uFinHalf.x > 0.0 ? 0.47 : 1.0; }
 #if FINISH == 28 || FINISH == 29
 // A line of half width w (pattern units) at distance d, antialiased over a pixel (the drawn finishes, Ruler and Linework).
 float finLine(float d, float w) { float aa = max(fwidth(d), 1e-4); return 1.0 - smoothstep(w - aa, w + aa, d); }
@@ -283,7 +309,7 @@ vec3 finishAlbedo(float u, float v, vec2 P, out float metal, out float sparkle, 
   vec3 c = mix(vec3(1.0, 0.66, 0.24), vec3(0.98, 0.40, 0.07), smoothstep(0.0, 0.6, u));
   float vein = smoothstep(0.7, 1.0, sin(v * 13.0 + 1.6 * gnoise(P * vec2(0.6, 1.5) + 2.0)));
   c = mix(c, vec3(1.0, 0.85, 0.55), vein * 0.25);
-  vec2 g = P * vec2(1.5, 3.2);
+  vec2 g = P * vec2(1.5, 3.2 * finAcross());
   vec2 gi = floor(g), gf = fract(g);
   float spot = 0.0;
   for (int j = -1; j <= 1; j++)
@@ -359,7 +385,7 @@ vec3 finishAlbedo(float u, float v, vec2 P, out float metal, out float sparkle, 
 #elif FINISH == 7
   // HEARTBEET: a sliced beetroot. Glossy crimson with darker and pinker rings around a heart in the middle of the
   // blade, a little uneven, like the real thing.
-  vec2 d = (P - vec2(6.4, 0.05)) * vec2(0.5, 1.0);
+  vec2 d = (P - vec2(6.4, 0.05)) * vec2(0.5, finAcross());
   float r = length(d) + 0.13 * fbm(P * 1.2 + 2.0);
   float ring = 0.5 + 0.5 * sin(r * 12.0);
   vec3 c = mix(vec3(0.20, 0.0, 0.05), vec3(0.62, 0.02, 0.16), smoothstep(0.1, 0.6, ring));
@@ -595,7 +621,7 @@ vec3 finishAlbedo(float u, float v, vec2 P, out float metal, out float sparkle, 
 #elif FINISH == 15
   // CONTOUR (Centurion, 100 maps): a topographic map. Slate blue, a little lighter on the high ground, with cream contour
   // lines and every fifth line in carrot orange.
-  float h = fbm3(P * vec2(0.32, 0.85) + vec2(5.3, 1.7)) * 1.6 + 0.12 * gnoise(P * 1.3 + 9.0);
+  float h = fbm3(P * vec2(0.32, 0.85 * finAcross()) + vec2(5.3, 1.7)) * 1.6 + 0.12 * gnoise(P * 1.3 + 9.0);
   vec3 c = mix(vec3(0.17, 0.24, 0.34), vec3(0.22, 0.31, 0.43), smoothstep(-0.5, 0.5, h));
   float f = h * 6.0;
   float d = abs(fract(f + 0.5) - 0.5) / max(fwidth(f), 1e-4);
@@ -714,8 +740,10 @@ vec3 finishAlbedo(float u, float v, vec2 P, out float metal, out float sparkle, 
   vec2 ps = lp - s0, bs = s1 - s0;
   float ds = length(ps - bs * clamp(dot(ps, bs) / dot(bs, bs), 0.0, 1.0));
   ink = max(ink, 1.0 - smoothstep(0.014, 0.026, ds));
-  // Three rows, the count thinning toward the narrow tip, a few groups missing; one in seven in orange.
-  float show = step(0.0, gi.y) * step(gi.y, 2.0) * step(0.0, gi.x) * step(gi.x, 8.0 - abs(gi.y - 1.0) * 3.0) * step(fh21(gi + 9.0), 0.92);
+  // Three rows, the count thinning toward the narrow tip, a few groups missing; one in seven in orange. (A broad blade
+  // has room for more rows, all the way along.)
+  float rows = floor(finRad(0.0) / 0.42 - 0.4);
+  float show = step(abs(gi.y - 1.0), rows) * step(0.0, gi.x) * step(gi.x, uFinHalf.x > 0.0 ? 8.0 : 8.0 - abs(gi.y - 1.0) * 3.0) * step(fh21(gi + 9.0), 0.92);
   float orange = step(0.86, fh21(gi + 3.0));
   ink *= show * (0.8 + 0.2 * gnoise(P * 40.0));
   c = mix(c, mix(vec3(0.22, 0.21, 0.24), vec3(1.0, 0.48, 0.10), orange), clamp(ink, 0.0, 1.0) * 0.9);
@@ -783,6 +811,101 @@ vec3 finishAlbedo(float u, float v, vec2 P, out float metal, out float sparkle, 
   c = mix(c, vec3(0.14, 0.32, 0.52), lead);
   metal = mix(0.5, 0.2, lead);
   return c * c;
+#elif FINISH == 32
+  // SPECKLED EGG: a robin's egg. Flat blue-green, a touch paler along the middle, with brown freckles in two sizes,
+  // crowding toward the guard.
+  vec3 c = mix(vec3(0.62, 0.85, 0.84), vec3(0.53, 0.78, 0.79), smoothstep(0.1, 1.0, abs(v)));
+  float fleck = 0.0;
+  // Part way to a fixed width, so the freckles don't crowd into the narrow end.
+  vec2 E = vec2(P.x, v * max(finRad(u), mix(finRad(u), 0.95, 0.6)));
+  for (int k = 0; k < 2; k++) {
+    float sc = k == 0 ? 2.1 : 5.2;
+    vec2 g = E * sc + float(k) * 13.0;
+    vec2 gi = floor(g), gf = fract(g);
+    float h = fh21(gi + 5.3);
+    float r = (k == 0 ? 0.17 : 0.2) * (0.6 + 0.8 * fract(h * 17.0));
+    vec2 q = gf - 0.5 - 0.28 * fh22(gi + 2.6);
+    float d = length(q * vec2(1.0, 0.8 + 0.4 * fract(h * 31.0))) + 0.05 * gnoise(g * 3.0);
+    fleck = max(fleck, step(mix(0.45, 0.72, u), h) * (1.0 - smoothstep(r - 0.05, r + 0.03, d)) * (k == 0 ? 0.95 : 0.75));
+  }
+  c = mix(c, vec3(0.42, 0.27, 0.18), fleck);
+  metal = 0.05;
+  return c * c;
+#elif FINISH == 33
+  // CLAY DIP: a flowerpot. Bare terracotta with a fine grit, dipped tip first in cream glaze that stopped on a wavy line
+  // and left one long run.
+  float line = 0.40 + 0.028 * sin(v * 2.7 + 0.6) + 0.014 * sin(v * 7.0 + 2.0) - 0.15 * exp(-pow((v - 0.34) * 5.5, 2.0));
+  float d = u - line;
+  float aa = max(fwidth(d), 1e-4);
+  float glaze = smoothstep(-aa, aa, d);
+  vec3 clay = vec3(0.80, 0.47, 0.33) * (0.96 + 0.07 * gnoise(P * 9.0) + 0.05 * gnoise(P * 26.0));
+  vec3 cream = mix(vec3(0.90, 0.82, 0.68), vec3(0.97, 0.94, 0.86), smoothstep(0.0, 0.035, d));
+  vec3 c = mix(clay, cream, glaze);
+  // Where it is thick at the line it shades the clay beside it.
+  c *= 1.0 - 0.22 * (1.0 - glaze) * smoothstep(-0.02, 0.0, d);
+  metal = 0.04;
+  return c * c;
+#elif FINISH == 34
+  // GINGHAM: a picnic cloth in cream and red. Three and a bit checks across (more on a broad blade), the crossings
+  // darkest, the single stripes a fine twill.
+  vec2 g = vec2(P.x * 1.55, v * max(1.75, finRad(u) * 1.55) + 0.5);
+  vec2 f = abs(fract(g) - 0.5), aa = max(fwidth(g), vec2(1e-4));
+  vec2 s = smoothstep(0.25 - aa, 0.25 + aa, f);
+  float twill = 0.5 + 0.5 * sin((g.x + g.y) * 75.4);
+  twill = mix(0.5, twill, clamp(1.6 - (aa.x + aa.y) * 14.0, 0.0, 1.0));
+  float dye = s.x * s.y + (s.x + s.y - 2.0 * s.x * s.y) * mix(0.34, 0.62, twill);
+  vec3 c = mix(vec3(0.97, 0.94, 0.87), vec3(0.80, 0.20, 0.17), dye);
+  metal = 0.0;
+  return c * c;
+#elif FINISH == 35
+  // BIRCH: paper-white bark, dark lens-shaped marks lying across the blade, a few peeling edges in warm buff.
+  vec3 c = mix(vec3(0.94, 0.92, 0.87), vec3(0.86, 0.83, 0.77), smoothstep(-0.25, 0.4, fbm3(vec2(P.x * 1.1, v * 0.9) + 6.0)));
+  c *= 0.97 + 0.05 * gnoise(vec2(P.x * 14.0, v * 1.3));
+  float mark = 0.0;
+  for (int k = 0; k < 2; k++) {
+    vec2 g = vec2(P.x * (k == 0 ? 1.15 : 2.7) + float(k) * 7.3, v * (k == 0 ? 0.62 : 1.25) * max(1.0, finRad(u)) + 0.5 + float(k) * 0.4);
+    // Each row of marks slides across by its own amount, so they never line up.
+    g.y += fh21(vec2(floor(g.x), 3.1 + float(k)));
+    vec2 gi = floor(g), q = fract(g) - vec2(0.5 + 0.22 * (fh21(gi + 1.1) - 0.5), 0.5);
+    float h = fh21(gi + 8.4), len = (k == 0 ? 0.42 : 0.34) * (0.6 + 0.5 * fract(h * 9.0));
+    float thick = (k == 0 ? 0.13 : 0.12) * sqrt(max(0.0, 1.0 - q.y * q.y / (len * len))) * (1.0 + 0.5 * gnoise(g * vec2(3.0, 9.0)));
+    float a = max(fwidth(q.x), 1e-4);
+    float m = (1.0 - smoothstep(thick - a, thick + a, abs(q.x))) * step(abs(q.y), len) * step(k == 0 ? 0.42 : 0.5, h);
+    // A buff lip under the big ones, where the bark lifts.
+    if (k == 0) c = mix(c, vec3(0.80, 0.62, 0.44), (1.0 - smoothstep(0.0, 0.07, abs(q.x - thick - 0.03))) * step(abs(q.y), len * 0.9) * step(0.42, h) * 0.7);
+    mark = max(mark, m * (k == 0 ? 0.95 : 0.7));
+  }
+  c = mix(c, vec3(0.17, 0.15, 0.14), mark);
+  metal = 0.0;
+  return c * c;
+#elif FINISH == 36
+  // STICKER: the knife as it comes, with the greengrocer's sticker still on it: a green oval, a cream middle, a bunny.
+  vec3 own = vColor;
+  vec2 q = vec2((P.x - 4.75) / 0.92, (v - 0.02) / min(0.80, 0.86 / finRad(0.28)));
+  // (Read with the tip up: x across, y toward the tip.) A little crooked, like they always are.
+  vec2 b = finRot(vec2(q.y, q.x), -0.16);
+  float r = length(b), aa = max(fwidth(r), 1e-4);
+  float on = 1.0 - smoothstep(1.0 - aa, 1.0 + aa, r);
+  float inner = 1.0 - smoothstep(0.70 - aa, 0.70 + aa, r);
+  float band = smoothstep(0.88 - aa, 0.88 + aa, r);
+  vec2 e = vec2(abs(b.x) - 0.17, b.y - 0.30);
+  e = finRot(e, 0.16);
+  float bun = min(length((b - vec2(0.0, -0.20)) * vec2(1.0, 1.12)) - 0.34, (length(e * vec2(2.9, 1.0)) - 0.33) * 0.6);
+  float ba = max(fwidth(bun), 1e-4);
+  vec3 lab = mix(vec3(0.13, 0.42, 0.24), vec3(0.97, 0.94, 0.86), max(inner, band));
+  lab = mix(lab, vec3(0.13, 0.42, 0.24), (1.0 - smoothstep(-ba, ba, bun)) * inner);
+  metal = 0.0;
+  // Its edge lifts a hair off the blade.
+  own *= 1.0 - 0.3 * smoothstep(1.10, 1.0, r) * (1.0 - on);
+  return mix(own, lab * lab, on);
+#elif FINISH == 37
+  // MISSING: the finish wasn't found. Magenta and black squares, as every mapper knows them.
+  vec2 g = vec2(P.x * 1.5, v * max(1.5, finRad(u) * 1.5) + 0.5);
+  vec2 f = fract(g * 0.5) - 0.5, aa = max(fwidth(g) * 0.5, vec2(1e-4));
+  vec2 e = clamp((0.25 - abs(abs(f) - 0.25)) / aa, 0.0, 1.0) * sign(f);
+  float chk = 0.5 + 0.5 * e.x * e.y;
+  metal = 0.0;
+  return mix(vec3(0.012), vec3(0.88, 0.0, 0.88), chk);
 #elif FINISH == 28
   // RULER (Workbench, contributors): teal anodised steel with a fine brushed grain, and a brass rule over one half of
   // the blade with ink ticks: a short one every quarter unit, a longer one every half, the longest every unit.

@@ -1,4 +1,5 @@
 import { appHref } from "./platform/navigation";
+import type { PageStatus, ProfilePage } from "./profile-page";
 import { AVATAR_RENDER_VERSION, type AvatarSpec } from "./avatar/spec";
 import type { PlayerGlow } from "./player/glow-config";
 import type { MapBgView } from "./map-bg";
@@ -16,8 +17,11 @@ import { cleanLoadout, type CosmeticLoadout } from "./loadout";
 
 import type { NameColorId, NameEffect, PlayerMarks, ProfileLink, ProfileLinks } from "./creators";
 import type { AvatarDecoId, CardBorderId, CardEffectId, HoverFxId, NameFontId, NameStyle } from "./supporter-looks";
+import { fetchBytes, FetchFailure } from "./content/fetch";
 import { deviceHeaders } from "./device";
+import { uploadLimitMs } from "./uploads";
 import { GUEST_REFUSED_MS, resolveMe } from "./me-rules";
+import { landingRef } from "./landing-ref";
 import { WAVEDASH } from "./platform/env";
 import { wavedashCredentials, wavedashUserId } from "./platform/wavedash";
 import type { GiftTarget, GiftWallet, GiftPreview, GiftDelivery } from "./gifting";
@@ -36,7 +40,8 @@ export type ApiMapGroupChange = { id: string; delete: true } | { id: string; nam
 
 export interface GameStats {
   now: number;
-  totals: { maps: number; players: number; playersWhoJumped: number; verifiedRuns: number; mapsCompleted: number; jumps: number; playtimeSeconds: number; runTimeMs: number; replayViews?: number };
+  /** null until the server has counted once (the first minutes after an update). */
+  totals: { maps: number; players: number; playersWhoJumped: number; verifiedRuns: number; mapsCompleted: number; jumps: number; playtimeSeconds: number; runTimeMs: number; replayViews?: number } | null;
   concurrency: { current: number | null; peak24h: { count: number; at: number } | null; peakAllTime: { count: number; at: number } | null; trackingSince: number | null; windowMs: number; unit: string; history?: { at: number; count: number }[] } | null;
   mostWatched?: MostWatchedEntry[];
 }
@@ -283,6 +288,8 @@ export interface Leaderboard {
   offset?: number;
   /** The board's first row (world record), on every page. Absent from older APIs. */
   wr?: LeaderboardEntry | null;
+  /** With `near` (signed in, on the board): the rows on either side of yours, in board order. Absent from older APIs. */
+  near?: { ahead: LeaderboardEntry[]; behind: LeaderboardEntry[] };
   /** With `q`: the search echoed back and how many players match (entries = the first matches). */
   query?: string;
   matches?: number;
@@ -299,6 +306,8 @@ export interface BoardReadOptions {
   q?: string;
   /** Map boards: "following" = only the players you follow, and you (true ranks). */
   scope?: "following";
+  /** Map boards: also this many rows on either side of yours (`near` in the answer, at most 3). */
+  near?: number;
 }
 
 /** error: the server couldn't verify the run (a problem on our side, after retries); not a verdict on the run. */
@@ -328,6 +337,8 @@ export interface Submission {
   xp?: number;
   points?: number | null;
   achievements?: string[];
+  /** How many players have each of those (achievement-share.ts shareHave says it); absent when there is nothing to say. */
+  achievementShares?: import("./achievement-share").AchievementShares | null;
   level?: LevelView;
   /** POST /runs?gauntlet=<attemptId> only: whether the run became the attempt's next split (apps/api src/gauntlets.ts). */
   gauntlet?: GauntletSplitResult;
@@ -572,6 +583,8 @@ export interface PlayerCardView {
   cosmetics: { frame: string | null; background: string | null; title: string | null };
   level: LevelView;
   rank: RankView;
+  /** v0.1.0: the status they picked (profile-page.ts); null / absent otherwise. */
+  status?: PageStatus | null;
   /** Top 3 records by points (distinct maps when possible), with `points` each. */
   top: RunCard[];
   /** v0.0.37: a supporter's card border and effect (supporter-looks.ts); null / absent otherwise. */
@@ -621,6 +634,8 @@ export interface PointsRecord {
   rank: number;
   players: number;
   runId: string;
+  /** Its time (absent from older APIs). */
+  ms?: number | null;
   /** What the record scores on that board (Overall: style-weighted; a style: raw). */
   points: number;
   /** What it adds to the total after the per-place weighting (RECORD_WEIGHTING). */
@@ -661,7 +676,7 @@ export interface RankHistory {
   peak: { rank: number; day: string } | null;
 }
 
-export type CosmeticChoice = Record<"background" | "frame" | "title" | "ghost" | "trail" | "shape" | "outfit" | "knife" | "finish" | "glove" | "hilt" | "hat" | "body" | "camo" | "back" | "hop" | "charm", string | null> & {
+export type CosmeticChoice = Record<"background" | "frame" | "title" | "ghost" | "trail" | "shape" | "outfit" | "knife" | "finish" | "glove" | "hilt" | "hat" | "body" | "camo" | "back" | "worn" | "hop" | "charm", string | null> & {
   /** A wig's hair colour ("#rrggbb"), kept for players who own one; absent = the default. */
   hairColor?: string | null;
   /** The ponytail's length (a whole percent, progression.ts HAIR_LENGTH), kept for wig owners; absent = 100. */
@@ -722,9 +737,11 @@ export interface RecapView {
 export type ApiStaffRole = "owner" | "admin" | "moderator";
 
 export interface Profile {
+  /** v0.1.0: status, favourite map and section order (profile-page.ts); absent from older APIs. */
+  page?: ProfilePage;
   nameBadgeSettings?: NameBadgeSettings | null;
   /** player.previousNames: names the player chose and later left, newest first (at most 5); the card shows them on hover. */
-  player: ApiPlayer & { provider: string; since: string; previousNames?: string[]; cardBorder?: CardBorderId | null; cardEffect?: CardEffectId | null; hoverFx?: HoverFxId | null; mouse?: import("./mouse-settings").MouseSettings & { updatedAt?: number } | null };
+  player: ApiPlayer & { provider: string; since: string; supporterSince?: string; previousNames?: string[]; cardBorder?: CardBorderId | null; cardEffect?: CardEffectId | null; hoverFx?: HoverFxId | null; mouse?: import("./mouse-settings").MouseSettings & { updatedAt?: number } | null };
   /**
    * Your own profile while you boost the Discord server: the "Show booster badge" switch (Edit card → Badges). null /
    * absent otherwise (older APIs too).
@@ -780,7 +797,10 @@ export interface Profile {
   mapBgChoice?: string | null;
   badges: string[];
   /** map: where the run that earned it was (absent when no run did: level-ups, community rewards, older records). */
-  achievements: { id: string; unlockedAt: string; map?: string }[];
+  /** `past`: given for older runs when its set arrived (v0.1.0), not earned on a run just now. */
+  achievements: { id: string; unlockedAt: string; map?: string; past?: boolean }[];
+  /** How many players have each achievement (achievement-share.ts): all of them on your own profile, the earned ones on someone else's. null / absent: not counted yet. */
+  achievementShares?: import("./achievement-share").AchievementShares | null;
   /** Owner only: [current, goal] for locked achievements. */
   progress: Record<string, [number, number]> | null;
   /**
@@ -953,15 +973,70 @@ export interface Friend extends ApiPlayer {
   where: FriendWhere | null;
   lastSeen: number | null;
   unread: number;
+  /** You muted them: no badge or notice from them. */
+  muted?: boolean;
+}
+
+/** Who may send you challenges (apps/api src/run-cards.ts); "nobody" turns messages off too. */
+export type Contact = "everyone" | "friends" | "nobody";
+
+/** A run sent to a player, or a challenge to beat it (GET /me/inbox?cards=1, {t:"card"} on the social socket). */
+export interface RunCardMsg {
+  id: number;
+  kind: "run" | "challenge";
+  /** You sent it (challenges only). */
+  mine: boolean;
+  at: number;
+  /** The other player: who sent it, or who it went to. */
+  player: ApiPlayer;
+  run: { id: string; map: string; tier: number | null; style: string; track: number; time: number; rank: number | null; by: { id: string; name: string } | null };
+  state: "sent" | "open" | "beaten" | "over" | "gone";
+  expiresAt: number | null;
+  /** Challenges: the best verified time on the board since it was sent. */
+  best: { time: number; run: string } | null;
+  /** Received ones: your PB there, seconds. */
+  yours: number | null;
+  unread: boolean;
+}
+
+/** A world record of yours somebody took (GET /me/losses; apps/api src/record-losses.ts). Main course only. */
+export interface LostRecord {
+  map: string;
+  tier: number | null;
+  thumbnailUrl: string | null;
+  style: string;
+  at: number;
+  /** Who took it, and their time there now. */
+  player: ApiPlayer;
+  run: { id: string; time: number };
+  /** Your time there, seconds. */
+  yours: number;
+}
+/** Newest first (30 at most, `total` counts them all). `at`: hand it back to lossesSeen. */
+export interface LostRecords {
+  at: number;
+  total: number;
+  losses: LostRecord[];
+}
+
+/** GET /players/:id/common: the boards you and they both have a time on, closest first. */
+export interface PlayerCommon {
+  player: string;
+  ahead: number;
+  behind: number;
+  level: number;
+  boards: { map: string; tier: number; style: string; track: number; players: number; you: { ms: number; rank: number; runId: string }; them: { ms: number; rank: number; runId: string } }[];
 }
 
 export interface FriendsView {
   appearOffline: boolean;
+  /** Absent from older APIs. */
+  contact?: Contact;
   /** Signed in (guests can't send messages). */
   canMessage: boolean;
   friends: Friend[];
   /** You follow them; they don't follow you back. */
-  following: (ApiPlayer & { since: number })[];
+  following: (ApiPlayer & { since: number; muted?: boolean })[];
   /** They follow you; you don't follow back. */
   followers: (ApiPlayer & { since: number })[];
   blocked: { id: string; name: string }[];
@@ -1031,9 +1106,12 @@ function base(): string {
 
 /** Only handlers calling requestOrigin() need device headers. Diagnostics carry components in their body;
  * gifting's "fingerprint" is its transaction target JSON, not a browser fingerprint. */
-type ApiRequestInit = RequestInit & { device?: boolean };
+/** `answerMs`: give up (ApiUnavailable) when the server hasn't started to answer by then. Default: no limit. */
+type ApiRequestInit = RequestInit & { device?: boolean; answerMs?: number };
+/** For what a page waits on before it can show anything (a replay, room, lobby or gauntlet link). */
+const PAGE_ANSWER_MS = 15_000;
 async function withDevice(init: ApiRequestInit): Promise<RequestInit> {
-  const { device, ...plain } = init;
+  const { device, answerMs: _limit, ...plain } = init;
   if (!device) return plain;
   const h = new Headers(plain.headers);
   for (const [k, v] of Object.entries(await deviceHeaders())) h.set(k, v);
@@ -1062,14 +1140,18 @@ export async function readOwnedJson(res:Response,dispatch?:RequestDispatch):Prom
 async function request(path: string, init: ApiRequestInit = {}, dispatch?: RequestDispatch): Promise<Response> {
   countWrite(init);
   let res: Response;
+  const ctl = init.answerMs ? new AbortController() : null;
+  const limit = ctl && setTimeout(() => ctl.abort(), init.answerMs);
   try {
     const url = base() + path;
-    const prepared = { credentials: "include" as const, ...(await withDevice(init)) };
+    const prepared = { credentials: "include" as const, ...(await withDevice(init)), ...(ctl ? { signal: ctl.signal } : {}) };
     const send = () => fetch(url, prepared);
     res = await (dispatch ? dispatch(send) : send());
   } catch (e) {
     if (e instanceof ApiUnavailable) throw e;
     throw new ApiUnavailable();
+  } finally {
+    if (limit) clearTimeout(limit);
   }
   if (res.status >= 500) throw new ApiUnavailable();
   return res;
@@ -1227,7 +1309,7 @@ export const api = {
         guest: () => {
           // A superseded lookup must never replace a newly signed-in session with a guest cookie.
           if (meCache !== pending || wavedashPlayer() || Date.now() < guestRefusedUntil) throw new ApiUnavailable();
-          return json<User>("/auth/guest", post({}, true)).catch((e: unknown) => {
+          return json<User>("/auth/guest", post({ ref: landingRef() }, true)).catch((e: unknown) => {
             if (e instanceof ApiError && e.status === 429) guestRefusedUntil = Date.now() + GUEST_REFUSED_MS;
             throw e;
           });
@@ -1480,6 +1562,7 @@ export const api = {
     if (opts?.around) q.set("around", opts.around);
     if (opts?.q) q.set("q", opts.q);
     if (opts?.scope) q.set("scope", opts.scope);
+    if (opts?.near) q.set("near", String(opts.near));
     // Always revalidate: boards change after every verified run and `me` depends on the session cookie.
     return json<Leaderboard>(`/leaderboards/${encodeURIComponent(map)}/${encodeURIComponent(style)}${q.size ? `?${q}` : ""}`, { cache: "no-cache", ...init });
   },
@@ -1509,7 +1592,7 @@ export const api = {
       if (opts.mouse) form.append("mouse", JSON.stringify(opts.mouse));
       init = { method: "POST", body: form };
     }
-    const res = await request(path, { ...init, device: true }, opts.dispatch);
+    const res = await request(path, { ...init, device: true, answerMs: uploadLimitMs(replay.byteLength) }, opts.dispatch);
     const body = (await res.json().catch(() => null)) as (Submission & { error?: string; message?: string }) | null;
     // A 429 without our JSON (the edge's own limit) is still "not yet", not a verdict on the run (uploads.ts holds).
     if (!res.ok || !body) return { id: "", status: "rejected", reason: body?.message ?? `HTTP ${res.status}`, code: body?.error ?? (res.status === 429 ? "rate_limited" : "error") };
@@ -1541,7 +1624,7 @@ export const api = {
     return { weekly: r.weekly ?? null, gauntlets: r.gauntlets ?? [], past: r.past ?? [] };
   },
   async gauntletWatch(attemptId: string): Promise<GauntletWatchPlan> {
-    return json<GauntletWatchPlan>(`/gauntlets/attempts/${encodeURIComponent(attemptId)}/watch`);
+    return json<GauntletWatchPlan>(`/gauntlets/attempts/${encodeURIComponent(attemptId)}/watch`, { answerMs: PAGE_ANSWER_MS });
   },
   async playerGauntlets(id: string): Promise<PlayerGauntlets> {
     return json<PlayerGauntlets>(`/players/${encodeURIComponent(id)}/gauntlets`);
@@ -1558,7 +1641,7 @@ export const api = {
   },
   /** Your attempt (ApiError 404 unknown_attempt for anyone else's, 401 without a session). */
   async gauntletAttempt(id: string): Promise<GauntletAttempt> {
-    return json<GauntletAttempt>(`/gauntlets/attempts/${encodeURIComponent(id)}`, { cache: "no-store" });
+    return json<GauntletAttempt>(`/gauntlets/attempts/${encodeURIComponent(id)}`, { cache: "no-store", answerMs: PAGE_ANSWER_MS });
   },
   async pingGauntlet(id: string): Promise<{ id: string; state: GauntletAttemptState; step: number; expiresAt: number | null }> {
     return json(`/gauntlets/attempts/${encodeURIComponent(id)}/ping`, { ...post(), keepalive: true });
@@ -1670,6 +1753,10 @@ export const api = {
   async saveFeatured(runs: string[], dispatch?: RequestDispatch): Promise<string[]> {
     return (await json<{ runs: string[] }>("/me/featured", post({ runs }), dispatch)).runs;
   },
+  /** Your page's status, favourite map and section order (profile-page.ts): only the fields named change, null clears one. */
+  async savePage(patch: Partial<ProfilePage>, dispatch?: RequestDispatch): Promise<ProfilePage> {
+    return (await json<{ page: ProfilePage }>("/me/page", post(patch), dispatch)).page;
+  },
   /** Up to 3 earned achievement ids to showcase ([] = automatic). */
   async saveBadges(badges: string[], dispatch?: RequestDispatch): Promise<string[]> {
     return (await json<{ badges: string[] }>("/me/badges", post({ badges }), dispatch)).badges;
@@ -1681,7 +1768,7 @@ export const api = {
   // --- multiplayer rooms (apps/api/src/rooms; client: net/*)
   /** Persistent servers with live player counts and their current map. */
   async servers(): Promise<ServerListing[]> {
-    return json<ServerListing[]>("/servers", { cache: "no-cache" });
+    return json<ServerListing[]>("/servers", { cache: "no-cache", answerMs: PAGE_ANSWER_MS });
   },
   /**
    * Your private lobby (signed in only: ApiError 403 signin_required for guests, 429 lobby_limit). While yours is open it
@@ -1692,7 +1779,7 @@ export const api = {
   },
   /** The lobby an invite points at; ApiError 404 lobby_closed once it has closed. */
   async lobby(id: string): Promise<LobbyInfo> {
-    return json<LobbyInfo>(`/lobbies/${encodeURIComponent(id)}`, { cache: "no-store" });
+    return json<LobbyInfo>(`/lobbies/${encodeURIComponent(id)}`, { cache: "no-store", answerMs: PAGE_ANSWER_MS });
   },
   /** Round trip (ms) through the API to the room's Durable Object: the server browser's ping column. */
   async serverPing(id: string): Promise<number> {
@@ -1760,9 +1847,14 @@ export const api = {
     return json(`/runs/${encodeURIComponent(runId)}/views`,post({token}));
   },
   async replay(runId: string): Promise<Uint8Array> {
-    const res = await request(`/runs/${encodeURIComponent(runId)}/replay`);
-    if (!res.ok) throw new ApiError(res.status, "not_found", "replay not available");
-    return new Uint8Array(await res.arrayBuffer());
+    // No limit on the whole download (an 8 h run on a slow line), only on silence.
+    try {
+      return await fetchBytes(`${base()}/runs/${encodeURIComponent(runId)}/replay`, { attempts: 1, headerTimeoutMs: PAGE_ANSWER_MS, idleTimeoutMs: PAGE_ANSWER_MS, init: { credentials: "include" } });
+    } catch (e) {
+      const status = e instanceof FetchFailure ? e.status : null;
+      if (status !== null && status < 500) throw new ApiError(status, "not_found", "replay not available");
+      throw new ApiUnavailable();
+    }
   },
   /** Owner-only privacy intake: no screenshot, game context or device headers. */
   async sendPrivacyRequest(body: PrivacyRequestBody): Promise<{ ok: boolean; id: string; duplicate?: boolean }> {
@@ -1787,11 +1879,20 @@ export const api = {
    * too often.
    */
   async inbox(): Promise<InboxView> {
-    return json<InboxView>("/me/inbox", { cache: "no-store" });
+    return json<InboxView>("/me/inbox?cards=1", { cache: "no-store" });
   },
-  /** Just the unread count (the menu badge poll). */
-  async inboxUnread(): Promise<number> {
-    return (await json<{ unread: number }>("/me/inbox?view=count", { cache: "no-store" })).unread;
+  /** Just the counts (the menu badge poll): unread, and world records of yours that were taken and not told yet. */
+  async inboxCount(): Promise<{ unread: number; lost: number }> {
+    const r = await json<{ unread: number; lost?: number }>("/me/inbox?view=count&cards=1", { cache: "no-store" });
+    return { unread: r.unread, lost: r.lost ?? 0 };
+  },
+  /** World records you lost in the last two weeks and haven't taken back; `onlyNew`: those not told yet. */
+  async losses(onlyNew = false): Promise<LostRecords> {
+    return json<LostRecords>(`/me/losses${onlyNew ? "?new=1" : ""}`, { cache: "no-store" });
+  },
+  /** They were shown (up to `at`, LostRecords.at): each is told once. */
+  async lossesSeen(at: number): Promise<void> {
+    await json("/me/losses/seen", post({ at }));
   },
   /** Marks those message ids (or, without ids, everything) read. Returns the new unread count. */
   async markInboxRead(ids?: number[]): Promise<number> {
@@ -1810,6 +1911,23 @@ export const api = {
   async searchPlayers(q: string, init: RequestInit = {}): Promise<ApiPlayer[]> {
     return (await json<{ players: ApiPlayer[] }>(`/players/search?q=${encodeURIComponent(q)}`, init)).players;
   },
+  /** Sends a run to a friend, or (challenge) your own run to a player to beat. ApiError carries a sentence to show. */
+  async sendRun(to: string, run: string, challenge: boolean): Promise<RunCardMsg> {
+    return (await json<{ card: RunCardMsg }>("/me/cards", post({ to, run, challenge }))).card;
+  },
+  /** The inbox was opened: runs, challenges and results are read. */
+  async cardsSeen(): Promise<void> {
+    await json("/me/cards/seen", post({}));
+  },
+  async removeCard(id: number): Promise<void> {
+    await json(`/me/cards/${id}/remove`, post({}));
+  },
+  async setContact(contact: Contact): Promise<{ contact: Contact }> {
+    return json("/me/contact", post({ contact }));
+  },
+  async playerCommon(id: string): Promise<PlayerCommon> {
+    return json(`/players/${encodeURIComponent(id)}/common`, { cache: "no-store" });
+  },
   async friends(): Promise<FriendsView> {
     return json<FriendsView>("/me/friends", { cache: "no-store" });
   },
@@ -1817,6 +1935,9 @@ export const api = {
     return json(`/me/follows/${encodeURIComponent(id)}`, post(on ? {} : { follow: false }));
   },
   /** Hide (or show again) a follower you don't follow back from your Friends panel. */
+  async mute(id: string, on = true): Promise<{ muted: boolean }> {
+    return json(`/me/mutes/${encodeURIComponent(id)}`, post({ mute: on }));
+  },
   async dismissFollower(id: string, on = true): Promise<{ dismissed: boolean }> {
     return json(`/me/followers/${encodeURIComponent(id)}/${on ? "dismiss" : "undismiss"}`, post({}));
   },
@@ -1881,6 +2002,8 @@ export interface InboxView {
   unread: number;
   /** Newest activity first. */
   threads: InboxThread[];
+  /** Runs and challenges, newest first (absent from older APIs). */
+  cards?: RunCardMsg[];
 }
 
 export type { PrivacyRequestKind };

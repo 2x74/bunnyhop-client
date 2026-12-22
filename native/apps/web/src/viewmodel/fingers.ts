@@ -7,7 +7,8 @@
 //   PIP (joint 2)  flexion between the first and second segments about c
 //   DIP (joint 3)  flexion between the second segment and the fingertip (the third bone's x axis, as mesh.ts builds it)
 //   thumb          CMC: angle of the first segment away from its bind direction; MCP / IP flexion about the thumb's
-//                  own hinge axis (its bind axis carried by the hand)
+//                  own hinge axis (its bind axis carried by its first bone, so a thumb turned to face the fingers,
+//                  knives/types.ts Curl.oppose, still reads its real bend)
 // Negative flexion = the joint bent backwards (hyperextension).
 //
 // LIMITS are generous anatomical ranges (a finger may straighten a little past flat, never fold backwards).
@@ -85,7 +86,7 @@ interface Side {
   nSign: number;
   /** Bind MCP abduction per finger (deg). */
   abd0: Record<Digit, number>;
-  /** Bind thumb first-segment direction and hinge axis, in hand coordinates (ax, w, n). */
+  /** Bind thumb first-segment direction in hand coordinates (ax, w, n), and hinge axis in its first bone's. */
   thumbD1: V3;
   thumbAxis: V3;
 }
@@ -112,6 +113,16 @@ const fromHand = (f: HandFrameLite, d: V3): V3 => [
   f.ax[2] * d[0] + f.w[2] * d[1] + f.n[2] * d[2],
 ];
 
+/** A direction into / out of a bone's own axes. */
+const toBone = (W: ArrayLike<number>, i: number, d: V3): V3 => {
+  const o = i * 12;
+  return [W[o] * d[0] + W[o + 4] * d[1] + W[o + 8] * d[2], W[o + 1] * d[0] + W[o + 5] * d[1] + W[o + 9] * d[2], W[o + 2] * d[0] + W[o + 6] * d[1] + W[o + 10] * d[2]];
+};
+const fromBone = (W: ArrayLike<number>, i: number, d: V3): V3 => {
+  const o = i * 12;
+  return [W[o] * d[0] + W[o + 1] * d[1] + W[o + 2] * d[2], W[o + 4] * d[0] + W[o + 5] * d[1] + W[o + 6] * d[2], W[o + 8] * d[0] + W[o + 9] * d[1] + W[o + 10] * d[2]];
+};
+
 function sidesOf(r: VmRig): Side[] {
   let s = sides.get(r);
   if (s) return s;
@@ -134,7 +145,7 @@ function sidesOf(r: VmRig): Side[] {
       abd0[d] = Math.asin(Math.max(-1, Math.min(1, dot(norm(sub(pos(r.bind, c[1]), pos(r.bind, c[0]))), f.c)))) * R2D;
     }
     const td = norm(sub(pos(r.bind, chains.thumb[1]), pos(r.bind, chains.thumb[0])));
-    s.push({ side, ...base, abd0, thumbD1: toHand(f, td), thumbAxis: toHand(f, norm(cross(td, f.n))) });
+    s.push({ side, ...base, abd0, thumbD1: toHand(f, td), thumbAxis: toBone(r.bind, chains.thumb[0], norm(cross(td, f.n))) });
   }
   sides.set(r, s);
   return s;
@@ -150,7 +161,7 @@ export function readFingers(W: ArrayLike<number>, r: VmRig, out: JointReading[] 
       const p = c.map((i) => pos(W, i));
       const d1 = norm(sub(p[1], p[0])), d2 = norm(sub(p[2], p[1])), d3 = xAxis(W, c[2]);
       if (d === "thumb") {
-        const ta = norm(fromHand(f, s.thumbAxis));
+        const ta = norm(fromBone(W, c[0], s.thumbAxis));
         const cmc = Math.acos(Math.max(-1, Math.min(1, dot(d1, norm(fromHand(f, s.thumbD1)))))) * R2D;
         out.push({ side: s.side, digit: d, joint: 1, deg: cmc, range: LIMITS.thumb.flex[0] });
         out.push({ side: s.side, digit: d, joint: 2, deg: hinge(d1, d2, ta), range: LIMITS.thumb.flex[1] });
@@ -262,11 +273,11 @@ export function clampFingers(W: Float32Array, r: VmRig, hands: "R" | "both" = "R
     for (const d of DIGITS) {
       const c = s.chains[d];
       if (d === "thumb") {
-        // ta = norm(fromHand(f, thumbAxis))
-        const t = s.thumbAxis;
-        TA[0] = FA[0] * t[0] + FW[0] * t[1] + FN[0] * t[2];
-        TA[1] = FA[1] * t[0] + FW[1] * t[1] + FN[1] * t[2];
-        TA[2] = FA[2] * t[0] + FW[2] * t[1] + FN[2] * t[2];
+        // ta = norm(fromBone(W, thumb01, thumbAxis))
+        const t = s.thumbAxis, b0 = c[0] * 12;
+        TA[0] = W[b0] * t[0] + W[b0 + 1] * t[1] + W[b0 + 2] * t[2];
+        TA[1] = W[b0 + 4] * t[0] + W[b0 + 5] * t[1] + W[b0 + 6] * t[2];
+        TA[2] = W[b0 + 8] * t[0] + W[b0 + 9] * t[1] + W[b0 + 10] * t[2];
         normTo(TA, TA);
         for (let k = 1; k <= 2; k++) {
           posTo(P0, W, c[0]);
@@ -314,13 +325,13 @@ export function clampFingers(W: Float32Array, r: VmRig, hands: "R" | "both" = "R
 
 /**
  * Right hand, for animation code that drives joints to anatomical targets: the hinge axes (fingers: the curl axis c;
- * thumb: its bind hinge carried by the hand) and the current flexion of joint k (0 = MCP, 1 = PIP / thumb MCP,
+ * thumb: its bind hinge carried by its first bone) and the current flexion of joint k (0 = MCP, 1 = PIP / thumb MCP,
  * 2 = DIP / thumb IP; the thumb's k = 0 is not a hinge and reads NaN), measured exactly as readFingers() does.
  */
 export function hingeAxis(W: ArrayLike<number>, r: VmRig, digit: Digit): V3 {
   const s = sidesOf(r)[0];
   const f = frameOf(W, s);
-  return digit === "thumb" ? norm(fromHand(f, s.thumbAxis)) : f.c;
+  return digit === "thumb" ? norm(fromBone(W, s.chains.thumb[0], s.thumbAxis)) : f.c;
 }
 
 export function flexAt(W: ArrayLike<number>, r: VmRig, digit: Digit, k: 0 | 1 | 2): number {
@@ -329,7 +340,7 @@ export function flexAt(W: ArrayLike<number>, r: VmRig, digit: Digit, k: 0 | 1 | 
   const c = s.chains[digit];
   const p = c.map((i) => pos(W, i));
   const seg = (j: number): V3 => (j < 2 ? norm(sub(p[j + 1], p[j])) : xAxis(W, c[2]));
-  if (digit === "thumb") return k === 0 ? NaN : hinge(seg(k - 1), seg(k), norm(fromHand(f, s.thumbAxis)));
+  if (digit === "thumb") return k === 0 ? NaN : hinge(seg(k - 1), seg(k), norm(fromBone(W, c[0], s.thumbAxis)));
   return hinge(k === 0 ? f.ax : seg(k - 1), seg(k), f.c);
 }
 

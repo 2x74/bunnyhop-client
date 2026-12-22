@@ -128,6 +128,9 @@ export const FABRIC_VERTEX_MAIN = /* glsl */ `
 /** Fragment: declarations + the garment recipes (needs vFabricPos, uFabric, vWorldPos declared before it). */
 export const FABRIC_FRAGMENT_PARS = /* glsl */ `
 uniform float uPlayerLook;
+#ifdef VM_DETAIL
+uniform float uSleeve;
+#endif
 uniform samplerCube uPlayerEnv;
 uniform float uPlayerEnvOn;
 varying vec4 vGarm;
@@ -272,6 +275,23 @@ Garment garmentOf(vec3 n, vec3 alb, vec3 dpx, vec3 dpy, vec2 gx, vec2 gy) {
   g.aoK = 1.0 - 0.32 * ao;
   float x = vGarm.x, y = vGarm.y;
   vec3 P = vFabricPos;
+  #ifdef VM_DETAIL
+    // Bun-E's enamel shell, gold edge and dark wrist actuator. Reuse the
+    // original sleeve surface so glove fit and inspect clearances are exact.
+    if (uSleeve == 1.0 && m < 2.5) {
+      m = 12.0;
+      if (x >= 0.0) alb = vec3(0.016, 0.019, 0.031);
+      else if (x > -0.18) alb = uAccent;
+      g.alb = alb;
+    }
+    // Relay (outfit.ts setViewmodelSleeve): knit two cream stripes into the existing cuff,
+    // leaving the sleeve print, inside lip and any overlying gauntlet alone.
+    if (uSleeve == 2.0 && abs(m - 2.0) < 0.5 && x < 1.77) {
+      float edge = abs(abs(x - 0.87) - 0.30);
+      float band = 1.0 - smoothstep(0.115, 0.145, edge);
+      g.alb = alb = mix(vec3(0.738, 0.067, 0.030), vec3(1.0, 0.863, 0.624), band);
+    }
+  #endif
   // Potato / Plain: occlusion and the cheap highlights only.
   if (uPlayerLook < 0.5) {
     if (m > 3.5 && m < 4.5) { g.spec = 0.16; g.pw = 20.0; }

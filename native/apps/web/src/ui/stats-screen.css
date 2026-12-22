@@ -5,10 +5,6 @@
 .st-page { display: flex; flex-direction: column; gap: 2.2rem; padding-top: var(--sp-4); }
 .st-empty { margin: 0; color: var(--dim); font-size: var(--fs-sm); }
 
-/* Who you are, and the way to your profile. */
-.st-who { display: flex; align-items: flex-end; justify-content: space-between; gap: var(--sp-4); }
-.st-who-name { font-size: 2rem; font-weight: 850; letter-spacing: -0.025em; line-height: 1.1; color: var(--text); }
-.st-who-meta { display: flex; flex-wrap: wrap; gap: 0.2rem 1rem; margin: 0.35rem 0 0; color: var(--dim); font-weight: 600; }
 
 /* A row of numbers: value over label. */
 .st-figs { margin: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(9rem, 1fr)); gap: var(--sp-6) var(--sp-4); }
@@ -67,12 +63,13 @@
 .st-cursor-tip { position: absolute; left: var(--x); top: 0; transform: translate(0.5rem, -0.2rem); padding: 0.2rem 0.45rem; border-radius: var(--radius-sm); background: var(--panel-solid); border: 1px solid var(--line-2); font-size: var(--fs-xs); white-space: nowrap; }
 .st-cursor.left .st-cursor-tip { transform: translate(calc(-100% - 0.5rem), -0.2rem); }
 
-/* The profile's overview (ui/profile.ts): the same pieces, a little tighter. */
+/* The profile's Stats tab (ui/profile.ts): the same pieces, a little tighter. */
 .st-player { display: flex; flex-direction: column; gap: var(--sp-6); }
+.st-player .st-figs { grid-template-columns: repeat(auto-fit, minmax(7rem, 1fr)); }
+.st-player .st-opt { margin-top: 0; }
 
 @media (max-width: 52rem) {
   .st-online, .st-cols { grid-template-columns: minmax(0, 1fr); gap: var(--sp-6); }
-  .st-who { align-items: flex-start; flex-direction: column; }
 }
 
 /* Loading: bars the size of what's coming. */
@@ -80,18 +77,11 @@
 .st-sk-fig { display: flex; flex-direction: column; gap: 0.45rem; }
 .st-sk-num { width: 5.5rem; height: 2rem; }
 .st-sk-label { width: 7rem; height: 0.8rem; }
-.st-sk-who { display: flex; flex-direction: column; gap: 0.5rem; }
-.st-sk-name { width: 16rem; height: 2.2rem; }
 .st-sk-chart { width: 100%; height: 4.5rem; }
 .st-player .st-skeleton { padding-top: 0; }
 
-/* Nothing finished yet: the name, one sentence, Play. */
-.st-fresh { align-items: flex-start; gap: var(--sp-4); }
-.st-fresh-line { margin: 0; color: var(--cream-2); font-family: var(--font-text); }
-
-/* A tab's panel lands when it's switched to; the online chart's line draws itself in on the first paint, then the area
+/* The online chart's line draws itself in on the first paint, then the area
    under it fades up. Transform / opacity / clip-path only. */
-.st-body > .st-in { animation: vt-drop var(--t-air) var(--ease-land) both; }
 /* The line draws in left to right with a clip wipe. (Not a pathLength dash: with vector-effect: non-scaling-stroke
    Chrome measures the dash in screen pixels, so a dash of "1" stopped short and left the end of the line undrawn.) */
 .st-first .st-line { clip-path: inset(-4px 100% -4px -4px); animation: st-draw 0.7s 0.1s var(--ease-glide) forwards; }

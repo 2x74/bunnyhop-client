@@ -2,7 +2,7 @@
 // !bright quick menu (look-menu.ts), for players who never type commands. Changes are for this map only (map-look.ts).
 
 import { BRIGHTNESS_MAX, BRIGHTNESS_MIN, BRIGHTNESS_STEP, clearAllMapLooks, clearMapLook, lookMapNow, mapLook, mapLookCount, setMapLook, useMapLookEverywhere } from "../map-look";
-import { actions, button, group, range, toggle } from "./controls";
+import { actions, button, group, range, toggle, whileShown } from "./controls";
 import { h } from "./dom";
 import { prefs } from "./settings";
 
@@ -58,11 +58,6 @@ export function mapLooksSettingsRow(): HTMLElement {
     keywords: "brightness fullbright map per map override reset bright fb",
   });
   const name = r.querySelector(".set-name")!;
-  let shown = false;
-  const stop = prefs.watch(() => {
-    if (r.isConnected) shown = true;
-    else if (shown) return void queueMicrotask(stop);
-    name.textContent = line();
-  });
+  whileShown(r, () => (name.textContent = line()));
   return r;
 }

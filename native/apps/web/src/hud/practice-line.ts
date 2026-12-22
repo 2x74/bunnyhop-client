@@ -27,6 +27,16 @@ export function practiceLine(own: { label: string | null; segmented: boolean; wa
   return { label, segmented, warn: null, yellow: !!watched.practice };
 }
 
+/**
+ * The keys under your own Practice line (Settings → Practice → Practice keys on screen): "C save · X load · Z noclip",
+ * the bound ones only. Null: none bound, or nothing to say them for (a run that counts, someone else's attempt).
+ */
+export function practiceKeys(line: PracticeLine, own: boolean, key: (a: "cpSave" | "cpTeleport" | "noclip") => string | null): string | null {
+  if (!own || !line.yellow || line.warn) return null;
+  const parts = ([["cpSave", "save"], ["cpTeleport", "load"], ["noclip", "noclip"]] as const).flatMap(([a, what]) => (key(a) ? [`${key(a)} ${what}`] : []));
+  return parts.length ? parts.join(" · ") : null;
+}
+
 /** A room player's practice / Segmented state, from the roster (`practice`, their style) and their latest meta's style. */
 export function watchedPractice(p: { info: { practice?: boolean; slow?: number | null; style: string }; meta: { style: number } | null }): { practice: boolean; segmented: boolean; slow: number | null } {
   return { practice: !!p.info.practice, segmented: isSegmented(styleAt(p.meta?.style ?? -1) ?? p.info.style), slow: practiceSlow(p.info) };

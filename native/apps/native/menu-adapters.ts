@@ -36,4 +36,6 @@ export const menuAdapters: Readonly<Record<string, string>> = {
   "input-check/screen": "input-check.ts",
   // The benchmark plays its scenes through a host runner, which the desktop client doesn't have yet.
   "bench/view": "benchmark.ts",
+  // Picks the maps behind the website's main menu, previewed in its renderer. The host draws its own backdrop.
+  "ui/menu-map-picker": "menu-map-picker.ts",
 };

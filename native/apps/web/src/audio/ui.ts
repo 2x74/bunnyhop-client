@@ -2,9 +2,8 @@
 // the document, classified by element (back buttons, primary actions, map list rows, switches). Plus the speaker button
 // (menus and replay viewer), the muted indicator on the HUD and the audio toast (mute, now playing; notify/).
 //
-// The kit is the game's own foley (catalog.ts, tools/audio/foley.ts): hover is a tile footstep that walks up a scale
-// row by row, press is the jump "hup" on pointerdown, confirm / back land, toggles click the gun's fire-mode switch,
-// errors dry-fire. Never in game (pointer lock); prefers-reduced-motion does not touch sound.
+// Hover walks up a scale row by row, press plays on pointerdown, confirm / back / switches on the click. The files are the
+// New sounds' knocks and plucks (catalog.ts FELT) or the Old ones, cut from the game's foley (tools/audio/foley.ts). Never in game (pointer lock); prefers-reduced-motion does not touch sound.
 
 import { isTextField } from "../input";
 import type { SfxId } from "./catalog";
@@ -29,17 +28,17 @@ export function uiSound(id: SfxId, gain = 1, rate = 1): void {
   if (out && !inGame()) out(id, gain, rate);
 }
 
-/** A switch / pressed-state change: the fire-mode click, pitched up for on and down for off. */
+/** A switch / pressed-state change: the switch click, pitched up for on and down for off. */
 export function toggleSound(on: boolean): void {
   uiSound("ui_switch", 1, on ? SWITCH_ON : SWITCH_OFF);
 }
 
-/** A screen or panel opening: a short puff of air. */
+/** A screen or panel opening. */
 export function uiOpen(): void {
   uiSound("ui_open");
 }
 
-/** A screen or panel closing: the same puff reversed. */
+/** A screen or panel closing. */
 export function uiClose(): void {
   uiSound("ui_close");
 }

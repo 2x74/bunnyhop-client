@@ -4,8 +4,8 @@
 //   k = min(1, width in the default font / width in the face)
 // and drawn at that scale with CSS zoom (the layout box shrinks with it, so rows, ellipses and flex lines see the
 // smaller width). The measure is the conservative one for every surface a name shows on:
-//   - the default width is the narrowest of the two default stacks (--font-ui, --font-text) at weight 400, the
-//     lightest any name is drawn at;
+//   - the default width is the default font (Onest, once it has loaded: ui/fonts.ts) at weight 400, the lightest any
+//     name is drawn at;
 //   - the face is measured at weight 900, so letters it lacks (they fall back to the default font at the name's own
 //     weight) are counted at their widest;
 //   - both with the most negative letter-spacing a name element uses (-0.03em): fitting at the tightest spacing holds
@@ -18,6 +18,7 @@
 // same way (the system's own cuts, always loaded), so a bold name is never wider than the plain one either.
 
 import { nameFontFamily, type NameFontId, type NameStyle } from "../supporter-looks";
+import { UI_FONT, uiFontLoaded, uiFontReady } from "./fonts";
 
 /** A font in a cut: "serif", "serif-i", "default-b" (the default font bold). What [data-nm-font] carries. */
 export type FaceKey = string;
@@ -35,8 +36,7 @@ const faceFont = (key: FaceKey, px: number): string => {
 /** The most negative letter-spacing on any name element (ui/profile.css .pc-name), in em. */
 export const TIGHTEST_EM = -0.03;
 const PX = 100;
-const FONT_UI = `"Inter", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif`;
-const FONT_TEXT = `ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif`;
+const FONT_UI = UI_FONT;
 
 /**
  * The scale for a name: wDefault and wFace at 0 letter-spacing, n letters, ls the spacing (px, at the measuring size).
@@ -68,7 +68,7 @@ function measure(font: string, text: string): number {
  */
 export function nameFit(id: NameFontId | FaceKey, name: string): number | null {
   if (typeof document === "undefined") return null;
-  if (!ready.has(id)) {
+  if (!ready.has(id) || !uiFontReady()) {
     load(id);
     return null;
   }
@@ -79,7 +79,7 @@ export function nameFit(id: NameFontId | FaceKey, name: string): number | null {
     // A face against the default at 400 (faces are one weight, drawn the same at any weight). The default font in a cut
     // against itself at 600, the lightest weight a name column draws (the boards): its weight changes with the surface.
     const base = font ? 400 : 600;
-    const wDefault = Math.min(measure(`${base} ${PX}px ${FONT_UI}`, name), measure(`${base} ${PX}px ${FONT_TEXT}`, name));
+    const wDefault = measure(`${base} ${PX}px ${FONT_UI}`, name);
     const wFace = font ? measure(faceFont(id, PX), name) : measure(`${style?.includes("i") ? "italic " : ""}${style?.includes("b") ? 950 : base} ${PX}px ${FONT_UI}`, name);
     k = fitScale(wDefault, wFace, [...name].length, TIGHTEST_EM * PX);
     if (cache.size > 4000) cache.clear();
@@ -91,8 +91,10 @@ export function nameFit(id: NameFontId | FaceKey, name: string): number | null {
 function load(id: FaceKey): void {
   if (asked.has(id) || !document.fonts) return;
   asked.add(id);
-  document.fonts.load(faceFont(id, 16).replace(`, ${FONT_UI}`, ""), "Aa").then(
-    (faces) => {
+  const face = ready.has(id) ? Promise.resolve([id]) : document.fonts.load(faceFont(id, 16).replace(`, ${FONT_UI}`, ""), "Aa");
+  // (The default font too: every fit is measured against it.)
+  void Promise.all([face, uiFontLoaded()]).then(
+    ([faces]) => {
       if (!faces.length) return;
       ready.add(id);
       upgrade(id);

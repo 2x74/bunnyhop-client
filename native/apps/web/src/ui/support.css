@@ -43,6 +43,7 @@ body.potato .sp-col.arrive > * { animation: none; }
 .sp-what { flex: none; padding-top: 1.1rem; border-top: 1px solid var(--line); }
 .sp-what .list-rows { margin-inline: -0.9rem; }
 .sp-what .list-row { font-weight: 560; }
+.sp-perks ul { margin: 0; padding-left: 1.1rem; line-height: 1.6; }
 .sp-also { margin: 0.9rem 0 0; color: var(--dim); font-size: var(--fs-sm); line-height: 1.5; }
 
 /* Your card, fading from one design to the next (support-card.ts cardShowcase). Two cards in one box, the same box
@@ -110,6 +111,10 @@ body.potato .sp-show-stack { animation: none; }
    card-fx.css and avatar-deco.css hold their layers still for it). The name's shine repaints as it moves, so it rests
    with them. */
 .sp-opt.fx-off .nm-fx.nm-fx-sparkle, .sp-show-card.fx-off .nm-fx.nm-fx-sparkle { animation-play-state: paused; }
+.sp-mark { display: grid; place-items: center; width: 6rem; height: 1.8rem; color: var(--gain); font-size: var(--fs-sm); }
+.sp-mark svg { display: block; width: 100%; height: auto; overflow: visible; }
+.sp-mark-none { width: 3rem; color: var(--cream-2); }
+.sp-mark-note { margin: 0.2rem 0 0; font-size: var(--fs-sm); color: var(--cream-2); }
 .sp-opts-text .sp-opt { padding: 0.4rem 0.7rem; }
 .sp-title { font-size: var(--fs-sm); font-weight: 650; white-space: nowrap; }
 

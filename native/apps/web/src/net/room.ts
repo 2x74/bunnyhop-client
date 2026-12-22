@@ -36,6 +36,8 @@ const PING_MS = 2000;
  * the OS from ~20 s (Windows) to many minutes to report, while the room and everyone in it look frozen.
  */
 export const SILENT_MS = 10_000;
+/** A socket that hasn't opened by then is given up on and tried again: on a dead path the browser can take minutes to say so. */
+export const CONNECT_MS = 15_000;
 /** Close codes after which reconnecting is pointless. */
 const FINAL = new Set<number>([CLOSE.REPLACED, CLOSE.FULL, CLOSE.NO_MAPS, CLOSE.KICKED, CLOSE.BANNED, CLOSE.ABUSE, CLOSE.LEAVE, CLOSE.MAP_CHANGE, CLOSE.LOBBY_CLOSED]);
 
@@ -53,6 +55,10 @@ export function retryDelay(attempt: number, rnd: () => number = Math.random): nu
 export class RoomConnection {
   private ws: WebSocket | null = null;
   private pingTimer = 0;
+  /** Gives up on a socket that doesn't open (CONNECT_MS). */
+  private connectTimer = 0;
+  /** The wait before the next connection (0: none), cut short when the network comes back. */
+  private retryTimer = 0;
   private pingSent = 0;
   private retry = 0;
   private stopped = false;
@@ -78,9 +84,29 @@ export class RoomConnection {
     private style: () => string,
     private h: RoomHandlers,
     private socketUrl: () => string = () => api.roomSocketUrl(id, PROTOCOL_VERSION, style()),
-    private timing = { pingMs: PING_MS, silentMs: SILENT_MS },
+    private timing: { pingMs: number; silentMs: number; connectMs?: number } = { pingMs: PING_MS, silentMs: SILENT_MS },
   ) {
+    globalThis.addEventListener?.("online", this.online);
     this.open();
+  }
+
+  /** The network is back: connect now instead of after the wait. */
+  private online = (): void => {
+    if (!this.retryTimer || this.stopped) return;
+    clearTimeout(this.retryTimer);
+    this.reopen();
+  };
+  private reopen = (): void => {
+    this.retryTimer = 0;
+    if (!this.stopped) this.open();
+  };
+
+  /** No connection again for good. */
+  private stop(): void {
+    this.stopped = true;
+    clearTimeout(this.retryTimer);
+    this.retryTimer = 0;
+    globalThis.removeEventListener?.("online", this.online);
   }
 
   /** Server time now (ms). */
@@ -109,7 +135,12 @@ export class RoomConnection {
     const ws = new WebSocket(url);
     ws.binaryType = "arraybuffer";
     this.ws = ws;
+    clearTimeout(this.connectTimer);
+    this.connectTimer = window.setTimeout(() => {
+      if (this.ws === ws && ws.readyState === WebSocket.CONNECTING) this.drop(ws, "didn't open");
+    }, this.timing.connectMs ?? CONNECT_MS);
     ws.onopen = () => {
+      clearTimeout(this.connectTimer);
       this.openedAt = this.lastRx = this.lastTick = performance.now();
       this.ping();
       clearInterval(this.pingTimer);
@@ -149,11 +180,12 @@ export class RoomConnection {
   /** The socket is gone (closed, or given up on as stale): reconnect unless it was meant. */
   private closed(code: number, reason: string): void {
     clearInterval(this.pingTimer);
+    clearTimeout(this.connectTimer);
     this.ws = null;
     const age = this.openedAt ? performance.now() - this.openedAt : 0;
     this.openedAt = 0;
     if (this.stopped || FINAL.has(code)) {
-      this.stopped = true;
+      this.stop();
       this.setStatus("closed", reason || undefined);
       return;
     }
@@ -162,7 +194,7 @@ export class RoomConnection {
     this.resuming = true;
     const wait = retryDelay(this.retry++);
     this.setStatus("reconnecting", wait < 1000 ? "Reconnecting…" : `Reconnecting in ${Math.round(wait / 1000)} s…`);
-    setTimeout(() => !this.stopped && this.open(), wait);
+    this.retryTimer = window.setTimeout(this.reopen, wait);
   }
 
   /**
@@ -176,17 +208,23 @@ export class RoomConnection {
     this.lastTick = now;
     const ws = this.ws;
     if (onTime && ws && ws.readyState === WebSocket.OPEN && now - this.lastRx > this.timing.silentMs) {
-      // Don't wait for a close handshake a dead path can't finish: let it go and connect again now. (The close frame
-      // says STALE in case it does arrive: the room holds the place, and the new socket takes it over.)
-      ws.onopen = ws.onmessage = ws.onclose = null;
-      try {
-        ws.close(CLOSE.STALE, "stale");
-      } catch {
-        /* already closing */
-      }
-      return this.closed(CLOSE.STALE, "no answer from the room");
+      return this.drop(ws, "no answer from the room");
     }
     this.ping();
+  }
+
+  /**
+   * Gives up on a socket without waiting for a close handshake a dead path can't finish, and connects again. (The close
+   * frame says STALE in case it does arrive: the room holds the place, and the new socket takes it over.)
+   */
+  private drop(ws: WebSocket, reason: string): void {
+    ws.onopen = ws.onmessage = ws.onclose = null;
+    try {
+      ws.close(CLOSE.STALE, "stale");
+    } catch {
+      /* already closing */
+    }
+    this.closed(CLOSE.STALE, reason);
   }
 
   private ping(): void {
@@ -249,8 +287,9 @@ export class RoomConnection {
 
   /** Leave for good (code 4000), or for a map change (4001: no leave message, the next page reconnects). */
   close(code: number = CLOSE.LEAVE): void {
-    this.stopped = true;
+    this.stop();
     clearInterval(this.pingTimer);
+    clearTimeout(this.connectTimer);
     try {
       this.ws?.close(code, code === CLOSE.MAP_CHANGE ? "map change" : "leave");
     } catch {

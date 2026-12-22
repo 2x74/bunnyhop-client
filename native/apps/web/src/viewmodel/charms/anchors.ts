@@ -93,6 +93,8 @@ export interface CharmFit {
 
 const FIST_R = 1.18;
 const FINGER_R = 0.38;
+/** How far past the guard the gap over the thumb is closed (units): more than a charm resting there would stand. */
+const SHELF_UP = 1.2, SHELF_STEP = 0.11;
 
 const fits = new Map<string, CharmFit>();
 const r = () => vmRig();
@@ -313,11 +315,23 @@ function measure(k: KnifeDef, hilt: string | null, glove: GloveStyleId): CharmFi
   for (const q of pts) (q.bone === kb ? sol : rest).push(q.p[0], q.p[1], q.p[2]);
   if (hc) for (let i = 0; i < hc.length; i++) sol.push(hc[i]);
   // (A balisong's other handle and blade, a spinner: where they are at rest, with the hand.)
+  const Ki = new Float32Array(12), Mj = new Float32Array(12);
+  invert34(W, kb * 12, Ki, 0);
+  // The thumb lies across the grip under the guard, and a charm swung up there would stay on it as on a shelf: the gap
+  // over the thumb is closed (a sheet of points standing on it, up past the knot), so a charm slides down its front.
+  if (!spec.guard.role && Math.abs(spec.guard.turn ?? 0) < 90) {
+    const th = [1, 2, 3].map((n) => {
+      concat(Ki, 0, W, rig.bone(J("Thumb", n)) * 12, Mj, 0);
+      return [Mj[3], Mj[7], Mj[11]] as V3;
+    });
+    for (const [a, b] of [[th[0], th[1]], [th[1], th[2]]]) {
+      const n = Math.ceil(Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2]) / SHELF_STEP);
+      for (let i = 0; i <= n; i++) for (let z = a[2] + ((b[2] - a[2]) * i) / n; z < gb.hi[2] + SHELF_UP; z += SHELF_STEP) rest.push(a[0] + ((b[0] - a[0]) * i) / n, a[1] + ((b[1] - a[1]) * i) / n, z);
+    }
+  }
   const atRest = new Float32Array(hands.length + rest.length);
   atRest.set(hands);
   atRest.set(rest, hands.length);
-  const Ki = new Float32Array(12), Mj = new Float32Array(12);
-  invert34(W, kb * 12, Ki, 0);
   const joints = ["Index", "Middle", "Ring", "Pinky"].flatMap((f) => [1, 2, 3].map((n) => {
     const bone = J(f, n);
     concat(Ki, 0, W, rig.bone(bone) * 12, Mj, 0);

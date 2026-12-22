@@ -19,8 +19,8 @@ import { renderMenu, type MenuActions } from "./menu";
 import { mountOnlinePanel, submitAndTrack } from "./online";
 import { download, getPB, loadPBReplay, pbMs, savePBReplay, setPB, rejectPB, setPBContext, syncPBs, pbAccount, rememberPBSplits, type PersonalBest } from "./pb";
 import { keyLabel, prefs } from "./ui/settings";
-import { RunMouseSettings, mouseFromPrefs } from "./mouse-settings";
-import { DEFAULT_TURN_SPEED, TURN_HOLD_BITS, turnSpeedOf } from "./turn-binds";
+import { RunMouseSettings, mouseFromPrefs, styleSensitivity, type MouseSettings } from "./mouse-settings";
+import { DEFAULT_TURN_SPEED, sameTurnSpeed, TURN_HOLD_BITS, turnSpeedOf, type TurnSpeed } from "./turn-binds";
 import { decodeReplay, encodeReplay, grownLength, ReplayRecorder, replayFileName, replayStyle, sha256Hex, type Replay } from "./replay";
 import { PAST_RANKED_LINE, pastRanked, RANKED_MAX_HOURS, RANKED_MAX_TICKS, RECORDING_CAP_HOURS, RECORDING_CAP_TICKS, TOO_SHORT_LINE, tooShort } from "./run-limits";
 import { isSegmented, nextStyle, StyleFilter, strafeKeys, styleDef, styleForTrack, styleLabel, stylePrespeedCap, styleSettings, styleStartReentryCap, trackStyleProblem, type StyleDef, type StyleId } from "./styles";
@@ -98,6 +98,8 @@ export interface SessionInit {
   mainTrackOnly?: boolean;
   /** The map's "zones unconfirmed" label (maps/index.json `zoneWarning`), said once on load. */
   zoneWarning?: string | null;
+  /** Props are missing their collision on this load (content/index.ts collisionLost): nothing here is ranked. */
+  propsMissing?: boolean;
   /** Practice spawns work (start-point.ts): solo, not the tutorial or a gauntlet (practice-mode/rules.ts practiceUnavailable). */
   practiceSpawns?: boolean;
   /** Compiles ghosts' programs ahead of their first frame (ghost.ts GhostHost.renderer). */
@@ -275,6 +277,7 @@ export class RunSession {
   private constructor(private o: SessionInit) {
     this.ssj.gainLog = (r) => this.gainLog(r);
     this.selectedStyle = this.runStyle = o.style;
+    this.applySensitivity();
     this.runDef = styleDef(o.style);
     this.settings = styleSettings(o.style);
     this.styleFilter = new StyleFilter(this.runDef, this.settings.physics);
@@ -290,6 +293,7 @@ export class RunSession {
     setPBContext(o.map, s.mapSha256, s.zones ? await sha256Hex(new TextEncoder().encode(zoneSetToJson(s.zones))) : "no-zones");
     // (The zone editor is a dev tool: the dev server or ?debug=1, main.ts.)
     if (!s.zones) s.hud.toast(`No zones yet for ${o.map}${import.meta.env.DEV || debugHookOptIn() ? " · press Z to make some" : ""}`, 8000);
+    else if (o.propsMissing) s.hud.toast("Part of this map didn't load, so runs here don't count. Reload to try again.", 8000);
     else if (o.zoneWarning) s.hud.toast(zoneWarningToast(o.zoneWarning), 8000);
     else {
       const bonuses = tracksOf(s.zones.zones).filter((t) => t > 0).length;
@@ -479,12 +483,23 @@ export class RunSession {
     return this.zones ? tracksOf(this.zones.zones).filter((t) => t > 0) : [];
   }
 
+  /** The sensitivity of the style being played (Own sensitivity for this style): settings changed, or a restart into another style. */
+  applySensitivity(): void {
+    this.o.input.settings.sensitivity = styleSensitivity(prefs.get(), this.runStyle);
+  }
+  /** The mouse this run is played with, for its stats card. */
+  private mouseNow(): MouseSettings {
+    const { mYaw, dpi, dpiConfirmed, dpiHidden } = prefs.get();
+    return mouseFromPrefs({ sensitivity: this.o.input.settings.sensitivity, mYaw, dpi, dpiConfirmed, dpiHidden });
+  }
+
   private setRunStyle(style: StyleId): void {
     if (style === this.runStyle) return;
     this.runStyle = style;
     this.runDef = styleDef(style);
     this.settings = styleSettings(style);
     this.styleFilter = new StyleFilter(this.runDef, this.settings.physics);
+    this.applySensitivity();
     this.timer.options = { ...this.timer.options, prespeedCap: stylePrespeedCap(style), blockPrehops: blocksPrehops(style, this.o.map, this.timer.rules), strafeKeys: strafeKeys(this.runDef), startReentryCap: styleStartReentryCap(style) };
   }
 
@@ -685,7 +700,7 @@ export class RunSession {
   private runMouse = new RunMouseSettings();
 
   afterStep(u: UserCmd, events: number): PlayerState {
-    this.runMouse.feed(mouseFromPrefs(prefs.get()), this.timer.status === "running");
+    this.runMouse.feed(this.mouseNow(), this.timer.status === "running");
     const cmd: TickCmd = { forward: u.forwardmove, side: u.sidemove, yaw: u.yaw, pitch: u.pitch, buttons: u.buttons };
     // Jump stats read the timer as it was before the tick (in a start zone; run time at the jump).
     const t = this.timer;
@@ -712,7 +727,7 @@ export class RunSession {
     if (cue && !broken) announce(cue);
     // Perfect jump sound, on the tick that judged the jump; practice too (its jumps are timed all the same).
     perfectSounds.tick(scroll, measuredHop, state.grounded, t.tickInterval, jumpBroken);
-    if (update.started) this.runMouse.feed(mouseFromPrefs(prefs.get()), false);
+    if (update.started) this.runMouse.feed(this.mouseNow(), false);
     this.ssj.feed(cmd, state, events, flying ? { inStart: false, time: null, noclip: true } : ssjAt);
     if (flying) this.movementStats.reset(state);
     else this.movementStats.feed(cmd, state, events, t, { map: this.o.map, style: this.runStyle, track: t.track, practice: this.unranked });
@@ -905,14 +920,41 @@ export class RunSession {
     this.applyTurnSpeed();
   }
 
-  /** Settings changed the turn speeds: they apply now to an attempt that is never submitted, else from the next restart. */
+  /** The Settings turn speeds the live one last answered to (applyTurnSpeed, or a load that put another one back). */
+  private turnSpeedSeen: TurnSpeed | null = null;
+  private turnSpeedPref(): TurnSpeed {
+    return turnSpeedOf(prefs.get().yawSpeed, prefs.get().angleSpeedKey);
+  }
+
+  /**
+   * Settings changed, maybe the turn speeds (main.ts calls this on every change): new ones apply now to an attempt that
+   * is never submitted, else from the next restart. A practice recording that already holds turns at the old speed can't
+   * name both in its header, so it never goes to Segmented (attempt.ts submitSegmentedProblem) until a load of a
+   * checkpoint from before the change.
+   */
   turnSpeedChanged(): void {
-    if (this.unranked) this.applyTurnSpeed();
+    const t = this.turnSpeedPref();
+    if (!this.unranked || (this.turnSpeedSeen && sameTurnSpeed(t, this.turnSpeedSeen))) return;
+    if (this.recorder.turnSpeed && !sameTurnSpeed(t, this.recorder.turnSpeed) && this.recorder.pressed(TURN_HOLD_BITS)) this.segLog.tainted = true;
+    this.applyTurnSpeed();
   }
   private applyTurnSpeed(): void {
-    const t = turnSpeedOf(prefs.get().yawSpeed, prefs.get().angleSpeedKey);
-    this.o.input.turnSpeed = t;
+    const t = this.turnSpeedPref();
+    this.turnSpeedSeen = t;
+    this.o.input.turnSpeed = { ...t };
     this.recorder.turnSpeed = { ...t };
+  }
+  /**
+   * A checkpoint load rebuilt the recording with the turn speeds it was saved with (SegmentLog.load): the binds turn at
+   * those again, or the ticks to come would turn at a speed the replay's header doesn't say, which is what forged input
+   * looks like. A changed setting waits for the next restart or the next change.
+   */
+  private turnSpeedLoaded(): void {
+    const t = this.recorder.turnSpeed ?? DEFAULT_TURN_SPEED;
+    const pref = this.turnSpeedPref();
+    if (!sameTurnSpeed(t, this.o.input.turnSpeed) && !sameTurnSpeed(t, pref)) this.hud.toast("Turn speed is back to what it was at this checkpoint. Restart to use your new one.", 4000, "turn-speed");
+    this.o.input.turnSpeed = { ...t };
+    this.turnSpeedSeen = pref;
   }
 
   /** Inspect event (replay.ts INSPECT_* kinds) at the current tick: the replay's inspect trailer, for third person. */
@@ -1080,7 +1122,7 @@ export class RunSession {
     const upload = new Promise<string>((r) => (uploaded = r));
     holdReload(upload);
     void submitAndTrack(bytes, (m, ms) => this.hud.toast(m, ms), (st) => {
-      this.hud.setSubmission(st);
+      this.hud.setSubmission(st, this.clientResult === clientResult); // (another run may have finished meanwhile)
       if (st.status === "rejected" && newPB) rejectPB(this.o.map, style, track, pbDate, pbOwner);
       // A guest's first finish or PB, now safely on the server: the "Keep this run" line.
       if (st.status === "verified" && newPB) void keepRunOffer().then((line) => line && this.hud.setKeepRun(line));
@@ -1202,7 +1244,7 @@ export class RunSession {
    */
   private get otherPracticeReason(): string | null {
     if (this.experimentalInput) return "experimental input";
-    return practiceReason({ debug: this.debug, thirdPerson: this.practice, scripted: this.scripted, lesson: this.lessonPractice, freeGun: this.freeGun });
+    return practiceReason({ propsMissing: this.o.propsMissing, debug: this.debug, thirdPerson: this.practice, scripted: this.scripted, lesson: this.lessonPractice, freeGun: this.freeGun });
   }
 
   /** The last practice finish, when it was actual segments: what !submitseg sends. Used once; any finish replaces it. */
@@ -1464,6 +1506,7 @@ export class RunSession {
     if (path && !this.experimentalInput && at.tick === path.mark.ticks && this.segLog.usable(path.mark)) {
       this.styleFilter = Object.assign(Object.create(Object.getPrototypeOf(path.filter)), path.filter) as StyleFilter;
       this.segLog.load(path.mark, at, this.recorder, (tick, frame, events) => this.putFrame(tick, frame, events));
+      this.turnSpeedLoaded();
       this.prac.rejoined();
     } else {
       this.styleFilter.reset();
@@ -1580,6 +1623,7 @@ export class RunSession {
     loadTimer(this.timer, timer);
     this.styleFilter = Object.assign(Object.create(Object.getPrototypeOf(filter)), filter) as StyleFilter;
     this.segLog.load(m, s, this.recorder, (tick, frame, events) => this.putFrame(tick, frame, events));
+    this.turnSpeedLoaded();
     this.clientResult++; // a finished run's pending archive no longer describes the run on screen (as onReset)
     this.hud.resetTicks();
     this.ssj.moved(s); // (a checkpoint load is a teleport: jump stats carry on, as in CS:S)
@@ -1819,7 +1863,7 @@ export class RunSession {
   /** Why this attempt is practice (the end card's line), or null for a normal run. */
   get practiceReason(): string | null {
     if (this.experimentalInput) return "experimental input · permanently unranked session · local diagnostics only";
-    return practiceReason({ debug: this.debug, thirdPerson: this.practice, scripted: this.scripted, lesson: this.lessonPractice, mode: this.prac.practice && !this.prac.tool, tool: this.prac.tool, freeGun: this.freeGun });
+    return practiceReason({ propsMissing: this.o.propsMissing, debug: this.debug, thirdPerson: this.practice, scripted: this.scripted, lesson: this.lessonPractice, mode: this.prac.practice && !this.prac.tool, tool: this.prac.tool, freeGun: this.freeGun });
   }
 
   /**

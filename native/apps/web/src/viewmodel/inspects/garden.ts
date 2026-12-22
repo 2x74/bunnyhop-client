@@ -5,13 +5,14 @@
 //   parsnip  Needle Roll  -> Pinwheel -> Backspin          (bayonets.ts finger spins)
 //   radish   Weight Check -> Hop Flip                      (carrot.ts)
 //   leek     Salute       -> Twirl                         (daikon.ts)
-//   sprouts  Pinwheel     -> Backspin                      (the twin points pinwheel)
+//   sprouts  Tuning Fork  -> Pinwheel -> Backspin          (the twin points pinwheel)
 //
 // Grounded, original beats; no tosses above the hand except where the knife is light (the stiletto's roll is in the
 // fingers). The quiet style plays the shared Quiet Check first (quiet.ts) for every one.
 
 import { hands, presented, PRESENT, openFinger } from "./common";
 import { bump, col, E, hop, pos, track, Xf, type V3 } from "./kit";
+import { keys, put, REST, type Pose } from "./tools";
 import type { InspectClip, InspectCtx } from "./types";
 
 const X = new Xf();
@@ -116,10 +117,15 @@ export const weightCheck: InspectClip = {
 };
 
 // -------------------------------------------------------------------------------------------------
-// Salute (Leek Saber): the arm brings the hilt up before the face, the blade upright; a beat; the blade sweeps down
-// and out to the side, point low; a beat; and back to the carry. All arm, the wrist firm.
+// Salute (Leek Saber): the hilt comes up before the face, the blade upright; a beat; a breath in, and the forearm turns
+// over and lowers the blade across, flat to you, where it stops; a beat; and back to the carry. (The arm used to go the
+// other way at each step: the hilt sank out of sight for the raise, and the lowered blade stood up off the edge of the
+// view.)
 
 const SA = { len: 3.0, enter: 0.45, exit: 2.4, open: 0.6 };
+const FACE: Pose = [-8, 0, 14, 0, 0, 1.4, 4, 18, 0];
+const LOW: Pose = [-72, -2, 8, 1.4, 0.3, 2.3, 8, 19, 0];
+const saluteTo = keys([[0, REST], [0.46, FACE], [0.96, FACE], [1.12, [4, 4, 13, -0.3, 0, 1.6, 2, 14, 0]], [1.42, [-77, -4, 7.5, 1.5, 0.3, 2.1, 8, 21, 0], E.whip], [1.58, LOW], [2.02, LOW], [SA.len, REST]]);
 export const salute: InspectClip = {
   id: "salute",
   name: "Salute",
@@ -127,12 +133,39 @@ export const salute: InspectClip = {
   enter: SA.enter,
   exit: SA.exit,
   open: SA.open,
-  cues: [{ t: 1.25, type: "spin" }],
+  cues: [{ t: 1.22, type: "spin" }],
   apply(W, t, ctx) {
-    const up = track([[0.05, 0], [0.5, 1, E.io], [1.0, 1], [1.4, 0, E.io]])(t);
-    const down = track([[1.0, 0], [1.4, 1, E.io], [1.95, 1], [2.45, 0, E.io]])(t);
-    // Up: the elbow lifts the fist toward the centre, the blade near vertical. Down: the arm swings out and down to
-    // the side, the point low; the forearm turns the edge down.
-    ctx.arm.arm(W, -10 * up + 18 * down, -16 * up + 22 * down, 22 * up - 12 * down, [0.6 * up + 0.8 * down, 1.8 * up - 0.6 * down, 1.6 * up - 0.6 * down]);
+    put(W, ctx, saluteTo(t));
+  },
+};
+
+// -------------------------------------------------------------------------------------------------
+// Tuning Fork (Twin Sprouts): the wrist cocks and raps the twin shoots on the air like a fork on a table; they ring, a
+// quick tremble that dies away while the fist carries them in as if to hear it; the fingers roll the pair over, one point crossing the other, and home.
+
+const TF = { len: 2.7, enter: 0.4, exit: 2.1, open: 0.75, rap: 0.52 };
+const COCK: Pose = [6, 5, 5, -0.2, -0.2, 1.4, -14, 2, 0];
+const RAP: Pose = [-30, -5, 11, 1.4, 0.4, 1.2, 20, 17, 0];
+const RING: Pose = [-18, -3, 12, 0.7, 0.2, 1.7, 5, 12, 0];
+const HEAR: Pose = [-20, -2, 17, -0.5, -0.9, 2.2, 3, 12, 0];
+const SHOW: Pose = [-34, -3, 14, 0, -0.4, 2.2, 6, 14, -180];
+const fork = keys([[0, REST], [0.34, COCK], [TF.rap, RAP, E.in], [0.7, RING, E.out], [1.2, HEAR], [1.38, HEAR], [1.8, SHOW], [2.0, SHOW], [2.58, [0, 0, 0, 0, 0, 0, 0, 0, -360]], [TF.len, [0, 0, 0, 0, 0, 0, 0, 0, -360]]]);
+export const tuningFork: InspectClip = {
+  id: "tuning-fork",
+  name: "Tuning Fork",
+  len: TF.len,
+  enter: TF.enter,
+  exit: TF.exit,
+  open: TF.open,
+  cues: [{ t: TF.rap, type: "catch" }],
+  apply(W, t, ctx) {
+    const p = fork(t), s = t - TF.rap;
+    if (s > 0 && s < 1.3) {
+      // 11 Hz, slow enough to read at 60 fps; faded out by the turn.
+      const ring = Math.exp(-s * 3.2) * (1 - E.io((s - 0.6) / 0.4)) * Math.min(1, s / 0.03) * Math.sin(s * 2 * Math.PI * 11);
+      p[7] += 3.4 * ring;
+      p[8] += 9 * ring;
+    }
+    put(W, ctx, p, 0.8 * E.io((t - 1.32) / 0.12) * (1 - E.io((t - 2.5) / 0.14)));
   },
 };

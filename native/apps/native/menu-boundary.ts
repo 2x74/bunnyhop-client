@@ -45,10 +45,14 @@ async function coreConstants(): Promise<string> {
     .join("\n");
 }
 
+/** The changelog loads its notes as a file of their own (Vite's `?notes`). The menu is one document with them in it. */
+const NOTES_QUERY = "?notes";
+
 function resolveBoundary(args: Bun.OnResolveArgs): Bun.OnResolveResult | undefined {
   if (/^three(?:\/|$)/.test(args.path)) throw new Error(`Three is forbidden in the native menu: ${args.importer}`);
   if (!args.path.startsWith(".") && !isAbsolute(args.path)) return undefined;
   const target = resolve(dirname(args.importer), args.path);
+  if (target === resolve(web, `version${NOTES_QUERY}`)) return { path: resolve(web, "version.ts") };
   const webModule = relative(web, target).replace(/\.ts$/, "").replaceAll("\\", "/");
   if (webModule === "core") return { path: "native-menu-core-constants", namespace: "native-menu" };
   // An adapter that wraps its web module imports the module itself.

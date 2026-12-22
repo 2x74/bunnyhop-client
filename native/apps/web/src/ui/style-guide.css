@@ -1,0 +1,17 @@
+/* "How to play each style" (ui/style-guide.ts): the styles as a list of words, the text of the one picked beside it. */
+dialog.acct-dialog.rb-dialog.sg-dialog { width: min(44rem, 94vw); height: fit-content; max-height: 90vh; }
+.sg-dialog .rb-dialog-body { overflow: hidden auto; }
+.sg { display: grid; grid-template-columns: 11rem minmax(0, 1fr); gap: var(--sp-5); }
+.sg-list { display: flex; flex-direction: column; gap: 1px; margin-left: -0.5rem; }
+.sg-name { position: relative; padding: 0.42rem 0.8rem 0.42rem 0.9rem; border: 0; border-radius: var(--radius-sm); background: none; color: var(--dim); font-size: var(--fs-md); font-weight: 620; text-align: left; cursor: pointer; transition: background var(--t-fast), color var(--t-fast); }
+.sg-name:hover, .sg-name.on { color: var(--text); background: var(--raise-2); }
+.sg-name::before { content: ""; position: absolute; left: 0; top: 22%; bottom: 22%; width: 3px; border-radius: 2px; background: var(--accent); transform: scaleY(0); transition: transform var(--t-med) var(--ease); }
+.sg-name.on::before { transform: none; }
+.sg-name:focus-visible { outline: none; box-shadow: var(--ring); }
+.sg-text h3 { margin: 0.2rem 0 var(--sp-1); font-size: var(--fs-xl); font-weight: 750; }
+.sg-text p { max-width: 34rem; margin: 0 0 var(--sp-3); font-family: var(--font-text); font-size: var(--fs-md); line-height: 1.5; text-wrap: pretty; }
+.sg-text .sg-rule { font-size: var(--fs-sm); color: var(--dim); }
+@media (max-width: 40rem) {
+  .sg { grid-template-columns: 1fr; gap: var(--sp-4); }
+  .sg-list { flex-flow: row wrap; margin-left: 0; }
+}

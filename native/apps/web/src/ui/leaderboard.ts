@@ -1,4 +1,3 @@
-import { withReplayViews } from "./replay-views";
 // Per-map leaderboard (pause menu Leaderboard tab, the map browser's board dialog): Main | Bonus N and style switches
 // over a paged board (ui/board-pager.ts) sized to its panel. The WR stays pinned above every page and your row below
 // it when it's elsewhere; Watch / Race on every row and the rest in its ⋯ (ui/row-menu.ts). Offline / empty / error states included.
@@ -7,15 +6,17 @@ import { api, type Leaderboard, type LeaderboardEntry } from "../api";
 import { getPB } from "../pb";
 import { formatTime } from "../timer";
 import { h } from "./dom";
+import { icon } from "./icons";
 import { requestRace } from "../player/race";
 import { rowMenu } from "./row-menu";
-import { openReplayViewer } from "../viewer/request";
 import { navigate } from "./nav";
-import { STYLE_DEFS, styleForTrack, styleLabel, trackStyleLocked, type StyleId } from "../styles";
+import { styleForTrack, styleLabel, trackStyleLocked, type StyleId } from "../styles";
 import { trackName } from "../zones";
 import { fullDate, gapTime, pagedBoard, playerCell, relDate, type BoardPage, type BoardSource } from "./board-pager";
 import { dismissOutside } from "./dismiss";
-import { bindRunStats, runPointsAttr } from "./run-stats";
+import { bindRunStats } from "./run-stats";
+import { raceButton, rowAttrs, rowTitle, watchButton } from "./player-row";
+import { stylePicker } from "./style-picker";
 import { fmtPoints } from "../ranking";
 
 export interface BoardOptions {
@@ -62,7 +63,7 @@ export function leaderboardPanel(map: string, style: string, opts: BoardOptions 
   const label = () => `${track || opts.trackNames?.[track] ? nameOf(track) + " · " : ""}${styleLabel(boardStyle())}`;
   const race =
     opts.onRace ??
-    ((e: LeaderboardEntry, t: number) => requestRace({ kind: "run", runId: e.runId, name: `#${e.rank} · ${e.player.name}`, track: t, time: e.time }));
+    ((e: LeaderboardEntry, t: number) => requestRace({ kind: "run", runId: e.runId, name: rowTitle(e), track: t, time: e.time }));
 
   const localPb = (): Node | null => {
     const pb = getPB(map, boardStyle(), track);
@@ -93,11 +94,10 @@ export function leaderboardPanel(map: string, style: string, opts: BoardOptions 
       ),
     row: (e, c) => {
       const t = track;
-      const name = `#${e.rank} · ${e.player.name}`;
       const gap = c.first && e.runId !== c.first.runId ? h("span.rb-gap", { title: `${gapTime(e.time - c.first.time).slice(1)} behind the world record` }, gapTime(e.time - c.first.time)) : e.rank === 1 ? h("span.rb-wr", null, "WR") : null;
       return h(
         "tr",
-        { class: [e.rank <= 3 ? `top${e.rank}` : "", c.mine ? "me" : "", c.found ? "found" : ""].filter(Boolean).join(" ") || null, "data-run": e.runId, "data-run-title": name, "data-run-points": runPointsAttr(e.points) },
+        rowAttrs(e, c),
         h("td.rb-rank", null, String(e.rank)),
         playerCell(e.player, () => navigate({ screen: "profile", id: e.player.id })),
         h("td.num.rb-strong", { title: [`${e.ticks.toLocaleString("en-US")} ticks`, physicsNote(e)].filter(Boolean).join(" · ") }, formatTime(e.time)),
@@ -111,10 +111,10 @@ export function leaderboardPanel(map: string, style: string, opts: BoardOptions 
         h(
           "td.rb-acts.rb-opt3",
           null,
-          withReplayViews(h("button.link-btn", { type: "button", title: `Watch ${e.player.name}'s run in the replay viewer`, "aria-label": `Watch ${e.player.name}'s run`, onclick: () => openReplayViewer({ runId: e.runId, name }) }, "Watch"), e.runId),
-          h("button.link-btn", { type: "button", title: `Race ${e.player.name}'s run as a ghost`, "aria-label": `Race ${e.player.name}'s run as a ghost`, onclick: () => race(e, t) }, "Race"),
+          watchButton(e),
+          raceButton(e, (x) => race(x, t)),
           // Copy start, Copy link, Report, Open in admin (ui/row-menu.ts).
-          rowMenu({ runId: e.runId, map, time: e.time, player: e.player, style: boardStyle() }, { mine: c.mine }),
+          rowMenu({ runId: e.runId, map, time: e.time, player: e.player, style: boardStyle(), track: t, rank: e.rank }, { mine: c.mine }),
         ),
       );
     },
@@ -155,14 +155,12 @@ export function leaderboardPanel(map: string, style: string, opts: BoardOptions 
     if (tracks.length > 1) parts.push(seg("Track", tracks.map((t) => [nameOf(t), t ? nameOf(t) : "Main track", String(t), t === track, () => ((track = t), refresh())])));
     if (api.available()) parts.push(seg("Players", [["All", "Everyone", "all", !following, () => ((following = false), refresh())], ["Following", "Players you follow, and you", "following", following, () => ((following = true), refresh())]]));
     if (!trackStyleLocked(track, map)) {
-      const styles = seg("Style", STYLE_DEFS.map((d) => [d.name, d.rule, d.id, d.id === mainStyle, () => ((mainStyle = d.id), opts.onStyle?.(d.id), refresh())]), ".rb-styles");
-      styles.style.setProperty("--rb-half", String(Math.ceil(STYLE_DEFS.length / 2))); // boards.css: two even rows
-      parts.push(styles);
+      parts.push(stylePicker({ value: mainStyle as StyleId, map, track, onPick: (id) => ((mainStyle = id), opts.onStyle?.(id), refresh()) }));
     }
     // Keep keyboard focus on the switch that was just used (the buttons are rebuilt).
     const key = (document.activeElement as HTMLElement | null)?.closest(".rb-controls") ? (document.activeElement as HTMLElement).dataset.key : undefined;
     board.controls.replaceChildren(...parts);
-    if (key !== undefined) board.controls.querySelector<HTMLElement>(`button.on[data-key="${CSS.escape(key)}"]`)?.focus();
+    if (key !== undefined) board.controls.querySelector<HTMLElement>(`button.on[data-key="${CSS.escape(key)}"], button.style-pick[data-key="${CSS.escape(key)}"]`)?.focus();
   }
 
   function source(): BoardSource<LeaderboardEntry> {
@@ -201,8 +199,8 @@ export function openLeaderboardDialog(map: string, style: string, opts: BoardOpt
 }
 
 /** Shared full leaderboard shell: focus, dismissal and table space match map boards. */
-export function openBoardDialog(o: { title: string; subtitle: string; label: string; body: (close: () => void) => HTMLElement }): void {
-  const d = h("dialog.acct-dialog.rb-dialog", { "aria-label": o.label }) as HTMLDialogElement;
+export function openBoardDialog(o: { title: string; subtitle: string; label: string; cls?: string; body: (close: () => void) => HTMLElement }): void {
+  const d = h(`dialog.acct-dialog.rb-dialog${o.cls ?? ""}`, { "aria-label": o.label }) as HTMLDialogElement;
   const dismiss = () => d.close();
   d.addEventListener("keydown", (e) => {
     e.stopPropagation();
@@ -210,8 +208,8 @@ export function openBoardDialog(o: { title: string; subtitle: string; label: str
   });
   dismissOutside(d, dismiss);
   d.addEventListener("close", () => d.remove());
-  const close = h("button.acct-close", { type: "button", "aria-label": "Close", onclick: dismiss }, "×");
-  d.append(h("header.acct-head", null, h("h2", null, o.title, h("small", null, o.subtitle)), close), h("div.rb-dialog-body", null, o.body(dismiss)));
+  const close = h("button.acct-close", { type: "button", "aria-label": "Close", onclick: dismiss }, icon("close"));
+  d.append(h("header.acct-head", null, h("h2", null, o.title, o.subtitle ? h("small", null, o.subtitle) : null), close), h("div.rb-dialog-body", null, o.body(dismiss)));
   document.body.append(d);
   d.showModal();
 }

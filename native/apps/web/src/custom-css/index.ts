@@ -23,6 +23,7 @@ import { API_URL } from "../api";
 import { watchClientCustomCss, type ClientCustomCss } from "../client-bridge";
 import { appLocation } from "../platform/navigation";
 import { findImports, MAX_CSS_CHARS, MAX_REMOTE, onlySafeUrls, rewriteCss } from "./rewrite";
+import { accentButtons } from "./accent";
 import { expandImports } from "./imports";
 import { setLiveVars } from "./live";
 import { isTextField } from "../input";
@@ -125,7 +126,7 @@ function install(css: string): boolean {
     sheet = new CSSStyleSheet();
     document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet];
   }
-  sheet.replaceSync(css);
+  sheet.replaceSync(accentButtons(css) + css);
   return true;
 }
 

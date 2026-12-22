@@ -15,7 +15,7 @@ import { askEndRun } from "./end-run-ask";
 import "../net/net.css";
 import { api, ApiError, type ListingPerson, type ServerListing } from "../api";
 import { goToLobby, lobbyIdFromParam } from "../net/lobby";
-import { clock, listingUrl, serversNow } from "../net/daily-room";
+import { clock, listingUrl, playersInRooms, serversNow } from "../net/daily-room";
 import { roomActions, roomPresence, roomUrl, type RoomActions } from "../net/presence";
 import { openAccount } from "./account-state";
 import { avatarImg, pictureOf } from "./avatar";
@@ -385,9 +385,8 @@ export function onlineSummary(): HTMLElement {
   const el = h("small.online-sum", null, "");
   if (!api.available()) return el;
   const load = () =>
-    void serversNow()
-      .then((list) => {
-        const n = list.reduce((a, s) => a + s.players, 0);
+    void playersInRooms()
+      .then((n) => {
         el.textContent = n ? `${n} playing` : "";
       })
       .catch(() => {});

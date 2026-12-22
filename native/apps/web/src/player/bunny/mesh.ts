@@ -10,6 +10,7 @@
 // Colours are colourway palette slots (palettes.ts) so one geometry serves every colourway; the visor glows and the
 // accent parts follow the style accent (multiplayer slot colour, colourway accent).
 
+import { hopMark } from "./hop-mark";
 import * as THREE from "three";
 import { supporterHead, plushStitches, plushMittens, robotBody } from "./supporter";
 import { EAR, EAR_DOWN, rig, type V3 } from "./rig";
@@ -125,16 +126,20 @@ export const HOOD_POUCH = { top: 64.3, drop: 7.9, w: 6.1, depth: 2.85 };
 /** The hood: up (the bunny's own look), or down round the neck while a wig is on (the standard bunny only). */
 export type BunnyHood = "up" | "down";
 
+/** How wide the back's mark is printed while the Life Ring frames it (its hole is 8.6 across; prebuild-parts.ts printOf). */
+const RING_PRINT = 6.9;
+
 /**
  * The bunny as drawn: buildBunnyTriangles indexed (builder.ts indexExact: bit-equal vertices shared, the same triangles
  * in the same order, ~4.6x fewer vertex-shader runs for every bunny drawn).
  */
-export function buildBunnyGeometry(knife?: KnifeDef | null, glove: GloveStyleId = "knit", look: BunnyLook = "bunny", body: BunnyBody = "classic", hood: BunnyHood = "up"): THREE.BufferGeometry {
-  return indexExact(buildBunnyTriangles(knife, glove, look, body, hood));
+export function buildBunnyGeometry(knife?: KnifeDef | null, glove: GloveStyleId = "knit", look: BunnyLook = "bunny", body: BunnyBody = "classic", hood: BunnyHood = "up", print = 0): THREE.BufferGeometry {
+  return indexExact(buildBunnyTriangles(knife, glove, look, body, hood, print));
 }
 
-/** The bunny's triangles as built: non-indexed, three vertices a triangle (what buildBunnyGeometry indexes). */
-export function buildBunnyTriangles(knife?: KnifeDef | null, glove: GloveStyleId = "knit", look: BunnyLook = "bunny", body: BunnyBody = "classic", hood: BunnyHood = "up"): THREE.BufferGeometry {
+/** The bunny's triangles as built: non-indexed, three vertices a triangle (what buildBunnyGeometry indexes). `back`: the
+ *  height of a small print on the back, 0 for the hoodie's own. */
+export function buildBunnyTriangles(knife?: KnifeDef | null, glove: GloveStyleId = "knit", look: BunnyLook = "bunny", body: BunnyBody = "classic", hood: BunnyHood = "up", back = 0): THREE.BufferGeometry {
   if (look !== "bunny") body = "classic";
   const hoodDown = look === "bunny" && hood === "down";
   const plush = look === "plush", bune = look === "bune";
@@ -206,25 +211,29 @@ export function buildBunnyTriangles(knife?: KnifeDef | null, glove: GloveStyleId
 
   // --- Joggers: seat (under the hoodie) ---------------------------------------------------------
   {
+    // Round behind and running out into the backs of the thighs. (It was a flat-bottomed box down to z 30: a shelf over
+    // the legs standing, and in a duck or a tuck the thighs left it hanging there, crumpled.)
     const spec: [number, number, number, number][] = [
       [42, 7.2, 4.9, 0.9],
-      [38, 7.9, 5.3, 0.8],
-      [34.5, 8.1, 5.4, 0.7],
-      [32.2, 7.7, 5.1, 0.6],
-      [30.6, 6.2, 4.4, 0.6],
-      [29.9, 3.2, 3.0, 0.6],
+      [39.5, 7.8, 5.25, 0.85],
+      [37.3, 8.05, 5.3, 0.8],
+      [35.6, 7.85, 5.0, 0.55],
+      [34.2, 7.15, 4.4, 0.25],
+      [33.1, 5.8, 3.4, 0],
+      [32.4, 3.6, 2.1, -0.1],
+      [32.1, 1.2, 0.7, -0.1],
     ];
     const K = 24;
     const rows = spec.map(([z, a, bb, c]) => ring([0, c, z], X, Y, a * (feminine ? 0.855 + 0.265 * smoothstep(42, 34.5, z) : 1), bb * (feminine ? 1.03 : 1), K, 2.4));
     b.surface(rows, {
       paint: () => PANTS,
       weight: (p) => {
-        const th = smoothstep(37, 31, p[2]) * smoothstep(0.5, 4, Math.abs(p[0])) * 0.7;
+        const th = smoothstep(38, 33, p[2]) * smoothstep(0.5, 5, Math.abs(p[0])) * 0.3;
         return mixW([[[pelvis, 1]], 1 - th], [[[B(p[0] >= 0 ? "L_Thigh" : "R_Thigh"), 1]], th]);
       },
       capEnd: PANTS,
-      // Jersey, in the hoodie's shadow up top.
-      fin: (i) => gplain(GARMENT.jersey, 0.5 * smoothstep(35, 39.5, spec[i][0])),
+      // Jersey, in the hoodie's shadow up top and in its own underneath.
+      fin: (i) => gplain(GARMENT.jersey, Math.max(0.5 * smoothstep(35, 39.5, spec[i][0]), 0.8 * smoothstep(36.4, 33.6, spec[i][0]))),
     });
   }
 
@@ -242,9 +251,14 @@ export function buildBunnyTriangles(knife?: KnifeDef | null, glove: GloveStyleId
       [3, 4.1, 0],
       [7, 4.1, 0],
       [11, 3.9, 0],
-      [15, 3.7, 0],
-      [L1, 3.45, 0],
-      [L1 + 3, 3.4, 0],
+      [L1 - 5, 3.72, 0],
+      // The knee: rings close enough to bend round (one ring at the joint folded to a corner).
+      [L1 - 3, 3.6, 0],
+      [L1 - 1.5, 3.55, 0],
+      [L1, 3.52, 0],
+      [L1 + 1.5, 3.5, 0],
+      [L1 + 3, 3.45, 0],
+      [L1 + 4.6, 3.42, 0],
       [L1 + 6.5, 3.35, 0],
       [L1 + 10, 3.05, 0],
       [L1 + 12.6, 2.85, 1],
@@ -263,7 +277,10 @@ export function buildBunnyTriangles(knife?: KnifeDef | null, glove: GloveStyleId
       // Slight outward bow at the thigh top so the hips read wider than the knees.
       const cc: V3 = s < 6 ? add(c, [sx * 0.3 * (1 - Math.max(0, s) / 6), 0, 0]) : c;
       const fit = plush ? 1.04 : feminine ? 0.52 + 0.62 * smoothstep(-2.2, 3, s) - 0.23 * smoothstep(3, L1 + 3, s) : 1;
-      return ring(cc, u, v, rad * fit, rad * fit * (s < 7 ? 0.94 : 1.04), K, 2, Math.PI / K);
+      const row = ring(cc, u, v, rad * fit, rad * fit * (s < 7 ? 0.94 : 1.04), K, 2, Math.PI / K);
+      // A little slack in the cloth over the kneecap: bent, the front of the knee is what gets thin.
+      const slack = 0.55 * Math.exp(-(((s - L1) / 2.4) ** 2));
+      return slack < 0.01 ? row : row.map((p): V3 => [p[0], p[1] - slack * Math.max(0, cc[1] - p[1]) / rad, p[2]]);
     });
     // Outer-side columns for the stripe: the ring vertex whose u (= +X-ish) component points outward.
     const outward = (k: number) => {
@@ -281,7 +298,7 @@ export function buildBunnyTriangles(knife?: KnifeDef | null, glove: GloveStyleId
       },
       weight: (p, i) => {
         const s = st[i][0];
-        const w = hat(s, [[-1, thigh], [L1 - 2.2, thigh], [L1 + 2.2, calf], [L1 + 14, calf], [L1 + 17.5, foot]]);
+        const w = hat(s, [[-1, thigh], [L1 - 3.6, thigh], [L1 + 3.6, calf], [L1 + 14, calf], [L1 + 17.5, foot]]);
         const pw = smoothstep(2.5, -2.2, s) * 0.45;
         return mixW([w, 1 - pw], [[[pelvis, 1]], pw]);
       },
@@ -651,7 +668,7 @@ export function buildBunnyTriangles(knife?: KnifeDef | null, glove: GloveStyleId
     if (plush) plushStitches(b, torsoFacePoint, torsoW);
 
     if (!bune) {
-    // --- Hoodie details: pocket, drawstrings, hop-arc logos -----------------------------------------
+    // --- Hoodie details: pocket, drawstrings, the mark -----------------------------------------
     {
       // Kangaroo pocket: a raised trapezoid patch on the front with a little wall around it.
       const U = 9, V = 5;
@@ -701,51 +718,15 @@ export function buildBunnyTriangles(knife?: KnifeDef | null, glove: GloveStyleId
         b.tube([add(end, [0, 0, 0.3]), add(end, [0, -0.05, -1.5])], 0.46, 8, X, () => DETAIL, (p) => torsoW(p), true, () => AGLET_FIN);
       }
 
-      // The bunnyhop.lol hop-arc mark (three growing hops and a dot): big on the back, small on the left chest.
-      const arc = (cx: number, cz: number, w: number, side: number, width: number) => {
-        // Logo path in its 64x64 box: M8 47 Q14.5 33 21 47 Q29 25 37 47 Q46.5 15 56 47, dot at (56, 47).
-        const quads: [number, number][][] = [
-          [[8, 47], [14.5, 33], [21, 47]],
-          [[21, 47], [29, 25], [37, 47]],
-          [[37, 47], [46.5, 15], [56, 47]],
-        ];
-        const s = w / 48;
-        const map = (px: number, py: number): [number, number] => [cx + side * -(px - 32) * s, cz - (py - 31) * s];
-        const pts: [number, number][] = [];
-        for (const [p0, p1, p2] of quads)
-          for (let i = pts.length ? 1 : 0; i <= 10; i++) {
-            const t = i / 10;
-            const x = (1 - t) * (1 - t) * p0[0] + 2 * (1 - t) * t * p1[0] + t * t * p2[0];
-            const y = (1 - t) * (1 - t) * p0[1] + 2 * (1 - t) * t * p1[1] + t * t * p2[1];
-            pts.push(map(x, y));
-          }
-        // Ribbon on the surface.
-        const top: V3[] = [];
-        const bottom: V3[] = [];
-        for (let i = 0; i < pts.length; i++) {
-          const [x, z] = pts[i];
-          const [nx, nz] = pts[Math.min(pts.length - 1, i + 1)];
-          const [px, pz] = pts[Math.max(0, i - 1)];
-          const tx = nx - px, tz = nz - pz;
-          const l = Math.hypot(tx, tz) || 1;
-          const ox = (-tz / l) * width * 0.5, oz = (tx / l) * width * 0.5;
-          top.push(torsoFacePoint(x + ox, z + oz, side, 0.16)[0]);
-          bottom.push(torsoFacePoint(x - ox, z - oz, side, 0.16)[0]);
-        }
-        b.surface([top, bottom], { closed: false, paint: () => ACCENT, weight: (p) => torsoW(p), out: () => [0, side, 0], fin: () => PRINT_FIN });
-        // Dot.
-        const [dx, dz] = map(56, 47);
-        const dr = 4.5 * s;
-        const dot: V3[] = [];
-        for (let k = 0; k < 12; k++) {
-          const a = (k / 12) * Math.PI * 2;
-          dot.push(torsoFacePoint(dx + Math.cos(a) * dr, dz + Math.sin(a) * dr, side, 0.18)[0]);
-        }
-        const c = torsoFacePoint(dx, dz, side, 0.2)[0];
-        b.surface([dot.map(() => c), dot], { paint: () => GLOW, weight: (p) => torsoW(p), out: () => [0, side, 0] });
+      // The bunnyhop.lol mark (hop-mark.ts), printed: big on the back, small on the left chest. (cx, cz): its middle.
+      const print = (cx: number, cz: number, w: number, side: number) => {
+        const m = hopMark((x, y, ball) => torsoFacePoint(cx - side * x * w, cz + y * w, side, ball ? 0.19 : 0.16)[0]);
+        for (const a of m.arches) b.surface(a, { closed: false, paint: () => ACCENT, weight: (p) => torsoW(p), out: () => [0, side, 0], fin: () => PRINT_FIN });
+        b.surface(m.ball, { paint: () => GLOW, weight: (p) => torsoW(p), out: () => [0, side, 0] });
       };
-      arc(0, 52.5, 11, 1, 1.05);
-      arc(4.6, 56.4, 3.6, -1, 0.5);
+      if (back) print(0, back, RING_PRINT, 1);
+      else print(0, 51.1, feminine ? 10.4 : 12, 1);
+      print(5, 55.6, 4, -1);
     }
 
   }
@@ -768,17 +749,17 @@ const cached = new Map<string, THREE.BufferGeometry>();
  * The shared bunny geometry per knife + glove style (built once per pair on first use, ~11k triangles on ~7.4k
  * indexed vertices, tens of ms; the carrot and the knit glove by default).
  */
-export function bunnyGeometry(knife?: KnifeDef | null, glove: GloveStyleId = "knit", look: BunnyLook = "bunny", body: BunnyBody = "classic", hood: BunnyHood = "up"): THREE.BufferGeometry {
+export function bunnyGeometry(knife?: KnifeDef | null, glove: GloveStyleId = "knit", look: BunnyLook = "bunny", body: BunnyBody = "classic", hood: BunnyHood = "up", print = 0): THREE.BufferGeometry {
   if (look !== "bunny") (body = "classic"), (hood = "up");
-  const id = bunnyGeometryKey(knife, glove, look, body, hood);
+  const id = bunnyGeometryKey(knife, glove, look, body, hood, print);
   let g = cached.get(id);
-  if (!g) cached.set(id, (g = buildBunnyGeometry(knife, glove, look, body, hood)));
+  if (!g) cached.set(id, (g = buildBunnyGeometry(knife, glove, look, body, hood, print)));
   return g;
 }
 
-/** bunnyGeometry's cache key (hood down adds "|down"; only the standard bunny lowers it). */
-export const bunnyGeometryKey = (knife: KnifeDef | null | undefined, glove: GloveStyleId, look: BunnyLook, body: BunnyBody, hood: BunnyHood = "up"): string =>
-  `${knife?.id ?? "carrot"}|${glove}|${look}|${look !== "bunny" ? "classic" : body}${look === "bunny" && hood === "down" ? "|down" : ""}`;
+/** bunnyGeometry's cache key (hood down adds "|down", only the standard bunny lowers it; a moved print its height). */
+export const bunnyGeometryKey = (knife: KnifeDef | null | undefined, glove: GloveStyleId, look: BunnyLook, body: BunnyBody, hood: BunnyHood = "up", print = 0): string =>
+  `${knife?.id ?? "carrot"}|${glove}|${look}|${look !== "bunny" ? "classic" : body}${look === "bunny" && hood === "down" ? "|down" : ""}${print ? `|print${print}` : ""}`;
 
 /** Already built (or seeded) for this key. */
 export const hasBunnyGeometry = (key: string): boolean => cached.has(key);

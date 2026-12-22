@@ -22,7 +22,7 @@ import { WRelease, type WReleaseContext } from "./w-release";
 import { keyForCode } from "./console/names";
 import { heldActions, mixesMoveAndTurn, MOVE_TURN_REFUSAL, runPress, runRelease, TURN_ACTIONS, type Aliases, type ChainOps } from "./console/bind-run";
 import { noteLockPath } from "./lock-path";
-import { stalls } from "./stall-log";
+import { noteStall, stalls } from "./stall-log";
 
 /**
  * Whether `unadjustedMovement` really turns raw input on here (only for the diagnostics label): Chromium does (Windows,
@@ -576,6 +576,7 @@ export class Input {
    * press / releaseCode exactly like a physical key bound to x: so the commands equal holding those keys.
    */
   private cmdCodes = new Map<string, string>();
+  private everLocked = false;
   private aliases: Aliases = {};
   /** Command keys down now -> the text they ran (their release runs its - commands). */
   private cmdHeld = new Map<string, string>();
@@ -591,6 +592,8 @@ export class Input {
       // for a screen of its own, and its keys must not reach the game.)
       this.locked = this.pointerLocked || (cursorFree() && !document.pointerLockElement);
       if (this.pointerLocked) {
+        if (!this.everLocked) noteStall("first-lock");
+        this.everLocked = true;
         this.motionSource = 0;
         this.useRaw = this.rawUpdates && HAS_RAW_UPDATE && !this.rawTripped;
         this.skipNextMove = false;

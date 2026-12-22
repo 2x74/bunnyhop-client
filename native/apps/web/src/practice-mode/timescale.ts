@@ -1,4 +1,4 @@
-// Timescale (!timescale, !ts, and Timescale in the pause menu's Style tab): slow motion for working out a route, only in
+// Timescale (!timescale, !ts, and Timescale in the pause menu's This map tab): slow motion for working out a route, only in
 // practice mode. Rooms allow it since 0.0.46 (hena's ask): the others see you move slowly at your real pace (the room
 // clock stretch, net/slow-clock.ts) with a "practice · 0.5x" tag, never while spectating or racing. Only the frame loop's time accumulator is scaled (main.ts): the sim, the recording, the timer, SSJ and
 // the HUD stay tick-based, and the timer shows game time. Mouse turn keeps its real-time rate, so each slowed tick

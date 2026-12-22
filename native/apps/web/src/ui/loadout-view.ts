@@ -33,7 +33,7 @@ import { arrowNav, h } from "./dom";
 import { scrollCue } from "./scroll-cue";
 import type { LoadoutStage, StageLook, StageView, ThumbJob } from "./loadout-stage";
 import { loadoutSwatch, shownCosmetic } from "./loadout-ui";
-import { EMPTYABLE, isLoadoutCategory, LOADOUT_CATEGORIES, loadoutCategories, loadoutGroup, loadoutKind, loadoutOptions, loadoutSections, noneLabel, stageKind, type LoadoutCategory, type LoadoutOption } from "./cosmetic-slots";
+import { EMPTYABLE, isLoadoutCategory, LOADOUT_CATEGORIES, loadoutCategories, loadoutGroup, loadoutKind, loadoutOptions, loadoutSections, noneLabel, stageKind, wearCovered, wearSeen, type LoadoutCategory, type LoadoutOption } from "./cosmetic-slots";
 import { keyLabel, prefs } from "./settings";
 import { earnedLine, lockInfo, profileHolder, profileRanks, type LockInfo } from "./unlocks";
 import { earnedHint } from "./unlock-text";
@@ -322,7 +322,7 @@ export function loadoutView(m: LoadoutModel, o: LoadoutViewOpts = {}): HTMLEleme
    */
   const lookOf = (c: LoadoutChoice): StageLook => {
     const editing = o.playerGlow?.() ?? null;
-    return { playerGlow: editing ?? m.playerGlow?.() ?? null, previewGlow: !!editing, outfit: c.outfit, ghost: c.ghost, trail: c.trail, shape: c.shape, veil: veiled(cosmetic(c.outfit)) || veiled(cosmetic(c.back)), facing: slot === "back" && c.back !== MEDAL_ITEM ? "back" : "front", focus: slot === "hat" && !glowTab ? "head" : "body", charm: slot === "charm" && !glowTab };
+    return { playerGlow: editing ?? m.playerGlow?.() ?? null, previewGlow: !!editing, outfit: c.outfit, ghost: c.ghost, trail: c.trail, shape: c.shape, veil: [c.outfit, c.hat, c.back, c.worn].some((id) => veiled(cosmetic(id))), facing: (slot === "back" && c.back !== MEDAL_ITEM) || (slot === "worn" && wearSeen(c.worn) === "back") ? "back" : "front", focus: slot === "hat" && !glowTab ? "head" : "body", charm: slot === "charm" && !glowTab };
   };
   /** The charm hangs from the knife in your hand: the knife alone on its turntable (the close-up) has none. */
   const fpOnly = (s: LoadoutCategory): boolean => s === "charm";
@@ -346,6 +346,8 @@ export function loadoutView(m: LoadoutModel, o: LoadoutViewOpts = {}): HTMLEleme
   const capMeta = h("p.lo-cap-meta", { hidden: true }, capHilt, capGlove);
   const capState = h("p.lo-cap-state", { "aria-live": "polite" });
   const capHow = h("p.lo-cap-how", { hidden: true });
+  // An accessory that another part of the look covers (cosmetic-slots.ts wearCovered).
+  const capCover = h("p.lo-cap-how", { hidden: true });
   // A supporter item you're trying on: the way to get it, right under it (not on the Support page itself).
   const capCta = h("button.btn.primary.btn-sm.lo-cap-cta", { type: "button", hidden: true, onclick: () => navigate({ screen: "support" }) }, `Support from $${SUPPORTER_MIN_USD}`);
   const viewSeg = h("div.seg.lo-viewseg", { role: "radiogroup", "aria-label": "View" });
@@ -376,7 +378,7 @@ export function loadoutView(m: LoadoutModel, o: LoadoutViewOpts = {}): HTMLEleme
     { "data-view": viewFor(slot), "data-kind": stageKind(slot) },
     h("span.lo-light", { "aria-hidden": "true" }),
     h("span.lo-rim", { "aria-hidden": "true" }),
-    h("div.lo-cap", null, capName, capMeta, capState, capHow, capCta),
+    h("div.lo-cap", null, capName, capMeta, capState, capCover, capHow, capCta),
     h("div.lo-tools", null, viewSeg, gunNav, drag),
     inspectBtn,
     h("span.lo-shine", { "aria-hidden": "true" }),
@@ -456,7 +458,7 @@ export function loadoutView(m: LoadoutModel, o: LoadoutViewOpts = {}): HTMLEleme
     const prev = order[i - 1];
     const gap = i > 0 && (prev === "glow" ? "bunny" : loadoutGroup(prev)) !== group;
     // How many of the category you own (an account's; offline everything listed is free or locked the same way).
-    const count = s !== "glow" && m.userId && s !== "hat" && !o.previewOnly ? h("small") : null;
+    const count = s !== "glow" && m.userId && !o.previewOnly ? h("small") : null;
     const dot = h("span.pf-new-dot", { role: "img", "aria-label": "new", hidden: true });
     const el = h(
       `button.lo-tab${gap ? ".lo-tab-gap" : ""}`,
@@ -1009,7 +1011,7 @@ export function loadoutView(m: LoadoutModel, o: LoadoutViewOpts = {}): HTMLEleme
     const id = c?.id ?? "";
     const el = h(
       "button.lo-tile",
-      { type: "button", "data-id": id, "data-sound": "none", onclick: () => choose(t) },
+      { type: "button", "data-id": id, "data-sound": "none", title: c?.desc && !veiled(c) ? c.desc : null, onclick: () => choose(t) },
       thumb,
       h("span.lo-name", null, h("span", null, nameOf(c) ?? noneLabel(slot)), c && m.isNew(c.id) ? h("span.pf-new-dot", { role: "img", "aria-label": "new" }) : null),
       sub,
@@ -1157,7 +1159,7 @@ export function loadoutView(m: LoadoutModel, o: LoadoutViewOpts = {}): HTMLEleme
     if (glowTab) {
       setText(capTitle, "Player glow");
       setText(capKind, "");
-      for (const el of [capMeta, capHow, capCta]) setHidden(el, true);
+      for (const el of [capMeta, capHow, capCover, capCta]) setHidden(el, true);
       if (stateKey !== "glow") {
         stateKey = "glow";
         capState.className = "lo-cap-state";
@@ -1193,6 +1195,9 @@ export function loadoutView(m: LoadoutModel, o: LoadoutViewOpts = {}): HTMLEleme
     const how = focus && m.owns(focus) ? m.earned(focus) : "";
     setHidden(capHow, !how);
     setText(capHow, how);
+    const cover = stageKind(slot) === "bunny" ? wearCovered(c) : null;
+    setHidden(capCover, !cover);
+    setText(capCover, cover ?? "");
   }
 
   function showGlowTab(on: boolean): void {

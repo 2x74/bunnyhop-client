@@ -112,8 +112,9 @@ export const thistle: KnifeDef = withHilt({
   hilt: { guard: "guard", ferrule: { role: "guard", alt: [ACCENT] }, grip: { role: "grip", alt: [WRAP_DARK] }, cup: { role: "pommel", alt: [LEAF] } },
   // guard: the draw's pinwheel; crook: where it rides on the index finger in its finger spins (under the guard stub).
   pivots: { guard: { p: PIVOT, axis: [1, 0, 0] }, crook: { p: [0, -0.88, 1.0], axis: [1, 0, 0] } },
-  tp: { o: [3.16, -1.24, 1.34], z: [0.53, 0.1, -0.84], y: [1, 0, 0], s: 1.6 },
+  tp: { o: [4, -1.4, 0], z: [0.53, 0.1, -0.84], y: [1, 0, 0], s: 1.6 },
   hold: bayonetHold([0, 0, 0.18]),
+  habits: ["regrip", "look"],
   pose(action, t, s) {
     if (action === "idle") return idleSway(s, 1);
     if (action === "draw") {

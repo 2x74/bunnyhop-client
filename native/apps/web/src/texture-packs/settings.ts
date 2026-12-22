@@ -6,13 +6,16 @@ let records: InstalledPack[] = []; let status = ""; let loaded = false;
 let controller: AbortController | null = null;
 /** The status line on screen: download progress updates it in place instead of re-rendering Graphics. */
 let messageNode: HTMLElement | null = null;
+/** Re-renders the settings screen that is open now (each has its own ctx; a closed one's does nothing). */
+let refresh = () => {};
 function savePack(pack: InstalledPack): void {
   const url = URL.createObjectURL(new Blob([JSON.stringify(pack.pack)], { type: "application/json" }));
   const link = h("a", { href: url, download: `${pack.pack.id}.bhpack.json` }); link.click(); setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 registerSettingsSection("texture-packs", (ui, ctx) => {
-  const reload = async () => { records = await installedPacks(); loaded = true; ctx.refresh(); };
-  if (!loaded) { loaded = true; watchTexturePacks(()=>void reload()); void reload().catch((error) => { status = String(error); ctx.refresh(); }); }
+  refresh = ctx.refresh;
+  const reload = async () => { records = await installedPacks(); loaded = true; refresh(); };
+  if (!loaded) { loaded = true; watchTexturePacks(()=>void reload()); void reload().catch((error) => { status = String(error); refresh(); }); }
   const run = async (operation: () => Promise<void>, downloading = false) => {
     try { await operation(); status = "Saved. Changes show from the next map."; await reload(); }
     catch (error) { status = controller?.signal.aborted ? "Download cancelled." : String((error as Error).message ?? error); ctx.refresh(); }
@@ -28,6 +31,7 @@ registerSettingsSection("texture-packs", (ui, ctx) => {
     void run(() => downloadPack(address, controller!.signal, (bytes, total) => { status = `Downloading ${(bytes / 1048576).toFixed(1)} MB${total ? ` / ${(total / 1048576).toFixed(1)} MB` : ""}`; if (messageNode) messageNode.textContent = status; }), true);
   };
   const message = (messageNode = h("p.set-note", { role: "status", hidden: !status }, status));
+  ui.whenGone(message, () => messageNode === message && (messageNode = null));
   const storage = h("p.set-note", { hidden: true });
   void navigator.storage?.estimate().then(({ usage, quota }) => { storage.textContent = `Browser storage: ${((usage ?? 0) / 1048576).toFixed(1)} MB used of ${((quota ?? 0) / 1048576).toFixed(0)} MB`; storage.hidden = false; });
   const busy = !!controller;

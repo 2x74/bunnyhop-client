@@ -50,6 +50,8 @@ export function pushToTalkRow(ui: typeof Controls, keysLayout = false): HTMLElem
   keyBtn.addEventListener("click", () => capture(keyBtn, paintKey));
   const control = keysLayout ? h("div.bind-line", null, h("div.bind-pair", null, keyBtn), h("span.bind-reset", { "aria-hidden": "true" })) : keyBtn;
   const r = ui.row("Push to talk", control, { desc: "Hold to talk in a room. Outside rooms the key keeps its other bind.", keywords: "voice ptt push to talk key bind voicerecord +voicerecord mic microphone" });
+  Object.assign(r, { value: { changed: () => P().voice.key !== prefs.atDefaults(() => P().voice.key) }, sync: paintKey });
+  r.classList.add("is-syncable");
   if (keysLayout) r.classList.add("bind-row");
   return r;
 }
@@ -68,7 +70,9 @@ export function voiceGroup(ui: typeof Controls): HTMLElement {
   };
   void fill();
   pick.addEventListener("change", () => up((p) => (p.voice.device = pick.value)));
-  navigator.mediaDevices?.addEventListener?.("devicechange", () => void fill());
+  const refill = () => void fill();
+  navigator.mediaDevices?.addEventListener?.("devicechange", refill);
+  ui.whenGone(pick, () => navigator.mediaDevices?.removeEventListener?.("devicechange", refill));
 
   const bar = h("i");
   const meter = h("div.voice-meter.idle", { role: "meter", "aria-label": "Microphone level", "aria-valuemin": "0", "aria-valuemax": "100" }, bar);

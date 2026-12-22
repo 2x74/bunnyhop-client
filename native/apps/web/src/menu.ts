@@ -8,6 +8,7 @@ import { RANKED_MAX_HOURS } from "./run-limits";
 import { getPB } from "./pb";
 import { formatTime } from "./timer";
 import { accountChip } from "./ui/account";
+import { hopLoader, leapIntoMap } from "./brand/motion";
 import { wordmark } from "./ui/brand";
 import { afterPaint, arrowNav, h } from "./ui/dom";
 import { statsScreen } from "./ui/stats-screen";
@@ -19,21 +20,25 @@ import { queueLine, readQueue } from "./map-queue";
 import { mapArt, mapImages } from "./ui/thumbs";
 import { cancelBindCapture, settingsPanel } from "./ui/settings-panel";
 import { ACTIONS, keyLabel, prefs, type Action } from "./ui/settings";
+import { fullLink } from "./ui/your-place";
+import { openStyleGuide } from "./ui/style-guide";
+import { pauseMap } from "./ui/pause-map";
 import { selectedStyle, setSelectedStyle } from "./ui/style-picker";
 // --- profiles / ranks / tiers
 import { api, type RunCard } from "./api";
-import { requestRace, requestRaceAfterReload, type RaceRequest } from "./player/race";
+import { raceRun, requestRace, requestRaceAfterReload, setRaceRunner, type RaceRequest } from "./player/race";
 import { openReplayViewer } from "./viewer/request";
 import { me, myProfile } from "./ui/account";
 import { profileNotices } from "./ui/unlocks";
 import { openGiftDialog } from "./ui/gifting";
 import { scrollCue } from "./ui/scroll-cue";
-import { mapTier, tierBadge } from "./ui/maps";
+import { mapAuthor, mapTier, tierBadge } from "./ui/maps";
 import { clampTier, tierLabel, tierName } from "./tiers";
 import { claimNextPop, onNavigate, requestSaveProgress, routeFromUrl, type NavRequest } from "./ui/nav";
 import { ProfileHistory } from "./ui/profile-history";
 import { profileScreen, type ProfileActions, type ProfileOpen, type ProfileTab } from "./ui/profile";
 import { leaveRanksUrl, ranksScreen } from "./ui/ranks";
+import { keepMapsUrl, leaveMapsUrl } from "./ui/maps-url";
 import { gauntletResult, gauntletScreen, gauntletsScreen, leaveGauntletUrl, type GauntletScreens } from "./ui/gauntlets";
 import { dailyScreen, leaveDailyUrl } from "./ui/daily";
 import { leaveRecapUrl, recapScreen } from "./ui/recap";
@@ -51,7 +56,9 @@ import { attractLeave } from "./attract";
 import { initGamepadNav } from "./ui/gamepad";
 import { handleAuthReturn } from "./ui/account-email";
 import { takePasswordReset } from "./ui/account-password";
-import { lastVerifiedRun, runUrl, shareWithToast } from "./ui/share";
+import { lastVerifiedRun } from "./ui/share";
+import { openSendRun } from "./social/send-run";
+import { lostSlot } from "./social/lost-records";
 import { accountChanged, onboardingMaybeNeeded, openAccount, setReplayIntro } from "./ui/account-state";
 import { keepRunBlock } from "./ui/keep-run";
 import { dailyGuestBlock } from "./ui/daily-guest";
@@ -66,7 +73,7 @@ import { hideUiSwitch, quickGrid } from "./ui/quick-toggles";
 import { mapLookRows } from "./ui/map-look-rows";
 import { hudEditorAvailable, openHudEditor } from "./hud/editor";
 import { icon, type IconName } from "./ui/icons";
-import { lastRunReel } from "./hud/reel";
+import { lastRunEarned } from "./hud/earned";
 import { hopIndicator } from "./ui/hop";
 import { setBackdropFrozen } from "./ui/backdrop";
 import { openTutorial, TUTORIAL_BOARD, TUTORIAL_MAP, tutorialPrompt } from "./tutorial/entry";
@@ -74,6 +81,7 @@ import { dismissKey, mascot, toast as notifyToast } from "./notify";
 import { allowLeave, attemptInProgress, modalOpen } from "./play-lock";
 import type { GuardAction } from "./run-guard";
 import { askEndRun } from "./ui/end-run-ask";
+import { saveItem } from "./storage-guard";
 import { exitGame, exitGameShown } from "./exit-game";
 import { confirmDialog } from "./ui/settings-transfer";
 import { stopMenuWork, menuIdleAllowed } from "./ui/menu-work";
@@ -156,7 +164,7 @@ const S = {
   tier: undefined as number | null | undefined,
   lockLostAt: 0,
   /** Pause menu panel tab (kept across re-renders). */
-  pauseTab: null as "board" | "style" | "replays" | "server" | "screen" | "help" | null,
+  pauseTab: null as "map" | "board" | "replays" | "server" | "screen" | "help" | null,
   loading: null as { root: HTMLElement; title: HTMLElement; stage: HTMLElement; bar: HTMLElement; detail: HTMLElement; fill: HTMLElement; dot: HTMLElement; art: HTMLElement; sub: HTMLElement } | null,
   /** Leaving for a map (startLeave): the background keeps rendering for the camera's push until the art covers it. */
   leaveLive: false,
@@ -276,8 +284,10 @@ function build(s: Screen | undefined): HTMLElement | null {
         exit: exitGameShown() ? () => void exitFromMenu() : undefined,
       });
     case "stats": {
-      const tabs = h("div.pf-tabs-host");
-      return h("section.panel.panel-wide.panel-stats", null, header("Stats", tabs), statsScreen({ tabsHost: tabs, play: () => ((S.mapsFocus = null), push("maps")) }));
+      const head = header("Game stats");
+      // Your own numbers are your profile's Stats tab.
+      if (api.available()) head.append(fullLink("Your stats", () => openMyProfile({ tab: "stats" })));
+      return h("section.panel.panel-wide.panel-stats", null, head, statsScreen());
     }
     case "servers":
       return h("section.panel.panel-wide", null, header("Play online"), serverBrowser({ onSolo: () => push("maps"), map: S.actions?.map ?? null, profile: (id) => openProfile(id) }));
@@ -307,8 +317,11 @@ function build(s: Screen | undefined): HTMLElement | null {
       );
     case "maps": {
       // On a phone a picked map's panel covers the list: Back closes it first, like Esc.
-      const browser = mapBrowser({ current: S.actions?.map ?? null, focus: S.mapsFocus, style: S.actions?.style ?? selectedStyle(), onPick: pickMap, gauntlets: api.available() ? () => push("gauntlets") : null });
-      return h("section.panel.panel-wide.panel-maps", null, header("Choose a map", S.actions ? playingLine(S.actions.map) : null, () => closeMapPanel(browser)), browser);
+      const browser = mapBrowser({ current: S.actions?.map ?? null, focus: S.mapsFocus, style: S.actions?.style ?? selectedStyle(), onPick: pickMap });
+      const head = header("Choose a map", S.actions ? playingLine(S.actions.map) : null, () => closeMapPanel(browser));
+      // Gauntlets (ui/gauntlets.ts): fixed lists of maps run in one go. Another screen, so a link beside the title.
+      if (api.available()) head.append(fullLink("Gauntlets", () => push("gauntlets")));
+      return h("section.panel.panel-wide.panel-maps", null, head, browser);
     }
     case "gauntlets":
       return h("section.panel.panel-wide.panel-gauntlets", null, header("Gauntlets"), gauntletsScreen(gauntletActions()));
@@ -407,6 +420,7 @@ function render(dir: "in" | "out" = "in", animate = false): void {
   if (s !== "gauntlets" && s !== "gauntlet" && s !== "profile") leaveGauntletUrl();
   if (s !== "daily" && s !== "profile") leaveDailyUrl();
   if (s !== "recap" && s !== "profile") leaveRecapUrl();
+  if (s !== "maps" && s !== "profile" && s !== "loading") leaveMapsUrl();
   const seq = ++renderSeq;
   const r = root();
   // Into a map: no view transition (it holds the page while it captures); the screen you were on takes off under the
@@ -451,12 +465,13 @@ function pickMap(name: string): void {
 }
 
 function pickMapNow(name: string): void {
-  localStorage.setItem(LAST_MAP, name);
+  saveItem(LAST_MAP, name);
   dropRouteParams();
   if (S.pickResolve) {
     const r = S.pickResolve;
     S.pickResolve = null;
     const url = new URL(appHref());
+    if (/^\/maps(\/|$)/.test(url.pathname)) url.pathname = "/"; // from a /maps/<name> link: Back returns to it
     url.searchParams.set("map", name);
     history.pushState(null, "", url);
     r(name);
@@ -471,6 +486,7 @@ function pickMapNow(name: string): void {
   url.searchParams.delete("replay");
   url.searchParams.delete("server"); // picking a map yourself leaves the multiplayer room
   url.searchParams.delete("daily"); // ... and the Daily Challenge's entry (daily/mode.ts)
+  url.searchParams.delete("collision"); // "play unranked" was for the map before
   // In game the page reloads into the map: the menu takes off while the next page is fetched (no wait added).
   if (!reducedMotion()) root().classList.add("nav-leave");
   location.href = url.toString();
@@ -486,7 +502,7 @@ function pickMapNow(name: string): void {
 // Keys: ↑/↓ move in the rail (↓ from its last row reaches Main menu), → / ← between rail and panel (→ lands on the
 // panel's tabs, ←/→ there switch tabs, ↓ enters the tab), Q / E previous / next tab, Backspace main menu, Esc resumes.
 
-type PauseTab = "board" | "style" | "replays" | "server" | "screen" | "help";
+type PauseTab = "map" | "board" | "replays" | "server" | "screen" | "help";
 
 interface RailOpts {
   primary?: boolean;
@@ -604,14 +620,20 @@ function guarded(a: GuardAction, fn: () => void): () => void {
   return () => void askEndRun(a).then((ok) => ok && fn());
 }
 
-function styleTab(a: MenuActions, track: number): HTMLElement {
-  const selected = a.style ?? "autohop";
+/**
+ * This map tab, right: the map's tracks and practice mode's timescale, then every style with your time, the picked one's
+ * rule under it and how to play it.
+ */
+function styleColumn(a: MenuActions, track: number): HTMLElement {
+  const selected = (a.style ?? "autohop") as StyleId;
   const bonuses = a.bonuses ?? [];
   const cycle = bindHint("cycleStyle");
   const tracks = a.onTrack && bonuses.length ? [0, ...bonuses] : [];
+  const pickStyle = (id: StyleId) => guarded("menuStyle", () => a.onStyle!(id))();
+  const head = (title: string, sub?: string) => h("header.sec-head", null, h("h3", null, title), sub ? h("span.sec-sub", null, sub) : null);
   let styles: HTMLElement | null = null;
   if (a.onStyle && trackStyleLocked(track, a.map)) {
-    styles = h("p.style-note", null, `The final course is always ${styleLabel(styleForTrack(selected as StyleId, track, a.map))} style.`);
+    styles = h("p.style-note", null, `The final course is always ${styleLabel(styleForTrack(selected, track, a.map))} style.`);
   } else if (a.onStyle) {
     // One line under the list, as under Settings: what changing does, or the full rule of the row under the pointer.
     const rest = `Changing style restarts the run.${cycle ? ` ${cycle} picks the next one in game.` : ""}`;
@@ -619,16 +641,18 @@ function styleTab(a: MenuActions, track: number): HTMLElement {
     const list = h(
       "div.style-list",
       { role: "radiogroup", "aria-label": "Style" },
-      ...STYLE_DEFS.map((d) => {
+      ...STYLE_DEFS.flatMap((d) => {
         const pb = getPB(a.map, d.id, track);
         const on = d.id === selected;
-        return h(
+        const row = h(
           `button.style-row${on ? ".on" : ""}`,
-          { type: "button", role: "radio", "aria-checked": String(on), tabindex: on ? "0" : "-1", "data-style": d.id, onclick: guarded("menuStyle", () => a.onStyle!(d.id)) },
+          { type: "button", role: "radio", "aria-checked": String(on), tabindex: on ? "0" : "-1", "data-style": d.id, onclick: () => pickStyle(d.id) },
           h("b.sr-name", null, d.name),
-          h("span.sr-line", null, STYLE_LINES[d.id]),
-          pb ? h("span.sr-pb", { title: "Your best time" }, formatTime(pb.time)) : null,
+          pb ? h("span.sr-pb", { title: "Your best time" }, formatTime(pb.time)) : h("span.sr-pb.none", { title: "No time yet" }, "–"),
         );
+        if (!on) return [row];
+        const how = h("button.link-btn.style-how", { type: "button", onclick: () => openStyleGuide({ map: a.map, track, style: selected, onPlay: pickStyle }) }, "How to play it", icon("chevronRight"));
+        return [row, h("div.style-rule", null, h("p", null, STYLE_LINES[d.id]), how)];
       }),
     );
     const explain = (e: Event) => {
@@ -637,14 +661,14 @@ function styleTab(a: MenuActions, track: number): HTMLElement {
     };
     for (const type of ["pointerover", "pointerleave", "focusin", "focusout"]) list.addEventListener(type, explain);
     upDown(list);
-    styles = h("div.pp-group", null, tracks.length ? h("h3.pp-group-title", null, "Style") : null, list, note);
+    styles = h("section", null, head("Style", "your time"), list, note);
   }
   const nextTrack = bindHint("restartBonus");
   const trackGroup = tracks.length
     ? h(
-        "div.pp-group",
+        "section",
         null,
-        h("h3.pp-group-title", null, "Track"),
+        head("Track"),
         h(
           "div.track-list",
           { role: "group", "aria-label": "Tracks" },
@@ -652,10 +676,11 @@ function styleTab(a: MenuActions, track: number): HTMLElement {
             h(`button.track-btn${t === track ? ".on" : ""}`, { type: "button", onclick: guardedResume("menuTrack", () => a.onTrack!(t)), "aria-pressed": String(t === track), title: t === track ? "Restart this track" : undefined }, t ? trackName(t) : "Main"),
           ),
         ),
-        nextTrack ? h("p.style-note", null, `${nextTrack} goes to the next track in game.`) : null,
+        h("p.style-note", null, `${bonuses.length > 1 ? "Bonuses are" : "The bonus is"} played in the style you pick.${nextTrack ? ` ${nextTrack} goes to the next track in game.` : ""}`),
       )
     : null;
-  return h("div.pp-style", null, styles, trackGroup, a.practice?.on && a.practice.timescale ? timescaleGroup(a.practice.timescale) : null);
+  // (The styles last: the line under them grows with the rule it shows, and nothing under it may move.)
+  return h("div.pp-style", null, trackGroup, a.practice?.on && a.practice.timescale ? timescaleGroup(a.practice.timescale) : null, styles);
 }
 
 /** Practice timescale (practice-mode/timescale.ts), in practice mode only: the Track row's buttons; the menu stays up. */
@@ -672,17 +697,17 @@ function timescaleGroup(t: { value: number; set: (scale: number) => void }): HTM
   };
   paint();
   return h(
-    "div.pp-group",
+    "section",
     null,
-    h("h3.pp-group-title", null, "Timescale"),
+    h("header.sec-head", null, h("h3", null, "Timescale")),
     h("div.track-list", { role: "group", "aria-label": "Timescale" }, ...buttons),
     h("p.style-note", null, "Slows the game down while practice mode is on. !timescale picks any speed from 0.1."),
   );
 }
 
 function replaysTab(a: MenuActions, pb: ReturnType<typeof getPB>): HTMLElement {
-  // What the last verified run earned, if it was restarted before the end card's reel finished (hud/reel.ts).
-  const reel = lastRunReel();
+  // What the last verified run earned, all of it, if it was restarted before the result had said it (hud/earned.ts).
+  const reel = lastRunEarned();
   // Share: the last verified run of this session (its /replay/<id> page unfurls with the run's card).
   const shared = lastVerifiedRun();
   const list = h(
@@ -692,7 +717,7 @@ function replaysTab(a: MenuActions, pb: ReturnType<typeof getPB>): HTMLElement {
     listRow("Watch last run", a.onWatchLast ?? null, { why: "Finish a run first.", hint: "V" }),
     listRow("Export last run", a.onExportLast, { why: "Finish a run first." }),
     loadReplayRow(a),
-    shared ? listRow("Share your last run", () => void shareWithToast({ url: runUrl(shared), title: `${a.map} · bunnyhop.lol` }, "Replay link copied")) : null,
+    shared ? listRow("Send or share last run", () => openSendRun({ run: { ...shared, mine: true } }), { detail: formatTime(shared.time) }) : null,
   );
   upDown(list);
   return h(
@@ -797,7 +822,7 @@ function helpTab(inRoom: boolean): HTMLElement {
       h(
         `table.keys-table${g.rows.some((r) => r.key) ? "" : ".no-keys"}`,
         null,
-        h("tbody", null, ...g.rows.map((r) => h("tr", null, h("th", null, r.what), h(`td.pp-help-cmd${(r.cmd ?? "").split(" ").length > 3 ? ".many" : ""}`, null, r.cmd ?? ""), h("td", null, r.key ? h("kbd", null, r.key) : "")))),
+        h("tbody", null, ...g.rows.map((r) => h("tr", null, h("th", null, r.what), h("td.pp-help-cmd", null, ...(r.cmd ?? "").split(/(?<=\|)/).flatMap((part, i) => (i ? [h("wbr"), part] : [part]))), h("td", null, r.key ? h("kbd", null, r.key) : "")))),
       ),
     );
   return h(
@@ -856,20 +881,20 @@ function pauseScreen(): HTMLElement {
   const restartKey = prefs.get().binds.restart[0];
   const inRoom = !!roomPresence();
   const bonuses = a?.bonuses ?? [];
-  const tabs: PauseTab[] = [...(inRoom ? ["server" as const] : []), "board", ...(a ? (["style", "replays"] as const) : []), "screen", "help"];
-  if (!S.pauseTab || !tabs.includes(S.pauseTab)) S.pauseTab = inRoom ? "server" : "board";
+  const tabs: PauseTab[] = [...(inRoom ? ["server" as const] : []), ...(a ? ["map" as const] : []), "board", ...(a ? ["replays" as const] : []), "screen", "help"];
+  if (!S.pauseTab || !tabs.includes(S.pauseTab)) S.pauseTab = tabs[0];
 
   // --- the panel: its tabs along the top, the tab below
   const labels: Record<PauseTab, string> = {
     server: "Server",
+    map: "This map",
     board: "Leaderboard",
-    style: bonuses.length ? "Style & bonus" : "Style",
     replays: "Replays",
     screen: "On screen",
     help: "Help",
   };
   // (The icons these had as rail rows.)
-  const tabIcons: Record<PauseTab, IconName> = { server: "server", board: "board", style: "diamond", replays: "play", screen: "hud", help: "help" };
+  const tabIcons: Record<PauseTab, IconName> = { server: "server", map: "diamond", board: "board", replays: "play", screen: "hud", help: "help" };
   const tabBar = h(
     "div.pp-tabs",
     { role: "tablist", "aria-label": "Panel" },
@@ -900,7 +925,11 @@ function pauseScreen(): HTMLElement {
     let content: HTMLElement | null = null;
     // (The tutorial: only its final course has a board; its main track, the lessons, is never submitted.)
     if (t === "board") content = a ? leaderboardPanel(a.map, selected, a.map === TUTORIAL_MAP ? TUTORIAL_BOARD : { tracks: [0, ...bonuses], track }) : null;
-    else if (t === "style" && a) content = styleTab(a, track);
+    else if (t === "map" && a)
+      content = pauseMap({
+        map: a.map, style: runStyle, track, board: a.map !== TUTORIAL_MAP || track > 0, next: !inRoom,
+        onFull: () => show("board"), onAllMaps: () => push("maps"), onPick: pickMap, side: styleColumn(a, track),
+      });
     else if (t === "replays" && a) content = replaysTab(a, pb);
     else if (t === "server") content = serverTab();
     else if (t === "screen") content = screenTab(a?.map);
@@ -959,6 +988,7 @@ function pauseScreen(): HTMLElement {
     feedback || inbox ? sep() : null,
     feedback || inbox ? h("div.rail-pair", null, feedback, inbox) : null,
     h("div.rail-fill", { "aria-hidden": "true" }),
+    lostSlot("pause"),
     home,
     exitGameShown() ? railItem("Exit game", () => void exitFromMenu(), { icon: "power" }) : null,
   );
@@ -966,6 +996,12 @@ function pauseScreen(): HTMLElement {
   rail.classList.add("hop-host");
   hopIndicator(rail, ".rail-item", { inset: 6, rest: () => rail.querySelector<HTMLElement>(".rail-item.primary") });
 
+  // Who made it, under its name (the index is in by now, so this is there at the first draw or right after it).
+  const author = h("p.pause-by");
+  void fetchMapIndex().then((maps) => {
+    const by = mapAuthor(maps.find((m) => m.name === map));
+    if (by) author.append(by);
+  });
   const left = h(
     "div.pause-rail",
     null,
@@ -974,8 +1010,9 @@ function pauseScreen(): HTMLElement {
       null,
       h("div.pause-top", null, wordmark("sm")),
       h("h2.pause-map", { title: map }, map),
-      // The style under the map name opens the Style tab ("how do you change the mode?"): the name is the way in.
-      h("p.pause-meta", null, S.tier !== undefined ? tierBadge(S.tier) : null, a ? h("button.pause-style", { type: "button", title: "Change style", onclick: () => show("style") }, `${track ? trackName(track) + " · " : ""}${styleLabel(runStyle)}`) : h("span", null, `${track ? trackName(track) + " · " : ""}${styleLabel(runStyle)}`), pb ? h("span.pause-pb", null, "PB ", h("b", null, formatTime(pb.time))) : null),
+      author,
+      // The style under the map name opens This map ("how do you change the mode?"): the name is the way in.
+      h("p.pause-meta", null, S.tier !== undefined ? tierBadge(S.tier) : null, a ? h("button.pause-style", { type: "button", title: "Change style", onclick: () => show("map") }, `${track ? trackName(track) + " · " : ""}${styleLabel(runStyle)}`) : h("span", null, `${track ? trackName(track) + " · " : ""}${styleLabel(runStyle)}`), pb ? h("span.pause-pb", null, "PB ", h("b", null, formatTime(pb.time))) : null),
     ),
     rail,
     // (Discord: players in rooms keep asking whether there is one; a quiet word next to Support, hidden without an invite.)
@@ -1124,7 +1161,7 @@ function loadingScreen(): HTMLElement {
     "section.loading",
     null,
     h("div.load-plate", { "aria-hidden": "true" }, h("div.load-plate-in", null, art, h("div.load-shade"))),
-    h("div.load-text", null, sub, title, h("div.load-row", null, stage, detail)),
+    h("div.load-text", null, hopLoader(), sub, title, h("div.load-row", null, stage, detail)),
     h("p.load-tip", null, tip()),
     bar,
     dot,
@@ -1148,6 +1185,7 @@ function startLeave(r: HTMLElement): { screens: string } | null {
   if (!old || old.classList.contains("loading") || reducedMotion()) return null;
   endLeave();
   const screens = [...r.classList].filter((c) => c.startsWith("screen-")).join(" ");
+  leapIntoMap(old);
   old.classList.add("menu-leave");
   old.inert = true;
   const b = document.body.classList;
@@ -1221,7 +1259,7 @@ export function revealGame(): void {
 const TIPS = [
   "The scroll wheel jumps too. Rebind it in Settings → Keys.",
   "The speedometer turns green while you gain speed. Smooth, synced strafes beat a fast mouse.",
-  "Your PB ghost races you on every attempt. Add the WR or any leaderboard run in Settings → Ghost.",
+  "Your PB ghost races you on every attempt. Add the WR or any leaderboard run in Settings → Ghosts & players.",
   "Type !cp for the checkpoint menu. A teleport or noclip makes the run practice until you restart.",
   "Sensitivity uses CS:S units, so your config value works as is.",
 ];
@@ -1332,7 +1370,7 @@ function playDaily(day: string, map: string, style?: string): void {
 }
 
 function playDailyNow(day: string, map: string, style?: string): void {
-  localStorage.setItem(LAST_MAP, map);
+  saveItem(LAST_MAP, map);
   dropRouteParams();
   const url = new URL(dailyPlayHref(day, map, style), location.origin);
   if (S.pickResolve) {
@@ -1387,25 +1425,29 @@ function saveProgress(): void {
   });
 }
 
+/** A run as your ghost: on the map being played at once, else that map (in the run's style) with the ghost loaded. */
+setRaceRunner((r) => {
+  const req: Extract<RaceRequest, { kind: "run" }> = { kind: "run", runId: r.runId, name: r.name, track: r.track, time: r.time };
+  document.querySelectorAll<HTMLDialogElement>("dialog[open]").forEach((d) => d.close());
+  if (S.inGame && S.actions?.map === r.map && (r.track > 0 || selectedStyle() === r.style)) {
+    requestRace(req);
+    menuToast(`Racing ${r.name}'s ghost`);
+    reset("pause");
+  } else if (!S.inGame) {
+    requestRace(req); // queued until the session starts listening
+    goToMap(r.map, r.style);
+  } else {
+    requestRaceAfterReload(req);
+    goToMap(r.map, r.style, { race: "1" });
+  }
+});
+
 function profileActions(): ProfileActions {
   return {
     play: (map, style) => goToMap(map, style),
     // Replay viewer (viewer/request.ts): opens in place on this map, else loads the run's map with the viewer open.
     watch: (r: RunCard) => openReplayViewer({ runId: r.runId }),
-    race: (r: RunCard, player: string) => {
-      const req: Extract<RaceRequest, { kind: "run" }> = { kind: "run", runId: r.runId, name: `${player} · ${formatTime(r.time)}`, track: r.track, time: r.time };
-      if (S.inGame && S.actions?.map === r.map) {
-        requestRace(req);
-        menuToast(`Racing ${player}'s ghost`);
-        reset("pause");
-      } else if (!S.inGame) {
-        requestRace(req); // queued until the session starts listening
-        goToMap(r.map, r.style);
-      } else {
-        requestRaceAfterReload(req);
-        goToMap(r.map, r.style, { race: "1" });
-      }
-    },
+    race: (r: RunCard, player: string) => raceRun({ runId: r.runId, map: r.map, style: r.style, track: r.track, time: r.time, name: player }),
     ranks: (scope) => openRanks(scope ?? "all"),
     toast: (m) => menuToast(m),
     // Guests: the account flow's entry point (ui/account.ts owns it; today that's linking Discord).
@@ -1475,7 +1517,8 @@ export function showHome(): Promise<string> {
   // /maps the map browser (/maps/<name> previewing that map), /servers the server browser; on top of the home screen.
   const route = routeFromUrl();
   if (route) {
-    if (route.screen !== "profile" && appLocation().pathname !== "/") history.replaceState(null, "", `/${appLocation().search}`);
+    if (route.screen === "maps") keepMapsUrl();
+    else if (route.screen !== "profile" && appLocation().pathname !== "/") history.replaceState(null, "", `/${appLocation().search}`);
     // ?support (the About page's link) is a one-off: dropped once the page is open.
     if (route.screen === "support") history.replaceState(null, "", "/");
     openRoute(route);
@@ -1508,6 +1551,20 @@ export interface LoadingView {
   notice(text: string | null, actions?: LoadAction[]): void;
 }
 
+/**
+ * A link the server has to answer before there is a map to load (a replay, a room, a lobby, a gauntlet): the loading
+ * screen, with what it waits for. showLoading or showError follows.
+ */
+export function showOpening(title: string): void {
+  setVisible(true);
+  reset("loading", true);
+  const l = S.loading!;
+  l.title.textContent = title;
+  l.stage.textContent = "Waiting for the server…";
+  l.bar.classList.add("indeterminate");
+  l.dot.classList.add("off");
+}
+
 export function showLoading(map: string): LoadingView {
   stopMenuWork();
   setVisible(true);
@@ -1531,7 +1588,7 @@ export function showLoading(map: string): LoadingView {
     if (m.author) l.sub.append(h("span.load-author", null, `by ${m.author}`));
   });
   // The name's landing (style.css .load-name), quietly.
-  if (fullMotion()) window.setTimeout(() => S.loading === l && uiSound("ui_land", 0.55), 640);
+  if (fullMotion()) window.setTimeout(() => S.loading === l && uiSound("map_open"), 640);
   // Tier on the loading screen, as coloured text ("T5 Very hard").
   void mapTier(map).then((t) => {
     S.tier = t;
@@ -1597,9 +1654,9 @@ export function setPauseMenuVisible(v: boolean): void {
 /**
  * Error screen: the sad bunny on a floor line, a plain title, the human sentence, then the raw cause (faint mono).
  * `actions` (map loads: Retry, Play without textures) come before the way back: "Back to maps" (`back: "maps"`, a map
- * that isn't there) or "Back to main menu".
+ * that isn't there) or "Back to main menu" ("none": the main menu can't show either, start.ts).
  */
-export function showError(title: string, detail: string, actions: LoadAction[] = [], o: { cause?: string; back?: "maps" | "home" } = {}): void {
+export function showError(title: string, detail: string, actions: LoadAction[] = [], o: { cause?: string; back?: "maps" | "home" | "none" } = {}): void {
   setVisible(true);
   sfx("ui_error");
   S.loading = null;
@@ -1617,7 +1674,7 @@ export function showError(title: string, detail: string, actions: LoadAction[] =
       h("h2", null, title),
       detail ? h("p", null, detail) : null,
       o.cause ? h("code.error-cause", null, o.cause) : null,
-      h("div.btn-row", null, ...actions.map((a) => h(a.primary ? "button.btn.primary" : "button.btn", { type: "button", onclick: () => a.onClick() }, a.label)), back),
+      h("div.btn-row", null, ...actions.map((a) => h(a.primary ? "button.btn.primary" : "button.btn", { type: "button", onclick: () => a.onClick() }, a.label)), o.back === "none" ? null : back),
     ),
   );
   window.setTimeout(() => bunny.react("jolt"), 260);

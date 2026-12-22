@@ -9,6 +9,7 @@ import { api } from "../api";
 import { h } from "../ui/dom";
 import "./inbox.css";
 import { nudge, ring, toast } from "../notify";
+import { lostCount } from "../social/lost-records";
 
 const POLL_MS = 60_000;
 
@@ -28,6 +29,9 @@ export function setInboxUnread(n: number): void {
   for (const l of [...listeners]) l(unread);
 }
 
+/** Something arrived over the social socket (a run, a challenge, a result): the badge goes up without a read. */
+export const bumpInbox = (): void => setInboxUnread(unread + 1);
+
 /** A menu is on screen and the player isn't playing. */
 function menuShowing(): boolean {
   const o = document.getElementById("overlay");
@@ -45,7 +49,8 @@ export function refreshInbox(force = false): Promise<void> {
     try {
       // The guest identity comes from the first api.me() (startup); without one the count is just 0.
       await api.me();
-      const n = await api.inboxUnread();
+      const { unread: n, lost } = await api.inboxCount();
+      lostCount(lost);
       const more = known && n > unread;
       known = true;
       setInboxUnread(n);
@@ -57,6 +62,12 @@ export function refreshInbox(force = false): Promise<void> {
     }
   })();
   return inflight;
+}
+
+/** Something changed on the server: asked for now if a menu shows, else when the next one opens (never while playing). */
+export function staleInbox(): void {
+  lastFetch = 0;
+  if (menuShowing()) void refreshInbox(true);
 }
 
 function ensureTimer(): void {

@@ -25,11 +25,12 @@ import type { GloveStyleId } from "../../loadout";
 import { crownGeometry } from "./crown";
 import { hatGeometry } from "./hats";
 import { backGeometry, backRigOf } from "./backs";
+import { wearFor } from "./wear";
 import { bunnyGeometry } from "./mesh";
 import { bunnyParts } from "./prebuild-parts";
 import type { PlainGeometry } from "./prebuild";
 
-type InMsg = { id: number; outfit: string | null; loadout: CosmeticLoadout; body: boolean; hat: boolean; crown: boolean; back?: boolean; glow: boolean } | { id: number; gunId: string; camo?: string | null } | { id: number; vm: [string, GloveStyleId][]; clouds: string[]; glow?: boolean };
+type InMsg = { id: number; outfit: string | null; loadout: CosmeticLoadout; body: boolean; hat: boolean; crown: boolean; back?: boolean; wear?: boolean; glow: boolean } | { id: number; gunId: string; camo?: string | null } | { id: number; vm: [string, GloveStyleId][]; clouds: string[]; glow?: boolean };
 const ctx = self as unknown as { onmessage: ((e: MessageEvent<InMsg>) => void) | null; postMessage(m: unknown, transfer: Transferable[]): void };
 
 function plain(g: THREE.BufferGeometry, transfer: Transferable[], glow = false): PlainGeometry {
@@ -100,7 +101,7 @@ ctx.onmessage = (e) => {
     const transfer: Transferable[] = [];
     let body: PlainGeometry | null = null;
     if (m.body) {
-      const g = bunnyGeometry(p.knife, p.glove, p.look, p.body, p.hood);
+      const g = bunnyGeometry(p.knife, p.glove, p.look, p.body, p.hood, p.print);
       ensureBunnyLayout(g); // BunnyModel.applyLook does this on the main thread; done here it's a no-op there
       body = plain(g, transfer, m.glow);
     }
@@ -109,7 +110,8 @@ ctx.onmessage = (e) => {
     if (hat) ensureHeadwear(hat);
     if (crown) ensureHeadwear(crown);
     const back = m.back && p.back ? backGeometry(p.back.id, p.back.fit) : null;
-    ctx.postMessage({ id: m.id, key: p.key, body, hat: hat && plain(hat, transfer, m.glow), crown: crown && plain(crown, transfer, m.glow), back: back && plain(back, transfer, m.glow), backRig: back && backRigOf(back) }, transfer);
+    const wear = m.wear && p.wear ? wearFor([p.wear.id], p.wear.fit) : null;
+    ctx.postMessage({ id: m.id, key: p.key, body, hat: hat && plain(hat, transfer, m.glow), crown: crown && plain(crown, transfer, m.glow), back: back && plain(back, transfer, m.glow), backRig: back && backRigOf(back), wear: wear && plain(wear.geo, transfer, m.glow), wearBones: wear && wear.bones }, transfer);
   } catch (err) {
     ctx.postMessage({ id: m.id, error: String(err) }, []);
   }

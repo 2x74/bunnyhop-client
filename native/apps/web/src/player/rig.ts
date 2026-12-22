@@ -233,7 +233,7 @@ class Builder {
     g.setAttribute("normal", new THREE.Float32BufferAttribute(this.N, 3));
     g.setAttribute("partColor", new THREE.Float32BufferAttribute(this.C, 3));
     g.setAttribute("accent", new THREE.Float32BufferAttribute(this.A, 1));
-    g.setAttribute("skinIndex", new THREE.Uint16BufferAttribute(this.SI, 4));
+    g.setAttribute("skinIndex", new THREE.Float32BufferAttribute(this.SI, 4)); // floats: player/bunny/builder.ts geometry()
     g.setAttribute("skinWeight", new THREE.Float32BufferAttribute(this.SW, 4));
     g.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, 36, 0), 46);
     return g;

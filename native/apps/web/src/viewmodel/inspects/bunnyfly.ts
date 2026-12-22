@@ -10,17 +10,17 @@
 // (state.offset y = -2 pinY when closed). Without the extra bones (state null) the clips still play the arm, finger
 // and whole-knife motion: the balisong just doesn't open.
 //
-// Hand: the fist keeps the safe handle with the thumb and the index; the middle, ring and little fingers let go while
-// the handles swing (the bite handle and the blade both swing out of the fist and back into it) and close again with a
-// squeeze. The wrist throws every swing: closing turns the parts one way round the pins, opening the other way, so the
-// wrist's flicks alternate with them.
+// Hand (knives/balisong.ts handFor): the fingers keep the safe handle and make way for the bite handle as it passes,
+// the thumb lifts off both while anything swings, the wrist throws every swing a little ahead of it. Closing turns the
+// parts one way round the pins, opening the other way.
 
 import { concat } from "../../player/bunny/rig";
-import { biteTurn, ease, flipClear, latchFree, swing } from "../knives/balisong";
+import { biteTurn, ease, flipClear, flipHand, handFor, latchFree, swing, type Flip } from "../knives/balisong";
 import { palmNormalLocal } from "../knives/bayonet";
 import { BFLY } from "../rig";
 import { openFinger, openThumb, presented, PRESENT, squeeze } from "./common";
-import { col, E, hop, track, Xf, type V3 } from "./kit";
+import { rotAbout } from "../math";
+import { bump, col, D2R, E, hop, track, Xf, type V3 } from "./kit";
 import { inspectSet, type InspectClip, type InspectCtx } from "./types";
 
 const X = new Xf();
@@ -36,8 +36,9 @@ function balisong(W: Float32Array, ctx: InspectCtx, blade: number, bite: number,
   const st = ctx.state;
   if (!st || st.angles.length < 3) return;
   st.angles[0] = blade;
-  st.angles[1] = bite;
-  st.angles[2] = latch;
+  // (What the hold has there is the idle's play on its way out: the trick takes over from it.)
+  st.angles[1] = Math.min(180, bite + st.angles[1]);
+  st.angles[2] = Math.min(180, latch + st.angles[2]);
   const closed = clamp01(blade / 180);
   const d = -BUNDLE * closed * closed * (3 - 2 * closed) - st.offset[1];
   if (Math.abs(d) > 1e-4) {
@@ -52,73 +53,78 @@ function balisong(W: Float32Array, ctx: InspectCtx, blade: number, bite: number,
  * off it (knives/balisong.ts flipClear): the parts swinging round the heel of the hand clear the palm.
  */
 const CLEAR = new Float32Array(12), KM = new Float32Array(12);
-function lift(W: Float32Array, ctx: InspectCtx, k: number): void {
+function lift(W: Float32Array, ctx: InspectCtx, k: number, off: number): void {
   if (k <= 0 || !ctx.knife) return;
-  flipClear(k, palmNormalLocal(ctx.knife), CLEAR);
+  flipClear(k, palmNormalLocal(ctx.knife), CLEAR, off);
   for (const i of ctx.arm.knife) {
     concat(W, i * 12, CLEAR, 0, KM, 0);
     W.set(KM, i * 12);
   }
 }
 
-/** Middle / ring / little fingers let go over [o, c] (the index and thumb keep the safe handle; `all` frees them too); the knife lifts off the palm with them. */
-function release(W: Float32Array, ctx: InspectCtx, t: number, spans: [number, number][], all = false): void {
+/** How far each finger opens to let the bite handle by, and the thumb to let everything by (of common.ts's open hand). */
+const WAY = { index: 0.78, middle: 0.82, ring: 0.92, pinky: 0.84, thumb: 0.68 };
+const HAND = flipHand();
+/**
+ * The hand through a flip: fingers, thumb and the knife's place in them. `free` (0..1): everything lets go as well, for
+ * a toss.
+ */
+function carry(W: Float32Array, ctx: InspectCtx, f: Flip, t: number, free = 0, closing = false): void {
+  const h = handFor(f, t, HAND);
+  if (h.lift < 1e-3 && h.thumb < 1e-3 && !free) return;
   const hf = ctx.arm.frame(W);
-  let k = 0, closing = false;
-  for (const [o, c] of spans) {
-    if (t >= o && t < c) k = Math.max(k, E.out((t - o) / 0.07));
-    else if (t >= c && t < c + 0.16) {
-      k = Math.max(k, 1 - squeeze((t - c) / 0.16));
-      closing = true;
-    }
-  }
-  if (!k) return;
-  if (!all) lift(W, ctx, k);
-  (["middle", "ring", "pinky"] as const).forEach((f) => openFinger(ctx, W, hf, f, k, undefined, undefined, 0, closing));
-  if (all) {
-    openFinger(ctx, W, hf, "index", k, undefined, undefined, 0, closing);
-    openThumb(ctx, W, hf, k, closing);
-  } else {
-    openFinger(ctx, W, hf, "index", k * 0.8, undefined, undefined, 0, closing);
-    // The thumb lifts off its base while the parts swing past it (the knife rides in the index's crook).
-    openThumb(ctx, W, hf, k * 0.7, closing);
-  }
+  lift(W, ctx, h.lift * (1 - free), 0.2 * h.lift * (1 - free) + 0.25 * h.open);
+  for (const k of ["index", "middle", "ring", "pinky"] as const) openFinger(ctx, W, hf, k, Math.max(h[k] * WAY[k], h.open * UNDER[k], free * AIR[k]), undefined, undefined, 0, closing);
+  openThumb(ctx, W, hf, Math.max(h.thumb * WAY.thumb, free * 0.62), closing);
 }
+/** The open hand under a toss: loose and a little cupped, ready to catch. */
+/** Under a roll: flat enough to pass over, the index still behind the pins. */
+const UNDER = { index: 0.7, middle: 0.95, ring: 0.98, pinky: 1 };
+const AIR = { index: 0.72, middle: 0.66, ring: 0.62, pinky: 0.64 };
 
 /** The presented arm, plus a roll / pitch, and the wrist: flex, and `turn` about the pin axis (deg, + = the opening way round). */
 function arm(W: Float32Array, ctx: InspectCtx, p: number, roll: number, pitch: number, flex: number, turn: number, shift: V3 = [0, 0, 0]): void {
   const s = PRESENT.shift;
-  ctx.arm.arm(W, PRESENT.roll * 0.7 * p + roll, PRESENT.pitch * p + pitch, PRESENT.yaw * p, [s[0] * p + shift[0], s[1] * p + shift[1], s[2] * p + shift[2]]);
+  // (Lower than the other knives' tricks: the parts swing a handle's length above the fist and stay in the picture.)
+  ctx.arm.arm(W, PRESENT.roll * 0.7 * p + roll, (PRESENT.pitch - 5) * p + pitch, PRESENT.yaw * p, [s[0] * p + shift[0], s[1] * p + shift[1], (s[2] - 0.9) * p + shift[2]]);
   // Wrist deviation turns the knife about its pin axis (~0.82 deg per deg on this hold).
   ctx.arm.wrist(W, flex, turn / 0.82);
 }
 
-/** A latch track: locked open until `off` (knocked off over 0.06 s), hanging free, swung home over [home, home + 0.08]. */
-function latchTrack(t: number, off: number, home: number, turn: (t: number) => number, closedHome?: [number, number]): number {
-  if (t < off) return 0;
-  const free = () => latchFree(t, turn);
-  if (t < off + 0.06) return ease(t, off, off + 0.06, 0, free());
-  if (closedHome && t >= closedHome[0] && t < closedHome[1]) {
-    // Locked across the closed bundle for a beat, then knocked off again.
-    const [a, b] = closedHome;
-    if (t < a + 0.08) return ease(t, a, a + 0.08, free(), 180);
-    if (t < b - 0.06) return swing(t, a, a + 0.08, 90, 180, 5);
-    return ease(t, b - 0.06, b, 180, free());
+/** The whole knife turns about the pinch, thumb and index on the pins (deg, + = the opening way round). */
+const PINCH: V3 = [0, 0, BFLY.pinZ - 1.9];
+const RM = new Float32Array(12);
+function rollAbout(W: Float32Array, ctx: InspectCtx, deg: number): void {
+  if (!(deg % 360)) return;
+  rotAbout([1, 0, 0], deg * D2R, PINCH, RM);
+  for (const i of ctx.arm.knife) {
+    concat(W, i * 12, RM, 0, KM, 0);
+    W.set(KM, i * 12);
   }
-  if (t < home) return free();
-  if (t < home + 0.08) return ease(t, home, home + 0.08, free(), 0);
+}
+
+/** A latch track: locked open until `off` (knocked off over 0.06 s), hanging free, swung home over [home, home + 0.08]. */
+function latchTrack(t: number, off: number, home: number, turn: (t: number) => number): number {
+  if (t < off) return 0;
+  if (t < off + 0.06) return ease(t, off, off + 0.06, 0, latchFree(t, turn));
+  if (t < home) return latchFree(t, turn);
+  if (t < home + 0.08) return ease(t, home, home + 0.08, latchFree(t, turn), 0);
   return swing(t, home, home + 0.08, 90, 0, 5);
 }
 
 // -------------------------------------------------------------------------------------------------
-// Flip Check (base): the latch knocked off, a basic closing (the blade swings down into the safe handle with the bite
-// handle riding on it, then the bite handle wraps round onto the closed blade), the closed bundle latched and turned
-// to show it, then a basic opening and the latch home; the hand turns the open knife to show its face.
+// Flip Check (base): the latch knocked off, a closing (the blade swings down into the safe handle with the bite handle
+// riding on it, the bite handle wraps round onto it), the closed bundle rolls once round the thumb and index, and the end
+// of the roll throws it open again; the latch home, and the hand turns the open knife to show its face.
 
 const FC = { len: 3.1, enter: 0.32, exit: 2.55, open: 0.55 };
-const fcBlade = (t: number) => (t < 1.5 ? swing(t, 0.46, 0.58, 0, 180) : swing(t, 1.78, 1.9, 180, 0));
-const fcBite = (t: number) => (t < 1.5 ? swing(t, 0.62, 0.74, 0, 180) : swing(t, 1.62, 1.74, 180, 0));
-const fcTurn = (t: number) => biteTurn(fcBlade(t), fcBite(t));
+const FC_FLIP: Flip = {
+  len: 2,
+  blade: (t) => (t < 1.2 ? swing(t, 0.42, 0.58, 0, 180) : swing(t, 1.52, 1.7, 180, 0)),
+  bite: (t) => (t < 1.0 ? swing(t, 0.53, 0.7, 0, 180) : swing(t, 1.38, 1.56, 180, 0)),
+  roll: (t) => 360 * E.io((t - 0.94) / 0.44),
+};
+const fcTurn = (t: number) => biteTurn(FC_FLIP.blade(t), FC_FLIP.bite(t)) + FC_FLIP.roll!(t);
 
 export const flipCheck: InspectClip = {
   id: "flip-check",
@@ -128,47 +134,50 @@ export const flipCheck: InspectClip = {
   exit: FC.exit,
   open: FC.open,
   cues: [
-    { t: 0.46, type: "flip" },
+    { t: 0.42, type: "flip" },
     { t: 0.58, type: "catch" },
-    { t: 0.74, type: "catch" },
-    { t: 1.62, type: "flip" },
-    { t: 1.74, type: "catch" },
-    { t: 1.9, type: "catch" },
+    { t: 0.7, type: "catch" },
+    { t: 1.0, type: "flip" },
+    { t: 1.56, type: "catch" },
+    { t: 1.7, type: "catch" },
   ],
   apply(W, t, ctx) {
     const p = presented(t, FC.enter, FC.exit, FC.len);
-    // Wrist throws: closing turns the parts the negative way, opening the positive way; each throw leads its swing.
-    const turn = -12 * hump(t, 0.4, 0.56) - 10 * hump(t, 0.56, 0.72) + 12 * hump(t, 1.56, 1.72) + 13 * hump(t, 1.72, 1.88) - 5 * hump(t, 1.88, 2.02);
-    const roll = track([[0.98, 0], [1.22, -48, E.io], [1.36, -48], [1.56, 0, E.io], [2.12, 0], [2.36, -70, E.io], [2.5, -70], [2.72, 0, E.io]])(t);
-    const settle = hump(t, 0.74, 0.9) + hump(t, 1.9, 2.06);
-    arm(W, ctx, p, roll, -3 * settle, 4 * settle, turn);
-    release(W, ctx, t, [[0.4, 0.8], [1.56, 1.92]]);
-    balisong(W, ctx, fcBlade(t), fcBite(t), latchTrack(t, 0.36, 1.96, fcTurn, [0.82, 1.56]));
+    const roll = track([[0.4, 0], [0.62, 8, E.io], [0.9, -14, E.io], [1.2, 10, E.io], [1.62, -4, E.io], [1.95, 0, E.io], [2.22, -68, E.io], [2.42, -72, E.io], [2.72, 0, E.io]])(t);
+    // The weight of it: the hand gives as the parts land, and rides up under the roll.
+    const land = bump(t, 0.68, 0.94) + 1.2 * bump(t, 1.68, 2.0), ride = hump(t, 0.9, 1.5);
+    arm(W, ctx, p, roll, -3.5 * land + 3 * ride, 6 * land - 5 * ride, handFor(FC_FLIP, t, HAND).throw, [0, 0, 0.5 * ride - 0.45 * land]);
+    carry(W, ctx, FC_FLIP, t);
+    balisong(W, ctx, FC_FLIP.blade(t), FC_FLIP.bite(t), latchTrack(t, 0.32, 1.78, fcTurn));
+    rollAbout(W, ctx, FC_FLIP.roll!(t));
   },
 };
 
 // -------------------------------------------------------------------------------------------------
-// Flip Flops (chain 1): basic closings and openings back to back, the handles clacking at each stop (hold F: it keeps
-// flipping); then the latch home.
+// Flip Flops (chain 1): closings and openings back to back, each throw picking up as the last one lands (hold F: it
+// keeps flipping); then the latch home.
 
-const FF = { len: 2.85, enter: 0.32, exit: 2.22, open: 0.6, t0: 0.44, P: 0.76, n: 2 };
+const FF = { len: 2.85, enter: 0.32, exit: 2.22, open: 0.6, t0: 0.44, P: 183 / 240, n: 2 };
 const ffEnd = FF.t0 + FF.P * FF.n;
 /**
  * One cycle's phase (s into it), or -1 outside the cycles. A cycle starts and ends at rest, open (every throw and its
  * bounces fit inside it), so the hold loop's seam is invisible.
  */
 const ffPh = (t: number) => (t >= FF.t0 && t <= ffEnd ? (t - FF.t0) % FF.P : -1);
-function ffBlade(t: number): number {
-  const u = ffPh(t);
-  if (u < 0) return 0;
-  return u < 0.4 ? swing(u, 0.06, 0.18, 0, 180) : swing(u, 0.5, 0.62, 180, 0);
-}
-function ffBite(t: number): number {
-  const u = ffPh(t);
-  if (u < 0) return 0;
-  return u < 0.33 ? swing(u, 0.2, 0.32, 0, 180) : swing(u, 0.36, 0.48, 180, 0);
-}
-const ffTurn = (t: number) => biteTurn(ffBlade(t), ffBite(t));
+const FF_FLIP: Flip = {
+  len: ffEnd + 0.2,
+  blade(t) {
+    const u = ffPh(t);
+    return u < 0 ? 0 : u < 0.4 ? swing(u, 0.03, 0.18, 0, 180) : swing(u, 0.47, 0.63, 180, 0);
+  },
+  bite(t) {
+    const u = ffPh(t);
+    return u < 0 ? 0 : u < 0.33 ? swing(u, 0.14, 0.3, 0, 180) : swing(u, 0.34, 0.5, 180, 0);
+  },
+};
+const ffTurn = (t: number) => biteTurn(FF_FLIP.blade(t), FF_FLIP.bite(t));
+/** The latch of a cycle: the same swing in each, from what the cycle before it left (the loop's seam). */
+const ffLatch = (t: number) => latchTrack(t, FF.t0 - 0.1, ffEnd + 0.04, ffTurn);
 
 export const flipFlops: InspectClip = {
   id: "flip-flops",
@@ -177,38 +186,47 @@ export const flipFlops: InspectClip = {
   enter: FF.enter,
   exit: FF.exit,
   open: FF.open,
-  loop: [FF.t0 + FF.P, FF.t0 + 2 * FF.P],
+  // (From rest to rest: past a cycle's last throw, before the hand starts on the next.)
+  loop: [FF.t0 + 0.61, FF.t0 + FF.P + 0.61],
   cues: Array.from({ length: FF.n }, (_, i) => FF.t0 + i * FF.P).flatMap((c) => [
-    { t: c + 0.06, type: "flip" as const },
+    { t: c + 0.03, type: "flip" as const },
     { t: c + 0.18, type: "catch" as const },
-    { t: c + 0.32, type: "catch" as const },
-    { t: c + 0.48, type: "catch" as const },
-    { t: c + 0.62, type: "catch" as const },
+    { t: c + 0.3, type: "catch" as const },
+    { t: c + 0.5, type: "catch" as const },
+    { t: c + 0.63, type: "catch" as const },
   ]),
   apply(W, t, ctx) {
     const p = presented(t, FF.enter, FF.exit, FF.len);
-    const u = ffPh(t);
-    // Each throw: the wrist leads its swing (closing negative, opening positive), a small pump between.
-    const turn = u < 0 ? 0 : -11 * hump(u, 0.02, 0.18) - 9 * hump(u, 0.16, 0.32) + 9 * hump(u, 0.33, 0.48) + 11 * hump(u, 0.47, 0.62) - 3 * hump(u, 0.62, 0.74);
-    const end = hump(t, ffEnd, ffEnd + 0.3);
-    arm(W, ctx, p, -8 * end, -3 * end, 5 * end, turn);
-    release(W, ctx, t, [[FF.t0 - 0.06, ffEnd + 0.02]]);
-    balisong(W, ctx, ffBlade(t), ffBite(t), latchTrack(t, FF.t0 - 0.08, ffEnd + 0.04, ffTurn));
+    const u = Math.max(0, ffPh(t)) / FF.P;
+    // The arm keeps time: it rolls into the closing and out of the opening, once a cycle.
+    const beat = Math.sin(2 * Math.PI * u) * Math.sin(Math.PI * u), sink = Math.sin(Math.PI * u) ** 2;
+    const end = bump(t, ffEnd - 0.1, ffEnd + 0.32);
+    arm(W, ctx, p, 9 * beat - 8 * end, 2.5 * beat - 3 * end, 5 * end - 4 * beat, handFor(FF_FLIP, t, HAND).throw, [0, 0, 0.35 * sink - 0.5 * end]);
+    carry(W, ctx, FF_FLIP, t);
+    balisong(W, ctx, FF_FLIP.blade(t), FF_FLIP.bite(t), ffLatch(t));
   },
 };
 
 // -------------------------------------------------------------------------------------------------
 // Aerial (chain 2, the cap): a quick closing in the hand, the closed bundle tossed up turning end over end; the
-// handles swing open in the air, and the open hand catches it by both handles, low enough to stay in view.
+// handles swing open in the air, and the hand gives under it as it lands, open, and closes on both handles.
 
-const AE = { len: 2.9, enter: 0.32, exit: 2.3, open: 9, toss: 0.72, catch: 1.32 };
-const aeBlade = (t: number) => (t < AE.toss ? swing(t, 0.44, 0.54, 0, 180) : ease(t, 0.86, 1.14, 180, 0));
-const aeBite = (t: number) => (t < AE.toss ? swing(t, 0.56, 0.66, 0, 180) : ease(t, 0.84, 1.1, 180, 0));
-const aeTurn = (t: number) => biteTurn(aeBlade(t), aeBite(t)) + (t > AE.toss && t < AE.catch ? aeTumble(t) : t >= AE.catch ? 360 : 0);
-/** One turn end over end, the opening way round, fastest at the top. */
-const aeTumble = (t: number) => 360 * E.io(clamp01((t - AE.toss - 0.02) / (AE.catch - AE.toss - 0.06)));
-const aeUp = (t: number) => hop(t, AE.toss, AE.catch, 6.5);
-const aeOut = (t: number) => (t <= AE.toss || t >= AE.catch ? 0 : 2.2 * Math.sin((Math.PI * (t - AE.toss)) / (AE.catch - AE.toss)));
+const AE = { len: 2.9, enter: 0.32, exit: 2.3, open: 9, toss: 0.76, catch: 1.36 };
+const AE_FLIP: Flip = {
+  len: 2,
+  blade: (t) => (t < AE.toss ? swing(t, 0.4, 0.54, 0, 180) : ease(t, 0.92, 1.2, 180, 0)),
+  bite: (t) => (t < AE.toss ? swing(t, 0.5, 0.65, 0, 180) : ease(t, 0.88, 1.14, 180, 0)),
+};
+/** In the hand only the closing: what the parts do in the air is not in its way. */
+const AE_HAND: Flip = { len: 1, blade: (t) => swing(t, 0.4, 0.54, 0, 180), bite: (t) => swing(t, 0.5, 0.65, 0, 180) };
+/** One turn end over end, the opening way round, as it left the hand: even, a little slower into the catch. */
+const aeTumble = (t: number) => {
+  const x = clamp01((t - AE.toss) / (AE.catch - AE.toss - 0.03));
+  return 360 * (x + 0.16 * Math.sin(Math.PI * x) * x * (1 - x) * 4 * 0.5);
+};
+const aeTurn = (t: number) => biteTurn(AE_FLIP.blade(t), AE_FLIP.bite(t)) + (t > AE.toss && t < AE.catch ? aeTumble(t) : t >= AE.catch ? 360 : 0);
+const aeUp = (t: number) => hop(t, AE.toss, AE.catch, 6.2);
+const aeOut = (t: number) => (t <= AE.toss || t >= AE.catch ? 0 : 2.4 * Math.sin((Math.PI * (t - AE.toss)) / (AE.catch - AE.toss)) ** 0.7);
 
 export const aerial: InspectClip = {
   id: "aerial",
@@ -219,22 +237,22 @@ export const aerial: InspectClip = {
   open: AE.open,
   free: [[AE.toss, AE.catch]],
   cues: [
-    { t: 0.44, type: "flip" },
+    { t: 0.4, type: "flip" },
     { t: 0.54, type: "catch" },
-    { t: 0.66, type: "catch" },
+    { t: 0.65, type: "catch" },
     { t: AE.toss, type: "spin" },
     { t: AE.catch, type: "catch" },
   ],
   apply(W, t, ctx) {
     const p = presented(t, AE.enter, AE.exit, AE.len);
-    const load = track([[0.6, 0], [0.7, 1, E.io], [0.76, -0.7, E.out], [0.96, 0, E.io]])(t);
-    const dip = Math.max(0, Math.exp(-(t - AE.catch) / 0.12) * Math.sin(Math.PI * clamp01((t - AE.catch) / 0.2))) * (t > AE.catch ? 1 : 0);
-    const roll = track([[1.62, 0], [1.86, -64, E.io], [1.98, -64], [2.2, 0, E.io]])(t);
-    const turn = -11 * hump(t, 0.4, 0.52) - 9 * hump(t, 0.52, 0.64);
-    arm(W, ctx, p, roll, 5 * load - 9 * dip, 10 * load + 10 * dip, turn, [0, 0, -0.7 * load - 0.8 * dip]);
-    release(W, ctx, t, [[0.4, 0.66]]);
-    release(W, ctx, t, [[AE.toss - 0.05, AE.catch + 0.02]], true);
-    balisong(W, ctx, aeBlade(t), aeBite(t), latchTrack(t, 0.36, AE.catch + 0.1, aeTurn));
+    // Down to load, up through the release, and the hand waits under it, then gives with it and comes back.
+    const load = track([[0.64, 0], [0.73, 1, E.io], [0.8, -0.8, E.out], [1.06, 0, E.io], [1.3, -0.3, E.io], [AE.catch, -0.2]])(Math.min(t, AE.catch)) * (t > AE.catch ? Math.max(0, 1 - (t - AE.catch) / 0.12) : 1);
+    const dip = t > AE.catch ? Math.exp(-(t - AE.catch) / 0.13) * Math.sin(Math.PI * clamp01((t - AE.catch) / 0.26)) * 1.5 : 0;
+    const roll = track([[1.66, 0], [1.9, -64, E.io], [2.06, -68, E.io], [2.36, 0, E.io]])(t);
+    arm(W, ctx, p, roll, 5 * load - 7 * dip, 10 * load + 9 * dip, t < AE.toss ? handFor(AE_HAND, t, HAND).throw : 0, [0, 0, -0.7 * load - 1.0 * dip]);
+    const free = t < AE.toss - 0.05 ? 0 : t < AE.catch - 0.02 ? E.io((t - AE.toss + 0.05) / 0.08) : 1 - squeeze((t - AE.catch + 0.02) / 0.17);
+    carry(W, ctx, AE_HAND, t < AE.toss ? t : 9, free, t > AE.catch - 0.02);
+    balisong(W, ctx, AE_FLIP.blade(t), AE_FLIP.bite(t), latchTrack(t, 0.32, AE.catch + 0.12, aeTurn));
     const up = aeUp(t), out = aeOut(t), a = t > AE.toss && t < AE.catch ? aeTumble(t) : 0;
     if (up || a) {
       // Turn about the knife's own pin axis (in hand coordinates), through the bundle.

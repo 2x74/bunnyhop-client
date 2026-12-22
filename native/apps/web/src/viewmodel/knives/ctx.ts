@@ -50,6 +50,8 @@ export interface SurfaceOpts {
   name?: string;
   /** Extra bone (short name) in first person; default Knife_Handle. */
   bone?: string;
+  /** How much of `bone` a grid point takes, 0..1 (the rest is the handle's): bristles that bend. Default 1. */
+  blend?: (i: number, k: number) => number;
   part?: Part;
   /** Blade coordinates per grid point: [along 0..1, across -1..1, edge 0..1] (PART.blade surfaces). */
   fin?: (i: number, k: number) => [number, number, number];
@@ -145,7 +147,13 @@ export class KnifeCtx {
   surface(rows: V3[][], o: SurfaceOpts): void {
     const m = rows.map((r) => r.map((p) => this.toModel(p)));
     const part = o.part ?? PART.none;
-    const W = this.weightOf(o.bone);
+    const W = this.weightOf(o.bone), H = this.weightOf(), blend = o.bone ? o.blend : undefined;
+    const weight = blend
+      ? (_: V3, i: number, k: number): Wt => {
+          const f = blend(i, k);
+          return f <= 0 ? H : f >= 1 ? W : [...H.map(([b, w]): [number, number] => [b, w * (1 - f)]), ...W.map(([b, w]): [number, number] => [b, w * f])];
+        }
+      : () => W;
     if (o.fin) {
       const map = new Map<string, Fin>();
       const key = (p: V3) => `${p[0].toFixed(4)},${p[1].toFixed(4)},${p[2].toFixed(4)}`;
@@ -167,7 +175,7 @@ export class KnifeCtx {
     }
     const out = o.out;
     const hf = o.fin ? null : this.hiltFin(rows, o, part);
-    this.b.surface(m, { paint: o.paint, weight: () => W, capStart: o.capStart, capEnd: o.capEnd, closed: o.closed, flat: o.flat, out: out ? (i, k) => this.D(out(i, k)) : undefined, fin: hf ?? undefined });
+    this.b.surface(m, { paint: o.paint, weight, capStart: o.capStart, capEnd: o.capEnd, closed: o.closed, flat: o.flat, out: out ? (i, k) => this.D(out(i, k)) : undefined, fin: hf ?? undefined });
     this.b.finish = null;
   }
 

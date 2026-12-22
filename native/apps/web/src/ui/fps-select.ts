@@ -5,7 +5,7 @@
 // (apps/web/test/fps-select.test.ts).
 
 import { h } from "./dom";
-import { row, uniqueId, type RowOpts } from "./controls";
+import { row, uniqueId, valued, type RowOpts } from "./controls";
 
 /** The "Custom…" entry's value (never stored). */
 export const FPS_CUSTOM = -1;
@@ -77,5 +77,6 @@ export function fpsSelect(label: string, get: () => number, set: (v: number) => 
   // Leaving the box applies a valid number and drops anything else.
   num.addEventListener("blur", () => !num.hidden && (apply() || close()));
   fill();
-  return row(label, h("div.fps-select", null, sel, num), o, sid);
+  const text = (v: number) => presets.find(([p]) => p === v)?.[1] ?? String(v);
+  return valued(row(label, h("div.fps-select", null, sel, num), o, sid), get, set, () => void (num.hidden && fill()), text, o.own);
 }

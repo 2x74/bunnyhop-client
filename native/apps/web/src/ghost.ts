@@ -5,7 +5,7 @@
 // Every ghost is a re-simulated replay (exact per-tick frames), so it starts on the exact tick your timer starts
 // (leaving the start zone), waits at its start line while you sit in the start zone, and keeps running to its own
 // finish after you finish. Each shows a name/time tag with a live delta (progress along its path, closest-pos.ts) and an
-// optional fading trail. The HUD split and speed difference use the primary ghost (Settings → Ghost → Compare with:
+// optional fading trail. The HUD split and speed difference use the primary ghost (Settings → Ghosts & players → Compare with:
 // by default PB, else WR, else custom).
 
 import * as THREE from "three";
@@ -112,7 +112,7 @@ export class Ghost {
   private sight = new TagSight(3000, 4500);
   /**
    * World line of sight for the tag (core traceRay). Null = no occlusion (menu background). The tag hides behind walls
-   * like other players' tags unless Settings -> Ghost -> Names through walls.
+   * like other players' tags unless Settings -> Ghosts & players -> Names through walls.
    */
   private sightTrace: SightTrace | null = null;
   /** World line of sight (tags) and the ground under the feet (planting on slopes, player/bunny/legs.ts). */
@@ -531,7 +531,11 @@ export class GhostManager {
     if (renderer) {
       const camera = this.camera ?? (this.camera = new THREE.PerspectiveCamera());
       void warmPrograms(renderer, g.root, camera, this.h.scene)
-        .then(() => (this.ghosts.get(k) === g ? drawWhileHidden(renderer, g.root, camera, this.h.scene) : undefined))
+        .then(() => {
+          if (this.ghosts.get(k) !== g) return;
+          noteStall("ghost-load"); // again: the compile above can outlast the stall log's lookback
+          return drawWhileHidden(renderer, g.root, camera, this.h.scene);
+        })
         .catch(() => {});
     }
     return g;

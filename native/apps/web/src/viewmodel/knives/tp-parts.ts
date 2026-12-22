@@ -115,7 +115,7 @@ export class PartPoser {
   /** The knife's own joint angles at model time `time` (its idle: the Whirligig's flicks; the Bunnyfly open). */
   baseAngles(time: number): number[] {
     const n = this.defs.length;
-    if (!this.st) this.st = { arm: { o: [0, 0, 0], a: [0, 0, 0] }, wrist: [0, 0, 0], offset: [0, 0, 0], local: null, angles: new Array(n).fill(0), show: 0, loosen: 0, lock: 0, thumb: [0, 0, 0], time: 0 };
+    if (!this.st) this.st = { arm: { o: [0, 0, 0], a: [0, 0, 0] }, wrist: [0, 0, 0], offset: [0, 0, 0], local: null, angles: new Array(n).fill(0), show: 0, loosen: 0, lock: 0, thumb: [0, 0, 0], thumbOff: 0, fingers: [0, 0, 0, 0], left: [0, 0, 0], rest: 0, play: 0, drawT: 0, drawW: 0, time: 0 };
     const st = this.st;
     for (let i = 0; i < n; i++) st.angles[i] = 0;
     st.time = time;

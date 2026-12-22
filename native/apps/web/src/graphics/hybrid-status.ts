@@ -7,3 +7,5 @@ export function publishHybridStatus(status:HybridStatus):void{
  current={...status};for(const node of nodes){if(!node.isConnected){nodes.delete(node);continue}node.textContent=`Traced lighting: ${current.reason}`;}
 }
 export function hybridStatusNode():HTMLElement{const node=document.createElement("p");node.className="set-note";node.textContent=`Traced lighting: ${current.reason}`;nodes.add(node);return node;}
+/** The page that showed `node` closed. */
+export const dropHybridStatusNode=(node:HTMLElement):boolean=>nodes.delete(node);

@@ -31,6 +31,14 @@ const BATCH_MAX_MS = 1200;
 const MAX_JITTER_MS = 120;
 /** How far past the newest sample we extrapolate before holding. */
 const MAX_EXTRAPOLATE_MS = 100;
+/** A batch this much later than the clock says is a sender that paused (menus stop its ticks): resync at once. */
+const PAUSED_MS = 750;
+/**
+ * A shorter pause: this many batches in a row, each later than the jitter delay can cover, so every one of them arrived
+ * after the player had already been drawn standing still. No network does that for long; the clock moves by the least
+ * late of them.
+ */
+const LATE_RUN = 5;
 const MAX_BUFFER = 96;
 
 export interface InterpState {
@@ -115,6 +123,9 @@ export class RemoteTrack {
   /** local ms - tick * TICK_MS, tracked at the fastest arrivals. */
   private offset: number | null = null;
   private jitter = 0;
+  /** Batches in a row later than MAX_JITTER_MS, and the least late of them. */
+  private lateRun = 0;
+  private lateLeast = 0;
   private lastArrival = 0;
   /** The sender's batch interval (ms): the first one measured, then smoothed. */
   private batch = BATCH_START_MS;
@@ -173,12 +184,16 @@ export class RemoteTrack {
       this.batchMeasured ||= span <= BATCH_MAX_MS;
     }
     const cand = now - newest.tick * TICK_MS;
-    if (this.offset === null || cand < this.offset || cand - this.offset > 750) {
-      // First data, a faster path, or the sender paused (menus stop its ticks): resync.
-      if (this.offset !== null && cand - this.offset > 750) this.jitter = 0;
-      this.offset = cand;
+    const late = this.offset === null ? 0 : cand - this.offset;
+    this.lateLeast = this.lateRun ? Math.min(this.lateLeast, late) : late;
+    this.lateRun = late > MAX_JITTER_MS ? this.lateRun + 1 : 0;
+    if (this.offset === null || late < 0) this.offset = cand; // first data, or a faster path
+    else if (late > PAUSED_MS || this.lateRun >= LATE_RUN) {
+      // The sender paused: its ticks start again that much later.
+      this.offset += late > PAUSED_MS ? late : this.lateLeast;
+      this.jitter = 0;
+      this.lateRun = 0;
     } else {
-      const late = cand - this.offset;
       this.jitter = this.jitter * 0.9 + late * 0.1;
       this.offset += late * 0.002; // slow drift toward the typical path (clock skew)
     }
@@ -324,6 +339,7 @@ export class RemoteTrack {
     this.buf = [];
     this.offset = null;
     this.jitter = 0;
+    this.lateRun = 0;
     this.batch = BATCH_START_MS;
     this.batchMeasured = false;
     this.lastRendered = null;

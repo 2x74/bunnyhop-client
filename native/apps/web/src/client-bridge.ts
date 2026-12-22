@@ -56,6 +56,8 @@ export interface ClientRunSummary {
   timeMs: number; ticks: number; tickRate: number;
   personalBest: boolean; verified: boolean; mode: ClientMode;
 }
+/** ready: installs on quit or restart. available / saved: this copy needs the player to download or open it in F10. */
+export interface ClientUpdate { state: string; version: string }
 export interface BunnyhopClient {
   version: 1;
   getCachedContent?: (sha256: string) => Promise<Uint8Array | null>;
@@ -75,8 +77,14 @@ export interface BunnyhopClient {
   /** The skies folder: the whole list now and after every change. Returns an unsubscribe. */
   onCustomSkies?: (listener: (skies: ClientSky[]) => void) => () => void;
   openSkiesFolder?: () => unknown;
-  /** Quits the app (0.2.6 and later), after the page has unloaded as on a window close. exit-game.ts. */
+  /** Quits the app (0.2.7 and later), after the page has unloaded as on a window close. exit-game.ts. */
   quit?: () => unknown;
+  /** The app looks after its own updates (0.2.7 and later): the site then only shows what the app reports (ui/app-update.ts). */
+  selfUpdates?: boolean;
+  /** The app's update: its state now and on every change. One listener, the last one set. Returns an unsubscribe. */
+  onUpdate?: (listener: (update: ClientUpdate) => void) => unknown;
+  /** Restart to update. False when nothing is ready or updates were paused since; the app then stays open. */
+  installUpdate?: () => Promise<boolean>;
 }
 declare global { interface Window { bunnyhopClient?: BunnyhopClient } }
 export function nativeClient(): BunnyhopClient | null {

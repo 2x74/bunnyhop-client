@@ -271,7 +271,7 @@ export class LiveKit {
     g.setAttribute("partColor", new THREE.Float32BufferAttribute(this.C, 3));
     g.setAttribute("accent", new THREE.Float32BufferAttribute(this.A, 1));
     g.setAttribute("finishUV", new THREE.Float32BufferAttribute(this.F, 4));
-    g.setAttribute("skinIndex", new THREE.Uint16BufferAttribute(this.SI.flatMap((b) => [b, 0, 0, 0]), 4));
+    g.setAttribute("skinIndex", new THREE.Float32BufferAttribute(this.SI.flatMap((b) => [b, 0, 0, 0]), 4)); // floats: player/bunny/builder.ts geometry()
     g.setAttribute("skinWeight", new THREE.Float32BufferAttribute(new Float32Array(n * 4).map((_, i) => (i % 4 === 0 ? 1 : 0)), 4));
     g.boundingSphere = new THREE.Sphere(new THREE.Vector3(), 64);
     return g;
@@ -287,7 +287,7 @@ export class LiveKit {
     g.setAttribute("gc", new THREE.Float32BufferAttribute(this.gC, 2));
     g.setAttribute("gk", new THREE.Float32BufferAttribute(this.gK, 3));
     g.setAttribute("gcol", new THREE.Float32BufferAttribute(this.gCol, 4));
-    g.setAttribute("skinIndex", new THREE.Uint16BufferAttribute(this.gSI.flatMap((b) => [b, 0, 0, 0]), 4));
+    g.setAttribute("skinIndex", new THREE.Float32BufferAttribute(this.gSI.flatMap((b) => [b, 0, 0, 0]), 4)); // floats: player/bunny/builder.ts geometry()
     g.setAttribute("skinWeight", new THREE.Float32BufferAttribute(new Float32Array(n * 4).map((_, i) => (i % 4 === 0 ? 1 : 0)), 4));
     g.boundingSphere = new THREE.Sphere(new THREE.Vector3(), 64);
     return g;

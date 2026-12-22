@@ -3,16 +3,18 @@
 // sync bar, keycaps and speed graph — at the positions of the player's HUD layout (prefs.hud.layout), with rem
 // computed by the same clamp() the page uses for that frame size. Also the intro title card and the outro card.
 
+import { drawWordmark, wordmarkWidth } from "../brand/canvas";
 import { countWord, formatDelta, splitLead } from "../hud/time-face";
 import { formatSpeedDiff } from "../closest-pos";
 import { anchorX, anchorY, hudPoints, hudRem, type HudElId, type HudPoint, type HudPlace, type KeysPrefs } from "../hud/layout";
 import { IN_BACK, IN_DUCK, IN_FORWARD, IN_JUMP, IN_MOVELEFT, IN_MOVERIGHT } from "../input";
 import { formatTime } from "../timer";
+import { HUD_FONT } from "../ui/fonts";
 import { prefs } from "../ui/settings";
 import { F_JUMPED, type RunData } from "./player";
 import { hudValues, previousJump, TURN_L, TURN_R, type HudValues } from "./hud";
 
-const FONT = `"Inter", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif`;
+const FONT = HUD_FONT;
 const MONO = `ui-monospace, "SF Mono", "JetBrains Mono", Menlo, Consolas, monospace`;
 const GAIN = "#4dff88";
 const LOSS = "#ff5d5d";
@@ -553,44 +555,10 @@ export interface CardInfo {
   } | null;
 }
 
-/** Brand logo mark (index.html wordmark path) in a 64-unit box. */
-function logo(g: G, x: number, y: number, s: number): void {
-  g.save();
-  g.translate(x, y);
-  g.scale(s / 64, s / 64);
-  g.strokeStyle = ACCENT;
-  g.lineWidth = 5.5;
-  g.lineCap = "round";
-  g.lineJoin = "round";
-  g.beginPath();
-  g.moveTo(8, 47);
-  g.quadraticCurveTo(14.5, 33, 21, 47);
-  g.quadraticCurveTo(29, 25, 37, 47);
-  g.quadraticCurveTo(46.5, 15, 56, 47);
-  g.stroke();
-  g.fillStyle = "#fff";
-  g.beginPath();
-  g.arc(56, 47, 4.5, 0, Math.PI * 2);
-  g.fill();
-  g.restore();
-}
-
 function wordmark(g: G, cx: number, y: number, px: number, alpha: number): void {
-  font(g, 800, px);
-  spaced(g, -0.035 * px);
-  const a = g.measureText("bunnyhop").width;
-  const b = g.measureText(".lol").width;
-  const lw = px * 1.35;
-  const total = lw + px * 0.3 + a + b;
-  const x = cx - total / 2;
   g.save();
   g.globalAlpha *= alpha;
-  logo(g, x, y - px * 1.05, lw);
-  g.textAlign = "left";
-  g.fillStyle = "#eef1f6";
-  g.fillText("bunnyhop", x + lw + px * 0.3, y);
-  g.fillStyle = ACCENT;
-  g.fillText(".lol", x + lw + px * 0.3 + a, y);
+  drawWordmark(g, cx - wordmarkWidth(px) / 2, y, px, { line: ACCENT, name: "#eef1f6" });
   g.restore();
 }
 

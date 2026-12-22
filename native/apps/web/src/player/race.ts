@@ -49,3 +49,20 @@ export function onRaceRequest(l: Listener): () => void {
   }
   return () => listeners.delete(l);
 }
+
+// --- "Race it" from anywhere (the inbox, a player's page, the friends list): menu.ts knows whether that is a ghost on the
+// map being played or a trip to another map.
+
+export interface RaceTarget {
+  runId: string;
+  map: string;
+  style: string;
+  track: number;
+  time: number;
+  /** Whose run ("maeson"). */
+  name: string;
+}
+
+let runner: ((t: RaceTarget) => void) | null = null;
+export const setRaceRunner = (f: (t: RaceTarget) => void): void => void (runner = f);
+export const raceRun = (t: RaceTarget): void => runner?.(t);

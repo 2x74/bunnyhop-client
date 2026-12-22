@@ -59,7 +59,7 @@ export async function syncSettings(user: User | null): Promise<void> {
     let first = true;
     prefs.watch(() => {
       if (first) return void (first = false);
-      if (applying) return;
+      if (applying || prefs.fromOtherTab) return; // (the tab that changed it uploads it)
       setLocalAt(Date.now());
       window.clearTimeout(timer);
       timer = window.setTimeout(() => void upload(), SAVE_DELAY_MS);

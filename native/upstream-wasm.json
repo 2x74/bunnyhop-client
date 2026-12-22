@@ -1,9 +1,9 @@
 {
   "schema": 1,
-  "status": "unpublished",
-  "commit": "3ff308f4bc587c210d7b366fa9ced88d2ca8843f",
+  "status": "published",
+  "commit": "64b983c1f245731f998f123f9efe4573557bcf1c",
   "toolchain": "1.100.0",
-  "url": "",
+  "url": "https://bunnyhop.lol/assets/bunnyhop_core-CylqiUpj.wasm",
   "sha256": "af2283277dbd1ecf6316f117c4ea5cbe0135e27ccea0fbfcae9e701b962a587d",
   "bytes": 1725542,
   "physics": 32,

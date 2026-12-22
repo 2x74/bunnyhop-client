@@ -6,6 +6,7 @@ import { api } from "../api";
 import { mouseFromPrefs } from "../mouse-settings";
 import { DEFAULT_PREFS, prefs } from "./settings";
 import { h } from "./dom";
+import { icon } from "./icons";
 import { range, toggle } from "./controls";
 import "./mouse-profile.css";
 import { dismissOutside } from "./dismiss";
@@ -26,7 +27,7 @@ export function mouseProfileEditor(saved: () => void = () => {}): void {
       : null,
     h("div.mouse-actions", null, h("button.btn.primary", { type: "button", onclick: close }, "Done")),
   );
-  dialog.append(h("header.acct-head", null, h("h2#mouse-title", null, "Mouse"), h("button.acct-close", { type: "button", "aria-label": "Close", onclick: close }, "×")), rows);
+  dialog.append(h("header.acct-head", null, h("h2#mouse-title", null, "Mouse"), h("button.acct-close", { type: "button", "aria-label": "Close", onclick: close }, icon("close"))), rows);
   dialog.addEventListener("close", () => (dialog.remove(), saved()));
   dialog.addEventListener("keydown", (e) => e.stopPropagation());
   dismissOutside(dialog, close);

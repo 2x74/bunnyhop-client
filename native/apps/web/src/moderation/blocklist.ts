@@ -41,6 +41,8 @@ export const SEVERE = [
  *   n?g + kill   the n-word glued to "kill" / "hate" ("n1g4kill4h").
  *   n + 2 digits + er   the gg masked with a doubled digit ("n44er", "n00er").
  *   f?gg?t       faggot without vowels ("fggt", "fggot", "faggt"); "Faggin", "Faggioli" and "Fagan" pass.
+ *   kkk          at the start of a word or after a word that goes in front of it ("joinkkk", "thekkk"), not at the end
+ *                of any word with its k held down ("im backkk", "okkk", "lookkk": 0.1.0).
  * Tests: apps/api/test/names.test.ts (must-block and must-allow lists).
  */
 export const SKELETONS: { re: RegExp; raw?: boolean }[] = [
@@ -49,7 +51,14 @@ export const SKELETONS: { re: RegExp; raw?: boolean }[] = [
   { re: /^n+[iy]?g+[aeu]+h?(?:k+i+l+|h+a+t+e)/ },
   { re: /^n(\d)\1[e3]r/, raw: true },
   { re: /f+[a4]?g{2,}[aeio]?t/ },
+  { re: /^(?:the|join|go|pro|hail|love|real|big|lil|mr|x+|im|iam)?k{3,}/ },
 ];
+/**
+ * Ordinary words that a WHOLE term's stretched letters would swallow: "wooop" and "wooops" are a cheer, not "wop" (which
+ * is still caught as typed, and stretched any other way).
+ */
+export const STRETCHED_OK = /^wo{3,}p+s*$/;
+
 /** Whole names (squeezed, lowercase letters) blocked on their own though fine as one word of several. */
 export const WHOLE_ONLY = ["niger"];
 
@@ -75,7 +84,6 @@ export const INSIDE: Record<Exclude<Category, "staff">, string[]> = {
     "retard", "spastic", "mongoloid",
     // abuse and hate
     "molest", "pedophil", "paedo", "incest", "zoophil", "bestiality", "necrophil", "holocaust", "holohoax", "zyklon", "rahowa",
-    "kkk",
   ],
 };
 

@@ -108,7 +108,7 @@ export class RemotePlayers {
   constructor(
     private scene: THREE.Scene,
     private you: () => number,
-    /** World line of sight (core traceRay): tags hide behind walls unless Settings -> Ghost -> Names through walls. */
+    /** World line of sight (core traceRay): tags hide behind walls unless Settings -> Ghosts & players -> Names through walls. */
     private trace: SightTrace | null = null,
     /** The live game's gun impacts (viewmodel/guns/presenter.ts): their shots' tracers. */
     private impacts: GunImpacts | null = null,

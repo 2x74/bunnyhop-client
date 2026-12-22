@@ -40,11 +40,16 @@ interface PoolMap {
   excluded: boolean;
   note: string | null;
   lastDay: string | null;
-  /** Only in Sundays' pool. */
-  sundays?: boolean;
+}
+/** A map the rule would take that the pick passes over, and why. */
+interface Skipped {
+  name: string;
+  tier: number | null;
+  runners: number;
+  wr: number | null;
+  why: string;
 }
 interface PoolRules {
-  tiers: number[];
   minRunners: number;
   maxRunners: number;
   minWr: number;
@@ -55,11 +60,12 @@ interface DailyAdmin {
   count: "all" | "entry";
   now: number;
   today: string;
-  rules: PoolRules & { sunday?: PoolRules; noRepeatDays: number; settleMinutes: number };
+  rules: { tiers: Record<string, PoolRules>; noRepeatDays: number; settleMinutes: number };
   /** The styles a day can be, Normal first. */
   styles: { id: string; name: string }[];
   days: Day[];
   pool: PoolMap[];
+  skipped: Skipped[];
 }
 
 const load = () => api<DailyAdmin>("/admin/daily");
@@ -186,9 +192,8 @@ function scheduleView(root: HTMLElement, a: DailyAdmin): void {
 }
 
 const wrLength = (s: number) => (s >= 120 ? `${Math.round(s / 60)} min` : `${s} s`);
-/** "Ranked tier 2 and 3 maps with 15 to 400 players and a record between 25 s and 90 s." */
-const ruleText = (r: PoolRules) =>
-  `Ranked tier ${r.tiers.join(" and ")} maps with ${r.minRunners} to ${r.maxRunners} players and a record between ${wrLength(r.minWr)} and ${wrLength(r.maxWr)}.`;
+/** "Tier 2: 15 to 400 players, record 25 s to 90 s." */
+const ruleText = (tier: string, r: PoolRules) => `Tier ${tier}: ${r.minRunners} to ${r.maxRunners} players, record ${wrLength(r.minWr)} to ${wrLength(r.maxWr)}.`;
 
 function poolView(root: HTMLElement, a: DailyAdmin): void {
   const r = a.rules;
@@ -196,7 +201,7 @@ function poolView(root: HTMLElement, a: DailyAdmin): void {
     h(
       "tr",
       { class: m.excluded ? "retired" : "" },
-      h("td", null, mapLine(m.name, { tier: m.tier }), m.sundays ? h("div", { class: "faint" }, "Sundays only") : null),
+      h("td", null, mapLine(m.name, { tier: m.tier })),
       h("td", { class: "num" }, n(m.runners)),
       h("td", { class: "num" }, secs(m.wr)),
       h("td", null, m.lastDay ?? h("span", { class: "faint" }, "Never")),
@@ -232,11 +237,20 @@ function poolView(root: HTMLElement, a: DailyAdmin): void {
       h(
         "span",
         { class: "sub" },
-        `${ruleText(r)}${r.sunday ? ` Sundays: ${ruleText(r.sunday).toLowerCase()}` : ""} Maps with strafe in the name are left out. A map isn't picked again for ${r.noRepeatDays} days, and never while it is in the week's gauntlet.`,
+        `Each week: four tier 2 days, tier 1 on Wednesday and Sunday, and one tier 3 day that moves. ${Object.entries(r.tiers).map(([t, x]) => ruleText(t, x)).join(" ")} Strafe maps are left out. A map isn't picked again for ${r.noRepeatDays} days, and never while it is in the week's gauntlet.`,
       ),
       h("div", { class: "tools" }, h("a", { class: "btn", href: "#/daily" }, "Schedule")),
     ),
     table(["Map", ["Players", "num"], ["Record", "num"], "Last daily", "", ""], sorted.map(row), "No map fits the pool."),
+    ...(a.skipped.length
+      ? [
+          h("h3", null, `Left out, ${plural(a.skipped.length, "map")}`),
+          table(
+            ["Map", ["Players", "num"], ["Record", "num"], "Why"],
+            [...a.skipped].sort((x, y) => y.runners - x.runners).map((m) => h("tr", null, h("td", null, mapLine(m.name, { tier: m.tier })), h("td", { class: "num" }, n(m.runners)), h("td", { class: "num" }, secs(m.wr)), h("td", null, m.why[0].toUpperCase() + m.why.slice(1)))),
+          ),
+        ]
+      : []),
   );
 }
 

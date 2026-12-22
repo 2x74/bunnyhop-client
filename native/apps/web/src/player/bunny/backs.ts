@@ -22,6 +22,7 @@
 // (hat-detail.ts materials, by colour); its motion's pivots and axis ride on geometry.userData.backRig (BackRig), set
 // as uniforms by BunnyModel.
 
+import { hopMark } from "./hop-mark";
 import * as THREE from "three";
 import { add, Builder, cross, dot, frame, hat, indexExact, len, lerp3, mixW, norm, ring, scale, smoothstep, sub, type Paint, type Wt } from "./builder";
 import { rig, type V3 } from "./rig";
@@ -31,6 +32,7 @@ import { ensureHeadwear } from "../hat-detail";
 import type { BackKind, BackRig } from "../back-fx";
 import { CAPE_ITEM, CAPE_LENGTH, capeLengthOf, MEDAL_DEFAULT, MEDAL_ITEM, medalCodeOf, medalOf, ROBE_ITEM } from "../../progression";
 import { buildRobe } from "./robe";
+import { airMail, lifeRing, seedling, type SetBack } from "./set-items";
 
 const fixed = (color: number): Paint => ({ code: 0, color });
 /** The colourway's accent, tagged with a colour that picks its material (hat-detail.ts) and is never drawn. */
@@ -51,6 +53,13 @@ export const BACK_KIND: Readonly<Record<string, BackKind>> = {
   "back-jetpack": "jet",
   "back-blade": "blade",
   "back-pinwheel": "pinwheel",
+  // (The snail's eyes trail like the pack's leaves; the block gives on a takeoff like the pack.)
+  "back-snail": "pack",
+  "back-spare-block": "pack",
+  // (The seedling's leaves trail like the pack's; the ring and the envelope give a little on a takeoff.)
+  "back-sprout": "pack",
+  "back-buoy": "pack",
+  "back-post": "pack",
   [ROBE_ITEM]: "robe",
   [MEDAL_ITEM]: "medal",
 };
@@ -120,8 +129,15 @@ export const BACK_FITS: Readonly<Record<string, { up: BackPlace; down?: BackPlac
   "back-jetpack": { up: { at: [0, 47.6], s: 1.22 }, down: { at: [0, 40.8], s: 1.22 }, tail: { at: [0, 40.6], s: 1.22 } },
   "back-blade": { up: { at: [8.6, 37.4], s: 1.25 }, down: { at: [8.6, 37.4], s: 1.25, off: 3.0 }, to: [-8.4, 61.8] },
   "back-pinwheel": { up: { at: [7.4, 46.5], s: 1.14 }, to: [10.9, 73.4] },
+  "back-snail": { up: { at: [-1.6, 53.4], s: 1 }, down: { at: [0, 44.4], s: 1 }, tail: { at: [0, 43.6], s: 1 } },
+  "back-spare-block": { up: { at: [0, 53.2], s: 1 }, down: { at: [0, 45.4], s: 1 }, tail: { at: [0, 44.6], s: 1 } },
+  // v0.1.0 (set-items.ts): drawn at full size on the standard back; the anchor is where their middle goes. With the hood
+  // down they hang under it and off the ears (`off`).
+  "back-sprout": { up: { at: [0, 49], s: 1 }, down: { at: [0, 43.4], s: 1 }, tail: { at: [0, 42.6], s: 1 } },
+  "back-buoy": { up: { at: [0, 51.5], s: 1 }, down: { at: [0, 46.4], s: 1 }, tail: { at: [0, 45.8], s: 1 } },
+  "back-post": { up: { at: [0, 51], s: 1 }, down: { at: [0, 45.8], s: 1 }, tail: { at: [0, 45], s: 1 } },
   // The Robe (robe.ts): the neck edge's height. The rest of its cut is taken from the build's own torso and arms.
-  [ROBE_ITEM]: { up: { at: [0, 63.6], s: 1 } },
+  [ROBE_ITEM]: { up: { at: [0, 64.6], s: 1 }, down: { at: [0, 63.6], s: 1 } },
   // The Daily Medal hangs on the CHEST: the disc's middle, over the drawstrings' ends (it hides their tips). The hood
   // and a ponytail are on the other side of the body, so it has one place; `to` is where its ribbon comes out from
   // under the hood on each side ([x, z]).
@@ -182,6 +198,9 @@ function ctxFor(f: BackFit): Ctx {
     k: () => 0,
   };
 }
+
+/** The hoodie's skin weights at a point, for things worn on it that aren't back items (wear.ts). */
+export const torsoSkin = (): ((p: V3) => Wt) => ctxFor({ profile: "a", hood: "up" }).W;
 
 /** An item's place and size for this fit (BACK_FITS): its hood-down or ponytail place where it has one. */
 function fitOf(c: Ctx, id: string): { x: number; z: number; x2: number; z2: number; s: number; off: number; tilt: number } {
@@ -495,6 +514,8 @@ function cape(f: BackFit): THREE.BufferGeometry {
   const turned = (u: number, s: number) => G * smoothstep(0.84, 1, Math.abs(u)) * smoothstep(0.3, 0.9, s);
   // Below the hoodie's hem there is no back to lie on: the cape hangs clear behind the legs.
   const Z_BODY = 36;
+  // Held flat it still clears the hoodie's print (mesh.ts: its top is at 55, 0.19 off the cloth at most).
+  const over = (z: number) => (c.down ? 0.24 * (1 - smoothstep(54.9, 56, z)) : 0);
   /** The sheet at (u, s), its edges not turned. */
   const sheet = (u: number, s: number): V3 => {
     const top = topAt(u);
@@ -502,7 +523,7 @@ function cape(f: BackFit): THREE.BufferGeometry {
     const z = top[2] + (hemZ(u) - top[2]) * s;
     // d: how far down, in short capes (1 = where the short cape ends).
     const d = s * L, d1 = Math.min(1, d);
-    const back = z >= Z_BODY ? c.on(Math.max(-HIP, Math.min(HIP, x)), z, OFF)[0][1] : -1e9;
+    const back = z >= Z_BODY ? c.on(Math.max(-HIP, Math.min(HIP, x)), z, OFF + over(z))[0][1] : -1e9;
     // Below the shoulder blades it hangs straight, a little further out toward the hem, its sides curling in.
     const hang = yHang + 0.5 + 1.1 * d1 + 0.4 * (d - d1) - 2.0 * Math.pow(Math.abs(u), 3) * (0.3 + 0.7 * d1) * (1 - 0.6 * G);
     const hung = Math.max(back, top[1] + (Math.max(back, hang) - top[1]) * smoothstep(0, 0.3, d));
@@ -546,29 +567,17 @@ function cape(f: BackFit): THREE.BufferGeometry {
     b.surface(inner, { closed: false, paint: () => IVORY_SHADE, weight: W, out: (i, k) => scale(NRM[i][k], -1) });
     for (const k of [0, K]) b.surface(ss.map((_, i) => [outer[i][k], inner[i][k]]), { closed: false, paint: () => IVORY, weight: W, out: () => [us[k], 0, 0] });
     b.surface(us.map((_, k) => [outer[ROWS][k], inner[ROWS][k]]), { closed: false, paint: () => IVORY, weight: W, out: () => [0, 0, -1] });
-    // The hop mark (mesh.ts arc: three growing hops and a dot, in its 64 x 64 box), sewn on a little right of the
-    // middle, between the shoulder blades and the hips at any length.
-    const SU = 0.024, SS = 0.0084, U0 = 0.04, S0 = 0.52;
-    const on = (px: number, py: number, off: number): V3 => {
-      const u = U0 - (px - 32) * SU, sdown = (S0 + (py - 31) * SS) / L;
-      return add(cloth(u, sdown), scale(normalAt(u, sdown), off));
-    };
-    const quads: [number, number][][] = [[[8, 47], [14.5, 33], [21, 47]], [[21, 47], [29, 25], [37, 47]], [[37, 47], [46.5, 15], [56, 47]]];
-    const pts: [number, number][] = [];
-    for (const [q0, q1, q2] of quads)
-      for (let i = pts.length ? 1 : 0; i <= 10; i++) {
-        const t = i / 10;
-        pts.push([(1 - t) * (1 - t) * q0[0] + 2 * (1 - t) * t * q1[0] + t * t * q2[0], (1 - t) * (1 - t) * q0[1] + 2 * (1 - t) * t * q1[1] + t * t * q2[1]]);
-      }
-    const HALF = 2.5;
-    const edge = (sgn: number) => pts.map(([x, y], i) => {
-      const [nx, ny] = pts[Math.min(pts.length - 1, i + 1)], [qx, qy] = pts[Math.max(0, i - 1)];
-      const l = Math.hypot(nx - qx, ny - qy) || 1;
-      return on(x - ((ny - qy) / l) * HALF * sgn, y + ((nx - qx) / l) * HALF * sgn, 0.09);
-    });
-    b.surface([edge(1), edge(-1)], { closed: false, paint: () => IVORY, weight: W, out: () => [0, 1, 0] });
-    const dot: V3[][] = [0, 0.5, 1].map((r) => Array.from({ length: 12 }, (_, k) => on(57.5 + 4.6 * r * Math.cos((k / 12) * Math.PI * 2), 47 + 4.6 * r * Math.sin((k / 12) * Math.PI * 2), 0.11)));
-    b.surface(dot, { closed: true, paint: () => IVORY, weight: W, out: () => [0, 1, 0] });
+    // The mark (hop-mark.ts), sewn on a little right of the middle, between the shoulder blades and the hips at any length.
+    const SU = 0.024, SS = 0.0084, U0 = 0.04, S0 = 0.52, SIZE = 50;
+    const m = hopMark((x, y, ball) => {
+      const u = U0 - x * SIZE * SU, sdown = (S0 + (9 - y * SIZE) * SS) / L;
+      // On the cloth as drawn: its flat faces stand proud of the curve in places, and would show through the mark.
+      const p = cloth(u, sdown), k = ((u + 1) * K) / 2, i = sdown * ROWS, k0 = Math.min(K - 1, Math.floor(k)), i0 = Math.min(ROWS - 1, Math.floor(i));
+      const face = lerp3(lerp3(outer[i0][k0], outer[i0][k0 + 1], k - k0), lerp3(outer[i0 + 1][k0], outer[i0 + 1][k0 + 1], k - k0), i - i0);
+      return add([p[0], Math.max(p[1], face[1]), p[2]], scale(normalAt(u, sdown), ball ? 0.18 : 0.16));
+    }, 6);
+    for (const a of m.arches) b.surface(a, { closed: false, paint: () => IVORY, weight: W, out: () => [0, 1, 0] });
+    b.surface(m.ball, { closed: true, paint: () => IVORY, weight: W, out: () => [0, 1, 0] });
   });
   // (The collar, cord and clasp sit on the shoulders: they take no cloth motion's hang, only its top's.)
   part(c, { code: 3 }, () => {
@@ -1181,7 +1190,125 @@ function wings(f: BackFit): THREE.BufferGeometry {
   return finish(c, { pivot: [xr, p0[1], zr], axis: [0, 0, 1] });
 }
 
+/**
+ * Passenger: a snail that got on somewhere around the second map and has not been told. It climbs the hoodie toward the
+ * shoulder, shell and all, its eyes blown flat by the wind and springing up again whenever there is none.
+ */
+function snail(f: BackFit): THREE.BufferGeometry {
+  const c = ctxFor(f), { b } = c;
+  const SKIN = fixed(0xa7a183), FOOT = fixed(0x7d7860), SHELL = fixed(0xc8752a), BAND = fixed(0xf2d9a8), DEEP = fixed(0x7c431a), INK = fixed(0x161117);
+  const F = fitOf(c, "back-snail");
+  // Its way up the back: a little over to the left as it goes.
+  const lean = norm([0.3, 0, 1]);
+  const on = (s: number, off: number, side = 0): [V3, V3] => c.on(F.x + lean[0] * s + lean[2] * side, F.z + lean[2] * s - lean[0] * side, off);
+  const W0 = c.W(on(0, 0)[0]), W = () => W0;
+  c.k = () => 0.35;
+  // The body: flat to the hoodie, a tail that thins out, the neck lifting off toward the head.
+  const spine: [number, number, number, number][] = [[-7.4, 0.12, 0.3, 0.15], [-6.0, 0.35, 1.1, 0.45], [-3.6, 0.6, 1.75, 0.75], [-0.6, 0.8, 2.0, 0.95], [2.4, 0.95, 1.95, 1.05], [4.6, 1.35, 1.7, 1.15], [6.1, 2.15, 1.45, 1.25], [7.2, 3.1, 1.35, 1.3], [8.0, 3.75, 1.1, 1.05], [8.5, 4.05, 0.45, 0.45]];
+  const mid = spine.map(([s, off]) => on(s, off)[0]);
+  const rows = spine.map(([s, , hw, hh], i) => { const n = on(s, 0)[1], d = norm(sub(mid[Math.min(mid.length - 1, i + 1)], mid[Math.max(0, i - 1)])), u = norm(cross(n, d)); return ring(mid[i], u, norm(cross(d, u)), hw, hh, 14, 2.2); });
+  b.surface(rows, { paint: (i, k) => (i < 5 && Math.sin(((k + 0.5) / 14) * Math.PI * 2) < -0.2 ? FOOT : SKIN), weight: W, capEnd: SKIN });
+  // The shell: a tube wound in on itself, standing on the body and lying over to one side so its spiral shows from
+  // behind as well as from beside.
+  const [seat, n] = on(-1.0, 1.2), up = norm(sub(on(1, 0)[0], on(-1, 0)[0])), across = norm(cross(up, n));
+  const ax = norm(add(scale(n, 0.62), scale(across, -0.78))), e1 = norm(sub(up, scale(ax, dot(up, ax)))), e2 = cross(ax, e1);
+  const TURNS = 2.55, M = 46, R0 = 3.6, T0 = 2.35, hub = add(seat, add(add(scale(n, 3.3), scale(across, 2.0)), scale(up, 0.9)));
+  // Turned so its mouth runs down into the body.
+  let turn = 0, best = -9;
+  for (let a = 0; a < 6.28; a += 0.05) { const m = -Math.sin(a) * -dot(e1, n) + Math.cos(a) * -dot(e2, n) + 0.75 * Math.cos(a) * dot(e1, up) - 0.3 * (Math.cos(a) * dot(e1, n) + Math.sin(a) * dot(e2, n)); if (m > best) (best = m), (turn = a); }
+  const path: V3[] = [], rad: number[] = [];
+  for (let i = 0; i <= M; i++) {
+    const t = i / M, k = Math.exp(-0.95 * (1 - t) * TURNS), a = (t - 1) * TURNS * Math.PI * 2 + turn;
+    path.push(add(hub, add(add(scale(e1, Math.cos(a) * R0 * k), scale(e2, Math.sin(a) * R0 * k)), scale(ax, (1 - k) * 1.35)))), rad.push(T0 * k * (t > 0.97 ? 1.06 : 1));
+  }
+  const shell = path.map((p, i) => { const d = norm(sub(path[Math.min(M, i + 1)], path[Math.max(0, i - 1)])), v = norm(sub(ax, scale(d, dot(ax, d)))); return ring(p, cross(v, d), v, rad[i], rad[i], 12, 2); });
+  b.surface(shell, { paint: (i, k) => (i > M - 2 ? DEEP : k === 1 || k === 2 ? BAND : k === 5 || k === 0 ? DEEP : SHELL), weight: W, capEnd: DEEP });
+  // The eyes, each at the end of a stalk; a pair of short feelers under them.
+  const head = mid[7], hn = on(7.2, 0)[1], hu = norm(cross(hn, lean)), look = norm(add(scale(lean, 0.8), scale(hn, 0.75)));
+  const L = 4.3, root = add(head, scale(look, 0.8));
+  for (const e of [1, -1]) {
+    const from = add(root, scale(hu, e * 0.6)), dir = norm(add(look, scale(hu, e * 0.34)));
+    part(c, { w: (p) => clamp01(dot(sub(p, root), look) / L), k: () => 0.35 }, () => {
+      b.tube([from, add(from, scale(dir, L * 0.5)), add(from, scale(dir, L))], (i) => [0.42, 0.3, 0.28][i], 7, hn, () => SKIN, W, false);
+      const tip = add(from, scale(dir, L + 0.25));
+      b.surface(b.ellipsoidRows(tip, [0.78, 0.78, 0.78], dir, hu, 10, 6), { paint: () => BAND, weight: W });
+      b.surface(b.ellipsoidRows(add(tip, scale(dir, 0.2)), [0.66, 0.66, 0.66], dir, hu, 8, 3, 0, 1.0), { paint: () => INK, weight: W });
+    });
+    b.tube([add(mid[8], scale(hu, e * 0.5)), add(mid[8], add(scale(hu, e * 0.85), scale(lean, 1.35)))], (i) => [0.28, 0.16][i], 6, hn, () => SKIN, W);
+  }
+  return finish(c, { pivot: root, axis: look });
+}
+
+/**
+ * Spare Block: a bhop block of one's own, for when the mapper left one out. A slab in the sort of cream and amber such
+ * blocks are, on two leather straps, with the two muddy footprints it has had so far. It sinks a little when stood on.
+ */
+function spareBlock(f: BackFit): THREE.BufferGeometry {
+  const c = ctxFor(f), { b } = c;
+  const TOP = fixed(0xf4f1ea), RIM = fixed(0xe39a2b), SIDE = fixed(0x2b3040), UNDER = fixed(0x23262d), LEATHER = fixed(0x7a5536);
+  const MUD = fixed(0x8e6b3e);
+  const F = fitOf(c, "back-spare-block"), HW = 6.9, HH = 5.7, T = 3.3;
+  const [p0] = c.on(0, F.z, 0), W0 = c.W([0, p0[1], F.z]), W = () => W0;
+  const N: V3 = norm([0, 1, 0.05]), ROLL = 0.1;
+  const u: V3 = [Math.cos(ROLL), 0, Math.sin(ROLL)], v = cross(u, N).map((x) => -x) as V3;
+  const vv = v[2] > 0 ? v : scale(v, -1);
+  const C = add(p0, scale(N, 0.75 + T / 2));
+  const at = (x: number, y: number, off: number): V3 => add(C, add(add(scale(u, x), scale(vv, y)), scale(N, off)));
+  c.k = (p) => (p[1] < p0[1] + 0.6 ? 0 : 0.8);
+  // The slab, its edge chamfered, an amber line let in round the top.
+  const outline = (hw: number, hh: number, r: number): V3[] => [[1, 1], [-1, 1], [-1, -1], [1, -1]].flatMap(([sx, sy], q) => [0, 1, 2].map((i) => { const a = (q + i / 2) * (Math.PI / 2); return at(sx * (hw - r) + Math.cos(a) * r, sy * (hh - r) + Math.sin(a) * r, 0); }));
+  plate(b, outline(HW, HH, 0.7), N, T, 0.3, { face: RIM, back: UNDER, bevel: SIDE, rim: SIDE }, W);
+  plate(b, outline(HW - 0.95, HH - 0.95, 0.4).map((p) => add(p, scale(N, T / 2 - 0.02))), N, 0.34, 0.1, { face: TOP, bevel: TOP, rim: SHADE_OF_TOP }, W);
+  // Two hind feet, long, side by side and not quite level: heel, and three toes.
+  const spot = (x: number, y: number, rx: number, ry: number, tilt: number) => {
+    const cs = Math.cos(tilt), sn = Math.sin(tilt), K = 14, top = T / 2 + 0.19, m = at(x, y, top);
+    for (let k = 0; k < K; k++) {
+      const q = (j: number): V3 => { const a = (j / K) * Math.PI * 2, ex = Math.cos(a) * rx, ey = Math.sin(a) * ry; return at(x + ex * cs - ey * sn, y + ex * sn + ey * cs, top); };
+      b.tri(m, q(k), q(k + 1), N, N, N, MUD, W0, W0, W0);
+    }
+  };
+  for (const [x, y, t] of [[-2.35, -1.05, -0.2], [2.0, 1.0, -0.28]]) {
+    spot(x, y - 0.6, 1.05, 2.2, t);
+    for (const [dx, dy, r] of [[-1.0, 1.95, 0.44], [0, 2.4, 0.5], [1.0, 1.95, 0.44]]) spot(x + dx * Math.cos(t) - dy * Math.sin(t), y + dx * Math.sin(t) + dy * Math.cos(t), r, r * 1.2, t);
+  }
+  shoulderStraps(c, 4.7, F.z - 1, 50.5, LEATHER, 1.4);
+  return finish(c, { pivot: p0, axis: [0, 0, 1] });
+}
+const SHADE_OF_TOP = fixed(0xcdbfa6);
+
+/**
+ * An item drawn on the standard hoodie (set-items.ts) carried to where this fit has it: its middle's place on the back
+ * moved to the fit's, turned with the back's slope there and scaled (BACK_FITS).
+ */
+const placed = (id: string, d: SetBack) => (f: BackFit): THREE.BufferGeometry => {
+  const c = ctxFor(f), F = fitOf(c, id), { b } = c;
+  const [p0, n0] = ctxFor({ profile: "a", hood: "up" }).on(0, d.z, 0), [p1, n1] = c.on(F.x, F.z, F.off);
+  // (The turn between the two slopes, about x.)
+  const a = Math.atan2(n1[2], n1[1]) - Math.atan2(n0[2], n0[1]), cs = Math.cos(a), sn = Math.sin(a);
+  const dir = (n: V3): V3 => [n[0], n[1] * cs - n[2] * sn, n[1] * sn + n[2] * cs];
+  const at = (p: V3): V3 => add(p1, scale(dir(sub(p, p0)), F.s));
+  const W0 = c.W([0, p1[1], F.z]), first = b.vertexCount;
+  const trails: [number, number, (p: V3) => number][] = [];
+  d.draw(b, () => W0, (w, draw) => {
+    const from = b.vertexCount;
+    draw();
+    trails.push([from, b.vertexCount, w]);
+  });
+  // (How much each vertex trails is read where it was drawn, before it moves.)
+  const back = (p: V3): V3 => { const q = scale(sub(p, p1), 1 / F.s); return add(p0, [q[0], q[1] * cs + q[2] * sn, -q[1] * sn + q[2] * cs]); };
+  b.moveSection(first, at, dir);
+  const k = (p: V3) => (p[1] < p1[1] + 1.6 ? 0 : 0.5);
+  c.k = k;
+  for (const [from, to, w] of trails) c.fx.push([from, to, { w: (p) => w(back(p)), k }]);
+  return finish(c, { pivot: at(d.pivot), axis: dir([0, 0, 1]) });
+};
+
 const BUILD: Record<string, (f: BackFit) => THREE.BufferGeometry> = {
+  "back-snail": snail,
+  "back-spare-block": spareBlock,
+  "back-sprout": placed("back-sprout", seedling),
+  "back-buoy": placed("back-buoy", lifeRing),
+  "back-post": placed("back-post", airMail),
   "back-wings": wings,
   "back-windup-key": windupKey,
   "back-cape": cape,
@@ -1268,6 +1395,28 @@ function medal(f: BackFit): THREE.BufferGeometry {
       else for (const s of [0.36, -0.36]) band(0.36, 0.08, 0.22, STRIPE, s);
     }
   });
+  // Round the back of the neck: the ribbon comes down from under the raised hood and crosses the top of the back, so the
+  // medal hangs from something there too. (With the hood down the lowered hood covers it.)
+  if (!c.down)
+    part(c, { code: 1 }, () => {
+      const K = 16, X = 4.5;
+      const pts = Array.from({ length: K + 1 }, (_, i) => {
+        const x = -X + (2 * X * i) / K;
+        return c.on(x, F.z2 - 0.9 + 2.0 * (x / X) ** 2, 0.12);
+      });
+      const band = (w: number, t: number, raise: number, paint: Paint, shift = 0) => {
+        const rows = pts.map(([p, n], i) => {
+          const d = norm(sub(pts[Math.min(K, i + 1)][0], pts[Math.max(0, i - 1)][0])), a = norm(cross(n, d));
+          const o = add(add(p, scale(n, raise + t / 2)), scale(a, shift));
+          return [add(add(o, scale(a, w / 2)), scale(n, t / 2)), add(add(o, scale(a, -w / 2)), scale(n, t / 2)), add(add(o, scale(a, -w / 2)), scale(n, -t / 2)), add(add(o, scale(a, w / 2)), scale(n, -t / 2))];
+        });
+        b.surface(rows, { paint: () => paint, weight: (p) => c.W(p), flat: true, capStart: paint, capEnd: paint });
+      };
+      band(1.9, 0.22, 0, RIBBON);
+      for (const s of [0.86, -0.86]) band(0.2, 0.08, 0.22, PIPING, s);
+      if (step < 5) band(0.62, 0.08, 0.22, STRIPE);
+      else for (const s of [0.36, -0.36]) band(0.36, 0.08, 0.22, STRIPE, s);
+    });
   part(c, { code: 1, w: () => 1 }, () => {
     // The suspension bar the ribbon is sewn round, and its lug down to the rim.
     plate(b, ring(bar, right, up, 1.55, 0.5, 14, 5), N, 0.6, 0.14, { face: FACE, bevel: BRIGHT, rim: DARK }, W);

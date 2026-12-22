@@ -25,6 +25,8 @@ const DRAW = {
   crosshair: [p("M10 2V6.5M10 13.5V18M2 10H6.5M13.5 10H18"), p("M9.5 9.5H10.5V10.5H9.5Z")],
   /** The HUD: screen corners with a speed bar. */
   hud: [p("M2.5 6.5V2.5H6.5M13.5 2.5H17.5V6.5M17.5 13.5V17.5H13.5M6.5 17.5H2.5V13.5"), p("M7 12.5H13M8.5 8.5H11.5")],
+  /** A dial with its needle: Trainer & stats. */
+  gauge: [p("M4.4 15.6A7.25 7.25 0 1 1 15.6 15.6"), p("M10 10.75L13.4 6.9")],
   /** A keyboard. */
   keys: [p("M2 5H18V15H2Z"), p("M5 8.5H6M9.5 8.5H10.5M14 8.5H15M6.5 11.5H13.5")],
   /** A ghost: domed head, wavy hem, two eyes. */
@@ -175,14 +177,14 @@ const SECTION_ICONS: Record<string, IconName> = {
   mouse: "mouse",
   crosshair: "crosshair",
   hud: "hud",
+  stats: "gauge",
+  practice: "flag",
   keys: "keys",
   ghost: "ghost",
   graphics: "graphics",
   viewmodel: "viewmodel",
   audio: "audio",
   account: "account",
-  paint: "paint",
-  measure: "measure",
 };
 
 export function sectionIcon(id: string, named?: string): SVGSVGElement {

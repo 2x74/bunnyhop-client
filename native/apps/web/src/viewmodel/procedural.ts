@@ -15,6 +15,8 @@ import type { VmRig } from "./rig";
 import { CARROT_HOLD, GRIP_ALONG, registerIdlePose, solvedHold } from "./knives/hold";
 
 export type VmAction = "idle" | "draw" | "slash1" | "slash2" | "stab";
+/** The action whose base pose an action moves from: a knife's own draw (KnifeDef.ownDraw) is posed over the resting arm. */
+export const baseAction = (a: VmAction, def: { ownDraw?: boolean } | null | undefined): VmAction => (a === "draw" && def?.ownDraw ? "idle" : a);
 
 /** Durations (s) of the procedural actions (the CS:S sequence lengths they stand in for). */
 export const PROC_DURATION: Record<VmAction, number> = { idle: 4, draw: 1.0, slash1: 1.0, slash2: 1.0, stab: 1.3 };
@@ -116,7 +118,7 @@ export class VmProcedural {
     // Fingers: curl each joint about the palm's width axis (bind space), toward the palm.
     const curlAxis = norm(cross(axB, nB));
     const tmp = new Float32Array(12), acc = new Float32Array(12), acc2 = new Float32Array(12);
-    const curl = (names: string[], angles: number[], axis: V3, spread = 0) => {
+    const curl = (names: string[], angles: number[], axis: V3, spread = 0, oppose = 0) => {
       acc.set([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0]);
       // Spread about the palm normal at the root first (like knives/hold.ts handFrame).
       if (spread) rotAbout(nB, (spread * Math.PI) / 180, at(names[0]), acc);
@@ -127,6 +129,11 @@ export class VmProcedural {
         rotAbout(axis, (angles[k] * Math.PI) / 180, p, tmp);
         concat(acc, 0, tmp, 0, acc2, 0);
         acc.set(acc2);
+        if (k === 0 && oppose) {
+          rotAbout(norm(sub(at(names[1]), p)), (oppose * Math.PI) / 180, p, tmp);
+          concat(acc, 0, tmp, 0, acc2, 0);
+          acc.set(acc2);
+        }
         concat(G, 0, acc, 0, tmp, 0);
         concat(tmp, 0, r.bind, i * 12, rest, i * 12);
       });
@@ -142,7 +149,7 @@ export class VmProcedural {
       const t0 = at("Right_Thumb01"), t1 = at("Right_Thumb02");
       const td = norm(sub(t1, t0));
       const thumbAxis = norm(cross(td, nB));
-      curl(["Right_Thumb01", "Right_Thumb02", "Right_Thumb03"], H.thumb.c, thumbAxis, H.thumb.spread);
+      curl(["Right_Thumb01", "Right_Thumb02", "Right_Thumb03"], H.thumb.c, thumbAxis, H.thumb.spread, H.thumb.oppose);
     }
 
     // Forearm: follows the hand's rotation, swung so it runs back toward the elbow (pivot at the wrist).

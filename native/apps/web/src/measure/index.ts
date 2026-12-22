@@ -63,5 +63,5 @@ export function registerMeasure(): void {
         keywords: "measure ruler distance gap height point",
       }),
     )];
-  }, { label: "Measure", icon: "measure", order: 46 });
+  }, { under: "practice", order: 46 });
 }

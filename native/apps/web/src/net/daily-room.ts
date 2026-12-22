@@ -84,3 +84,6 @@ export function serversNow(maxAge = TTL_MS): Promise<ServerListing[]> {
 }
 /** Tests: ask again next time. */
 export const forgetServers = () => void (cached = null);
+
+/** Players in the public rooms now. */
+export const playersInRooms = async (): Promise<number> => (await serversNow()).reduce((n, s) => n + s.players, 0);

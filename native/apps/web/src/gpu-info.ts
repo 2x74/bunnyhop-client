@@ -8,6 +8,9 @@ export interface GpuInfo {
   maxTexture: number;
 }
 
+/** The last good answer: a lost context names its card "null" (gl-loss.ts), just when a report needs the name. */
+let known: GpuInfo | null = null;
+
 /**
  * The renderer's existing WebGL2 context (getContext returns it; three.js creates it at startup), or a throwaway one
  * when `fallback` and the game canvas isn't there yet. null without WebGL.
@@ -18,13 +21,14 @@ export function gpuInfo(fallback = false): GpuInfo | null {
     let gl = (c?.getContext("webgl2") ?? null) as WebGL2RenderingContext | null;
     if (!gl && fallback) gl = document.createElement("canvas").getContext("webgl2");
     if (!gl) return null;
+    if (gl.isContextLost()) return known;
     const ext = gl.getExtension("WEBGL_debug_renderer_info");
-    return {
+    return (known = {
       renderer: String(gl.getParameter(ext ? ext.UNMASKED_RENDERER_WEBGL : gl.RENDERER)),
       vendor: String(gl.getParameter(ext ? ext.UNMASKED_VENDOR_WEBGL : gl.VENDOR)),
       version: String(gl.getParameter(gl.VERSION)),
       maxTexture: gl.getParameter(gl.MAX_TEXTURE_SIZE) as number,
-    };
+    });
   } catch {
     return null;
   }

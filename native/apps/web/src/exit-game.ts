@@ -4,9 +4,9 @@
 // Leaving: with a timed run going (the pause menu), one question first, since the run would be lost. Then the page
 // lets go of its "Leave site?" guard (play-lock.ts allowLeave), gives a run that is being stored or uploaded right now a
 // moment to finish (holdExitFor, at most EXIT_WAIT_MS), and asks the app to quit:
-//  - its quit() when it has one (app releases after 0.2.5): the app closes the window, so the page unloads as on any
+//  - its quit() when it has one (app 0.2.7 and later): the app closes the window, so the page unloads as on any
 //    window close, and waits for the requests that unload sent (presence leave, play time) before it quits;
-//  - else window.close(). App 0.2.5 and earlier quit as soon as their last window closes, on every system, and so cut
+//  - else window.close(). App 0.2.6 and earlier quit as soon as their last window closes, on every system, and so cut
 //    off what the page sends while unloading. So first the pagehide work runs here (a pagehide event: the presence
 //    leave beacon, play time, first-play, the local counters; each copes with the real one that follows) and gets
 //    FLUSH_MS to leave the machine.
@@ -34,6 +34,9 @@ export function holdExitFor<T>(work: Promise<T>): Promise<T> {
   work.then(done, done);
   return work;
 }
+
+/** Something is held right now (page-cache.ts: the page is then left as it is). */
+export const exitHeld = (): boolean => pending.size > 0;
 
 /** Waits until nothing is held (checked again after a task, so work handed on from one hold to the next counts), or `ms`. */
 export async function settleHeld(ms: number): Promise<void> {

@@ -80,6 +80,8 @@ export interface AvatarSpec {
   maskOn?: true;
   /** progression.ts "back-*" id (v0.0.42); absent = nothing on the back (older avatars). */
   back?: string;
+  /** progression.ts "wear-*" id (v0.1.0); absent = nothing else worn (older avatars). */
+  worn?: string;
   /**
    * The Cape's length (a percent, CAPE_LENGTH) and colours ("#rrggbb" on the cape's grid, capeHexOf), only with the Cape
    * on the back, checked like the saved cosmetics; absent = the defaults.
@@ -188,6 +190,7 @@ export function cleanAvatar(raw: unknown): AvatarSpec {
     ...(highlightHexOf(r.hairHighlight) ? { hairHighlight: highlightHexOf(r.hairHighlight)! } : {}),
     ...(r.maskOn === true ? { maskOn: true as const } : {}),
     ...(item("back", r.back, "") ? { back: item("back", r.back, "") } : {}),
+    ...(item("worn", r.worn, "") ? { worn: item("worn", r.worn, "") } : {}),
     ...(item("back", r.back, "") === CAPE_ITEM
       ? {
           ...(capeLengthOf(r.capeLength) !== null && capeLengthOf(r.capeLength) !== CAPE_LENGTH.default ? { capeLength: capeLengthOf(r.capeLength)! } : {}),
@@ -231,6 +234,7 @@ export function avatarCosmetics(s: AvatarSpec): Record<string, string | number |
     ...(s.hairHighlight ? { hairHighlight: s.hairHighlight } : {}),
     ...(s.maskOn ? { maskOn: true } : {}),
     ...(s.back ? { back: s.back } : {}),
+    ...(s.worn ? { worn: s.worn } : {}),
     ...(s.capeLength !== undefined ? { capeLength: s.capeLength } : {}),
     ...(s.capeColor ? { capeColor: s.capeColor } : {}),
     ...(s.capeLining ? { capeLining: s.capeLining } : {}),
@@ -276,8 +280,9 @@ export function unpackAvatar(s: string | null | undefined): AvatarSpec | null {
  *      to the ears and hats
  *   3  v0.0.42: the model pass (a jaw and chin, the 1.2x head and the 1.28x bare head under a wig, the lowered hood
  *      as a pouch with hanging ears, sloped shoulders, the upright posture in the knife poses)
+ *   4  v0.1.0: the new mark (three arches and a ball) on the hoodie
  */
-export const AVATAR_RENDER_VERSION = 3;
+export const AVATAR_RENDER_VERSION = 4;
 
 /** A stored render version (users.bunny_avatar "r", a POST's `render`): 1..AVATAR_RENDER_VERSION, else 1. */
 export const renderVersionOf = (v: unknown): number =>

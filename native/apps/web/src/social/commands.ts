@@ -68,14 +68,14 @@ export function registerSocialCommands(): void {
     name: "send",
     args: "<friend> map|run",
     help: "send a friend this map",
-    about: "sends a friend this map, or your last verified run, as a card they can open.",
+    about: "sends a friend this map as a message, or your last verified run to their inbox.",
     where: "both",
     run: (ctx, _arg, args) => {
       const [name, what = "map"] = args;
       if (!name) return ctx.reply("Usage: !send <friend> map|run");
       const f = pick(ctx, name);
       if (!f) return;
-      let m: { kind: "map" | "replay"; ref: string } | null = null;
+      let m: { kind: "map"; ref: string } | null = null;
       if (what === "map") {
         const map = playingMap()?.map;
         if (!map) return ctx.reply("Load a map first.");
@@ -83,10 +83,14 @@ export function registerSocialCommands(): void {
       } else if (what === "run" || what === "replay" || what === "pb") {
         const run = lastVerifiedRun();
         if (!run) return ctx.reply("Finish a run first: your last verified run is what's sent.");
-        m = { kind: "replay", ref: run };
+        // A run goes to their inbox as a card (social/cards.ts); a map stays a message.
+        return void api.sendRun(f.id, run.runId, false).then(
+          () => ctx.reply(`Sent ${f.name} your run on ${run.map}.`),
+          (e) => ctx.reply(err(e)),
+        );
       } else return ctx.reply("Usage: !send <friend> map|run");
       void api.sendDm(f.id, m).then(
-        () => ctx.reply(`Sent ${f.name} ${m.kind === "map" ? m.ref : "your run"}.`),
+        () => ctx.reply(`Sent ${f.name} ${m.ref}.`),
         (e) => ctx.reply(err(e)),
       );
     },

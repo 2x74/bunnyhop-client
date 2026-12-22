@@ -1,0 +1,22 @@
+/* The pause menu's This map tab (ui/pause-map.ts; its right column is menu.ts styleColumn). */
+.pp-map { display: grid; grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr); gap: var(--sp-6); }
+.pp-map-main { display: flex; flex-direction: column; gap: var(--sp-5); min-width: 0; }
+.pp-map .sec-head { margin-bottom: var(--sp-1); }
+.pp-map-next .map-tiles { margin-top: var(--sp-2); }
+.pp-map-light .set-row { padding-left: 0; padding-right: 0; background: none; }
+.pp-map .style-row:not(.on) .sr-name { color: var(--cream-2); }
+.pp-map .style-row.on .sr-pb:not(.none) { color: var(--accent); font-weight: 700; }
+.pp-map .sr-pb.none { color: var(--faint); }
+/* The picked style's rule, under its row. */
+.style-rule { padding: 0.3rem 0.9rem 0.5rem; font-size: var(--fs-sm); color: var(--dim); }
+.style-rule p { margin: 0; font-family: var(--font-text); line-height: 1.4; }
+.style-how { display: inline-flex; align-items: center; gap: 0.15rem; padding: 0.15rem 0 0; font-size: var(--fs-sm); font-weight: 600; color: var(--accent); }
+@media (max-width: 60rem) {
+  .pp-map { grid-template-columns: 1fr; gap: var(--sp-5); }
+}
+/* Short windows (1366×768): the rows close up so the whole tab is on screen. */
+@media (max-height: 820px) {
+  .pp-map { --pr-row: 1.9rem; }
+  .pp-map-main { gap: var(--sp-4); }
+  .pp-map .style-row { padding-top: 0.32rem; padding-bottom: 0.32rem; }
+}

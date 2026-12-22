@@ -70,7 +70,7 @@ export const carrotBayonet: KnifeDef = withHilt({
   blurb: "The garden's service bayonet: a carrot clip point with a muzzle ring.",
   build,
   pivots: { guard: { p: [0, 0, 1.58], axis: [1, 0, 0] }, balance: { p: [0, 0, 2.9], axis: [1, 0, 0] }, crook: { p: [0, -0.8, 1.15], axis: [1, 0, 0] } },
-  tp: { o: [3.16, -1.24, 1.34], z: [0.53, 0.1, -0.84], y: [1, 0, 0], s: 1.6 },
+  tp: { o: [4, -1.4, 0], z: [0.53, 0.1, -0.84], y: [1, 0, 0], s: 1.6 },
   hold: bayonetHold([0, 0, 0.12]),
   pose(action, t, s) {
     const k = reducedMotion() ? 0.4 : 1;

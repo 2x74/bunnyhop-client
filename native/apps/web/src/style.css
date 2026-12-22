@@ -1,5 +1,6 @@
 /* bunnyhop.lol — UI styles (menus, HUD, watch bar). AIRTIME: the UI moves like a bunnyhop (take off, arc, land).
-   One face everywhere: the system stack players know (they preferred it to the Saira tried in the facelift). */
+   One face everywhere: Onest (ui/fonts.css), with the system stack behind it. */
+@import "./ui/fonts.css";
 
 
 :root {
@@ -8,6 +9,13 @@
   --scrim: rgba(12, 12, 15, 0.78);
   --cream: #efe9dd; --cream-2: #b8b1a4; --cream-3: #8b8579;
   --amber: #ffb43c; --amber-hi: #ffc867; --amber-deep: #e08a12; --amber-ink: #1d1306; --amber-wash: rgba(255, 180, 60, 0.12);
+  /* The one thing to press on a screen: solid cream with ink on it. The second one beside it: the same shape, see-through.
+     Amber is for what is selected, your own row and records. (Custom CSS that sets an accent of its own keeps its accent
+     on these buttons: custom-css/accent.ts.) */
+  --press: var(--cream); --press-hi: #fffaf1; --press-ink: #17171a; --press-dim: color-mix(in srgb, var(--press-ink) 72%, var(--press));
+  --press-2: color-mix(in srgb, var(--cream) 16%, transparent); --press-2-hi: color-mix(in srgb, var(--cream) 24%, transparent);
+  /* Text straight on a live scene (the home): small text is a lighter grey than on panels, over a tight dark edge. */
+  --scene-edge: 0 1px 2px rgba(12, 12, 15, 0.6), 0 0 0.5rem rgba(12, 12, 15, 0.55);
   --carrot: #ff7a1a; --wr: #ffd45e; --dot: #fff;
   /* the 64-unit measure grid (Hammer), drawn by .grid-bg; replaces blurred glass */
   --grid-minor: rgba(239, 233, 221, 0.03); --grid-major: rgba(239, 233, 221, 0.055);
@@ -44,14 +52,16 @@
   /* type scale */
   --fs-2xs: 0.68rem; --fs-xs: 0.75rem; --fs-sm: 0.84rem; --fs-md: 0.94rem; --fs-lg: 1.08rem; --fs-xl: 1.3rem; --fs-2xl: 1.7rem;
   --w-text: 500; --w-ui: 650; --w-head: 800;
-  /* shape: four radii (tags / controls and rows / panels / round things only) + the strafe lean on the one thing to press */
+  /* shape: four radii (tags / controls and rows / panels / round things only) */
   --r-1: 0.2rem; --r-2: 0.4rem; --r-3: 0.65rem; --r-round: 999px;
-  --lean: 0.55em;
   --radius-lg: var(--r-3);
   --radius: var(--r-3);
   --radius-sm: var(--r-2);
   --shadow: 0 1.1rem 2.6rem -1rem rgba(0, 0, 0, 0.7);
+  --result-bg: color-mix(in srgb, var(--ink-0) 86%, transparent); /* the card a finish shows, over the world */
   --ring: 0 0 0 2px var(--ink-0), 0 0 0 4px var(--amber);
+  /* Your own row in a list, on nothing see-through: for a row that stays put while the others scroll under it. */
+  --you-row: color-mix(in srgb, var(--accent) 12%, var(--panel-solid));
   /* motion: glide (decelerate), takeoff (exit), land (overshoot; main.ts swaps in the spring), the two halves of a hop */
   --ease-glide: cubic-bezier(0.16, 1, 0.3, 1);
   --ease-takeoff: cubic-bezier(0.55, 0, 0.75, 0.3);
@@ -64,12 +74,13 @@
   --t-med: 0.2s;
   /* layers */
   --z-hud: 1; --z-overlay: 20; --z-viewer: 40; --z-toast: 60;
-  --font-ui: "Inter", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --font-ui: "Onest", "Onest Fallback", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
   --font-num: var(--font-ui);
-  --font-text: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --font-text: var(--font-ui);
   --font: var(--font-ui);
   --mono: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, Consolas, monospace;
-  --hud-font: var(--font-num);
+  /* The HUD in play keeps the system face: narrower figures for the timer and the stats line. (ui/fonts.ts HUD_FONT) */
+  --hud-font: "Inter", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
   color-scheme: dark;
   scrollbar-color: rgba(239, 233, 221, 0.2) transparent;
 }
@@ -93,9 +104,9 @@ code { font-family: var(--mono); font-size: 0.85em; background: var(--raise-2); 
 ::selection { background: color-mix(in srgb, var(--accent) 40%, transparent); }
 
 /* ------------------------------------------------------------------ wordmark */
-.wordmark { display: inline-flex; align-items: center; gap: 0.3em; color: var(--accent); line-height: 1; user-select: none; }
-.logo-mark { width: 1.35em; height: 1.35em; flex: none; }
-.wm-text { font-weight: 800; letter-spacing: -0.035em; }
+.wordmark { display: inline-flex; align-items: baseline; gap: 0.25em; color: var(--accent); line-height: 1; user-select: none; }
+.logo-mark { width: 1.075em; height: 0.708em; flex: none; } /* the mark's own box (brand/mark.ts): its floor on the name's line, as tall as the b */
+.wm-text { font-family: "bunnyhop wordmark", var(--font-ui); font-weight: 400; font-stretch: normal; letter-spacing: 0; }
 .wm-name { color: var(--text); }
 .wm-tld { color: var(--accent); }
 .wordmark-lg { font-size: clamp(2.3rem, 4.2vw, 3.6rem); }
@@ -116,9 +127,11 @@ body:not(.in-game) #overlay::before {
 }
 body:not(.in-game) #overlay::after {
   content: ""; position: fixed; inset: 0; z-index: -1; pointer-events: none; opacity: 0; transition: opacity 1.4s ease, background 0.5s ease;
+  /* Shade under the left column's words only (its width: .home's grid), gone well before the middle; the footer's links run
+     further right, so the bottom left corner is shaded a little more. The right column brings its own (.home-right::before). */
   background:
-    linear-gradient(90deg, rgba(12, 12, 15, 0.9) 0%, rgba(12, 12, 15, 0.66) 30%, rgba(12, 12, 15, 0.1) 60%, rgba(12, 12, 15, 0.4) 100%),
-    linear-gradient(180deg, rgba(12, 12, 15, 0.3) 0%, transparent 25%, transparent 70%, rgba(12, 12, 15, 0.72) 100%);
+    radial-gradient(calc(4.5vw + 52rem) 17rem at 0 100%, rgba(12, 12, 15, 0.66) 48%, transparent),
+    linear-gradient(90deg, rgba(12, 12, 15, 0.7) 0, rgba(12, 12, 15, 0.68) calc(4.5vw + 26rem), rgba(12, 12, 15, 0.42) calc(4.5vw + 31rem), rgba(12, 12, 15, 0.12) calc(4.5vw + 38rem), transparent calc(4.5vw + 43rem));
 }
 body.attract-live:not(.in-game) #overlay::before { opacity: 0; }
 body.attract-live:not(.in-game) #overlay::after { opacity: 1; }
@@ -134,7 +147,10 @@ body.in-game:not([data-screen="pause"]):not([data-screen="loading"]) #overlay {
 body:not(.in-game) #game { opacity: 0; transition: opacity 0.5s ease, transform 0.8s var(--ease); }
 body.attract-live:not(.in-game) #game { opacity: 1; transform: scale(1.02); }
 body.attract-live.attract-cut:not(.in-game) #game { opacity: 0; }
-body.attract-live:not(.in-game):not([data-screen="home"]) #game { transform: scale(1.05); }
+body.attract-live:not(.in-game):not([data-screen="home"]) :is(#game, #menu-fade) { transform: scale(1.05); }
+/* The last map's picture over #game while the next one takes its place (menu-fade.ts). */
+#menu-fade { position: fixed; inset: 0; width: 100%; height: 100%; transform: scale(1.02); transition: transform 0.8s var(--ease); pointer-events: none; }
+body:is(.in-game, .bg-frozen, .leaving) #menu-fade { display: none; }
 /* Into a map: a fade from ink (opacity only: no filter pass on the first frames, when software GL is slowest). */
 body.in-game #game { animation: focus-in 0.3s ease-out; }
 /* A full menu screen over the scene: a blurred still instead of re-blurring a live canvas every frame (ui/backdrop.ts). */
@@ -192,8 +208,8 @@ body.bg-frozen #game { visibility: hidden; filter: none !important; transition: 
 .btn-ghost { background: transparent; border-color: transparent; color: var(--dim); }
 .btn-ghost:hover { color: var(--text); }
 .btn:hover, .back:hover, .chip-btn:hover, .bind:hover, .segmented button:hover, .tab:hover { background: var(--raise-2); border-color: var(--line-2); }
-.btn.primary { background: var(--accent); color: var(--accent-ink); border-color: transparent; }
-.btn.primary:hover { background: var(--accent-hi); }
+.btn.primary { background: var(--press); color: var(--press-ink); border-color: transparent; font-weight: 700; }
+.btn.primary:hover { background: var(--press-hi); }
 .btn:disabled, .chip-btn:disabled { opacity: 0.45; cursor: not-allowed; }
 .btn-row { display: flex; gap: var(--sp-2); flex-wrap: wrap; align-items: center; }
 .back { display: inline-flex; align-items: center; gap: 0.35em; padding: 0.38em 0.8em; font-size: var(--fs-sm); font-weight: 600; }
@@ -231,11 +247,11 @@ select option { background: var(--panel-solid); color: var(--text); }
 .menu-btn small { font-size: 0.75rem; font-weight: 450; color: var(--dim); }
 .menu-btn:hover:not(:disabled), .menu-btn:focus-visible { background: var(--raise-2); border-color: var(--line-2); }
 .menu-btn:focus-visible { outline: none; box-shadow: inset 3px 0 0 var(--accent); }
-.menu-btn.primary { background: var(--accent); color: var(--accent-ink); }
-.menu-btn.primary small { color: rgba(26, 18, 3, 0.7); }
-.menu-btn.primary:hover, .menu-btn.primary:focus-visible { background: #ffc35f; border-color: transparent; }
+.menu-btn.primary { background: var(--press); color: var(--press-ink); }
+.menu-btn.primary small { color: var(--press-dim); }
+.menu-btn.primary:hover, .menu-btn.primary:focus-visible { background: var(--press-hi); border-color: transparent; }
 .menu-btn.primary:focus-visible { box-shadow: 0 0 0 2px var(--bg), 0 0 0 4px var(--accent); }
-.menu-btn.primary kbd { background: rgba(0, 0, 0, 0.12); border-color: rgba(0, 0, 0, 0.2); color: var(--accent-ink); }
+.menu-btn.primary kbd { background: rgba(0, 0, 0, 0.12); border-color: rgba(0, 0, 0, 0.2); color: var(--press-ink); }
 .menu-btn:disabled { opacity: 0.4; cursor: not-allowed; }
 .menu-sep { height: 1px; background: var(--line); margin: 0.35rem 0.2rem; }
 
@@ -266,7 +282,9 @@ select option { background: var(--panel-solid); color: var(--text); }
 .pause-map { margin: var(--sp-2) 0 0.2rem; font-size: var(--fs-xl); font-weight: 800; letter-spacing: -0.015em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .pause-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 0.2rem 0.5rem; margin: 0; font-size: var(--fs-sm); color: var(--dim); }
 .pause-meta .badge { backdrop-filter: none; }
-/* The style name: a plain word that opens the Style tab (menu.ts), underlined on hover like a link. */
+.pause-by { margin: -0.1rem 0 0.25rem; min-height: 1.2em; font-size: var(--fs-sm); line-height: 1.2; color: var(--dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pause-by a { color: inherit; }
+/* The style name: a plain word that opens This map (menu.ts), underlined on hover like a link. */
 .pause-meta .pause-style { padding: 0; border: 0; background: none; font: inherit; color: inherit; cursor: pointer; }
 .pause-meta .pause-style:hover, .pause-meta .pause-style:focus-visible { color: var(--text); text-decoration: underline; text-underline-offset: 0.2em; outline: none; }
 .pause-pb b { color: var(--accent); font-weight: 700; font-variant-numeric: tabular-nums; }
@@ -280,11 +298,11 @@ select option { background: var(--panel-solid); color: var(--text); }
 .rail-item:hover .ri-icon { color: var(--text); }
 .rail-item:focus-visible { outline: none; background: var(--raise-2); box-shadow: inset 0 0 0 1px var(--line-2); }
 .rail-item:disabled { opacity: 0.4; cursor: not-allowed; }
-.rail-item.primary { margin-bottom: 0.3rem; padding: 0.55rem 0.8rem 0.5rem calc(0.8rem + var(--lean) * 0.5); border-radius: 0; background: var(--accent); color: var(--accent-ink); font-size: var(--fs-lg); font-weight: 800; font-stretch: 108%; clip-path: polygon(var(--lean) 0, 100% 0, 100% 100%, 0 100%); box-shadow: inset 0 -3px 0 var(--amber-deep); }
-.rail-item.primary:active:not(:disabled) { box-shadow: inset 0 -1px 0 var(--amber-deep); }
-.rail-item.primary .ri-icon { color: var(--accent-ink); }
-.rail-item.primary:hover, .rail-item.primary:focus-visible { background: var(--accent-hi); box-shadow: inset 0 -3px 0 var(--amber-deep); }
-.rail-item.primary kbd { background: rgba(0, 0, 0, 0.12); border-color: rgba(0, 0, 0, 0.2); color: var(--accent-ink); }
+.rail-item.primary { margin-bottom: 0.3rem; padding: 0.55rem 0.8rem; background: var(--press); color: var(--press-ink); font-size: var(--fs-lg); font-weight: 750; }
+.rail-item.primary .ri-icon { color: var(--press-ink); }
+.rail-item.primary:hover:not(:disabled), .rail-item.primary:focus-visible { background: var(--press-hi); }
+.rail-item.primary:hover .ri-icon { color: var(--press-ink); }
+.rail-item.primary:focus-visible { box-shadow: var(--ring); }
 .rail-sep { flex: none; height: 1px; margin: 0.25rem 0.7rem; background: var(--line); }
 /* Taller screens: roomier rows, easier to hit (the rail still fits with every row it can have). */
 @media (min-height: 760px) and (min-width: 52.01rem) {
@@ -327,7 +345,6 @@ select option { background: var(--panel-solid); color: var(--text); }
 .pp-body { flex: 1; min-height: 0; overflow: hidden auto; }
 .pp-body.swap > * { animation: tab-in 0.2s var(--ease) both; }
 @keyframes tab-in { from { opacity: 0; transform: translateY(0.35rem); } }
-.pp-group { display: flex; flex-direction: column; gap: var(--sp-2); }
 .pp-style { display: flex; flex-direction: column; gap: var(--sp-4); }
 .track-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(8.5rem, 1fr)); gap: 1px var(--sp-2); }
 .track-btn { position: relative; padding: 0.46rem 0.8rem 0.46rem 0.9rem; border: 0; border-radius: var(--radius-sm); background: transparent; color: var(--text); font-size: var(--fs-md); font-weight: 620; text-align: left; cursor: pointer; transition: background var(--t-fast); }
@@ -363,10 +380,8 @@ select option { background: var(--panel-solid); color: var(--text); }
 /* The Shortcuts row's commands are the long ones: they wrap rather than pushing the key column out of the table. */
 .pp-help .keys-table { table-layout: fixed; }
 .pp-help .keys-table th { width: 40%; }
-/* A command stays on one line ("!strafetrainer [on|off]" broke in two); only the long Shortcuts list wraps. */
-.pp-help .keys-table .pp-help-cmd { width: auto; white-space: nowrap; }
-.pp-help .keys-table .pp-help-cmd.many { white-space: normal; overflow-wrap: anywhere; }
-@media (max-width: 40rem) { .pp-help .keys-table .pp-help-cmd { white-space: normal; overflow-wrap: anywhere; } }
+/* A command wraps between its words and choices (menu.ts); cut off at the column's edge it can't be read at all. */
+.pp-help .keys-table .pp-help-cmd { width: auto; white-space: normal; overflow-wrap: anywhere; }
 .pp-help-cmd { font-family: var(--mono); font-size: var(--fs-sm); color: var(--dim); }
 .pp-help .pp-screen-foot { justify-content: space-between; font-size: var(--fs-sm); }
 /* Server tab (in a room; ui/servers.ts roomHeader): the room's name, then its line of the Play online table. Nothing to
@@ -379,14 +394,13 @@ select option { background: var(--panel-solid); color: var(--text); }
 .room-facts .badge { backdrop-filter: none; }
 .pp-room .list-row[data-item="switch-server"] { margin-top: var(--sp-2); }
 @media (max-width: 52rem) { .pause { grid-template-columns: 1fr; height: auto; } }
-/* Style tab (menu.ts styleTab): one line a style, like the rail's rows: name, a short rule, your best time. The amber
-   bar marks the one you play; the line under the list is Settings' help line. */
+/* The styles (menu.ts styleColumn, ui/pause-map.css): one line a style, like the rail's rows: name, your best time. The
+   amber bar marks the one you play; the line under the list is Settings' help line. */
 .style-list { display: flex; flex-direction: column; gap: 1px; }
-.style-row { position: relative; display: grid; grid-template-columns: 8.2rem minmax(0, 1fr) auto; align-items: baseline; gap: var(--sp-3); width: 100%; padding: 0.46rem 0.8rem 0.46rem 0.9rem; border: 0; border-radius: var(--radius-sm); background: transparent; color: var(--text); font-size: var(--fs-md); text-align: left; cursor: pointer; transition: background var(--t-fast); }
+.style-row { position: relative; display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: baseline; gap: var(--sp-3); width: 100%; padding: 0.46rem 0.8rem 0.46rem 0.9rem; border: 0; border-radius: var(--radius-sm); background: transparent; color: var(--text); font-size: var(--fs-md); text-align: left; cursor: pointer; transition: background var(--t-fast); }
 .style-row::before, .track-btn::before { content: ""; position: absolute; left: 0; top: 22%; bottom: 22%; width: 3px; border-radius: 2px; background: var(--accent); transform: scaleY(0); transition: transform var(--t-med) var(--ease); }
 .style-row.on::before, .track-btn.on::before { transform: none; }
 .sr-name { font-weight: 620; white-space: nowrap; }
-.sr-line { font-size: var(--fs-sm); color: var(--dim); }
 .sr-pb { font-size: var(--fs-sm); font-variant-numeric: tabular-nums; color: var(--dim); }
 .style-row:hover, .style-row.on, .track-btn:hover, .track-btn.on { background: var(--raise-2); }
 .style-row:focus-visible, .track-btn:focus-visible { outline: none; background: var(--raise-2); box-shadow: inset 0 0 0 1px var(--line-2); }
@@ -395,8 +409,6 @@ select option { background: var(--panel-solid); color: var(--text); }
 .style-list .style-row[data-style="autostrafe"] { margin-top: var(--sp-2); }
 .style-note { margin: var(--sp-1) 0 0; min-height: 2.6em; padding: 0 0.9rem; font-family: var(--font-text); font-size: var(--fs-sm); line-height: 1.3; color: var(--dim); text-wrap: pretty; }
 .track-list + .style-note { min-height: 0; }
-.pp-group-title { margin: 0; padding: 0 0.9rem; font-size: var(--fs-xs); font-weight: 650; color: var(--dim); }
-@media (max-width: 40rem) { .style-row { grid-template-columns: minmax(0, 1fr) auto; row-gap: 0.1rem; } .sr-line { grid-column: 1 / -1; grid-row: 2; } }
 /* leaderboard inside the pause panel: compact rows, flex-free cells so row borders line up */
 .lb-table td.player { display: table-cell; white-space: nowrap; }
 .lb-table td.player > * { vertical-align: middle; }
@@ -508,10 +520,10 @@ body.potato .range-bub { display: none; }
 input.switch { --sw-pad: 0.15rem; --sw-cap: 1.12rem; appearance: none; -webkit-appearance: none; position: relative; flex: none; width: 2.6rem; height: 1.45rem; margin: 0; border-radius: var(--r-2); background: var(--ink-1); box-shadow: inset 0 0 0 1px var(--ink-4), inset 0 2px 3px rgba(0, 0, 0, 0.35); cursor: pointer; transition: background-color var(--t-step) var(--ease-glide), box-shadow var(--t-step) var(--ease-glide); }
 input.switch::after { content: ""; position: absolute; top: var(--sw-pad); bottom: var(--sw-pad); left: var(--sw-pad); width: var(--sw-cap); border-radius: var(--r-1); background: var(--cream-3); box-shadow: inset 0 -2px 0 rgba(12, 12, 15, 0.3); transition: transform 140ms cubic-bezier(0.3, 1.5, 0.5, 1), background-color var(--t-step); }
 input.switch:hover::after { background: var(--cream-2); }
-input.switch:checked { background: var(--amber); box-shadow: inset 0 -2px 0 var(--amber-deep); }
+input.switch:checked { background: var(--amber); }
 input.switch:checked::after { background: #fff; box-shadow: inset 0 -2px 0 rgba(29, 19, 6, 0.18), 0 1px 1px rgba(29, 19, 6, 0.35); transform: translateX(calc(2.6rem - var(--sw-cap) - 2 * var(--sw-pad))); }
 input.switch:focus-visible { outline: none; box-shadow: inset 0 0 0 1px var(--ink-4), var(--ring); }
-input.switch:checked:focus-visible { box-shadow: inset 0 -2px 0 var(--amber-deep), var(--ring); }
+input.switch:checked:focus-visible { box-shadow: var(--ring); }
 input.switch:disabled { opacity: 0.45; cursor: not-allowed; }
 input.switch.sm { --sw-cap: 0.92rem; width: 2.15rem; height: 1.25rem; }
 input.switch.sm:checked::after { transform: translateX(calc(2.15rem - var(--sw-cap) - 2 * var(--sw-pad))); }
@@ -576,13 +588,13 @@ input[type="color"] { width: 2.2rem; height: 1.6rem; border: 1px solid var(--lin
 @media (max-width: 64rem) { .controls { grid-template-columns: 1fr 1fr; } }
 @media (max-width: 44rem) { .controls { grid-template-columns: 1fr; } }
 
-/* loading (menu.ts loadingScreen): the map's art full-bleed on a leaning plate that slides in from the right with an
-   amber edge leading it (the primary button's lean), then pushes in slowly (transform only) while you wait. The name
+/* loading (menu.ts loadingScreen): the map's art full-bleed on a plate that slides in from the right with a thin
+   amber edge leading it, then pushes in slowly (transform only) while you wait. The name
    huge at the bottom left lands with a hop; one dim stage line; a 2 px progress line along the very bottom edge with the
    white dot on its tip. Everything here is transform / opacity on a few layers; potato and reduced motion get fades. */
-.loading { position: absolute; inset: 0; overflow: hidden; --plate-lean: 16vh; --plate-edge: 1.1rem; }
-.load-plate { position: absolute; top: 0; bottom: 0; right: 0; left: calc(-1 * (var(--plate-lean) + var(--plate-edge))); background: var(--amber); clip-path: polygon(var(--plate-lean) 0, 100% 0, 100% 100%, 0 100%); animation: plate-in 0.46s 0.16s var(--ease-glide) both; will-change: transform; }
-.load-plate-in { position: absolute; top: 0; bottom: 0; right: 0; left: var(--plate-edge); overflow: hidden; background: var(--ink-0); clip-path: polygon(var(--plate-lean) 0, 100% 0, 100% 100%, 0 100%); }
+.loading { position: absolute; inset: 0; overflow: hidden; --plate-edge: 0.35rem; }
+.load-plate { position: absolute; top: 0; bottom: 0; right: 0; left: calc(-1 * var(--plate-edge)); background: var(--amber); animation: plate-in 0.46s 0.16s var(--ease-glide) both; will-change: transform; }
+.load-plate-in { position: absolute; top: 0; bottom: 0; right: 0; left: var(--plate-edge); overflow: hidden; background: var(--ink-0); }
 @keyframes plate-in { from { transform: translateX(100%); } }
 .load-plate-in > .load-art { position: absolute; inset: 0; width: auto; height: auto; aspect-ratio: auto; border-radius: 0; transform-origin: 62% 42%; animation: art-push 18s 0.16s cubic-bezier(0.25, 0.4, 0.45, 1) both; }
 @keyframes art-push { from { transform: scale(1.02); } to { transform: scale(1.12); } }
@@ -683,6 +695,11 @@ body:not(.in-game) #hud { display: none; }
 #hud-endcard.rejected .ec-time { color: var(--cream-3); }
 #hud-endcard.practice .ec-time { color: var(--practice); }
 .ec-sheen { position: absolute; inset: 0; color: transparent; text-shadow: none; background: linear-gradient(100deg, transparent 38%, rgba(255, 255, 255, 0.95) 50%, transparent 62%) 150% 0 / 250% 100% no-repeat; -webkit-background-clip: text; background-clip: text; pointer-events: none; }
+/* A supporter's finish mark (finish-mark.ts): a line of drawing between the time and its delta. */
+.ec-mark { display: block; width: 16em; margin: 0.1em 0 0.3em; color: var(--gain); filter: drop-shadow(0 1px 1px rgba(0, 0, 0, 0.75)); }
+.ec-mark svg { display: block; width: 100%; height: auto; overflow: visible; }
+#hud-endcard.wr .ec-mark, #hud-endcard.wr-prov .ec-mark { color: var(--wr); }
+#hud-endcard.rejected .ec-mark { display: none; }
 .ec-delta { display: flex; align-items: baseline; gap: 0.6em; font-size: 1.2em; font-weight: 750; font-variant-numeric: tabular-nums; }
 .ec-delta.ahead { color: var(--gain); }
 .ec-delta.behind { color: var(--behind-soft); }
@@ -708,6 +725,25 @@ body:not(.in-game) #hud { display: none; }
 .scroll-cue-x.more-left { mask-image: linear-gradient(to left, #000 calc(100% - 2.2rem), transparent); }
 .scroll-cue-x.more-left.more-right { mask-image: linear-gradient(to right, transparent, #000 2.2rem, #000 calc(100% - 2.2rem), transparent); }
 
+/* The card with its two rows, go again and the next map (hud/result.ts setNext): the run's numbers, its place under them, then the
+   rows, everything from one left edge. */
+#hud-endcard.has-next .ec-card { display: flex; flex-wrap: wrap; justify-content: flex-start; align-items: baseline; gap: 0.3em 1.2em; width: 33em; max-width: calc(100vw - 2rem); padding: 0.75em 1.25em 0.35em; background: var(--result-bg); text-align: left; }
+.has-next .ec-card > .ec-stats { flex: 1 0 100%; justify-content: flex-start; gap: 0.2em 1.1em; font-size: 0.9em; }
+.has-next .endcard-sub { font-size: 0.9em; }
+.has-next .ec-card .reel-row { font-size: 0.9em; }
+.has-next .ec-card > .endcard-extra, .has-next .ec-card > .ec-keep { flex: 1 0 100%; }
+.ec-of { color: var(--cream-2); }
+.ec-next { flex: 1 0 100%; margin: 0.4em -1.25em 0; font-size: 1em; }
+.ec-next[hidden] { display: none; }
+.ec-row { display: grid; grid-template-columns: 3.6em minmax(0, 1fr) auto; align-items: center; gap: 0 1em; min-height: 3em; padding: 0.6em 1.25em; border-top: 1px solid var(--line); }
+.ec-key kbd { padding: 0.25em 0.6em; border: 0; border-radius: var(--r-1); background: var(--raise-3); font-family: inherit; font-size: 0.86em; font-weight: 700; color: var(--cream); }
+.ec-go { display: flex; flex-direction: column; gap: 0.1em; min-width: 0; line-height: 1.3; }
+.ec-go > * { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ec-go > b { font-size: 1.06em; font-weight: 700; color: var(--cream); }
+.ec-go > span { font-size: 0.92em; color: var(--cream-2); font-variant-numeric: tabular-nums; }
+.ec-art { width: 6.6em; aspect-ratio: 16 / 9; border-radius: var(--r-2); }
+.ec-art::after { display: none; }
+
 /* One-line prompts over the world ("R to go again"; the tutorial's key hint and the spectator bar's hint follow it in
    tutorial.css and net.css): the HUD's small text (.hud-map: its weight and tight double shadow), so they read over a
    bright sky or a white floor. At 62 % white and regular weight they were all but invisible there. */
@@ -718,6 +754,7 @@ body:not(.in-game) #hud { display: none; }
 .endcard-reel[hidden] { display: none; }
 .reel-row { display: flex; align-items: baseline; gap: 1.1em; font-size: 1.05em; font-weight: 750; }
 .reel-row:empty { display: none; }
+.reel-next { color: var(--cream-2); font-size: 0.86em; font-weight: 600; font-variant-numeric: tabular-nums; }
 .reel-xp { color: var(--amber); font-variant-numeric: tabular-nums; }
 .reel-lvbox { position: relative; display: inline-block; min-width: 1.2ch; text-align: left; }
 .reel-lvn { display: inline-block; color: var(--amber); transform-origin: 50% 100%; }
@@ -760,60 +797,56 @@ body:not(.in-game) #hud { display: none; }
   position: relative; display: grid; grid-template-columns: minmax(21rem, 29rem) minmax(0, 1fr) minmax(20rem, 30rem);
   width: 100%; height: 100%; padding: 7vh 4.5vw 4.5vh; box-sizing: border-box; column-gap: 2rem;
 }
+/* Small text over the scene. Mixed here, not on :root, so a theme that gives one of these blocks its own --cream gets it. */
+:where(.home-left, .home-right, #home-daily, #home-records, #home-live, .home-foot, .home-menu) { --on-scene: color-mix(in srgb, var(--cream) 80%, var(--cream-2)); }
+.home-left, .home-right { text-shadow: var(--scene-edge); }
+.home .wordmark { text-shadow: none; } /* a theme may fill the name with a gradient, and a shadow would paint over it */
 .home-left { grid-column: 1; grid-row: 1; display: flex; flex-direction: column; min-height: 0; }
 .home-brand { position: relative; display: flex; flex-direction: column; align-items: flex-start; }
-.tagline { margin: 0.8rem 0 0; font-family: var(--font-text); font-size: 1.02rem; color: var(--cream-2); font-weight: 500; text-shadow: 0 1px 12px rgba(0, 0, 0, 0.6); }
-.tagline-sub { margin: 0.25rem 0 0; font-size: 0.82rem; color: var(--dim); letter-spacing: 0.02em; }
+.tagline { margin: 0.8rem 0 0; font-family: var(--font-text); font-size: 1.02rem; color: var(--on-scene); font-weight: 500; }
+.tagline-sub { margin: 0.25rem 0 0; font-size: 0.82rem; color: var(--on-scene); }
 
-/* hop trail: the logo's trajectory continuing out of the wordmark */
 .brand-row { position: relative; display: inline-block; }
-.hop-trail { position: absolute; left: calc(100% + 0.5rem); bottom: 0.45rem; width: 15rem; height: 3.6rem; color: var(--accent); pointer-events: none; }
-.hop-trail svg { display: block; width: 100%; height: 100%; overflow: visible; }
-.hop-trail .trail { fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-dasharray: 2 9; opacity: 0.45; }
-.hop-trail .trail-hot { fill: none; stroke: currentColor; stroke-width: 3; stroke-linecap: round; stroke-dasharray: 600; stroke-dashoffset: 600; opacity: 0.85; animation: trail-draw 1.3s 0.25s cubic-bezier(0.3, 0.6, 0.3, 1) forwards, trail-fade 1.2s 1.6s ease forwards; }
-.hop-trail .hop-dot { fill: #fff; filter: drop-shadow(0 0 6px rgba(255, 180, 58, 0.9)); }
-@keyframes trail-draw { to { stroke-dashoffset: 0; } }
-@keyframes trail-fade { to { opacity: 0; } }
-.wordmark-xl .logo-mark path { stroke-dasharray: 130; stroke-dashoffset: 130; animation: trail-draw 0.8s 0.05s ease-out forwards; }
-.wordmark-xl .logo-mark circle { transform-box: fill-box; transform-origin: center; animation: dot-pop 0.35s 0.7s cubic-bezier(0.3, 1.6, 0.5, 1) both; }
-@keyframes dot-pop { from { transform: scale(0); } }
-/* Reduced motion turns every animation off (above): the mark is drawn at once instead of never. */
-@media (prefers-reduced-motion: reduce) { .wordmark-xl .logo-mark path { stroke-dashoffset: 0; } }
-.wordmark-xl .wm-text { animation: wm-slide 0.6s 0.1s cubic-bezier(0.2, 0.8, 0.2, 1) both; }
-@keyframes wm-slide { from { opacity: 0; transform: translateX(-0.4em); } }
 
-/* menu column: big uppercase items, the landing dot (ui/hop.ts) marks the one you're on; PLAY leans like a strafe */
+/* menu column: the landing dot (ui/hop.ts) marks the one you're on */
 .home-menu { gap: 0.1rem; margin-top: clamp(1.2rem, 5vh, 3.4rem); max-width: 27rem; padding-left: 1.6rem; margin-left: -1.6rem; }
 .home-item { position: relative; justify-content: flex-start; padding: 0.42rem 0.4rem 0.42rem 0.55rem; background: transparent; border: 0; border-radius: 0; transition: transform var(--t-step) var(--ease-glide), color var(--t-step) var(--ease-glide); }
 .home-item .mb-label { flex-direction: row; align-items: baseline; gap: 0.75rem; }
-.home-item .mb-title { font-size: 1.4rem; font-weight: 800; letter-spacing: 0.035em; text-transform: uppercase; line-height: 1.1; text-shadow: 0 1px 10px rgba(0, 0, 0, 0.45); }
-.home-item small { font-family: var(--font-text); font-size: var(--fs-sm); color: var(--cream-3); font-weight: 500; transition: color var(--t-step); }
+.home-item .mb-title { font-size: 1.55rem; font-weight: 700; letter-spacing: -0.012em; line-height: 1.1; }
+.home-item small { font-family: var(--font-text); font-size: var(--fs-sm); color: var(--on-scene); font-weight: 500; transition: color var(--t-step); }
 .home-item small:empty { display: none; }
-.home-item .cont-sub { display: inline-flex; gap: 0.6rem; font-variant-numeric: tabular-nums; }
-.home-item .cont-sub b { color: var(--cream-2); font-weight: 650; }
+.home-item .cont-sub { display: inline-flex; gap: 0.6rem; }
+.home-item .cont-sub b { font-weight: 650; }
 .home-item:hover:not(:disabled), .home-item:focus-visible { background: transparent; border-color: transparent; transform: translateX(0.5rem); color: #fff; box-shadow: none; outline: none; }
-.home-item:hover small, .home-item:focus-visible small { color: var(--cream-2); }
-.home-item.primary { margin: 0 0 0.6rem; padding: 0.7rem 1.4rem 0.62rem 1.6rem; background: var(--amber); color: var(--amber-ink); clip-path: polygon(var(--lean) 0, 100% 0, 100% 100%, 0 100%); box-shadow: inset 0 -0.2rem 0 var(--amber-deep); transition: transform var(--t-step) var(--ease-glide), background var(--t-step), box-shadow var(--t-tick); }
-.home-item.primary .mb-title { font-size: 1.9rem; font-weight: 850; letter-spacing: 0.03em; text-shadow: none; }
-.home-item.primary small, .home-item.primary .mb-hint { font-family: var(--font-text); font-size: var(--fs-sm); color: rgba(29, 19, 6, 0.66); font-weight: 600; }
+.home-item:hover small, .home-item:focus-visible small { color: var(--cream); }
+.home-item.primary { margin: 0 0 0.5rem; padding: 0.72rem 1.2rem 0.72rem 1.1rem; border-radius: var(--r-2); background: var(--press); color: var(--press-ink); text-shadow: none; transition: transform var(--t-step) var(--ease-glide), background var(--t-step); }
+/* (The second one: :where keeps it as easy to restyle as the first.) */
+:where(.home-item.primary) ~ .home-item.primary { background: var(--press-2); color: var(--cream); text-shadow: var(--scene-edge); }
+:where(.home-item.primary) ~ .home-item.primary :is(small, .mb-hint) { color: var(--on-scene); }
+.home-item.primary .mb-title { font-size: 1.75rem; font-weight: 780; letter-spacing: -0.02em; }
+.home-item.primary small, .home-item.primary .mb-hint { font-family: var(--font-text); font-size: var(--fs-sm); color: var(--press-dim); font-weight: 600; }
 .home-item.primary .mb-hint { margin-left: auto; padding-left: 0.8rem; align-self: center; }
-/* Play online and Play solo (ui/home.ts): the two ways in, the same slab each, online first. They hold still under the
+/* Play online and Play solo (ui/home.ts): the two ways in, the same shape each, online first and solid. They hold still under the
    pointer (one sliding beside the other reads as misaligned). */
 .home-item.primary .mb-title, .home-item.primary small { white-space: nowrap; }
 .home-menu:has(.home-item.primary ~ .home-item.primary) .home-item.primary:is(:hover, :focus-visible) { transform: none; }
 .home-menu:has(.home-item.primary ~ .home-item.primary) .home-item.primary:active:not(:disabled) { transform: translateY(2px); }
-.home-item.primary:hover, .home-item.primary:focus-visible { background: var(--amber-hi); color: var(--amber-ink); transform: translateX(0.3rem); box-shadow: inset 0 -0.2rem 0 var(--amber-deep); }
-.home-item.primary:active:not(:disabled) { transform: translateX(0.3rem) translateY(2px); box-shadow: inset 0 -0.06rem 0 var(--amber-deep); }
+.home-item.primary:hover, .home-item.primary:focus-visible { background: var(--press); color: var(--press-ink); transform: translateX(0.3rem); box-shadow: none; } /* (focus: the dot) */
+.home-item.primary:hover { background: var(--press-hi); }
+:where(.home-item.primary) ~ .home-item.primary:is(:hover, :focus-visible) { background: var(--press-2-hi); color: #fff; }
+.home-item.primary:is(:hover, :focus-visible) small { color: var(--press-dim); }
+:where(.home-item.primary) ~ .home-item.primary:is(:hover, :focus-visible) small { color: var(--cream); }
+.home-item.primary:active:not(:disabled) { transform: translateX(0.3rem) translateY(2px); }
 /* footer: you, then one quiet row of words (no pills); Support is the warm one, the version the faintest */
 .home-foot { margin-top: auto; padding-top: 1.5rem; display: flex; flex-direction: column; align-items: flex-start; gap: 0.9rem; width: max-content; max-width: min(64vw, 100vw - 30rem); }
 .home-foot-row { display: flex; align-items: center; flex-wrap: wrap; gap: 0.7rem 1.4rem; }
-/* Support, Discord, Inbox: real buttons, one size. Press = land. */
-.home-acts { display: flex; align-items: center; flex-wrap: wrap; gap: 0.6rem; }
-.home-act { position: relative; display: inline-flex; align-items: center; gap: 0.55rem; height: 2.75rem; padding: 0 1.15rem; border: 0; border-radius: var(--r-2); background: var(--ink-2); color: var(--cream); font-family: var(--font-ui); font-size: 1.02rem; font-weight: 750; text-decoration: none; cursor: pointer; box-shadow: inset 0 -3px 0 rgba(0, 0, 0, 0.35); transition: background var(--t-step) var(--ease-glide), color var(--t-step) var(--ease-glide), transform 0.24s var(--ease-land), box-shadow var(--t-tick); }
+/* Support, Discord, Inbox: a word and its picture each, no box. */
+.home-acts { display: flex; align-items: center; flex-wrap: wrap; gap: 0.6rem 1.8rem; }
+.home-act { position: relative; display: inline-flex; align-items: center; gap: 0.55rem; height: 2.75rem; padding: 0; border: 0; border-radius: var(--r-1); background: none; color: var(--cream); font-family: var(--font-ui); font-size: 1.02rem; font-weight: 700; text-decoration: none; text-shadow: inherit; cursor: pointer; transition: color var(--t-step) var(--ease-glide), transform 0.24s var(--ease-land); }
 .home-act svg { width: 1.2rem; height: 1.2rem; flex: none; }
-.home-act:hover, .home-act:focus-visible { color: #fff; background: var(--ink-3); text-decoration: none; }
-.home-act:focus-visible { outline: none; box-shadow: var(--ring); }
-.home-act:active { transform: translateY(2px) scale(0.98); box-shadow: inset 0 -1px 0 rgba(0, 0, 0, 0.35); transition-duration: var(--t-tick); }
+.home-act:hover, .home-act:focus-visible { color: #fff; text-decoration: none; }
+.home-act:focus-visible { outline: 2px solid var(--amber); outline-offset: 0.35rem; }
+.home-act:active { transform: translateY(2px) scale(0.98); transition-duration: var(--t-tick); }
 .home-act[hidden] { display: none; }
 /* One quiet style for Support, Discord and Inbox: each keeps only its icon colour (Support's heart, Discord's blurple). */
 .act-support svg path:last-child { color: #ff6f91; fill: #ff6f91; }
@@ -829,20 +862,33 @@ body:not(.in-game) #hud { display: none; }
 .home .account .save-progress { padding: 0.3rem 0; border: 0; background: none; box-shadow: none; clip-path: none; color: var(--amber); font-family: var(--font-text); font-size: var(--fs-sm); font-weight: 600; }
 .home .account .save-progress:hover, .home .account .save-progress:focus-visible { color: var(--amber-hi); text-decoration: underline; text-underline-offset: 0.2em; background: none; }
 .home-links { display: flex; align-items: center; gap: 0.2rem 1.15rem; flex-wrap: wrap; }
-.home-link { position: relative; display: inline-flex; align-items: center; gap: 0.35rem; padding: 0.3rem 0; border: 0; border-radius: 0; background: none; color: var(--cream-2); font-family: var(--font-text); font-size: var(--fs-sm); font-weight: 600; text-decoration: none; cursor: pointer; transition: color var(--t-step) var(--ease-glide); }
+.home-link { position: relative; display: inline-flex; align-items: center; gap: 0.35rem; padding: 0.3rem 0; border: 0; border-radius: 0; background: none; color: var(--on-scene); font-family: var(--font-text); font-size: var(--fs-sm); font-weight: 600; text-decoration: none; cursor: pointer; transition: color var(--t-step) var(--ease-glide); }
 a.home-link, a.home-link:hover { text-decoration: none; }
+/* Inside an older desktop app: a new version is out (ui/app-update.ts). */
+.home-app-update { display: flex; align-items: center; gap: 0.3rem 0.9rem; margin: 0; color: var(--on-scene); font-family: var(--font-text); font-size: var(--fs-sm); font-weight: 500; }
+.home-app-update[hidden] { display: none; }
+.home-app-get { padding: 0.3rem 0; border: 0; background: none; color: var(--amber); font: inherit; font-weight: 700; text-decoration: none; cursor: pointer; }
+.home-app-get:hover, .home-app-get:focus-visible { color: var(--amber-hi); text-decoration: underline; text-underline-offset: 0.2em; outline: none; }
+.home-app-x { display: inline-flex; padding: 0.35rem; margin-left: -0.35rem; border: 0; border-radius: var(--r-1); background: none; color: inherit; cursor: pointer; }
+.home-app-x:hover, .home-app-x:focus-visible { color: #fff; }
+.home-app-x:focus-visible { outline: 2px solid var(--amber); }
 .home-link:hover, .home-link:focus-visible { color: #fff; background: none; }
 .home-link:focus-visible { outline: none; box-shadow: 0 2px 0 var(--amber); }
 .home-link .ib-badge { position: static; transform: none; margin: 0; }
-.home-link.home-ver { font-family: var(--font-ui); font-size: var(--fs-xs); color: var(--cream-3); font-variant-numeric: tabular-nums; }
+.home-link.home-ver { font-size: var(--fs-xs); color: var(--on-scene); }
 .home-link.home-ver.has-new { color: var(--cream); }
 .home-link.home-ver:hover { color: var(--cream); }
 
 /* right: six maps to try, two columns by three rows (ui/home.ts mapsToTry). No card around them: each tile is its
    picture on a tone step, the name and tier, the record and your PB. Hover lifts the picture a little. */
 .home-right { position: relative; isolation: isolate; grid-column: 3; grid-row: 1; align-self: end; justify-self: stretch; min-width: 0; padding-bottom: 3.4rem; }
-/* A soft shade under the tiles' text (the scene is brightest on this side); no box. */
-.home-right::before { content: ""; position: absolute; z-index: -1; inset: -3rem -4.5vw -1rem -3rem; background: radial-gradient(closest-side at 60% 55%, rgba(12, 12, 15, 0.6), transparent); pointer-events: none; }
+/* The shade under this column's words: full behind them and out to the window's edge, soft on the side of the scene. */
+.home-right::before {
+  /* The shade behind the column: one picture that fades to the left and up. A plain `background`, not a mask or a
+     shadow: hosted and player themes repaint this element with their own, which has to replace all of it. */
+  content: ""; position: absolute; z-index: -1; inset: -11rem -4.5vw -6vh -13rem; pointer-events: none;
+  background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100' preserveAspectRatio='none'%3E%3Cdefs%3E%3ClinearGradient id='a' x2='.24'%3E%3Cstop stop-color='%23fff' stop-opacity='0'/%3E%3Cstop offset='.32' stop-color='%23fff' stop-opacity='.28'/%3E%3Cstop offset='.7' stop-color='%23fff' stop-opacity='.76'/%3E%3Cstop offset='1' stop-color='%23fff'/%3E%3C/linearGradient%3E%3ClinearGradient id='b' x2='0' y2='.21'%3E%3Cstop stop-color='%23fff' stop-opacity='0'/%3E%3Cstop offset='.32' stop-color='%23fff' stop-opacity='.28'/%3E%3Cstop offset='.7' stop-color='%23fff' stop-opacity='.76'/%3E%3Cstop offset='1' stop-color='%23fff'/%3E%3C/linearGradient%3E%3Cmask id='c'%3E%3Cpath fill='url(%23a)' d='M0 0h100v100H0z'/%3E%3C/mask%3E%3Cmask id='d'%3E%3Cpath fill='url(%23b)' d='M0 0h100v100H0z'/%3E%3C/mask%3E%3C/defs%3E%3Cg mask='url(%23c)'%3E%3Cpath mask='url(%23d)' fill='%230c0c0f' fill-opacity='.7' d='M0 0h100v100H0z'/%3E%3C/g%3E%3C/svg%3E") 0 0 / 100% 100% no-repeat;
+}
 .home-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.9rem 0.8rem; }
 .home-tile { display: flex; flex-direction: column; gap: 0.45rem; min-width: 0; padding: 0; border: 0; background: none; color: var(--cream); text-align: left; cursor: pointer; }
 .home-tile-art { width: 100%; aspect-ratio: 16 / 9; border-radius: var(--r-2); background-color: var(--ink-2); box-shadow: 0 0.6rem 1.4rem -0.8rem rgba(0, 0, 0, 0.7); transition: transform var(--t-step) var(--ease-glide), box-shadow var(--t-step) var(--ease-glide); }
@@ -850,14 +896,14 @@ a.home-link, a.home-link:hover { text-decoration: none; }
 .home-tile:hover .home-tile-art, .home-tile:focus-visible .home-tile-art { transform: translateY(-3px) scale(1.02); box-shadow: 0 0.9rem 1.6rem -0.8rem rgba(0, 0, 0, 0.8), 0 0 0 2px var(--amber); }
 .home-tile:focus-visible { outline: none; }
 .home-tile:active .home-tile-art { transform: translateY(-1px) scale(1.01); transition-duration: var(--t-tick); }
-.home-tile-text { display: flex; flex-direction: column; gap: 0.1rem; min-width: 0; padding: 0 0.15rem; text-shadow: 0 1px 8px rgba(0, 0, 0, 0.8); }
+.home-tile-text { display: flex; flex-direction: column; gap: 0.1rem; min-width: 0; padding: 0 0.15rem; }
 .home-tile-name { display: flex; align-items: baseline; gap: 0.5rem; min-width: 0; }
 .home-tile-name b { min-width: 0; font-size: var(--fs-md); font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .home-tile:hover .home-tile-name b, .home-tile:focus-visible .home-tile-name b { color: #fff; }
 .home-tile-tier { flex: none; font-size: var(--fs-sm); font-weight: 750; color: var(--tc, var(--tier-x)); }
 .home-tile-times { display: flex; gap: 0.9rem; min-height: 1.2em; font-size: var(--fs-sm); font-variant-numeric: tabular-nums; }
 .home-tile-times span { display: inline-flex; align-items: baseline; gap: 0.3rem; }
-.home-tile-times small { font-family: var(--font-text); font-size: var(--fs-xs); color: var(--cream-2); }
+.home-tile-times small { font-family: var(--font-text); font-size: var(--fs-xs); color: var(--on-scene); }
 .home-tile-times b { font-weight: 700; color: var(--cream); }
 .home-tile-times b.wr { color: var(--wr); }
 
@@ -867,7 +913,7 @@ a.home-link, a.home-link:hover { text-decoration: none; }
 .home-right { display: flex; flex-direction: column; gap: 1.5rem; }
 .home-records { display: var(--home-records, block); min-width: 0; }
 .home-right > .home-records[hidden] { display: none; }
-.home-recs-head { margin: 0 0 0.55rem; padding: 0 0.15rem; font-family: var(--font-ui); font-size: var(--fs-md); font-weight: 700; color: var(--cream); text-shadow: 0 1px 8px rgba(0, 0, 0, 0.8); }
+.home-recs-head { margin: 0 0 0.55rem; padding: 0 0.15rem; font-family: var(--font-ui); font-size: var(--fs-md); font-weight: 700; color: var(--cream); }
 .home-recs { display: flex; flex-direction: column; gap: 0.45rem; margin: 0; padding: 0; list-style: none; }
 .home-rec { display: grid; grid-template-columns: minmax(0, 1.7fr) minmax(0, 1fr); align-items: center; column-gap: 1.1rem; min-width: 0; }
 .home-rec-run { display: flex; align-items: center; gap: 0.7rem; min-width: 0; padding: 0; border: 0; background: none; color: var(--cream); text-align: left; cursor: pointer; }
@@ -876,13 +922,13 @@ a.home-link, a.home-link:hover { text-decoration: none; }
 .home-rec-art .card-initials { font-size: 0.8rem; }
 .home-rec-run:hover .home-rec-art, .home-rec-run:focus-visible .home-rec-art { box-shadow: 0 0 0 2px var(--amber); }
 .home-rec-run:focus-visible, .home-rec-who:focus-visible { outline: none; }
-.home-rec-text, .home-rec-whotext { display: flex; flex-direction: column; gap: 0.05rem; min-width: 0; text-shadow: 0 1px 8px rgba(0, 0, 0, 0.8); }
+.home-rec-text, .home-rec-whotext { display: flex; flex-direction: column; gap: 0.05rem; min-width: 0; }
 .home-rec-map { display: flex; align-items: baseline; gap: 0.45rem; min-width: 0; }
 .home-rec-map b { min-width: 0; font-size: var(--fs-sm); font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .home-rec-run:hover .home-rec-map b, .home-rec-run:focus-visible .home-rec-map b { color: #fff; }
 .home-rec-time { display: flex; align-items: baseline; gap: 0.4rem; min-width: 0; font-size: var(--fs-sm); font-variant-numeric: tabular-nums; white-space: nowrap; }
-.home-rec-time small { overflow: hidden; text-overflow: ellipsis; font-family: var(--font-text); font-size: var(--fs-xs); color: var(--cream-2); }
-.home-rec-time b { font-weight: 700; color: var(--wr); }
+.home-rec-time small { overflow: hidden; text-overflow: ellipsis; font-family: var(--font-text); font-size: var(--fs-xs); color: var(--on-scene); }
+.home-rec-time b { font-weight: 700; color: var(--cream); }
 .home-rec-who { justify-self: start; max-width: 100%; display: flex; align-items: center; gap: 0.55rem; min-width: 0; color: var(--cream); text-decoration: none; }
 a.home-rec-who:hover, a.home-rec-who:focus-visible { text-decoration: none; }
 .home-rec-who .home-rec-av, .home-rec-who .avatar-deco { flex: none; width: 1.75rem; height: 1.75rem; }
@@ -891,18 +937,23 @@ a.home-rec-who:hover, a.home-rec-who:focus-visible { text-decoration: none; }
 .home-rec-name b { min-width: 0; font-size: var(--fs-sm); font-weight: 650; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .home-rec-name .nm-marks { flex: none; }
 .home-rec-who:hover .home-rec-name b, .home-rec-who:focus-visible .home-rec-name b { text-decoration: underline; text-underline-offset: 0.18em; }
-.home-rec-whotext small { font-family: var(--font-text); font-size: var(--fs-xs); color: var(--cream-2); white-space: nowrap; }
+.home-rec-whotext small { font-family: var(--font-text); font-size: var(--fs-xs); color: var(--on-scene); white-space: nowrap; }
 /* Loading: the rows' own shape, empty. */
 .home-rec-wait .home-rec-run { cursor: default; }
 .home-rec-wait .home-rec-av { background: var(--ink-2); }
 .home-rec-bar { display: block; width: 7rem; max-width: 100%; height: 0.6rem; margin: 0.2rem 0; border-radius: var(--r-1); background: rgba(255, 255, 255, 0.08); }
 .home-rec-bar.short { width: 4.5rem; }
-.home-recs > .home-rec-none { display: block; padding: 0.2rem 0.15rem; font-family: var(--font-text); font-size: var(--fs-sm); color: var(--cream-2); text-shadow: 0 1px 8px rgba(0, 0, 0, 0.8); }
+.home-recs > .home-rec-none { display: block; padding: 0.2rem 0.15rem; font-family: var(--font-text); font-size: var(--fs-sm); color: var(--on-scene); }
 /* Shorter windows: four maps to try, then fewer records (stacked, below 58rem: all of them, the page scrolls). */
 @media (min-width: 58.01rem) and (max-height: 1260px) { .home-right:has(> #home-records:not([hidden])) .home-grid > :nth-child(n + 5) { display: none; } }
 @media (min-width: 58.01rem) and (max-height: 860px) { .home-rec:nth-child(n + 5) { display: none; } }
 @media (min-width: 58.01rem) and (max-height: 760px) { .home-rec:nth-child(n + 4) { display: none; } }
 @media (max-width: 58rem) { .home-records { width: 100%; max-width: 34rem; } }
+/* One column: the text is as wide as the screen, so the shade is too. */
+@media (max-width: 58rem) {
+  body:not(.in-game) #overlay::after { background: rgba(12, 12, 15, 0.72); }
+  .home-right::before { background: none; }
+}
 
 /* Live now, above the records while someone is streaming (ui/home-live.ts): the records' rows, with the platform's
    mark where a record has its map picture. The stream opens in a new tab; the player opens their profile. While it
@@ -1195,6 +1246,8 @@ body:not(.in-game) #ctrlw-hint, body:not(.menu-open) #ctrlw-hint, body:not([data
 .hop-lift, .hop-dot { width: 100%; height: 100%; }
 .hop-dot { border-radius: 50%; background: var(--dot); box-shadow: 0 0 0.6rem rgba(255, 180, 60, 0.85); }
 body.potato .hop-dot { box-shadow: none; }
+.hop-y .hop-dot { transform-origin: 100% 50%; } /* the side it lands on */
+.hop-x .hop-dot { transform-origin: 50% 100%; }
 
 /* The 64-unit measure grid (Hammer's), fading out to the right: the menus' ground instead of blurred glass. Static. */
 #grid-bg { position: fixed; inset: 0 40% 0 0; z-index: -1; pointer-events: none; opacity: 0; transition: opacity 1.4s ease;
@@ -1212,11 +1265,6 @@ body:not(.in-game) #grid-bg { transition-delay: 0.3s; }
 button:active:not(:disabled) { transform: translateY(1px); }
 .btn:active:not(:disabled), .chip-btn:active:not(:disabled), .back:active:not(:disabled), .seg button:active, .lb-tab:active { transform: translateY(1px) scale(0.97, 0.94); transition-duration: var(--t-tick); transition-timing-function: linear; }
 
-/* The one thing to press: amber, leaning like a strafe, standing on a darker ground that flattens when pressed. */
-.btn.primary { clip-path: polygon(var(--lean) 0, 100% 0, 100% 100%, 0 100%); padding-left: calc(0.95em + var(--lean) * 0.6); border: 0; box-shadow: inset 0 -3px 0 var(--amber-deep); font-weight: 750; }
-.btn.primary:active:not(:disabled) { box-shadow: inset 0 -1px 0 var(--amber-deep); }
-.btn.primary:focus-visible { clip-path: none; box-shadow: inset 0 -3px 0 var(--amber-deep), var(--ring); }
-
 /* One "selected" look: a raised tone, white text and the amber bar under it (no white pills). */
 .seg { background: var(--ink-1); border-color: var(--ink-3); }
 .seg button.on { background: var(--ink-3); color: #fff; box-shadow: inset 0 -2px 0 var(--amber); }
@@ -1224,7 +1272,7 @@ button:active:not(:disabled) { transform: translateY(1px); }
 .lb-tab { border-radius: var(--r-2); border-color: transparent; background: transparent; }
 .lb-tab.on, .lb-tabrow.styles .lb-tab.on { background: var(--ink-3); color: #fff; border-color: transparent; box-shadow: inset 0 -2px 0 var(--amber); }
 
-/* Prose: the system text stack. */
+/* Prose. */
 .changelog-body, .chat-line, .set-desc, .tip-text, .feedback textarea, textarea { font-family: var(--font-text); }
 
 @media (prefers-reduced-motion: reduce) {
@@ -1241,7 +1289,7 @@ button:active:not(:disabled) { transform: translateY(1px); }
 /* Key hints in the pause rail: the key's name as quiet text, shown on the row you're on (not a keycap on every row). */
 .rail-item kbd, .list-row kbd { font-family: var(--font-ui); font-size: var(--fs-xs); font-weight: 650; padding: 0; border: 0; background: none; color: var(--cream-3); opacity: 0; transition: opacity var(--t-step) var(--ease-glide); }
 .rail-item:hover kbd, .rail-item:focus-visible kbd, .list-row:hover kbd, .list-rows:not(:hover) .list-row:focus-visible kbd { opacity: 1; }
-.rail-item.primary kbd { color: rgba(29, 19, 6, 0.6); background: none; border: 0; }
+.rail-item.primary kbd { color: var(--press-dim); }
 .rail-item.pause-home kbd { background: none; border: 0; }
 
 /* Local video grading excludes HUD/menu DOM and follows the frozen scene behind full-screen panels. */

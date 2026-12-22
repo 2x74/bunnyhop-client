@@ -25,6 +25,7 @@
 //   - over: the standings stacked like a duel's result (the winner's time on top, yours highlighted), one line under
 //     them ("2nd of 4"), for the 8 s the controller keeps the race.
 
+import { saveItem } from "../storage-guard";
 import { ordinal, RoomRaceClient, type RoomRaceEvent } from "./room-race";
 import { clear, h } from "../ui/dom";
 import { formatTime } from "../timer";
@@ -227,7 +228,7 @@ export class RaceUi {
     if (!a) return this.pickPlayer();
     if (a.toLowerCase() === "cancel") return this.o.send("/race cancel");
     if (a.toLowerCase() === "off" || a.toLowerCase() === "on") {
-      if (a.toLowerCase() === "off") localStorage.setItem(RACE_OFF_KEY, "1");
+      if (a.toLowerCase() === "off") saveItem(RACE_OFF_KEY, "1");
       else localStorage.removeItem(RACE_OFF_KEY);
       return this.o.send(`/race ${a.toLowerCase()}`);
     }

@@ -68,6 +68,7 @@ import { installNativeUiAudio } from "./audio";
 import { initDock } from "../../web/src/social/dock";
 import { friendsView, initSocial, refreshFriends, setPlaying, setWatching } from "../../web/src/social/state";
 import { ranksScreen, leaveRanksUrl } from "../../web/src/ui/ranks";
+import { fullLink } from "../../web/src/ui/your-place";
 import { statsScreen } from "../../web/src/ui/stats-screen";
 import { profilePanel } from "./profile-panel";
 import type { ProfileOpen } from "../../web/src/ui/profile";
@@ -611,18 +612,12 @@ function render(): void {
       style: state.style,
       onPick: selectMap,
       focus: focusMap,
-      gauntlets: api.available() ? () => show("gauntlets") : null,
     });
     browser = maps;
     focusMap = undefined;
-    app.replaceChildren(
-      h(
-        "section.panel.panel-wide.panel-maps.native-maps",
-        null,
-        heading("Choose a map", state.map ? `playing ${state.map}` : null, () => closeMapPanel(maps)),
-        maps,
-      ),
-    );
+    const head = heading("Choose a map", state.map ? `playing ${state.map}` : null, () => closeMapPanel(maps));
+    if (api.available()) head.append(fullLink("Gauntlets", () => show("gauntlets")));
+    app.replaceChildren(h("section.panel.panel-wide.panel-maps.native-maps", null, head, maps));
   } else if (screen === "gauntlets") {
     app.replaceChildren(
       h("section.panel.panel-wide.panel-gauntlets", null, heading("Gauntlets"), gauntletsScreen(gauntletActions)),
@@ -699,9 +694,9 @@ function render(): void {
       ),
     );
   } else if (screen === "stats") {
-    const { head, tabs } = tabbedHeading("Stats");
-    const stats = statsScreen({ tabsHost: tabs, play: () => show("maps") });
-    app.replaceChildren(h("section.panel.panel-wide.panel-stats.native-stats", null, head, stats));
+    const head = heading("Stats");
+    if (api.available()) head.append(fullLink("Your stats", () => void ownProfile("stats")));
+    app.replaceChildren(h("section.panel.panel-wide.panel-stats.native-stats", null, head, statsScreen()));
   } else if (screen === "loadout") {
     // The web's Loadout is your profile's Loadout tab (signed out: that tab alone), under "Profile".
     const { head, tabs } = tabbedHeading("Profile");

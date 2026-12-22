@@ -1,6 +1,8 @@
-// bunnyhop.lol wordmark: a "gaining speed" hop trajectory (three arcs, each higher) + the name.
+// bunnyhop.lol wordmark: the mark (brand/mark.ts) and the name, set in its own small font (assets/fonts/wordmark.woff2),
+// so it stays text: custom CSS can give the name another font.
+import { LOGO_SVG } from "../brand/mark";
 
-export const LOGO_SVG = `<svg class="logo-mark" viewBox="0 0 64 64" aria-hidden="true"><path d="M8 47 Q14.5 33 21 47 Q29 25 37 47 Q46.5 15 56 47" fill="none" stroke="currentColor" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round"/><circle cx="56" cy="47" r="4.5" fill="#fff"/></svg>`;
+export { LOGO_SVG };
 
 export function wordmark(size: "xl" | "lg" | "sm" = "lg"): HTMLElement {
   const el = document.createElement("div");

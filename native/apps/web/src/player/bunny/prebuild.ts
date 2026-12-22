@@ -24,6 +24,7 @@ import type { CosmeticLoadout } from "../../loadout";
 import { hasCrownGeometry, seedCrownGeometry } from "./crown";
 import { hasHatGeometry, seedHatGeometry } from "./hats";
 import { backGeometry, hasBackGeometry, seedBackGeometry } from "./backs";
+import { hasWear, seedWear, wearFor, type Dangle } from "./wear";
 import type { BackRig } from "../back-fx";
 import { hasBunnyGeometry, seedBunnyGeometry } from "./mesh";
 import { bunnyParts } from "./prebuild-parts";
@@ -45,7 +46,7 @@ export interface PlainGeometry {
 
 type VmReply = { id: number; vm: { knife: string; glove: GloveStyleId; geometry: PlainGeometry; tris: number | null }[]; clouds: { knife: string; p: Float32Array; grip: Uint8Array; n: number }[] };
 type GunReply = { id: number; gunKey: string; gunId: string; gun: PlainGeometry; silencer: PlainGeometry | null; hold: Omit<GunHoldData, "def"> };
-type Reply = GunReply | { id: number; key: string; body: PlainGeometry | null; hat: PlainGeometry | null; crown: PlainGeometry | null; back?: PlainGeometry | null; backRig?: BackRig | null } | VmReply | { id: number; error: string };
+type Reply = GunReply | { id: number; key: string; body: PlainGeometry | null; hat: PlainGeometry | null; crown: PlainGeometry | null; back?: PlainGeometry | null; backRig?: BackRig | null; wear?: PlainGeometry | null; wearBones?: Dangle[] | null } | VmReply | { id: number; error: string };
 
 function geometry(p: PlainGeometry): THREE.BufferGeometry {
   const g = new THREE.BufferGeometry();
@@ -96,7 +97,7 @@ function ensureWorker(): Worker | null {
           const g = geometry(r.body);
           seedBunnyGeometry(r.key, g);
           const parts = partsOf.get(r.id);
-          if (r.body.glowNormals && parts) seedShellGeometry(bunnyGeometry(parts.knife, parts.glove, parts.look, parts.body, parts.hood), r.body.glowNormals);
+          if (r.body.glowNormals && parts) seedShellGeometry(bunnyGeometry(parts.knife, parts.glove, parts.look, parts.body, parts.hood, parts.print), r.body.glowNormals);
         }
         if (r.hat) {
           const key = hatOf.get(r.id)!;
@@ -114,6 +115,11 @@ function ensureWorker(): Worker | null {
           g.userData.backRig = r.backRig;
           seedBackGeometry(back.key, g);
           if (r.back.glowNormals) seedShellGeometry(backGeometry(back.id, back.fit)!, r.back.glowNormals);
+        }
+        const wear = partsOf.get(r.id)?.wear;
+        if (r.wear && wear) {
+          seedWear(wear.key, { geo: geometry(r.wear), bones: r.wearBones ?? [] });
+          if (r.wear.glowNormals) seedShellGeometry(wearFor([wear.id], wear.fit)!.geo, r.wear.glowNormals);
         }
       }
       partsOf.delete(r.id);
@@ -155,12 +161,13 @@ export function prebuildBunny(outfit: string | null | undefined, loadout: Cosmet
   } catch {
     return Promise.resolve();
   }
-  const needBody = !hasBunnyGeometry(p.key) || (glow && !hasShellGeometry(bunnyGeometry(p.knife, p.glove, p.look, p.body, p.hood)));
+  const needBody = !hasBunnyGeometry(p.key) || (glow && !hasShellGeometry(bunnyGeometry(p.knife, p.glove, p.look, p.body, p.hood, p.print)));
   const needHat = !!p.hat && (!hasHatGeometry(p.hat) || (glow && !hasShellGeometry(hatGeometry(p.hat)!)));
   const needCrown = !!p.crown && (!hasCrownGeometry(p.crown) || (glow && !hasShellGeometry(crownGeometry(p.crown))));
   const needBack = !!p.back && (!hasBackGeometry(p.back.key) || (glow && !hasShellGeometry(backGeometry(p.back.id, p.back.fit)!)));
-  if (!needBody && !needHat && !needCrown && !needBack) return Promise.resolve();
-  const flight = `${p.key}|${p.hat ?? ""}|${p.crown ?? ""}|${p.back?.key ?? ""}|${glow}`;
+  const needWear = !!p.wear && (!hasWear(p.wear.key) || (glow && !hasShellGeometry(wearFor([p.wear.id], p.wear.fit)!.geo)));
+  if (!needBody && !needHat && !needCrown && !needBack && !needWear) return Promise.resolve();
+  const flight = `${p.key}|${p.hat ?? ""}|${p.crown ?? ""}|${p.back?.key ?? ""}|${p.wear?.key ?? ""}|${glow}`;
   const running = inflight.get(flight);
   if (running) return running;
   const w = ensureWorker();
@@ -180,7 +187,7 @@ export function prebuildBunny(outfit: string | null | undefined, loadout: Cosmet
     waiting.set(id, () => (clearTimeout(timer), resolve()));
   }).finally(() => inflight.delete(flight));
   inflight.set(flight, done);
-  w.postMessage({ id, outfit: outfit ?? null, loadout, body: needBody, hat: needHat, crown: needCrown, back: needBack, glow });
+  w.postMessage({ id, outfit: outfit ?? null, loadout, body: needBody, hat: needHat, crown: needCrown, back: needBack, wear: needWear, glow });
   return done;
 }
 

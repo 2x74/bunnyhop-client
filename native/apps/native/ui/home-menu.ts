@@ -455,7 +455,7 @@ export function homeScreen(a: HomeActions): HTMLElement {
           prefetchThumbs(
             [...maps]
               .sort((x, y) => Number(y.name === last) - Number(x.name === last))
-              .map((m) => online?.get(m.name)?.thumbnailUrl ?? m.thumbnail),
+              .map((m) => ({ name: m.name, url: online?.get(m.name)?.thumbnailUrl ?? m.thumbnail })),
           );
           prewarmMapRows(maps);
         }),

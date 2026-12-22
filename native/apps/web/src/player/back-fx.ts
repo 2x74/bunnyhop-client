@@ -109,8 +109,9 @@ const SWING: Partial<Record<BackKind, Swing>> = {
   pinwheel: { hz: 3.1, zeta: 0.22, tipHz: 2.6, tipZeta: 0.2, lift: 0.12, liftV: 900, sideLift: 0.1, kFwd: 0.00007, kUp: 0, kSide: 0.00012, turn: 0.012, pitch: [-0.1, 0.22], side: 0.16, idle: 0.008 },
   // The carrot's leaves.
   pack: { hz: 2.3, zeta: 0.22, tipHz: 1.9, tipZeta: 0.2, lift: 0.55, liftV: 700, sideLift: 0.4, kFwd: 0.0003, kUp: 0.00012, kSide: 0.0004, turn: 0.03, pitch: [-0.3, 0.8], side: 0.55, idle: 0.03 },
-  // The blade's cord and charm: a light pendulum, lively.
-  blade: { hz: 1.8, zeta: 0.16, tipHz: 1.7, tipZeta: 0.16, lift: 0.95, liftV: 650, sideLift: 0.7, kFwd: 0.0004, kUp: 0.0004, kSide: 0.0007, turn: 0.07, pitch: [0, 1.2], side: 0.8, idle: 0.05 },
+  // The blade's cord and charm: a light pendulum, lively, its end late. (Its lift is on top of the stoop of a fast run:
+  // at 0.95 it stood straight out behind like a spike.)
+  blade: { hz: 1.8, zeta: 0.16, tipHz: 1.25, tipZeta: 0.2, lift: 0.36, liftV: 650, sideLift: 0.7, kFwd: 0.0004, kUp: 0.0004, kSide: 0.0007, turn: 0.07, pitch: [0, 0.8], side: 0.8, idle: 0.05 },
   // The key's shaft has a little play: it nods on a takeoff.
   key: { hz: 4.5, zeta: 0.22, tipHz: 4.5, tipZeta: 0.3, lift: 0, liftV: 700, sideLift: 0, kFwd: 0, kUp: 0.00009, kSide: 0.00006, turn: 0, pitch: [-0.16, 0.16], side: 0.12, idle: 0 },
   // The Robe's body (robe-fx.ts): a jacket's weight of cloth, shorter than a cape and held at the shoulders, so it

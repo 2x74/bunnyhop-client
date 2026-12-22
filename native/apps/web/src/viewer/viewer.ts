@@ -531,6 +531,7 @@ export class ReplayViewer implements ExportSource {
     try {
       const { bytes, label } = await this.resolve(req.target);
       const replay = await decodeReplay(bytes);
+      if (my !== this.seq) return; // closed (or another one opened) while it downloaded: stay on this map
       if (replay.header.map !== this.host.map) {
         this.setLoading(`Loading ${replay.header.map}…`);
         const sourceRunId = viewerRequestRunId(req);
@@ -1317,7 +1318,7 @@ export class ReplayViewer implements ExportSource {
         loadout: replay.loadout,
       });
       ghost.setRenderOrder(30);
-      ghost.trace = (a, b) => this.trace(a, b, 0); // its tag hides behind walls (Settings -> Ghost -> Names through walls)
+      ghost.trace = (a, b) => this.trace(a, b, 0); // its tag hides behind walls (Settings -> Ghosts & players -> Names through walls)
       // Delta along the run: the ghost's progress nearest to each primary tick (ghost.ts split()).
       const delta = new Float32Array(d.n + 1).fill(NaN);
       const speedDiff = new Float32Array(d.n + 1).fill(NaN);

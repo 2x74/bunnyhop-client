@@ -1,3 +1,4 @@
+@import "../ui/fonts.css";
 /* /admin: the moderation panel (no game code), in the game's AIRTIME look (src/style.css): ink grounds in solid steps,
    cream text, one amber, the system face, the 64-unit grid, the logo's hop
    arc and its white landing dot. Staff-only, so dense is fine; it should read as the back room of bunnyhop.lol.
@@ -57,8 +58,8 @@
   --c-dim: #4d4a46;
   --c-red: #ff6b6b;
   /* type */
-  --font-ui: "Inter", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
-  --font-text: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --font-ui: "Onest", "Onest Fallback", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --font-text: var(--font-ui);
   --mono: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, Consolas, monospace;
   --t-label: 12.5px;
   --t-body: 14px;
@@ -72,7 +73,7 @@
   --r-2: 6px;
   --r-3: 10px;
   --r-round: 999px;
-  --lean: 0.55em;
+  --press: var(--cream); --press-hi: #fffaf1; --press-ink: #17171a;
   --radius: var(--r-3);
   --radius-control: var(--r-2);
   --control: 34px;
@@ -154,8 +155,9 @@ a.t-run:hover { color: var(--accent); text-decoration: none; }
 .shell:has(#tabs[hidden]) { grid-template-columns: minmax(0, 1fr); }
 .shell:has(#tabs[hidden]) .rail { display: none; }
 .rail { position: sticky; top: 0; height: 100vh; overflow: hidden auto; display: flex; flex-direction: column; gap: 14px; padding: 22px 12px 14px 16px; background: var(--ink-1); scrollbar-width: none; }
-.wordmark { display: inline-flex; align-items: center; gap: 0.3em; padding: 0 4px; color: var(--accent); font: 850 15.5px var(--font-ui); font-stretch: 108%; letter-spacing: -0.02em; text-decoration: none !important; white-space: nowrap; }
-.logo-mark { width: 1.35em; height: 1.35em; flex: none; }
+.wordmark { display: inline-flex; align-items: baseline; gap: 0.25em; padding: 0 4px; color: var(--accent); font: 850 15.5px var(--font-ui); font-stretch: 108%; letter-spacing: -0.02em; text-decoration: none !important; white-space: nowrap; }
+.logo-mark { width: 1.075em; height: 0.708em; flex: none; } /* the mark's own box (brand/mark.ts): its floor on the name's line, as tall as the b */
+.wm-text { font-family: "bunnyhop wordmark", var(--font-ui); font-weight: 400; font-stretch: normal; letter-spacing: 0; }
 .wm-name { color: var(--text); }
 .wm-admin { margin-left: 0.4em; color: var(--faint); font-weight: 600; font-stretch: 96%; letter-spacing: 0; }
 .rail-role { display: flex; align-items: center; gap: 8px; margin-top: -6px; padding: 0 8px 0 9px; font: 680 var(--t-body) var(--font-ui); }
@@ -226,6 +228,8 @@ main::before { content: ""; position: absolute; inset: 0 0 auto 0; height: 360px
 .subtab.on { color: #fff; }
 .subtab.on::after { content: ""; position: absolute; left: 12px; right: 12px; bottom: 0; height: 2px; border-radius: 2px; background: var(--accent); }
 .subtabs .hop-ind { margin-top: 2px; }
+.hop-y .hop-dot { transform-origin: 100% 50%; } /* the side it lands on */
+.hop-x .hop-dot { transform-origin: 50% 100%; }
 
 /* the view's own line: a count, the tools */
 .view-bar { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 16px; margin: -8px 0 18px; min-height: 34px; }
@@ -425,16 +429,14 @@ button .glyph, .btn .glyph { width: 15px; height: 15px; margin-left: -2px; }
 button:hover, .btn:hover { background: var(--ink-4); }
 button.pressed:not(:disabled), .btn.pressed { transform: translateY(1px) scale(0.97, 0.94); transition-duration: var(--t-tick); transition-timing-function: linear; }
 button:disabled { opacity: 0.45; cursor: not-allowed; transform: none; }
-button.primary, .btn.primary { padding-left: calc(13px + var(--lean) * 0.6); border-radius: 0; background: var(--accent); color: var(--accent-ink); font-weight: 760; clip-path: polygon(var(--lean) 0, 100% 0, 100% 100%, 0 100%); box-shadow: inset 0 -3px 0 var(--amber-deep); }
-button.primary:hover, .btn.primary:hover { background: var(--accent-hi); }
-button.primary.pressed:not(:disabled) { box-shadow: inset 0 -1px 0 var(--amber-deep); }
-button.primary:focus-visible { clip-path: none; outline-offset: 2px; }
+button.primary, .btn.primary { background: var(--press); color: var(--press-ink); font-weight: 700; }
+button.primary:hover, .btn.primary:hover { background: var(--press-hi); }
+button.primary:focus-visible { outline-offset: 2px; }
 button.danger, .btn.danger { background: var(--red-soft); color: var(--red); }
 button.danger:hover, .btn.danger:hover { background: rgba(255, 93, 93, 0.18); }
 button.ghost, .btn.ghost { background: transparent; color: var(--dim); }
 button.ghost:hover, .btn.ghost:hover { background: var(--wash); color: var(--text); }
 button.small, .btn.small { min-height: 28px; padding: 0 10px; gap: 5px; font-size: var(--t-label); }
-button.small.primary { padding-left: calc(10px + var(--lean) * 0.5); }
 button.small .glyph, .btn.small .glyph { width: 13px; height: 13px; }
 button.icon { width: 32px; padding: 0; }
 button.link { min-height: 0; padding: 0; background: none; color: var(--accent); font-weight: 650; }
@@ -714,23 +716,28 @@ body.kdrag, body.kdrag * { cursor: grabbing !important; }
 .sk-block { height: 120px; margin-bottom: 24px; }
 .sk-block.sm { height: 70px; }
 #app.busy > .view { opacity: 0.5; pointer-events: none; transition: opacity 0.15s linear 0.12s; }
-#app.busy > .page-head::after { content: ""; width: 34px; height: 30px; margin-left: auto; align-self: center; background: no-repeat center / contain url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 56'%3E%3Cpath d='M8 47 Q14.5 33 21 47 Q29 25 37 47 Q46.5 15 56 47' fill='none' stroke='%23ffb43c' stroke-width='4' stroke-linecap='round' stroke-dasharray='0.1 7'/%3E%3Ccircle cx='56' cy='47' r='4.5' fill='%23fff'/%3E%3C/svg%3E"); opacity: 0; animation: fade-in 0.2s linear 0.25s forwards; }
+#app.busy > .page-head::after { content: ""; width: 34px; height: 30px; margin-left: auto; align-self: center; background: no-repeat center / contain url("../brand/mark.svg"); opacity: 0; animation: fade-in 0.2s linear 0.25s forwards; }
 .drawer-load { padding: 20px; }
 
-/* the hop arc (ui.ts hopArc): a dotted amber trail drawn hop by hop, then the white landing dot pops */
+/* the mark (ui.ts hopArc) draws itself arch by arch, then the white ball lands */
 .hop-arc { display: block; overflow: visible; }
-.arc-trail { stroke: var(--accent); stroke-width: 4.2; stroke-linecap: round; stroke-dasharray: 0.01 4.1; opacity: 0.85; }
-.arc-reveal { stroke-dasharray: 100 100; stroke-dashoffset: 0; }
-.arc-dot { fill: var(--dot); filter: drop-shadow(0 0 3px rgba(255, 180, 60, 0.9)); transform-box: fill-box; transform-origin: 50% 80%; }
+.hop-arc path { fill: none; stroke: var(--accent); stroke-width: 118.68; stroke-dasharray: 1; }
+.arc-dot { fill: var(--dot); transform-box: fill-box; transform-origin: 50% 100%; }
 @media (prefers-reduced-motion: no-preference) {
-  .hop-arc:not(.still) .arc-reveal { stroke-dashoffset: 100; animation: arc-draw 700ms cubic-bezier(0.33, 1, 0.68, 1) forwards; }
-  .hop-arc:not(.still) .arc-dot { transform: scale(0); animation: arc-land 180ms var(--ease-land) 700ms forwards; }
-  .hop-arc.loop .arc-reveal { animation: arc-draw-loop 1600ms cubic-bezier(0.33, 1, 0.68, 1) infinite; }
-  .hop-arc.loop .arc-dot { animation: arc-land-loop 1600ms infinite; }
+  .hop-arc:not(.still) path { stroke-dashoffset: 1; animation: arc-draw 260ms cubic-bezier(0.33, 0.6, 0.5, 1) forwards; }
+  .hop-arc:not(.still) .arc-1 { animation-delay: 200ms; }
+  .hop-arc:not(.still) .arc-2 { animation-delay: 420ms; }
+  .hop-arc:not(.still) .arc-dot { transform: scale(0); animation: arc-land 180ms var(--ease-land) 680ms forwards; }
+  .hop-arc.loop:not(.still) path { animation: arc-loop-0 1600ms infinite; }
+  .hop-arc.loop:not(.still) .arc-1 { animation-name: arc-loop-1; }
+  .hop-arc.loop:not(.still) .arc-2 { animation-name: arc-loop-2; }
+  .hop-arc.loop:not(.still) .arc-dot { animation: arc-land-loop 1600ms infinite; }
 }
 @keyframes arc-draw { to { stroke-dashoffset: 0; } }
 @keyframes arc-land { 0% { transform: scale(0); } 60% { transform: scale(1.35, 0.7); } 100% { transform: scale(1); } }
-@keyframes arc-draw-loop { 0% { stroke-dashoffset: 100; opacity: 1; } 45% { stroke-dashoffset: 0; } 80% { stroke-dashoffset: 0; opacity: 1; } 100% { stroke-dashoffset: 0; opacity: 0; } }
+@keyframes arc-loop-0 { 0% { stroke-dashoffset: 1; } 15%, 80% { stroke-dashoffset: 0; opacity: 1; } 100% { stroke-dashoffset: 0; opacity: 0; } }
+@keyframes arc-loop-1 { 0%, 13% { stroke-dashoffset: 1; } 29%, 80% { stroke-dashoffset: 0; opacity: 1; } 100% { stroke-dashoffset: 0; opacity: 0; } }
+@keyframes arc-loop-2 { 0%, 27% { stroke-dashoffset: 1; } 45%, 80% { stroke-dashoffset: 0; opacity: 1; } 100% { stroke-dashoffset: 0; opacity: 0; } }
 @keyframes arc-land-loop { 0%, 44% { transform: scale(0); } 52% { transform: scale(1.35, 0.7); } 58%, 80% { transform: scale(1); opacity: 1; } 100% { transform: scale(1); opacity: 0; } }
 .calm-state { display: flex; flex-direction: column; align-items: center; gap: 14px; padding: 72px 0 60px; color: var(--dim); text-align: center; }
 .calm-state p { margin: 0; font: 700 22px var(--font-ui); color: var(--text); }

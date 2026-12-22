@@ -31,7 +31,7 @@ import {
   TextureFormat,
   traceRay,
 } from "./core";
-import { prepareMapContent, type PrepareContentOptions } from "./content";
+import { prepareMapContent, type PrepareContentOptions, type PreparedContent } from "./content";
 import { markGammaBlend } from "./graphics/gamma-blend";
 import { depthFogColor, depthFogUniforms, withDepthFog, type DepthFogUniforms } from "./depth-fog";
 import { ModelLight } from "./model-light";
@@ -120,6 +120,8 @@ export interface WorldView {
    * scene's onBeforeRender; a world never culled draws everything.
    */
   cull(camera: THREE.Camera): void;
+  /** Does the first cull's sorting ahead of it, with `pace` between short steps. */
+  prepareCull(pace: () => Promise<void>): Promise<void>;
   /** Developer handle on the culling (absent with `?nocull`; tools/perf/props-cull-ab.ts): the culler, the world and
    * static-prop meshes, and `culler.blendWhole` for the v0.0.44 picture. */
   culling?: { readonly culler: CellCuller; readonly meshes: readonly THREE.Mesh[]; readonly props: THREE.Mesh | null };
@@ -725,20 +727,22 @@ function sky3dPass(
 /**
  * `bsp` (the loaded map file) identifies the map's hosted stock-content manifest (content/index.ts); `mapSha256`: its
  * sha256, if the caller has it already (it is hashed here otherwise). `content`: the loading screen's download
- * progress, skip and "play without textures" (PrepareContentOptions).
+ * progress, skip and "play without textures" (PrepareContentOptions). `pace`: awaited between pieces of the build, for a
+ * world made while another one is on screen (attract-stage.ts; it throws to give the build up).
  */
 export async function buildWorld(
   core: Core,
   renderer: THREE.WebGLRenderer,
-  opts: { bsp?: Uint8Array; mapSha256?: string; content?: Omit<PrepareContentOptions, "bsp" | "mapSha256"> } = {},
+  opts: { bsp?: Uint8Array; mapSha256?: string; content?: Omit<PrepareContentOptions, "bsp" | "mapSha256">; prepared?: PreparedContent; pace?: () => Promise<void> } = {},
 ): Promise<WorldView> {
   const t0 = performance.now();
   // Resolve stock materials from hosted content before building: pakfile → hosted → fallback.
   const mapSha = opts.mapSha256 ?? (opts.bsp ? await sha256Hex(opts.bsp) : "");
-  const content = await prepareMapContent(core, { ...opts.content, bsp: opts.bsp, mapSha256: mapSha || undefined }).catch((e) => {
+  const content = opts.prepared ?? await prepareMapContent(core, { ...opts.content, bsp: opts.bsp, mapSha256: mapSha || undefined }).catch((e) => {
     console.warn("game content:", e);
     return { sky: null, extra: [] as string[], propMaterials: [] as string[] };
   });
+  if (opts.pace) await opts.pace();
   const texturePaths = core.texturePaths();
   // Keep original alpha masks for cutouts/translucent materials; generic opaque packs cannot replace them safely.
   // ($selfillum keeps its mask in the alpha too.)
@@ -755,6 +759,7 @@ export async function buildWorld(
     anisotropy: Math.min(8, renderer.capabilities.getMaxAnisotropy()),
   };
 
+  if (opts.pace) await opts.pace();
   const lm = core.lightmap();
   // The entity lump, parsed once for every reader below (each core.entities() call re-parses it). Nothing between here
   // and the end of the build runs the simulation, so the entity set can't change; the readers only read it
@@ -786,7 +791,7 @@ export async function buildWorld(
   const mapFog = appLocation().searchParams.get("fog") === "0" ? null : core.worldFog();
   const worldFog = mapFog?.enable && mapFog.end > mapFog.start && mapFog.maxDensity > 0 ? depthFogUniforms(mapFog.start, mapFog.end, Math.min(1, mapFog.maxDensity)) : null;
   /** Materials (parallel to `materials`) and the sky. */
-  const buildMaterials = () => {
+  const buildMaterials = async () => {
     const descs = core.materials();
     // A `$basetexture` the material system makes itself (vmt.ts builtInTextureColor) has no VTF, so the core calls the
     // material missing: it is that solid colour times `$color`. `?builtintex=0` keeps the stand-in (comparisons).
@@ -905,7 +910,11 @@ export async function buildWorld(
       scrolls.attach(m, info.name, framesOf(desc.texture));
       return fog(m);
     };
-    const mats = materials.map((_, i) => worldMaterial(i, true, worldFog));
+    const mats: THREE.Material[] = [];
+    for (let i = 0; i < materials.length; i++) {
+      mats.push(worldMaterial(i, true, worldFog));
+      if (opts.pace) await opts.pace();
+    }
     // Sky faces follow the mesh materials (see prepareMapContent); need at least the four sides.
     const skyCount = content.sky ? 6 : 0;
     const extraCount = content.extra.length;
@@ -928,7 +937,11 @@ export async function buildWorld(
       const w = m instanceof THREE.ShaderMaterial || !waterFog ? m : fogged(m);
       return haze ? withDepthFog(w, haze) : w;
     };
-    const propMats = content.propMaterials.map((_, k) => propMaterialAt(k, true, worldFog));
+    const propMats: THREE.Material[] = [];
+    for (let k = 0; k < content.propMaterials.length; k++) {
+      propMats.push(propMaterialAt(k, true, worldFog));
+      if (opts.pace) await opts.pace();
+    }
     // Overlays and decals (map-dressing.ts): their materials follow the mesh materials among the extras. Only what's
     // there: a material without its texture (or of a kind no decal is drawn with) leaves its dressing out.
     const dressingDescAt = new Map<string, number>();
@@ -952,8 +965,10 @@ export async function buildWorld(
     return { mats, sky, skyCube, propMats, textures, missing, worldMaterial, propMaterialAt, dressingMaterialAt, dressingDesc, descs, texture, water, hasBeneath, skyCount, extraCount, skyFaces, imposterAt };
   };
 
-  const built = buildMaterials();
+  if (opts.pace) await opts.pace();
+  const built = await buildMaterials();
 
+  if (opts.pace) await opts.pace();
   // Water volumes (fog through water, underwater fog) with the fog of the water material on top of each.
   const waterDescs = core.materials();
   const waterParams = core.materialWater();
@@ -1038,6 +1053,7 @@ export async function buildWorld(
     (i) => built.worldMaterial(i, !fog, fog),
   );
 
+  if (opts.pace) await opts.pace();
   // Brush entities' render keys and the classes CS:S never draws (brush-render.ts, brush-visibility.ts).
   // `?renderkeys=0` draws them as before (before / after comparisons).
   const renderKeysOn = params.get("renderkeys") !== "0";
@@ -1085,6 +1101,7 @@ export async function buildWorld(
   };
   for (const mesh of worldMeshes) cullMesh(mesh);
 
+  if (opts.pace) await opts.pace();
   // Brushes that aren't drawn plainly (brush-fades.ts): func_areaportalwindow's window brushes by the eye's distance,
   // materials whose proxies drive `$alpha`, and the entities' own render keys. `?fades=0` draws the first two as plain
   // brushes (before / after comparisons).
@@ -1094,6 +1111,7 @@ export async function buildWorld(
   {
     const fadesOn = params.get("fades") !== "0";
     const windows = fadesOn ? areaportalWindows(entities) : new Map<number, never>();
+    if (opts.pace) await opts.pace();
     // The first entity of each brush model whose keys change how it draws. Not the ones the map changes while it runs
     // (the core doesn't carry that), a window's brush (the window entity draws it), or the per-frame fades.
     const renders = new Map<number, { keys: RenderKeys; index: number }>();
@@ -1184,6 +1202,7 @@ export async function buildWorld(
     }
   }
 
+  if (opts.pace) await opts.pace();
   // Sky faces: brush entity ones ride on their model's mesh (moved by `update`).
   const skyMeshes = skyFaceMeshes(core.skyMesh() ?? { vertices: new Float32Array(0), indices: new Uint32Array(0), groups: [] });
   for (const [model, m] of skyMeshes) {
@@ -1200,6 +1219,7 @@ export async function buildWorld(
     }
   }
 
+  if (opts.pace) await opts.pace();
   // Static props (one mesh, Source space, under the Z-up root).
   let propTris = 0;
   let props: { pm: ReturnType<Core["propsMesh"]>; meshes: THREE.Mesh[]; setLit: ReturnType<typeof propsMesh>["setLit"] } | null = null;
@@ -1219,9 +1239,15 @@ export async function buildWorld(
           )
         : null;
       // `?proplight=0` keeps the stand-in shading (before / after comparisons).
-      const propLight = params.get("proplight") === "0" ? null : core.propsLighting(pm.vertices.length / 8);
+      if (opts.pace) await opts.pace();
+      const propLight = params.get("proplight") === "0" ? null : opts.prepared?.propLight !== undefined ? opts.prepared.propLight : core.propsLighting(pm.vertices.length / 8);
       const lift = !lm.hdr && params.get("proplift") !== "0";
-      if (propLight && lift) for (let i = 0; i < propLight.length; i++) if (propLight[i] >= 0) propLight[i] = ldrLightmapLook(propLight[i]);
+      if (propLight && lift)
+        for (let i = 0; i < propLight.length; i++) {
+          if (propLight[i] >= 0) propLight[i] = ldrLightmapLook(propLight[i]);
+          if (opts.pace && (i & 0xffff) === 0xffff) await opts.pace();
+        }
+      if (opts.pace) await opts.pace();
       const { mesh, sky, moving, setLit } = propsMesh(pm, built.propMats, skyPropMats, propLight);
       root.add(mesh);
       if (sky) sky3dRoot.add(sky);
@@ -1260,6 +1286,7 @@ export async function buildWorld(
     }
   }
 
+  if (opts.pace) await opts.pace();
   // env_spritetrail ribbons on moving brush entities (bhop_2easy's teleport markers), following `update`'s transforms.
   const effectTexture = (name: string) => {
     const index = content.extra.findIndex(n => materialName(n) === materialName(name));
@@ -1277,11 +1304,13 @@ export async function buildWorld(
   // Kept in potato mode for that reason.
   const smoke = smokeStacks(entities, effectTexture);
   if (smoke) root.add(smoke.root);
+  if (opts.pace) await opts.pace();
   // func_smokevolume clouds (bhop_arcane's mist); map-effects/smoke.ts draws only those here (stacks blanked out so
   // entity indices still match the core's effect states). Hidden in potato mode.
   const modelBounds = brushBounds(opts.bsp);
   const smokeVolumes = mapSmoke(entities.map((e) => (/^env_smokestack$/i.test(e.classname ?? "") ? {} : e)), modelBounds, effectTexture);
   if (smokeVolumes) root.add(smokeVolumes.root);
+  if (opts.pace) await opts.pace();
   // func_precipitation snow and rain (map-effects/precipitation.ts). Nothing is built (its column traces, buffers) until
   // setPrecipitation turns it on. Hidden in potato mode.
   const traceFrom = new Float64Array(3), traceTo = new Float64Array(3);
@@ -1292,6 +1321,7 @@ export async function buildWorld(
   }, worldFog);
   if (precipitation) root.add(precipitation.root);
 
+  if (opts.pace) await opts.pace();
   // Overlays and infodecals (map-dressing.ts), on the faces they lie on. Built after content: a decal's size is its
   // material's texture size. `?details=0` leaves them out (comparisons).
   const detailsBuilt = params.get("details") !== "0";
@@ -1315,6 +1345,7 @@ export async function buildWorld(
     if (cullOn) culler.add(m, true);
   }
   for (const m of dressing?.sky ?? []) sky3dRoot.add(m);
+  if (opts.pace) await opts.pace();
   // Sprites and light glows (map-glows.ts) whose material is loaded.
   const glowInfo = (name: string): GlowMaterialInfo | null => {
     const desc = built.dressingDesc(name);
@@ -1341,6 +1372,7 @@ export async function buildWorld(
   const beams = detailsBuilt ? mapBeams(core.dressingGlows(), glowInfo("sprites/glow_test02")?.map ?? null, worldFog) : null;
   if (beams) root.add(beams.mesh);
 
+  if (opts.pace) await opts.pace();
   const flashlight = new Flashlight();
   const fullbright = new Fullbright();
   const container = new THREE.Group();
@@ -1359,6 +1391,7 @@ export async function buildWorld(
   const applyFrost = () => modelLight.setFrost(frostOn && !potatoOn && precipitationDensity > 0 ? snowAt : null);
   // Maps with HDR lighting get CS:S's HDR look (graphics/source-hdr.ts); this also marks the world root.
   container.userData.lightmapHdr = lm.hdr;
+  if (opts.pace) await opts.pace();
   const localLights = authoredLocalLights(entities);
   container.userData.authoredLocalLights = localLights.lights;
   // Light directions are authored in Source Z-up space. Light-environment angles point along the incoming rays.
@@ -1376,6 +1409,7 @@ export async function buildWorld(
     container.userData.authoredSun = { direction, irradianceColor:new THREE.Color().setRGB((irradiance[0]??255)/255,(irradiance[1]??244)/255,(irradiance[2]??220)/255,THREE.SRGBColorSpace), ambientColor:new THREE.Color().setRGB((ambient[0]??172)/255,(ambient[1]??196)/255,(ambient[2]??204)/255,THREE.SRGBColorSpace), color: new THREE.Color().setRGB((raw[0] ?? 255)/255, (raw[1] ?? 244)/255, (raw[2] ?? 220)/255, THREE.SRGBColorSpace) };
   }
 
+  if (opts.pace) await opts.pace();
   // (A skybox with nothing in it, e.g. only an env_sun, needs no pass.)
   const sky3dState = sky3d && sky3dRoot.children.length ? { camera: sky3d, root: sky3dRoot, enabled: true } : null;
   if (sky3dState) {
@@ -1742,6 +1776,7 @@ export async function buildWorld(
     },
     lightEye(roots, camera, exposure) { modelLight.eye(roots, camera, exposure); },
     ...(cullOn ? { culling: { culler, get meshes() { return [...worldMeshes, ...(props ? [props.meshes[0]] : [])]; }, get props() { return props?.meshes[0] ?? null; } } } : {}),
+    prepareCull: (pace) => culler.prepare(pace),
     cull(camera) {
       culler.cull(camera);
       // Distance fades from the view (not a water reflection's mirrored one, nor a shadow pass).

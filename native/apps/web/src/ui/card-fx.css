@@ -250,6 +250,30 @@ body.potato .pc-sfx-foil::before { transform: none; }
 .fx-off .pc-sborder, .fx-off .pc-sfx { animation-play-state: paused; }
 @media (prefers-reduced-motion: reduce) { .pc-sborder, .pc-sfx { animation: none; } }
 body.potato .pc-sborder, body.potato .pc-sfx { animation: none; }
+/* ---- v0.1.0 (SUPPORTER_EXTRAS.cardEffects, supporter-extras.ts). Same rules: two tile layers, transform only. */
+/* Strafes: a run's weave seen from above, a dot at each jump, going up the card; a fainter dotted one further off. */
+.pc-sfx-strafes::before { left: 0; right: 0; top: 0; height: calc(100% + calc(280 * var(--u, 1px))); background: var(--sx); opacity: 0.27;
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='240' height='280' viewBox='0 0 240 280'%3E%3Cpath d='M120 0C60 50 60 90 120 140C180 190 180 230 120 280' fill='none' stroke='%23000' stroke-width='3' stroke-linecap='round'/%3E%3Ccircle cx='120' cy='140' r='6'/%3E%3Ccircle cx='120' cy='0' r='6'/%3E%3Ccircle cx='120' cy='280' r='6'/%3E%3C/svg%3E") 0 0 / calc(240 * var(--u, 1px)) calc(280 * var(--u, 1px));
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='240' height='280' viewBox='0 0 240 280'%3E%3Cpath d='M120 0C60 50 60 90 120 140C180 190 180 230 120 280' fill='none' stroke='%23000' stroke-width='3' stroke-linecap='round'/%3E%3Ccircle cx='120' cy='140' r='6'/%3E%3Ccircle cx='120' cy='0' r='6'/%3E%3Ccircle cx='120' cy='280' r='6'/%3E%3C/svg%3E") 0 0 / calc(240 * var(--u, 1px)) calc(280 * var(--u, 1px));
+  animation: pc-sfx-strafes 11s linear infinite; }
+@keyframes pc-sfx-strafes { to { transform: translateY(calc(-280 * var(--u, 1px))); } }
+.pc-sfx-strafes::after { left: 0; right: 0; top: 0; height: calc(100% + calc(200 * var(--u, 1px))); background: #ffffff; opacity: 0.2;
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='170' height='200' viewBox='0 0 170 200'%3E%3Cpath d='M85 0C125 35 125 65 85 100C45 135 45 165 85 200' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-dasharray='1 7'/%3E%3C/svg%3E") 0 0 / calc(170 * var(--u, 1px)) calc(200 * var(--u, 1px));
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='170' height='200' viewBox='0 0 170 200'%3E%3Cpath d='M85 0C125 35 125 65 85 100C45 135 45 165 85 200' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-dasharray='1 7'/%3E%3C/svg%3E") 0 0 / calc(170 * var(--u, 1px)) calc(200 * var(--u, 1px));
+  animation: pc-sfx-strafes-b 13s linear infinite; }
+@keyframes pc-sfx-strafes-b { to { transform: translateY(calc(-200 * var(--u, 1px))); } }
+/* Blocks: the platforms of a map in outline, the near ones passing faster than the far ones. */
+.pc-sfx-blocks::before { left: 0; top: 0; bottom: 0; width: calc(100% + calc(300 * var(--u, 1px))); background: var(--sx); opacity: 0.34;
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='300' height='300' viewBox='0 0 300 300'%3E%3Cpath d='M20 60l34 -12 34 12 -34 12zv12l34 12 34 -12v-12M54 72v12M170 150l44 -15 44 15 -44 15zv14l44 15 44 -15v-14M214 165v14M60 250l28 -10 28 10 -28 10zv10l28 10 28 -10v-10M88 260v10' fill='none' stroke='%23000' stroke-width='2.4' stroke-linejoin='round'/%3E%3C/svg%3E") 0 0 / calc(300 * var(--u, 1px)) calc(300 * var(--u, 1px));
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='300' height='300' viewBox='0 0 300 300'%3E%3Cpath d='M20 60l34 -12 34 12 -34 12zv12l34 12 34 -12v-12M54 72v12M170 150l44 -15 44 15 -44 15zv14l44 15 44 -15v-14M214 165v14M60 250l28 -10 28 10 -28 10zv10l28 10 28 -10v-10M88 260v10' fill='none' stroke='%23000' stroke-width='2.4' stroke-linejoin='round'/%3E%3C/svg%3E") 0 0 / calc(300 * var(--u, 1px)) calc(300 * var(--u, 1px));
+  animation: pc-sfx-blocks 16s linear infinite; }
+@keyframes pc-sfx-blocks { to { transform: translateX(calc(-300 * var(--u, 1px))); } }
+.pc-sfx-blocks::after { left: 0; top: 0; bottom: 0; width: calc(100% + calc(200 * var(--u, 1px))); background: #ffffff; opacity: 0.16;
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='200' height='200' viewBox='0 0 200 200'%3E%3Cpath d='M110 40l18 -6 18 6 -18 6zv6l18 6 18 -6v-6M128 46v6M20 120l22 -8 22 8 -22 8zv7l22 8 22 -8v-7M42 128v7M140 175l16 -6 16 6 -16 6zv5l16 6 16 -6v-5M156 181v5' fill='none' stroke='%23000' stroke-width='1.6' stroke-linejoin='round'/%3E%3C/svg%3E") 0 0 / calc(200 * var(--u, 1px)) calc(200 * var(--u, 1px));
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='200' height='200' viewBox='0 0 200 200'%3E%3Cpath d='M110 40l18 -6 18 6 -18 6zv6l18 6 18 -6v-6M128 46v6M20 120l22 -8 22 8 -22 8zv7l22 8 22 -8v-7M42 128v7M140 175l16 -6 16 6 -16 6zv5l16 6 16 -6v-5M156 181v5' fill='none' stroke='%23000' stroke-width='1.6' stroke-linejoin='round'/%3E%3C/svg%3E") 0 0 / calc(200 * var(--u, 1px)) calc(200 * var(--u, 1px));
+  animation: pc-sfx-blocks-b 20s linear infinite; }
+@keyframes pc-sfx-blocks-b { to { transform: translateX(calc(-200 * var(--u, 1px))); } }
+
 /* Every looping layer starts on the page's clock (card-fx.ts fxClock), so a rebuilt card carries on where the last one
    was. After all the animation shorthands above; the two layers with an offset of their own keep it. */
 .pc-sborder, .pc-sfx, .pc-sborder::before, .pc-sborder > i::before, .pc-sfx::before, .pc-sfx::after { animation-delay: var(--fx-t, 0s); }

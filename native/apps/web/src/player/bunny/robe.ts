@@ -24,7 +24,10 @@ export const ROBE = {
   hem: 26.2,
   tiedHem: 0.9,
   /** How square the straight cut is (a superellipse's exponent: 2 a round barrel, higher flatter panels). */
-  square: 3.6,
+  square: 2.6,
+  /** How much wider it is at the hem than at the chest (a share), and how deep its folds stand there (units). */
+  flare: 0.07,
+  folds: 1.7,
   /** Below this the body's cloth hangs by its own weight (the hoodie's hem; everything under it is on the pelvis). */
   hip: 38,
   /** Open: the cloth is free below the chest; tied: below the sash. */
@@ -43,7 +46,7 @@ export const ROBE = {
   bandT: 0.16,
   /** Sleeves: radius over the arm, where they start (units along the arm from the shoulder joint, < 0 inside the
    *  shoulder), how far past the elbow they end, how far they hang below the arm's line and the round of their corner. */
-  sleeve: { r: 3.85, from: -4.6, past: 6.3, drop: 11.2, corner: 0.9, gap: 0.34 },
+  sleeve: { r: 3.85, from: -5.78, past: 6.3, drop: 11.2, corner: 0.9, gap: 0.34 },
   /** The sash (tied): its height and how far it stands off the cloth. */
   sash: 1.5,
 } as const;
@@ -119,7 +122,8 @@ export function buildRobe(f: RobeFit): { geometry: THREE.BufferGeometry; rig: Ba
   const at = (z: number, th: number, off: number): V3 => {
     const p = torsoPointFor(Math.max(z, prof[0][0]), th, off, prof);
     const k = cut(z);
-    const [ex, ey] = superAt(env.a + off, env.b + off, env.cy, env.e, th);
+    const wide = 1 + ROBE.flare * (tied ? 0.4 : 1) * smoothstep(REL, HEM, z);
+    const [ex, ey] = superAt((env.a + off) * wide, (env.b + off) * wide, env.cy, env.e, th);
     let x = p[0] + (ex - p[0]) * k, y = p[1] + (ey - p[1]) * k;
     if (tied) {
       // Gathered under the sash: small folds either side of it, none under it.
@@ -154,7 +158,7 @@ export function buildRobe(f: RobeFit): { geometry: THREE.BufferGeometry; rig: Ba
   const offOf = (side: number, z: number, th: number): number => {
     if (!tied) return ROBE.off;
     const front = smoothstep(-0.2, -0.75, Math.sin(th));
-    if (side > 0) return ROBE.off + 0.3 * front;
+    if (side > 0) return ROBE.off + 0.62 * front;
     const x = at(z, th, ROBE.off)[0];
     return ROBE.off - (ROBE.off - ROBE.under) * smoothstep(edgeL(z) - 2.4, edgeL(z) - 0.6, x) * front;
   };
@@ -205,7 +209,7 @@ export function buildRobe(f: RobeFit): { geometry: THREE.BufferGeometry; rig: Ba
     const side = sx > 0 ? "L" : "R";
     const sh = r.at(`${side}_UpperArm`), el = r.at(`${side}_Forearm`);
     const dir = norm(lerp3(norm(sub(el, sh)), norm([sx, 0, -0.3]), 0.75));
-    const scaleR = (f.profile === "plush" ? 1.06 : f.profile === "b" ? 0.82 : 1) * 1.04;
+    const scaleR = (f.profile === "plush" ? 1.06 : f.profile === "b" ? 0.82 : 1) * 0.86;
     return { sx, w: [[B(`${side}_UpperArm`), 0.6], [B(`${side}_Clavicle`), 0.4]] as Wt, balls: [...CAP.map(([sv, rad]) => ({ c: add(add(sh, scale(dir, sv)), [-sx * fit.shoulder, 0, 0]) as V3, r: rad * scaleR })), ...(f.profile === "b" ? [{ c: add(sh, [sx * 0.35, 0, 0.5]) as V3, r: 3.15 }] : [])] };
   });
   /** p pushed out over the sleeve caps, and how far it went (0..1 of the cloth's stand-off). */
@@ -225,7 +229,7 @@ export function buildRobe(f: RobeFit): { geometry: THREE.BufferGeometry; rig: Ba
   for (let z = HEM; z < REL - 0.01; z += (REL - HEM) / Math.round((REL - HEM) / 1.5)) zs.push(z);
   for (let z = REL; z < NECK - 0.01; z += (NECK - REL) / Math.round((NECK - REL) / 1.25)) zs.push(z);
   zs.push(NECK);
-  const K = 24;
+  const K = 28;
   const edges = new Map<string, number>();
   const edgeAngle = (z: number, side: number): number => {
     const key = `${side}|${z.toFixed(4)}`;
@@ -253,14 +257,18 @@ export function buildRobe(f: RobeFit): { geometry: THREE.BufferGeometry; rig: Ba
   const rowZ = (i: number, k: number) => (i === zs.length - 1 ? NECK - 1.5 * smoothstep(0.5, 1, Math.abs(k) / K) : zs[i]);
   const cols = Array.from({ length: 2 * K + 1 }, (_, j) => j - K);
   const grid = zs.map((_, i) => cols.map((k) => column(rowZ(i, k), k)));
-  // Soft folds down the back below the waist, deeper toward the hem (and their shade).
-  const foldAt = (p: V3, turn: number): number => {
-    const s = clamp((REL - p[2]) / (REL - HEM), 0, 1);
-    const u = turn / (Math.PI / 2);
-    return Math.pow(s, 1.4) * (0.26 * Math.exp(-(((u - 0.42) / 0.16) ** 2)) + 0.32 * Math.exp(-(((u + 0.36) / 0.2) ** 2)) + 0.14 * Math.exp(-(((u - 1.25) / 0.14) ** 2)) + 0.14 * Math.exp(-(((u + 1.3) / 0.14) ** 2)));
+  // Folds down the skirt from below the shoulder blades, deeper toward the hem: two widths of wave running into each
+  // other, so no two are alike, always outward of the cut (it clears the hoodie there), flat into the free edges.
+  const wave = (turn: number): number => {
+    const u = arc(turn);
+    return 0.62 * (0.5 + 0.5 * Math.cos((u / 7.1) * Math.PI * 2 + 0.7)) + 0.38 * (0.5 + 0.5 * Math.cos((u / 11.7) * Math.PI * 2 + 2.4));
+  };
+  const foldAt = (p: V3, turn: number, door: number): number => {
+    const s = clamp((REL + 4 - p[2]) / (REL + 4 - HEM), 0, 1);
+    return s * ROBE.folds * (tied ? 0.7 : 1) * Math.pow(wave(turn), 1.35) * (1 - 0.85 * door);
   };
   const outOf = (p: V3): V3 => norm([p[0] / (env.a * env.a), (p[1] - env.cy) / (env.b * env.b), 0]);
-  const rows = grid.map((row) => row.map((c) => add(c.p, scale(outOf(c.p), foldAt(c.p, c.turn)))));
+  const rows = grid.map((row) => row.map((c) => add(c.p, scale(outOf(c.p), foldAt(c.p, c.turn, c.door)))));
   const start = b.vertexCount;
   b.surface(rows, {
     closed: false,
@@ -274,13 +282,11 @@ export function buildRobe(f: RobeFit): { geometry: THREE.BufferGeometry; rig: Ba
     to: b.vertexCount,
     code: ROBE_CODE.body,
     role: ROBE_ROLE.cloth,
-    // Shade in the valleys beside the folds, and under the sash.
+    // Shade in the valleys between the folds, and under the sash.
     shade: (p) => {
-      const s = clamp((REL - p[2]) / (REL - HEM), 0, 1);
+      const s = clamp((REL + 4 - p[2]) / (REL + 4 - HEM), 0, 1);
       const turn = Math.atan2(p[0], p[1] - env.cy);
-      const u = turn / (Math.PI / 2);
-      const valley = Math.exp(-(((u - 0.1) / 0.14) ** 2)) + Math.exp(-(((u + 0.72) / 0.14) ** 2)) + Math.exp(-(((u - 0.78) / 0.14) ** 2));
-      return clamp(0.34 * Math.pow(s, 1.1) * valley * (p[1] > env.cy ? 1 : 0) + (tied ? 0.5 * Math.exp(-(((p[2] - ROBE.tie + 1.6) / 1.1) ** 2)) : 0), 0, 1);
+      return clamp(Math.pow(s, 0.6) * smoothstep(0.75, 0.1, wave(turn)) + (tied ? 0.5 * Math.exp(-(((p[2] - ROBE.tie + 1.6) / 1.1) ** 2)) : 0), 0, 1);
     },
   });
 
@@ -294,7 +300,8 @@ export function buildRobe(f: RobeFit): { geometry: THREE.BufferGeometry; rig: Ba
       const along: V3 = j === 0 || j === 2 * K ? norm(sub(rows[i][jn], p)) : [0, 0, -1];
       path.push({ p, n, across: along, turn: grid[i][j].turn, door: grid[i][j].door });
     };
-    for (let i = 0; i < zs.length; i++) push(i, 0);
+    // (Tied, the under panel's band stops below the sash: it is out of sight there, and could only come through.)
+    for (let i = 0; i < zs.length; i++) if (!tied || zs[i] > ROBE.tie - 1) push(i, 0);
     for (let j = 1; j < 2 * K; j++) push(zs.length - 1, j);
     for (let i = zs.length - 1; i >= 0; i--) push(i, 2 * K);
     const Wb = ROBE.band, T = ROBE.bandT;
@@ -313,7 +320,7 @@ export function buildRobe(f: RobeFit): { geometry: THREE.BufferGeometry; rig: Ba
     const N = 56, H = ROBE.sash;
     const ringAt = (z: number, extra: number) => Array.from({ length: N }, (_, k) => {
       const th = Math.PI / 2 - (k / N) * Math.PI * 2;
-      return at(z, th, ROBE.off + 0.3 + extra);
+      return at(z, th, offOf(1, z, th) + 0.06 + extra);
     });
     const zc = ROBE.tie;
     const secs = [ringAt(zc - H / 2, 0.02), ringAt(zc - H / 2 + 0.25, 0.26), ringAt(zc + H / 2 - 0.25, 0.26), ringAt(zc + H / 2, 0.02)];
@@ -323,7 +330,7 @@ export function buildRobe(f: RobeFit): { geometry: THREE.BufferGeometry; rig: Ba
     // The knot, a little to the bunny's right of the middle (over the crossed fronts), and its two short ends.
     const kx = -2.2;
     const kth = thFront(zc, kx, ROBE.off + 0.5);
-    const kp = at(zc, kth, ROBE.off + 0.75), kn = outOf(kp);
+    const kp = at(zc, kth, ROBE.off + 1.05), kn = outOf(kp);
     const [, ku, kv] = frame(kn, [0, 0, 1]);
     const knot = b.ellipsoidRows(kp, [1.05, 1.05, 1.05], kn, ku, 10, 5).map((row) => row.map((q): V3 => add(kp, add(add(scale(kv, (q[0] - kp[0]) * kv[0] + (q[1] - kp[1]) * kv[1] + (q[2] - kp[2]) * kv[2]), scale(ku, ((q[0] - kp[0]) * ku[0] + (q[1] - kp[1]) * ku[1] + (q[2] - kp[2]) * ku[2]) * 0.82)), scale(kn, ((q[0] - kp[0]) * kn[0] + (q[1] - kp[1]) * kn[1] + (q[2] - kp[2]) * kn[2]) * 0.5)))));
     b.surface(knot, { paint: () => WHITE, weight: (p) => W(p), fin: (i, k) => bodyFin(knot[i][k % 10], turnOf(kp), 0) });
@@ -332,7 +339,7 @@ export function buildRobe(f: RobeFit): { geometry: THREE.BufferGeometry; rig: Ba
       for (let i = 0; i <= 5; i++) {
         const t = i / 5, z = zc - 0.4 - t * lenE;
         const th = thFront(z, kx + dx * (1 + 1.1 * t), ROBE.off + 0.5);
-        pathE.push(at(z, th, ROBE.off + 0.55 + 0.25 * Math.sin(Math.PI * t)));
+        pathE.push(at(z, th, ROBE.off + 0.85 + 0.25 * Math.sin(Math.PI * t)));
       }
       const secsE = pathE.map((p, i) => {
         const n = outOf(p);
@@ -381,8 +388,9 @@ export function buildRobe(f: RobeFit): { geometry: THREE.BufferGeometry; rig: Ba
       const flat = (ROBE.sleeve.gap / 2) * Math.sqrt(Math.max(0, 1 - (D / dep) ** 8)) * smoothstep(R * 1.05, R * 1.5, dep);
       return Math.max(round, flat, 0.02);
     };
-    const NS = 15, NA = 5, NH = 8;
-    const ss = Array.from({ length: NS + 1 }, (_, i) => S0 + (S1 - S0) * Math.pow(i / NS, 0.92));
+    const NS = 18, NA = 5, NH = 8, NC = 5;
+    // (The head's rows by angle round its dome, the rest evenly along the arm.)
+    const ss = Array.from({ length: NS + 1 }, (_, i) => (i < NC ? S0 + (0.4 - S0) * (1 - Math.cos((i / NC) * Math.PI * 0.5)) : 0.4 + (S1 - 0.4) * Math.pow((i - NC) / (NS - NC), 0.92)));
     // Round the section from the bottom of one side, over the arm, to the bottom of the other: [l, u, D] per point.
     const section = (s: number): [number, number, number][] => {
       const dep = depth(s), R = radius(s), out: [number, number, number][] = [];

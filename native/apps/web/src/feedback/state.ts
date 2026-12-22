@@ -37,6 +37,9 @@ function push(e: ClientError): void {
  */
 export const benignError = (msg: string): boolean => /^ResizeObserver loop\b/.test(msg);
 
+/** Something the game noticed itself that belongs with the errors (a lost WebGL context: gl-loss.ts). */
+export const noteError = (msg: string): void => push({ at: Date.now(), kind: "error", msg });
+
 /** Newest last. */
 export const recentErrors = (): ClientError[] => errors.slice();
 

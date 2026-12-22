@@ -23,6 +23,8 @@
 //           hand: the gun mesh has its own two bones, gun and magazine), lowers it to the hip, brings it back, seats
 //           it with a shove; an empty pistol / SMG then racks. Tube guns: the gun cants, the left hand goes from the
 //           hip to the loading port once per shell. Sized to the reload's length.
+//   hop     the arms give under a take-off or a landing: the gun sinks, its muzzle dipping, and floats back (a spring on
+//           what the body's vertical speed changes by beyond gravity, so flight itself doesn't move it)
 //   draw    the gun comes up from low ready (a switch or pickup; not on snaps, so models appearing don't draw)
 // Potato (cosmeticsStill): the hold stays (it's what the gun looks like), the gestures simplify: no springs, the reload
 // is a held cant, no draw.
@@ -53,7 +55,7 @@ export const FIST = { o: [3.25, -1.55, -0.35] as V3, up: [0.48, 0.08, -0.87] as 
  * doesn't bend at the wrist to level the gun). Pistols ride high in line with the arm; long guns' grips sit lower in
  * the hand (the forearm comes up to them from below the stock).
  */
-const COCK: Record<GunDef["cls"], number> = { pistol: 4, smg: 50, rifle: 50, shotgun: 50, sniper: 50 };
+const COCK: Record<GunDef["cls"], number> = { pistol: 4, smg: -12, rifle: -12, shotgun: -12, sniper: -12 };
 /** Third-person scale of the long guns (first-person sized models; GunDef.tp.s for pistols). */
 const LONG_SCALE = 1.22;
 
@@ -221,6 +223,8 @@ export interface HoldInput {
   grounded: boolean;
   /** Horizontal speed (u/s). */
   speed: number;
+  /** Vertical speed (u/s): jumps and landings are felt in the arms (absent: they aren't). */
+  vz?: number;
   dt: number;
   snap: boolean;
   /** Potato: gestures simplified (cosmeticsStill). */
@@ -281,10 +285,18 @@ const SOFT_LONG = 20;
 const SOFT_SUPPORT = 25;
 /** Long guns: the grip at least this share of the arm's length from the shoulder. */
 const MIN_GRIP = 0.5;
+/** Long guns: how far in front of the shoulder joint the butt sits (units): on the hoodie, not inside the chest. */
+const BUTT_FWD = 4;
 /** Stance (deg): how far the shoulders' line is turned from square to the aim, left shoulder forward. */
 const BLADE_LONG = 32;
 const BLADE_PISTOL = 10;
 const MAX_BLADE = 40;
+/**
+ * Hop: the arms' give (spring stiffness, damping), the speed it takes per u/s of a take-off or landing (a bhop's touch
+ * is about 600: the gun sinks about two units), and the muzzle's dip per unit (deg).
+ */
+const GIVE = { k: 95, z: 0.42, per: 0.05, min: 110, max: 750, dip: 1.7 };
+const GRAVITY = 800;
 /** Draw (s). */
 const DRAW = 0.42;
 
@@ -306,6 +318,9 @@ export class GunHold {
   // Gestures
   private flip: Spring = { x: 0, v: 0 };
   private back: Spring = { x: 0, v: 0 };
+  /** The arms' give (units the gun is below its place). */
+  private give: Spring = { x: 0, v: 0 };
+  private lastVz = 0;
   private roll = 0;
   private rollSign = 1;
   private reloadT = -1;
@@ -426,7 +441,7 @@ export class GunHold {
   reset(): void {
     this.reloadT = -1;
     this.drawT = -1;
-    this.flip.x = this.flip.v = this.back.x = this.back.v = 0;
+    this.flip.x = this.flip.v = this.back.x = this.back.v = this.give.x = this.give.v = 0;
     this.sinceShot = 9;
   }
 
@@ -452,12 +467,19 @@ export class GunHold {
       if (!inp.snap && !inp.still) this.drawT = 0;
     }
     // Gesture clocks.
-    if (inp.still) this.flip.x = this.flip.v = this.back.x = this.back.v = 0;
+    const vz = inp.vz ?? 0;
+    if (inp.still) this.flip.x = this.flip.v = this.back.x = this.back.v = this.give.x = this.give.v = 0;
     else {
+      if (dt > 0) {
+        const push = vz - this.lastVz + (inp.grounded ? 0 : GRAVITY * dt);
+        if (push > GIVE.min) this.give.v += Math.min(push, GIVE.max) * GIVE.per;
+      }
+      stepSpring(this.give, GIVE.k, GIVE.z, dt);
       const k = KICK[d.def.cls];
       stepSpring(this.flip, k.k, k.z, dt);
       stepSpring(this.back, k.k * 0.8, k.z + 0.1, dt);
     }
+    this.lastVz = vz;
     this.sinceShot += dt;
     if (this.drawT >= 0 && (this.drawT += dt) > DRAW) this.drawT = -1;
     if (this.reloadT >= 0) {
@@ -500,6 +522,7 @@ export class GunHold {
       inward = rl.inward;
       lower = rl.lower;
     }
+    if (this.give.x) (lower += this.give.x), (dip += this.give.x * GIVE.dip);
     if (this.drawT >= 0) {
       const k = 1 - smooth(this.drawT / DRAW);
       dip += 55 * k;
@@ -511,7 +534,7 @@ export class GunHold {
     if (d.long) {
       // The butt in the right shoulder's pocket: in from the joint toward the chest, a little forward and down.
       const hz = hypot2(D[0], D[1]) || 1;
-      for (let r = 0; r < 3; r++) piv[r] = sR[r] - Rt[r] * (3.2 + inward - high * 6) + (r < 2 ? (D[r] / hz) * (1.6 + high * 5) : 0) - (r === 2 ? 1.2 + lower + high * 5 : 0);
+      for (let r = 0; r < 3; r++) piv[r] = sR[r] - Rt[r] * (3.2 + inward - high * 6) + (r < 2 ? (D[r] / hz) * (BUTT_FWD + high * 3) : 0) - (r === 2 ? 1.2 + lower + high * 5 : 0);
       this.placeBy(d.butt, piv);
       // A short stock puts the grip almost on the shoulder (the arm folds flat and the elbow has no good place): the
       // gun slides forward along the aim until the grip is MIN_GRIP from the shoulder.

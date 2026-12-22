@@ -25,15 +25,18 @@ import { CsAnimState } from "../studio/animstate";
 import type { StudioData } from "../studio/data";
 import { BoneSetup } from "../studio/pose";
 import { bunnyGeometry, type BunnyHood } from "./mesh";
-import { hoodOf } from "./prebuild-parts";
+import { hoodOf, printOf } from "./prebuild-parts";
 import type { KnifeDef } from "../../viewmodel/knives/types";
 import { colourway, paletteOf, type Colourway } from "./palettes";
 import { setGarmentPattern } from "../fabric";
+import { gripKnife } from "./knife-grip";
 import { BunnyProcedural } from "./procedural";
 import { BodyBank } from "./bank";
 import { LegLayer, type GroundProbe } from "./legs";
 import { Posture } from "./posture";
 import { FollowThrough } from "./follow";
+import { HopShape } from "./hop-shape";
+import { Carve } from "./carve";
 import { PoseContinuity } from "./continuity";
 import { motionScale, springRamp } from "../../viewmodel/feel";
 import { concat, EAR, EAR_DOWN, invert34, KNIFE_BONE, KNIFE_PART_BONES, knifePartBone, rig, type Rig } from "./rig";
@@ -47,6 +50,7 @@ import { advanceHair, hairMotion, hairRests, lengthFactor, SPRUNG_HATS } from ".
 import { ensureBunnyLayout } from "../../viewmodel/finishes/layout";
 import { headwear } from "./hats";
 import { ensureHeadwear } from "../hat-detail";
+import { wearFit, wearFor, WearMotion, type WearInput } from "./wear";
 import { hatFit } from "./hat-fit";
 import { BACK_KIND, backFit, backGeometry, backRigOf, ponytailRest } from "./backs";
 import { advanceBack, backMotion, backUniform, backUniformMid, backUniformTip, capeTones } from "../back-fx";
@@ -138,6 +142,12 @@ const EAR_TARGET = new Float64Array(3), EAR_BV = new Float64Array(3), EAR_BD = n
  * fore-aft motion (turns, stops, speed) is felt in full.
  */
 export const EAR_JOLT = 0.16;
+/**
+ * How far a standing ear may dip below its rest (as heights of the ear's direction, 1 = straight up): it eases into
+ * the lowest over EAR_EASE instead of folding flat. A bounce in a hard strafe laid an ear 12 degrees off level, and for
+ * that sixth of a hop the bunny had no ears from behind.
+ */
+const EAR_DIP = 0.44, EAR_EASE = 0.24;
 
 /** Bind-space directions an ear (left; mirror x) leans toward when acting: pricked straight up, laid flat back. */
 const EAR_UP = [0.08, 0.06, 1].map((v, _, a) => v / Math.hypot(...a));
@@ -252,7 +262,7 @@ export class BunnyModel implements PlayerModelImpl {
    * Tick presentation (present()): the outputs of the last two updates (bone matrices, the yaw / bank group, the root's
    * world position, whether the update snapped), oldest first. null until present() is first used.
    */
-  private ticks: { bm: Float32Array; p: THREE.Vector3; q: THREE.Quaternion; root: THREE.Vector3; snapped: boolean }[] | null = null;
+  private ticks: { bm: Float32Array; wear: Float32Array | null; p: THREE.Vector3; q: THREE.Quaternion; root: THREE.Vector3; snapped: boolean }[] | null = null;
   private style: PlayerStyle = "solid";
   private dither = false;
   /** Drawn as a "???" silhouette (setSilhouette): no colours at all. */
@@ -273,6 +283,9 @@ export class BunnyModel implements PlayerModelImpl {
    * #3), sharing the skeleton and the body's material.
    */
   private crown: THREE.SkinnedMesh | null = null;
+  /** What else it wears (wear.ts; loadout.worn): one mesh on its own skeleton, the body's bones and then the hanging ones. */
+  private wear: THREE.SkinnedMesh | null = null;
+  private wearMotion: WearMotion | null = null;
   /** The back item (backs.ts; loadout.back), on the same skeleton and material; moved by back-fx.ts. */
   private back: THREE.SkinnedMesh | null = null;
   private backMotion = backMotion();
@@ -328,6 +341,12 @@ export class BunnyModel implements PlayerModelImpl {
   private continuity: PoseContinuity | null = null;
   /** The chest and arms answering jumps, bounces and landings, and the idle breath (follow.ts). */
   private follow: FollowThrough;
+  /** The hop's beats in the upper body, the legs' trail, the toes and the ears (hop-shape.ts). */
+  private hopShape: HopShape;
+  /** The body bending into a strafe over the bank (carve.ts). */
+  private carve: Carve;
+  /** Dev (bunny-lab.ts): off = the motion as it was before v0.1.0, for the before / after strips. */
+  readonly motion = { on: true };
   /** Per-model seed (0..1): idle shift phase, ear twitch schedule. Deterministic for the same options. */
   private seed: number;
   private head = this.r.bone("Head1");
@@ -379,6 +398,8 @@ export class BunnyModel implements PlayerModelImpl {
     this.seed = o.seed ?? seedOf(`${o.outfit ?? ""}|${o.style ?? "solid"}|${o.color ?? ""}|${o.loadout?.hat ?? ""}`);
     this.legs = new LegLayer(this.r, this.seed);
     this.follow = new FollowThrough(this.r, this.seed);
+    this.hopShape = new HopShape(this.r);
+    this.carve = new Carve(this.r);
     this.legsOn = o.legs !== false;
 
     this.hood = hoodOf(this.bodyLook, o.loadout?.hat);
@@ -387,7 +408,7 @@ export class BunnyModel implements PlayerModelImpl {
     this.uniforms.uPonytail.value.z = ponyLength(o.loadout);
     this.uniforms.uPonytail.value.w = ponyRest(o.loadout, this.bodyLook);
     this.setHairLook(o.loadout);
-    const geo = bunnyGeometry(this.knife, gloveStyle(o.loadout?.glove).style, this.bodyLook, o.loadout?.body === "body-b" ? "feminine" : "classic", this.hood);
+    const geo = bunnyGeometry(this.knife, gloveStyle(o.loadout?.glove).style, this.bodyLook, o.loadout?.body === "body-b" ? "feminine" : "classic", this.hood, printOf(this.bodyLook, this.hood, o.loadout));
     const n = this.r.names.length;
     this.S = new Float32Array(n * 12);
     for (let i = 0; i < n; i++) this.S.set([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0], i * 12);
@@ -505,8 +526,8 @@ export class BunnyModel implements PlayerModelImpl {
 
   /** The sample of posed vertices bodyBox is made of (same space), one at a time: the avatar's framing fits them. */
   bodyPoints(fn: (p: THREE.Vector3) => void): void {
-    const S = this.S;
-    for (const m of [this.mesh, this.crown, this.back]) {
+    const N = this.r.names.length * 12;
+    for (const m of [this.mesh, this.crown, this.back, this.wear]) {
       if (!m) continue;
       const P = m.geometry.getAttribute("position"), SI = m.geometry.getAttribute("skinIndex"), HW = m.geometry.getAttribute("headwear"), I = m.geometry.index;
       // Every fifth corner of the triangle list (through the index on an indexed geometry: the same sample as before).
@@ -514,7 +535,8 @@ export class BunnyModel implements PlayerModelImpl {
         const i = I ? I.getX(c) : c;
         const b = SI.getX(i);
         if ((this.gun || this.knifeHidden) && b === this.knifeBone) continue;
-        const o = b * 12;
+        // (A worn item's hanging parts have bones of their own after the body's.)
+        const S = b * 12 < N ? this.S : this.wearMotion!.M, o = b * 12 < N ? b * 12 : b * 12 - N;
         let x = P.getX(i), y = P.getY(i), z = P.getZ(i);
         if (m === this.crown) {
           const face = (HW?.getX(i) ?? 1) > 1.5;
@@ -592,6 +614,7 @@ export class BunnyModel implements PlayerModelImpl {
     this.ears = this.makeEars(this.hood);
     this.setCrown(this.headwear());
     this.setBack();
+    this.syncWear();
     this.uniforms.uPonytail.value.z = ponyLength(this.loadout);
     this.uniforms.uPonytail.value.w = ponyRest(this.loadout, look);
     this.uniforms.uHairFlex.value.w = hairRests(this.loadout?.hat, look === "bunny") ? 1 : 0;
@@ -661,6 +684,7 @@ export class BunnyModel implements PlayerModelImpl {
     this.applyLook();
     this.setCrown(this.headwear());
     this.setBack();
+    this.syncWear();
     this.syncCape();
   }
 
@@ -776,12 +800,25 @@ export class BunnyModel implements PlayerModelImpl {
     this.yawG.add(m);
   }
 
+  private syncWear(): void {
+    const id = this.loadout?.worn;
+    const w = id ? wearFor([id], wearFit(this.bodyLook, this.hood, this.loadout)) : null;
+    if ((this.wear?.geometry ?? null) === (w?.geo ?? null)) return;
+    this.wear?.removeFromParent();
+    this.wear?.skeleton.dispose();
+    this.wear = this.wearMotion = null;
+    if (!w) return;
+    this.wear = this.handMesh(w.geo, new DirectSkeleton(this.r.names.length + w.bones.length));
+    this.wearMotion = new WearMotion(w.bones, this.r.names.length);
+    this.yawG.add(this.wear);
+  }
+
   private applyLook(): void {
     // Geometry per knife + glove style + look + build + hood (mesh.ts bunnyGeometry, cached). A wig lowers the hood,
     // and the ears move with it (their springs restart from rest).
     const hood = hoodOf(this.bodyLook, this.loadout?.hat);
     if (hood !== this.hood) (this.hood = hood), (this.ears = this.makeEars(hood));
-    const g = bunnyGeometry(this.knife, gloveStyle(this.loadout?.glove).style, this.bodyLook, this.loadout?.body === "body-b" ? "feminine" : "classic", hood);
+    const g = bunnyGeometry(this.knife, gloveStyle(this.loadout?.glove).style, this.bodyLook, this.loadout?.body === "body-b" ? "feminine" : "classic", hood, printOf(this.bodyLook, hood, this.loadout));
     if (this.mesh.geometry !== g) {
       this.mesh.geometry = g;
       this.depthMesh.geometry = g;
@@ -810,7 +847,7 @@ export class BunnyModel implements PlayerModelImpl {
     const m = this.silhouette ? silhouetteMaterial(this.uniforms) : this.style === "solid" ? solidMaterial(this.uniforms, this.look) : ghostMaterial(this.uniforms, this.dither);
     m.forceSinglePass = true;
     this.mesh.material = m;
-    for (const extra of [this.gun, this.silencer, this.crown, this.back]) if (extra) extra.material = m;
+    for (const extra of [this.gun, this.silencer, this.crown, this.back, this.wear]) if (extra) extra.material = m;
   }
 
   get currentStyle(): PlayerStyle {
@@ -987,7 +1024,7 @@ export class BunnyModel implements PlayerModelImpl {
   setPlayerGlow(config: PlayerGlow | null, shown: boolean, auraEnabled = true): void { this.glow.set(config, shown, auraEnabled); }
 
   update(dt: number): void {
-    this.glow.sync([this.mesh, ...(this.crown ? [this.crown] : []), ...(this.back ? [this.back] : [])], this.style === "solid" && !this.silhouette, this.mesh.renderOrder);
+    this.glow.sync([this.mesh, ...(this.crown ? [this.crown] : []), ...(this.back ? [this.back] : []), ...(this.wear ? [this.wear] : [])], this.style === "solid" && !this.silhouette, this.mesh.renderOrder);
     // Glow separation on the body while its glow shows (materials.ts uGlowEdge); 0 otherwise: the plain look.
     this.uniforms.uGlowEdge.value = this.glow.drawn ? 1 : 0;
     const s = this.pose;
@@ -1099,11 +1136,19 @@ export class BunnyModel implements PlayerModelImpl {
     // Follow-through (follow.ts) on top of it. Not on the acting poses (the avatar's stills, the first-visit bunny).
     this.follow.update(dt, snap, !!this.cs, this.vel[2], s.grounded, speed, this.time);
     if (!this.acting) this.follow.apply(S);
+    // The hop's shape (hop-shape.ts) while the motion is ballistic (the leg layer's reading of it, one update late).
+    const hop = this.hopShape, shaped = !this.acting && this.legsOn && this.motion.on;
+    hop.update(dt, snap, !!this.cs && shaped, !s.grounded && !s.ladder && (s.water ?? 0) < 2 && this.legs.mode !== "float", s.crouched, this.vel, this.yaw, this.follow.load, !!this.tp?.active);
+    if (shaped) hop.apply(S);
     // Legs (legs.ts): with this frame's bank, so planted feet stay put in the world whatever the body does. Not on the
     // avatar / loadout stage's acting poses (they pose the body by hand).
-    const bank = this.bodyBank.update(dt, s.yaw, s.grounded, speed, s.sidemove ?? 0, !!this.cs, snap);
+    const bank = this.bodyBank.update(dt, s.yaw, s.grounded, speed, s.sidemove ?? 0, !!this.cs, snap, shaped, !s.crouched && !s.ladder && (s.water ?? 0) < 2);
+    if (shaped) this.carve.apply(S, bank, hop.armW);
     if (!this.acting && this.legsOn)
-      this.legs.apply(S, { dt, snap, grounded: s.grounded, crouched: s.crouched, vel: this.vel, pos: s.position, yaw: this.yaw, bank, bankHip: BANK_HIP, time: this.time, ladder: s.ladder, water: s.water, lift: this.posture.lift });
+      this.legs.apply(S, { split: shaped && !!this.cs, dt, snap, grounded: s.grounded, crouched: s.crouched, vel: this.vel, pos: s.position, yaw: this.yaw, bank, bankHip: BANK_HIP, time: this.time, ladder: s.ladder, water: s.water, lift: this.posture.lift, air: hop.air });
+    if (shaped) hop.applyFeet(S);
+    // The right hand closed round the knife's handle (before the acting poses, which may open it).
+    if (!this.gun && !this.knifeHidden) gripKnife(S);
     if (this.acting) this.applyActing(this.acting);
     // The gun in both hands (before the ears: its stance turns the chest and the head).
     if (this.gun) this.gunLayer(s, snap, dt);
@@ -1129,6 +1174,7 @@ export class BunnyModel implements PlayerModelImpl {
       bm[q + 8] = S[o + 2], bm[q + 9] = S[o + 6], bm[q + 10] = S[o + 10], bm[q + 11] = 0;
       bm[q + 12] = S[o + 3], bm[q + 13] = S[o + 7], bm[q + 14] = S[o + 11], bm[q + 15] = 1;
     }
+    if (this.wear) this.wearLayer(dt, snap, s.grounded);
     // Feet yaw, then the bank about the model's forward axis (order ZYX: the bank in the body's own frame), pivoting
     // at the hips so the feet and head swing opposite ways by a few units instead of the head swinging over the feet.
     this.yawG.rotation.set(bank * D2R, 0, this.yaw * D2R, "ZYX");
@@ -1144,7 +1190,7 @@ export class BunnyModel implements PlayerModelImpl {
       this.silencer.material = this.mesh.material;
       this.silencer.renderOrder = this.mesh.renderOrder;
     }
-    for (const extra of [this.crown, this.back]) {
+    for (const extra of [this.crown, this.back, this.wear]) {
       if (!extra) continue;
       // Follows the body's material (style / finish changes) and draw order.
       extra.material = this.mesh.material;
@@ -1153,6 +1199,25 @@ export class BunnyModel implements PlayerModelImpl {
     if (this.ticks) this.keepTick(snap);
     this.lastUpdateMs = performance.now() - t0;
   }
+
+  /** The worn extras' hanging parts (wear.ts), after the pose is final: the body's bones, then theirs. */
+  private wearLayer(dt: number, snap: boolean, grounded: boolean): void {
+    const wm = this.wearMotion!, bm = this.wear!.skeleton.boneMatrices!, M = wm.M;
+    const w = this.wearIn;
+    w.dt = dt, w.snap = snap, w.still = cosmeticsStill(), w.S = this.S, w.yaw = this.yaw * D2R, w.vel = this.vel, w.grounded = grounded, w.time = this.time;
+    wm.update(w);
+    // (Once drawn, three pads a skeleton's matrices to its texture's size: copy the bones only, or an accessory put on
+    // later, not drawn yet, is shorter than the body's.)
+    const B = this.skeleton.boneMatrices!, own = this.r.names.length * 16;
+    bm.set(B.length > own ? B.subarray(0, own) : B);
+    for (let i = 0, q = own; i < M.length; i += 12, q += 16) {
+      bm[q] = M[i], bm[q + 1] = M[i + 4], bm[q + 2] = M[i + 8], bm[q + 3] = 0;
+      bm[q + 4] = M[i + 1], bm[q + 5] = M[i + 5], bm[q + 6] = M[i + 9], bm[q + 7] = 0;
+      bm[q + 8] = M[i + 2], bm[q + 9] = M[i + 6], bm[q + 10] = M[i + 10], bm[q + 11] = 0;
+      bm[q + 12] = M[i + 3], bm[q + 13] = M[i + 7], bm[q + 14] = M[i + 11], bm[q + 15] = 1;
+    }
+  }
+  private wearIn: WearInput = { dt: 0, snap: true, still: false, S: new Float32Array(0), yaw: 0, vel: this.vel, grounded: true, time: 0 };
 
   /** The Robe's sleeves swing from where the forearms are now (robe-fx.ts advanceSleeves), after the pose is final. */
   private sleeveLayer(dt: number, snap: boolean): void {
@@ -1174,14 +1239,18 @@ export class BunnyModel implements PlayerModelImpl {
     const bm = this.skeleton.boneMatrices!;
     // The skeleton changed (the CS:S content arrived, a rebuild): start over from this update.
     if (k.length && k[0].bm.length !== bm.length) k.length = 0;
-    const cur = k.length < 2 ? { bm: new Float32Array(bm.length), p: new THREE.Vector3(), q: new THREE.Quaternion(), root: new THREE.Vector3(), snapped } : k.shift()!;
+    const cur = k.length < 2 ? { bm: new Float32Array(bm.length), wear: null, p: new THREE.Vector3(), q: new THREE.Quaternion(), root: new THREE.Vector3(), snapped } : k.shift()!;
     cur.bm.set(bm);
+    const wb = this.wear?.skeleton.boneMatrices;
+    if (!wb) cur.wear = null;
+    else if (cur.wear?.length === wb.length) cur.wear.set(wb);
+    else cur.wear = Float32Array.from(wb);
     cur.p.copy(this.yawG.position);
     cur.q.copy(this.yawG.quaternion);
     cur.root.copy(this.root.position);
     cur.snapped = snapped;
     k.push(cur);
-    if (k.length < 2) k.unshift({ bm: Float32Array.from(bm), p: cur.p.clone(), q: cur.q.clone(), root: cur.root.clone(), snapped });
+    if (k.length < 2) k.unshift({ bm: Float32Array.from(bm), wear: cur.wear && Float32Array.from(cur.wear), p: cur.p.clone(), q: cur.q.clone(), root: cur.root.clone(), snapped });
   }
 
   /**
@@ -1203,6 +1272,8 @@ export class BunnyModel implements PlayerModelImpl {
     if (hold || c.snapped) a = a >= 1 ? 1 : 0;
     const bm = this.skeleton.boneMatrices!, A = p.bm, B = c.bm;
     for (let i = 0; i < bm.length; i++) bm[i] = A[i] + (B[i] - A[i]) * a;
+    const wb = this.wear?.skeleton.boneMatrices, wa = p.wear, wc = c.wear;
+    if (wb && wa && wc && wa.length === wb.length && wc.length === wb.length) for (let i = 0; i < wb.length; i++) wb[i] = wa[i] + (wc[i] - wa[i]) * a;
     this.yawG.position.lerpVectors(p.p, c.p, a);
     this.yawG.quaternion.slerpQuaternions(p.q, c.q, a);
     this.root.position.lerpVectors(p.root, c.root, a);
@@ -1237,7 +1308,8 @@ export class BunnyModel implements PlayerModelImpl {
       const H = e.carrier * 12;
       // Acting: the ear's wanted direction leans toward pricked-up or laid-back (the swing below is still from rest;
       // hanging ears from a lowered hood don't act).
-      const perk = this.acting && this.hood === "up" ? (sx > 0 ? this.acting.earL : this.acting.earR) : 0;
+      // (Not acting: the hop's own beat, hop-shape.ts.)
+      const perk = this.hood !== "up" ? 0 : this.acting ? (sx > 0 ? this.acting.earL : this.acting.earR) : this.hopShape.earLift;
       const want = perk ? earWant(e.dir0, sx, perk, this.earWant) : e.dir0;
       // Carried base and rest direction, model space then world (Source). Scratch vectors (Float64: the same doubles
       // as the number arrays they replace), so a frame allocates nothing here.
@@ -1276,6 +1348,12 @@ export class BunnyModel implements PlayerModelImpl {
       const l = hypot3(dx, dy, dz) || 1;
       dx /= l, dy /= l, dz /= l;
       e.p[0] = wb[0] + dx * Lp, e.p[1] = wb[1] + dy * Lp, e.p[2] = wb[2] + dz * Lp;
+      // (Only what is drawn: the spring itself swings on. Not acting ears, which are laid flat on purpose.)
+      const low = wd[2] - EAR_DIP + EAR_EASE;
+      if (this.motion.on && !hang && !this.acting && dz < low) {
+        const z = low - EAR_EASE + EAR_EASE * Math.exp((dz - low) / EAR_EASE), f = Math.sqrt((1 - z * z) / Math.max(1e-6, 1 - dz * dz));
+        dx *= f, dy *= f, dz = z;
+      }
       for (let k = 0; k < 3; k++) e.wb[k] = wb[k];
       e.bvz = bv[2];
       e.hasBase = true;
@@ -1358,7 +1436,7 @@ export class BunnyModel implements PlayerModelImpl {
     if (s.gunReload) hold.reload(s.gunReload.seconds, !!s.gunReload.shell, !!s.gunReload.empty);
     const a = this.acting;
     hold.silenced = this.silencerOn && !!d.def.silencer;
-    hold.apply(this.S, { yaw: s.yaw - this.yaw, pitch: s.pitch, crouched: s.crouched, grounded: s.grounded, speed: hypot2(this.vel[0], this.vel[1]), dt, snap, still }, !!a && !!(a.arm || a.armL || a.reachR || a.reachL));
+    hold.apply(this.S, { yaw: s.yaw - this.yaw, pitch: s.pitch, crouched: s.crouched, grounded: s.grounded, speed: hypot2(this.vel[0], this.vel[1]), vz: this.vel[2], dt, snap, still }, !!a && !!(a.arm || a.armL || a.reachR || a.reachL));
     const bm = this.gunSkel!.boneMatrices!, K = hold.skin;
     for (let i = 0; i < 2; i++) {
       const o = i * 12, q = i * 16;
@@ -1410,6 +1488,7 @@ export class BunnyModel implements PlayerModelImpl {
     (this.mesh.material as THREE.Material).dispose();
     (this.depthMesh.material as THREE.Material).dispose();
     this.skeleton.dispose();
+    this.wear?.skeleton.dispose();
   }
 }
 

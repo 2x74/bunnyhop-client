@@ -210,6 +210,21 @@ function cuff(h: TpHand, rows0: [number, number][], paint: Paint, wobble?: (j: n
   });
 }
 
+/**
+ * A gauntlet's end on the hand: from well inside its last ring (radius `rad`) down onto the palm block.
+ * Without it the cuff was an open pipe round the wrist, with the sleeve's trim and daylight showing in its mouth.
+ */
+function toe(h: TpHand, rad: number, paint: Paint): void {
+  const N = 12;
+  const rows = [
+    ring(add(h.wr, scale(h.d2, -0.1)), h.wAx, h.nAx, rad * 1.12, rad * 1.1, N, 2),
+    ring(palmC(h, 0.66), h.wAx, h.nAx, 2.02, 1.72, N, 2.2),
+    ring(palmC(h, 1.0), h.wAx, h.nAx, profile(h, 1.0)[0] + 0.13, profile(h, 1.0)[1] + 0.14, N, 2.6),
+    ring(palmC(h, 1.06), h.wAx, h.nAx, profile(h, 1.06)[0] - 0.02, profile(h, 1.06)[1] - 0.02, N, 2.6),
+  ];
+  emit(h.b, rows, { paint: () => paint, weight: (j) => (j === 0 ? [[h.fore, 0.7], [h.hand, 0.3]] : [[h.hand, 1]]), fin: (j) => [j === 2 ? 0.1 : NO_SEAM, j * 0.3, j === 2 ? 0.7 : 0.15] });
+}
+
 /** A point on the back of the hand: s along, a across (-1..1), out above the surface. */
 function backPoint(h: TpHand, s: number, a: number, out = 0): V3 {
   const [hw, ht] = profile(h, s);
@@ -290,6 +305,7 @@ const moto: StyleFn = (h) => {
     [0.2, 2.5],
     [0.45, 2.2],
   ], P(B.strap, MAT.leather));
+  toe(h, 2.2, P(B.strap, MAT.leather));
   cuff(h, [
     [-1.5, 2.99],
     [-1.2, 3.07],
@@ -313,6 +329,7 @@ const specialist: StyleFn = (h) => {
     [0.2, 2.5],
     [0.45, 2.2],
   ], P(B.strap, MAT.leather));
+  toe(h, 2.2, P(B.strap, MAT.leather));
   cuff(h, [
     [-1.5, 2.96],
     [-1.4, 3.05],
@@ -381,6 +398,7 @@ const aviator: StyleFn = (h) => {
     [0.2, 2.42],
     [0.45, 2.2],
   ], P(B.base, MAT.leather));
+  toe(h, 2.2, P(B.base, MAT.leather));
   cuff(h, [
     [-2.78, 2.9],
     [-2.72, 3.4],

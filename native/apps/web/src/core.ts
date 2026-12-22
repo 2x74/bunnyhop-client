@@ -633,6 +633,24 @@ export class Core {
     return new Core(instance.exports as unknown as Exports);
   }
 
+  /** All of this core's memory (a view: gone with the next call that makes it grow). See copyOf. */
+  image(): Uint8Array {
+    return new Uint8Array(this.x.memory.buffer);
+  }
+
+  /**
+   * A core in the state of another one of the same `module`, from that one's memory (`image()`, `bytes` long; `fill`
+   * writes it). The memory is all there is to a core at rest: the module imports nothing, and its only other changing
+   * value is the stack pointer, back where it started between calls (core-copy.test.ts).
+   */
+  static async copyOf(module: WebAssembly.Module, bytes: number, fill: (into: Uint8Array) => Promise<void>): Promise<Core> {
+    const core = await Core.create(module);
+    const more = bytes - core.x.memory.buffer.byteLength;
+    if (more > 0) core.x.memory.grow(Math.ceil(more / 65536));
+    await fill(core.image());
+    return core;
+  }
+
   private str(ptr: number, len: number): string {
     return decoder.decode(coreBytes(this.x, ptr, len));
   }

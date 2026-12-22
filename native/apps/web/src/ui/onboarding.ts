@@ -18,7 +18,7 @@ import { cmPer360, convertSens, GAMES, roundSens } from "../sens-convert";
 import { WAVEDASH } from "../platform/env";
 import { appHref, appLocation } from "../platform/navigation";
 import { api, type User } from "../api";
-import { achievement, COSMETICS, secretCosmetic, suggestNextMaps, supporterItem, unlockHint } from "../progression";
+import { achievement, COSMETICS, secretCosmetic, supporterItem, unlockHint } from "../progression";
 import { availableNow } from "./community";
 import { getOutfit, knownOutfitUnlocks, rememberUnlocks, setOutfit } from "../player/cosmetics";
 import { accountChanged, me, ONBOARDED_KEY } from "./account-state";

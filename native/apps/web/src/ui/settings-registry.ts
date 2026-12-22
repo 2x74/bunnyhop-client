@@ -17,8 +17,8 @@
 // go in `advanced` (groups behind the section's "Advanced" disclosure, which the search opens when it finds one there).
 // A hint says what the label doesn't; the ⓘ says the rest without repeating the hint.
 //
-// Registering an id that matches a built-in section ("mouse", "crosshair", "hud", "keys", "ghost", "graphics",
-// "audio") replaces that section's content; any other id adds a new section (after the built-ins, by `order`).
+// Registering an id that matches a built-in section ("mouse", "keys", "crosshair", "hud", "stats", "practice", "ghost",
+// "graphics", "audio") replaces that section's content; any other id adds a new section (after the built-ins, by `order`).
 // The settings screen re-renders a section when its registration changes.
 
 import type * as Controls from "./controls";
@@ -30,6 +30,8 @@ export type SettingsRender = (ui: typeof Controls, ctx: { refresh: () => void })
 export interface SettingsSectionOpts {
   /** Nest these controls in a parent section’s collapsed Advanced disclosure. */
   advancedUnder?: string;
+  /** Show these groups on another section's own page, at the end of its last column. Its Reset runs this one's too. */
+  under?: string;
   /** Section label (default: the built-in section's label, else the id). */
   label?: string;
   /** Short line under the section title. */

@@ -11,6 +11,7 @@ import { openFeedback } from "../feedback/state";
 import { toast } from "../notify";
 import { DOTS } from "../social/dock";
 import { withMenu, type MenuItem } from "../social/menu";
+import { openSendRun } from "../social/send-run";
 import "../social/dock.css";
 import "./boards.css";
 import { staffRole } from "../staff-lens";
@@ -26,6 +27,9 @@ export interface RowRun {
   player: { id: string; name: string };
   /** The run's style (the report form explains Infinite's noclip start). */
   style?: string;
+  track?: number;
+  rank?: number | null;
+  players?: number | null;
 }
 
 /** Staff see "Open in admin"; asked once, read when a menu opens. */
@@ -53,6 +57,7 @@ export function rowMenuItems(run: RowRun, o: { mine?: boolean; extra?: MenuItem[
   return [
     ...(o.extra ?? []),
     canCopyStart(run.map) ? { label: "Copy start", run: () => requestCopyStart(run.map, run.runId, run.player.name) } : null,
+    api.available() && run.time !== null && run.style ? { label: o.mine ? "Send or share" : "Send to a friend", run: () => openSendRun({ run: { runId: run.runId, map: run.map, style: run.style!, track: run.track ?? 0, time: run.time!, rank: run.rank, players: run.players, mine: !!o.mine, by: o.mine ? undefined : run.player.name } }) } : null,
     { label: "Copy link", run: () => copyLink(run.runId) },
     api.available() && !o.mine ? { label: "Report", run: () => openFeedback({ category: "report", report: { id: run.player.id, name: run.player.name, run: { id: run.runId, map: run.map, time: run.time }, style: run.style } }) } : null,
     staff && !o.mine ? { label: "Open in admin", run: () => void window.open(`/admin#/player/${encodeURIComponent(run.player.id)}`, "_blank", "noopener") } : null,

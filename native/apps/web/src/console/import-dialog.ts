@@ -2,6 +2,7 @@
 // lines don't apply here (console/exec.ts importConfig), then Import. Nothing changes before the button.
 
 import { h } from "../ui/dom";
+import { icon } from "../ui/icons";
 import { prefs } from "../ui/settings";
 import { importConfig, type ImportReport } from "./exec";
 import "../ui/account.css";
@@ -56,7 +57,7 @@ export function openConfigImport(done?: () => void): void {
     done?.();
   });
   d.append(
-    h("div.acct-head", null, h("h2", null, "Import a CS:S config"), h("button.acct-close", { type: "button", "aria-label": "Close", onclick: () => d.close() }, "×")),
+    h("div.acct-head", null, h("h2", null, "Import a CS:S config"), h("button.acct-close", { type: "button", "aria-label": "Close", onclick: () => d.close() }, icon("close"))),
     h(
       "div.acct-body",
       null,

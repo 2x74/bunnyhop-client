@@ -38,8 +38,9 @@ if (q.has("tie")) tieOverride.guard = JSON.parse(q.get("tie")!);
 equipKnife(knife ?? null);
 const vm = new Viewmodel();
 vm.setKnife(knife ?? null);
-const look = () =>
-  loadoutFor({
+// (`charm` laid over the resolved loadout: a proposed charm has no catalogue entry, so loadoutFor would drop it.)
+const look = () => ({
+  ...loadoutFor({
     charm: q.get("charm") ?? "charm-bun",
     charmLength: q.has("length") ? num("length", 100) : undefined,
     charmSize: q.has("size") ? num("size", 100) : undefined,
@@ -49,7 +50,9 @@ const look = () =>
     hilt: q.get("hilt") ?? undefined,
     back: q.get("back") ?? undefined,
     finish: q.get("finish") ?? undefined,
-  });
+  }),
+  charm: q.get("charm") ?? "charm-bun",
+});
 vm.setLoadout(look());
 vm.setVisible(true, false);
 vm.idle();

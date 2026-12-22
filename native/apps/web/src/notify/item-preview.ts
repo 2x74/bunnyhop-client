@@ -6,6 +6,7 @@
 //   gloves      the open right hand in the glove (viewmodel/gloves/fp.ts geometry, knit follows your colourway)
 //   hat         the hat itself (player/bunny/hats.ts)
 //   back        the back item itself, seen from behind, its accent parts in your colourway (player/bunny/backs.ts)
+//   accessory   your bunny wearing it (player/bunny/wear.ts): a sock or a pair of slippers is nothing without one
 //   colourway   the bunny in it; ghost colour: your ghost bunny in it
 //   trail       a ribbon of a few hops in its colour (player/trail.ts, the in-game trail); a trail shape the same, in
 //               that shape and the trail colour you have on
@@ -16,7 +17,7 @@
 //   frame       a little player card in the frame; background: a little player card on that background
 
 import { fixedModel } from "../player/bunny/look";
-import type { AchievementDef, CosmeticDef, Ring } from "../progression";
+import { DEFAULT_COSMETICS, type AchievementDef, type CosmeticDef, type Ring } from "../progression";
 
 export type PreviewKind = "knife" | "glove" | "hat" | "back" | "bunny" | "ghost" | "trail" | "plaque" | "medal" | "frame" | "card" | "gun" | "hop" | "charm";
 
@@ -37,6 +38,8 @@ export interface PreviewSpec {
   hat?: string;
   /** back: the back item's cosmetic id (with `outfit` for its accent parts). */
   back?: string;
+  /** bunny: the worn item's cosmetic id; the model stands so it shows. */
+  worn?: string;
   /** back, the Cape: its owner's length (a percent) and colours ("#rrggbb"); absent = the default cape. */
   cape?: { length?: number | null; color?: string | null; lining?: string | null };
   /** back, the Robe: its owner's pattern (1 .. 4), whether it is tied, and its colours ("#rrggbb"); absent = the default robe. */
@@ -115,6 +118,11 @@ export function previewOf(item: PreviewItem, eq: Equipped = {}): PreviewSpec | n
       return { kind: "gun", key: `gun:${c.id}`, camo: c.id };
     case "back":
       return { kind: "back", key: `back:${c.id}:${outfit}`, back: c.id, outfit };
+    case "worn": {
+      // (The Odd Sock doesn't fit over Tek's ears: its picture is of the standard bunny.)
+      const on = c.id === "wear-odd-sock" && outfit === "outfit-tek" ? (DEFAULT_COSMETICS.outfit ?? undefined) : outfit;
+      return { kind: "bunny", key: `worn:${c.id}:${on}:${eq.body ?? "body-a"}`, outfit: on, body: eq.body ?? "body-a", worn: c.id };
+    }
     case "charm":
       return { kind: "charm", key: `charm:${c.id}:${outfit}`, charm: c.id, outfit };
     case "body":

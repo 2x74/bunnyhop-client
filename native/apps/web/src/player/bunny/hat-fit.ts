@@ -4,8 +4,8 @@
 //   standard bunny   one uniform scale about the top of the neck: 1.2 for the hood and everything on it, 1.28 for the
 //                    bare head under a wig (head-shape.ts); items on the lower face (JAW_ITEMS) are also carried onto
 //                    the jaw, vertex by vertex, when they are built (onJaw).
-//   Plush / Bun-E    per item class below (hatFit): floating items lifted, perched ones moved, face items onto the
-//                    faceplate at one scale across and up (FACE_FIT), bands and caps onto the hood / helmet ellipsoid.
+//   Plush / Bun-E    per item class below (hatFit): the Halo lifted, perched items moved, face items onto the
+//                    faceplate at one scale across and up (FACE_FIT), bands, caps and floating rings onto the hood / helmet ellipsoid.
 import type * as THREE from "three";
 import type { BunnyLook } from "./look";
 import type { V3 } from "./rig";
@@ -83,9 +83,8 @@ export function hatFit(look: BunnyLook, hat?: string | null): HatFit {
   if (look === "bunny") return grown(hat, headShapeFit(isWig(hat)));
   if (look !== "plush" && look !== "bune") return grown(hat, IDENTITY);
   const plush = look === "plush";
-  if (["hat-halo", "hat-gem-orbit", "hat-lucky-coins", "hat-aurora"].includes(hat ?? "")) {
-    return { scale: [1, 1, 1], offset: [0, 0, plush ? 5.5 : 3] };
-  }
+  // The Halo floats over the ears: up by as much as these ears are taller.
+  if (hat === "hat-halo") return { scale: [1, 1, 1], offset: [0, 0, plush ? 4.6 : 4.1] };
   // Perched objects retain their proportions; their feet/brim meet the new crown of the head.
   if (hat === "hat-capybara" || hat === "hat-maxwell") return grown(hat, { scale: [1, 1, 1], offset: [0, .15, plush ? .65 : .55] });
   if (hat === "hat-tophat") return { scale: [1, 1, 1], offset: [0, 0, plush ? .7 : .6] };

@@ -1,4 +1,4 @@
-// Landing spot prefs (Prefs.landing; Settings → HUD → Advanced → Landing spot, !landing). A leaf module: no import cycle
+// Landing spot prefs (Prefs.landing; Settings → Practice → Landing spot, !landing). A leaf module: no import cycle
 // through ui/settings.ts.
 
 /** Where the landing spot shows: never (the default), only in practice attempts, or in every attempt. */

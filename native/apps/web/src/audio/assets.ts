@@ -26,6 +26,8 @@ export interface MusicEntry {
 
 export interface AudioManifest {
   sfx: Record<string, SfxEntry>;
+  /** The New sounds (sfx/felt, tools/audio/felt.ts), in loading order. */
+  felt?: Record<string, { variants: number; durations: number[] }>;
   music: MusicEntry[];
   /** World record tunes (audio/wr-music.ts): fetched only when a run may be one, never in the music rotation. */
   wr?: MusicEntry[];
@@ -60,8 +62,8 @@ export function assetUrl(path: string, format: AudioFormat = preferredFormat()):
   return urls[`../assets/audio/${path}.${format}`] ?? urls[`../assets/audio/${path}.${otherFormat(format)}`] ?? null;
 }
 
-export function sfxPath(id: string, variant: number): string {
-  return `sfx/${id}-${variant + 1}`;
+export function sfxPath(id: string, variant: number, felt = false): string {
+  return `sfx/${felt ? "felt/" : ""}${id}-${variant + 1}`;
 }
 
 export function musicPath(id: string): string {

@@ -11,8 +11,9 @@
 // course is the map's bonus 1, a normal timed and submitted run with its own board (board.ts, on the finish). Arriving
 // on the course through lesson 3's exit restarts you onto its start pad (flow.ts needsFinalRestart).
 
+import { saveItem } from "../storage-guard";
 import { appLocation } from "../platform/navigation";
-import type * as THREE from "three";
+import * as THREE from "three";
 import type { Core, PlayerState, RestartPoint } from "../core";
 import type { MapFile } from "../content/map-file";
 import type { Input, UserCmd } from "../input";
@@ -33,6 +34,7 @@ import { StrafeGuide, type GuideMode } from "./guide";
 import { EXIT_OPEN, LESSONS, NUDGES } from "./lessons";
 import { TutorialMarks } from "./marks";
 import { drawWhileHidden, warmPrograms } from "../graphics/warm-programs";
+import { noteStall } from "../stall-log";
 import "./tutorial.css";
 import { celebrate, celebrating, PRIORITY, whisper, type CelebrationSpec } from "../notify";
 import { inputCheckHoldsLock } from "../input-check/active";
@@ -44,7 +46,7 @@ export interface TutorialHost {
   scene: THREE.Scene;
   bsp: MapFile;
   wasmBytes: Uint8Array;
-  /** Compiles each demo ghost's programs before it shows (absent: they link in its first frame). */
+  /** Compiles and draws the demo ghosts before they show (absent: they link in their first frame). */
   renderer?: THREE.WebGLRenderer;
   camera?: THREE.Camera;
   /** main.ts restart(track, at). */
@@ -107,19 +109,20 @@ export class TutorialMode {
   private finale: { line: string; titleUntil: number; cel: CelebrationSpec | null } | null = null;
   private started = false;
   private board = new FinaleBoard();
+  /** The demo running now. */
   private demo: DemoGhost | null = null;
   /**
-   * The last demo taken down, kept out of the scene until the next one is compiled: every demo ghost draws with the
-   * same programs, and three frees a program with its last material, so disposing a demo at a lesson change and
-   * building the next one linked the same four programs again inside a frame (a hitch at every lesson; tens to hundreds
-   * of ms on Windows / D3D11).
+   * Every lesson's demo, made and compiled while the map loads (prepareDemos). They stay until the
+   * tutorial ends, so a lesson change makes nothing: each used to build, compile and upload its ghost when you got there,
+   * and the first one often finished in the player's first second (a hitch every time; up to seconds on Windows).
    */
-  private retired: DemoGhost | null = null;
-  private demoLoading = false;
-  /** A demo asked for while another was still loading (a lesson finished mid-compile): started when that one lands. */
-  private demoWanted: { loop: boolean } | null = null;
+  private demos = new Map<LessonId, DemoGhost>();
+  private demosReady = false;
+  /** The demos are ready to show; main.ts waits for it before Ready. */
+  prepared: Promise<void> | null = null;
+  /** A demo asked for before they were ready: it starts then, unless you've moved on. */
+  private demoWanted: { lesson: LessonId; loop: boolean } | null = null;
   private autoPlayed = new Set<LessonId>();
-  private aux: Core | null = null;
   private pos: readonly number[] = [0, 0, 0];
   private vel: readonly number[] = [0, 0, 0];
   private grounded = true;
@@ -157,6 +160,7 @@ export class TutorialMode {
     const i = LESSON_IDS.indexOf(want as LessonId);
     if (i > 0) this.goTo(i);
     else this.enter(Math.max(0, lessonAt(data, host.core.state().position)));
+    void this.prepareDemos();
   }
 
   /** Play starts (the first pointer lock, after "Click to start"): the instruction gets its full time from here. */
@@ -228,7 +232,7 @@ export class TutorialMode {
     // Show, don't tell: the first time in a lesson, the demo ghost runs it once (X hides it, or brings it back).
     if (!tutorialProgress().lessons[l.id] && !this.autoPlayed.has(l.id) && l.id !== "final") {
       this.autoPlayed.add(l.id);
-      void this.startDemo(false);
+      this.startDemo(false);
     }
   }
 
@@ -391,14 +395,14 @@ export class TutorialMode {
         return true;
       case "KeyX":
         if (this.demo) this.stopDemo();
-        else void this.startDemo(true);
+        else this.startDemo(true);
         return true;
       case "KeyG":
         // Shows the guide where it's hidden; else cycles arcs -> arcs with numbers -> off.
         if (!this.guideShown) this.guideShown = true;
         else if (this.guidePref === "on") this.guidePref = "details";
         else (this.guidePref = "on"), (this.guideShown = false);
-        localStorage.setItem(GUIDE_PREF, this.guidePref);
+        saveItem(GUIDE_PREF, this.guidePref);
         whisper(!this.guideShown ? "Strafe guide off" : this.guidePref === "details" ? "Strafe guide with numbers" : "Strafe guide on", { key: "strafe-guide" });
         return true;
     }
@@ -407,52 +411,66 @@ export class TutorialMode {
 
   // ------------------------------------------------------------------------------------------- demo
 
-  private async startDemo(loop: boolean): Promise<void> {
-    if (this.demoLoading) {
-      this.demoWanted = { loop };
+  /** Makes every lesson's demo. A failure is said in the console; X tries again. */
+  private prepareDemos(): Promise<void> {
+    return (this.prepared ??= this.makeDemos().catch((e) => {
+      console.warn("tutorial demo:", e);
+      this.prepared = null;
+    }));
+  }
+
+  private async makeDemos(): Promise<void> {
+    const { bsp, wasmBytes, renderer, camera, scene } = this.host;
+    // A core of its own for the few seconds of ticks they are, dropped after them.
+    const aux = await (await import("../core")).Core.create(wasmBytes as Uint8Array<ArrayBuffer>);
+    await aux.loadMapPhysicsStream(bsp.stream(), bsp.size);
+    const made = new Map<LessonId, DemoGhost>();
+    for (const l of this.data.lessons) {
+      const demo = this.legit && l.demoLegit ? l.demoLegit : l.demo;
+      if (demo) made.set(l.id, await DemoGhost.create({ demo, aux }));
+    }
+    if (this.disposed) return made.forEach((d) => d.dispose());
+    this.demos = made;
+    // They draw with the same programs, so one drawn ghost (this lesson's, up first) has made the GPU's state for all. The
+    // others' own buffers go up after it, behind the first seconds of play, a small draw at a time.
+    if (renderer && camera && made.size) {
+      const first = made.get(this.lesson.id) ?? [...made.values()][0];
+      const all = new THREE.Group();
+      for (const d of made.values()) all.add(d.ghost.root);
+      const draw = (d: DemoGhost) => (noteStall("tutorial-demo"), drawWhileHidden(renderer, d.ghost.root, camera, scene));
+      try {
+        await warmPrograms(renderer, all, camera, scene);
+        await draw(first);
+      } catch (e) {
+        console.warn("tutorial demo warm-up:", e);
+      }
+      void (async () => {
+        for (const d of made.values()) if (d !== first && !this.disposed) await draw(d);
+      })().catch((e) => console.warn("tutorial demo warm-up:", e));
+    }
+    this.demosReady = true;
+    const wanted = this.demoWanted;
+    this.demoWanted = null;
+    if (wanted && wanted.lesson === this.lesson.id && !this.demo && !this.disposed) this.startDemo(wanted.loop);
+  }
+
+  private startDemo(loop: boolean): void {
+    if (!this.demosReady) {
+      this.demoWanted = { lesson: this.lesson.id, loop };
+      void this.prepareDemos();
       return;
     }
-    this.demoWanted = null;
-    const l = this.lesson;
-    const src = this.legit && l.demoLegit ? l.demoLegit : l.demo;
-    if (!src) return;
-    this.demoLoading = true;
-    try {
-      if (!this.aux) {
-        this.aux = await (await import("../core")).Core.create(this.host.wasmBytes as Uint8Array<ArrayBuffer>);
-        await this.aux.loadMapPhysicsStream(this.host.bsp.stream(), this.host.bsp.size);
-      }
-      const { renderer, camera, scene } = this.host;
-      const prepare = renderer && camera ? (root: THREE.Object3D) => warmPrograms(renderer, root, camera, scene).then(() => drawWhileHidden(renderer, root, camera, scene)) : undefined;
-      const d = await DemoGhost.create({ scene, demo: src, aux: this.aux, loop, prepare });
-      // The new demo holds the programs now: the one kept for them can go.
-      this.retired?.dispose();
-      this.retired = null;
-      if (this.disposed) return d.dispose();
-      if (this.lesson !== l || this.demo) return this.retire(d);
-      this.demo = d;
-    } catch (e) {
-      console.warn("tutorial demo:", e);
-    } finally {
-      this.demoLoading = false;
-      // (Set by a startDemo call during the awaits above; the compiler only sees this call's own assignments.)
-      const wanted = this.demoWanted as { loop: boolean } | null;
-      this.demoWanted = null;
-      if (wanted && !this.disposed && !this.demo) void this.startDemo(wanted.loop);
-    }
+    const d = this.demos.get(this.lesson.id);
+    if (!d) return;
+    noteStall("tutorial-demo");
+    d.show(this.host.scene, loop);
+    this.demo = d;
   }
 
   private stopDemo(): void {
     this.demoWanted = null;
-    if (this.demo) this.retire(this.demo);
+    this.demo?.hide();
     this.demo = null;
-  }
-
-  /** Takes a demo down, keeping its materials alive for the next one (`retired`). */
-  private retire(d: DemoGhost): void {
-    d.hide();
-    this.retired?.dispose();
-    this.retired = d;
   }
   private disposed = false;
 
@@ -510,10 +528,9 @@ export class TutorialMode {
 
   dispose(): void {
     this.disposed = true;
-    this.demo?.dispose();
     this.demo = null;
-    this.retired?.dispose();
-    this.retired = null;
+    this.demos.forEach((d) => d.dispose());
+    this.demos.clear();
     this.board.dispose();
     this.host.session.onSubmission = null;
     this.marks.dispose();

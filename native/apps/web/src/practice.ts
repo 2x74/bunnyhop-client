@@ -16,11 +16,14 @@ export interface PracticeFlags {
   tool?: "teleport" | "noclip" | "spawn" | null;
   /** A weapon command gave a gun ranked runs don't allow (weapon-rules.ts) this attempt. */
   freeGun?: boolean;
+  /** This load has props without collision (content/index.ts collisionLost): the server's copy of the map differs. */
+  propsMissing?: boolean;
 }
 
 export function practiceReason(f: PracticeFlags): string | null {
   if (f.mode) return "practice mode";
   if (f.tool) return f.tool === "noclip" ? "practice run (noclip)" : f.tool === "spawn" ? "practice run (start point doesn't count)" : "practice run (checkpoint teleport)";
+  if (f.propsMissing) return "practice run (parts of the map didn't load)";
   if (f.debug) return "practice run (debug mode)";
   if (f.thirdPerson) return "practice run (third person)";
   if (f.scripted) return "practice run (scripted)";

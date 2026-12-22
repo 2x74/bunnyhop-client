@@ -42,6 +42,8 @@ export const uploadStore = {
   async get(sha: string): Promise<StoredUpload | undefined> {
     return memory.get(sha) ?? (await tx<StoredUpload | undefined>("readonly", (s) => s.get(sha) as IDBRequest<StoredUpload | undefined>).catch(() => undefined));
   },
+  /** The run is on disk, so it outlives this page (false: this browser only let us keep it in memory). */
+  persistent: (sha: string): boolean => !memory.has(sha),
   async remove(sha: string): Promise<void> {
     memory.delete(sha);
     await tx("readwrite", (s) => s.delete(sha)).catch(() => undefined);

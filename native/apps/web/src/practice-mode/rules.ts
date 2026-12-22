@@ -94,12 +94,20 @@ export function practiceTaints(o: {
 }
 
 /**
- * No slide (0.0.46, teto: "stopping dead when you land", for KZ-style blocks): whether this tick's landing stops the
- * player. Only in practice mode (never a timed run that can count), on the tick the player touched the ground from the
- * air without jumping again (a hop keeps its speed) and without a teleport. The stop itself is a speed set outside the
+ * No slide (0.0.46, teto: "stopping dead when you land", for KZ-style blocks): whether the player stops dead now.
+ * Only in practice mode (never a timed run that can count), on the tick after the one that touched the ground: a tick
+ * lands the player at its end, so the jump of a hop (autobhop, or a press in time) can only come on the next one. Until
+ * 0.1.0 the landing tick itself decided, and every hop stopped. The stop itself is a speed set outside the
  * simulation, the one a checkpoint teleport with Keep speed off uses (controller.ts): the attempt's replay is then
  * practice-only (attempt.ts speedReset), as after such a teleport. The simulation and what is recorded are untouched.
  */
-export function noSlideLanding(o: { enabled: boolean; practiceMode: boolean; wasGrounded: boolean; grounded: boolean; jumped: boolean; teleported: boolean; speed: number }): boolean {
-  return o.enabled && o.practiceMode && !o.wasGrounded && o.grounded && !o.jumped && !o.teleported && o.speed > 0;
+export function noSlideLanding(o: { enabled: boolean; practiceMode: boolean; justLanded: boolean; grounded: boolean; jumped: boolean; teleported: boolean; speed: number }): boolean {
+  return o.enabled && o.practiceMode && o.justLanded && o.grounded && !o.jumped && !o.teleported && o.speed > 0;
 }
+
+/**
+ * What turning third person on says: how to get back (players hit T by accident and got stuck there), and that the run
+ * won't count when this is what made it so. `key`: the player's own key for it, or the one they just pressed.
+ */
+export const thirdPersonLine = (o: { key: string | null; counts: boolean }): string =>
+  `Third person. ${o.counts ? "This run won't count. " : ""}${o.key ? `Press ${o.key}` : "Type thirdperson in the console"} to go back.`;
