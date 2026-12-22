@@ -955,6 +955,9 @@ class NativeViewmodel {
         input.pitch = actor.frame.pitch;
         input.dt = dt;
         input.snap = pulses.snapped;
+        input.still = cosmeticsTier == 0;
+        input.grounded = actor.frame.flags & 2;
+        input.vertical_speed = actor.frame.velocity[2];
         const bool arms_free = acting
                                && (acting->gesture.arms[0].turn || acting->gesture.arms[0].reach
                                    || acting->gesture.arms[1].turn || acting->gesture.arms[1].reach);

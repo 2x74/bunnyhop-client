@@ -6,7 +6,7 @@
 #include <vector>
 
 // Replays the website's two-handed gun hold over the oracle's stream (gun-hold-oracle.ts): the arm bones, the gun's
-// two bones and the muzzle must match frame by frame.
+// two bones and the muzzle must match frame by frame, the give of a take-off and a landing included.
 namespace {
 using Json = nlohmann::json;
 
@@ -46,6 +46,9 @@ void replay(const Json &run, const native_gun::Rig &rig, double jitter) {
         input.pitch = expected.at("pitch").get<double>();
         input.dt = expected.at("dt").get<double>();
         input.snap = expected.at("snap").get<bool>();
+        input.still = run.at("still").get<bool>();
+        input.grounded = expected.at("grounded").get<bool>();
+        input.vertical_speed = expected.at("vz").get<double>();
         hold.apply(skinning, input);
         const auto &want = expected.at("skinning");
         for (size_t i = 0; i < skinning.size(); ++i)
@@ -74,6 +77,6 @@ int main(int argc, char **argv) {
     };
     for (const auto &run : oracle.at("runs"))
         replay(run, rig, oracle.at("jitter").get<double>());
-    std::printf("Gun hold: %zu guns match the website (worst %.2e units)\n", oracle.at("runs").size(), worst);
+    std::printf("Gun hold: %zu runs match the website (worst %.2e units)\n", oracle.at("runs").size(), worst);
     return 0;
 }
