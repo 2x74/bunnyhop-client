@@ -141,6 +141,7 @@ public:
         bob_time = bob_speed = vertical_bob = lateral_bob = 0;
         have_facing = have_duck = false;
         lag = {};
+        air = rise = contact = sink = fast_side = 0;
         tilt = shift = duck = 0;
         dip = hard = {};
     }
@@ -149,8 +150,9 @@ public:
     const Matrix34 &update(double dt, const FeelInput &s, double bob_amount, double sway_amount, double time) {
         advance_bob(dt, s, bob_amount);
         advance_lag(dt, s, sway_amount);
-        advance_body(dt, s, bob_amount, sway_amount);
-        compose(s, bob_amount, time);
+        advance_body(dt, s, bob_amount);
+        advance_hop(dt, s);
+        compose(s, bob_amount, sway_amount, time);
         return matrix;
     }
 
@@ -213,13 +215,13 @@ private:
     }
 
     // Strafe tilt and counter-shift, crouch, landing dip and the hard-landing settle.
-    void advance_body(double dt, const FeelInput &s, double bob_amount, double sway_amount) {
-        constexpr double strafe_rate = 7, strafe_tilt_degrees = 3.2, strafe_shift = .35, side_full = 450;
+    void advance_body(double dt, const FeelInput &s, double bob_amount) {
+        constexpr double strafe_rate = 7, strafe_tilt_degrees = 3.2, strafe_shift = .35;
         constexpr double duck_rate = 10, duck_range = 18, standing_eye = 64;
-        const double side = std::clamp(s.sidemove / side_full, -1., 1.);
+        const double side = strafe_side(s);
         const double k = 1 - std::exp(-dt * strafe_rate);
-        tilt += (side * strafe_tilt_degrees * sway_amount - tilt) * k;
-        shift += (side * strafe_shift * sway_amount - shift) * k;
+        tilt += (side * strafe_tilt_degrees - tilt) * k;
+        shift += (side * strafe_shift - shift) * k;
         const double duck_target = std::clamp((standing_eye - s.view_offset_z) / duck_range, 0., 1.);
         if (!(dt > 0) || !have_duck) {
             duck_in = duck_target;
@@ -236,19 +238,46 @@ private:
         }
     }
 
-    void compose(const FeelInput &s, double bob_amount, double time) {
-        const double dip_units = std::clamp(dip.x, -4., 2.);
-        const double settle = soft_limit(hard.x, hard_max);
+    // The hop: how far the hands are into the air, the rise, the compression of a contact and the banked strafe.
+    void advance_hop(double dt, const FeelInput &s) {
+        constexpr double side_rate = 19, air_rate = 14, rise_rate = 16, rise_full = 300, contact_rate = 18;
+        constexpr double contact_from = 140, contact_range = 160;
+        fast_side += (strafe_side(s) - fast_side) * (1 - std::exp(-side_rate * dt));
+        air += ((s.grounded ? 0 : 1) - air) * (1 - std::exp(-air_rate * dt));
+        const double climbing = s.grounded ? 0 : std::clamp(s.velocity[2] / rise_full, 0., 1.);
+        rise += (climbing - rise) * (1 - std::exp(-rise_rate * dt));
+        // Two equal low-pass stages: one rounded compression that also survives a skipped ground frame.
+        const double decay = std::exp(-contact_rate * dt);
+        sink = decay * (sink + contact * contact_rate * dt);
+        contact *= decay;
+        if (s.landed < 0) contact = air * std::clamp((-s.landed - contact_from) / contact_range, 0., 1.);
+    }
+
+    void compose(const FeelInput &s, double bob_amount, double sway_amount, double time) {
+        constexpr double banked_tilt_degrees = 4;
+        const double dip_units = bob_amount != 0 ? std::clamp(dip.x, -4., 2.) : 0;
+        const double settle = bob_amount != 0 ? soft_limit(hard.x, hard_max) : 0;
+        // The wrists stay low while banking; on the way up the tip leads the grip.
+        const double roll = (tilt + air * (fast_side * banked_tilt_degrees - tilt)) * sway_amount;
+        const double carry = air * (.18 * bob_amount + .24 * sway_amount);
+        const double lift = rise * bob_amount;
+        const double hop = -carry - lift * .55 - sink * 1.55 * bob_amount;
         const double breathe = std::sin(time * (2 * pi / breathing_period_seconds)) * bob_amount;
         const double pitch = s.pitch > 180 ? s.pitch - 360 : s.pitch;
         const double fx = vertical_bob * .4 + lag[0] - pitch * .035 - duck * .4;
-        const double fy = -lateral_bob * .2 + lag[1] + pitch * .03 + shift + duck * .25;
+        const double fy = -lateral_bob * .2 + lag[1] + pitch * .03 + shift * sway_amount + duck * .25;
         const double fz =
-                vertical_bob * .1 + lag[2] - pitch * .02 - duck * .55 + dip_units * .7 + breathe * .07 + settle;
-        const double angle_pitch = -vertical_bob * .4 + breathe * .12 + dip_units * -1.6 - settle * 1.4;
+                hop + vertical_bob * .1 + lag[2] - pitch * .02 - duck * .55 + dip_units * .7 + breathe * .07 + settle;
+        const double angle_pitch = -lift * 2.1 - vertical_bob * .4 + breathe * .12 + dip_units * -1.6 - settle * 1.4;
         const double angle_yaw = -lateral_bob * .3;
-        const double angle_roll = vertical_bob * .5 + tilt - duck * 1.5;
+        const double angle_roll = vertical_bob * .5 + roll - duck * 1.5;
         angle_matrix(angle_pitch, angle_yaw, angle_roll, fx, fy, fz, matrix);
+    }
+
+    // The commanded strafe, -1..1.
+    static double strafe_side(const FeelInput &s) {
+        constexpr double side_full = 450;
+        return std::clamp(s.sidemove / side_full, -1., 1.);
     }
 
     static double distance(const std::array<double, 3> &a, const std::array<double, 3> &b) {
@@ -268,6 +297,7 @@ private:
     bool have_facing = false, have_duck = false;
     std::array<double, 3> lag{};
     double tilt = 0, shift = 0, duck = 0, duck_in = 0;
+    double air = 0, rise = 0, contact = 0, sink = 0, fast_side = 0;
     Spring dip, hard;
 };
 
