@@ -612,8 +612,7 @@ export function pauseScreen(a: PauseActions): HTMLElement {
     feedback || inbox ? h("div.rail-pair", null, feedback, inbox) : null,
     h("div.rail-fill", { "aria-hidden": "true" }),
     lostSlot("pause"),
-    home,
-    railItem("Exit game", a.quit, { icon: "power" }),
+    h("div.rail-leave", null, home, railItem("Exit game", a.quit, { icon: "power" })),
   );
   arrowNav(rail, "button");
   rail.classList.add("hop-host");

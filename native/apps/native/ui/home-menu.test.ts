@@ -284,7 +284,7 @@ test("pause is the web pause screen: resume, restart, style, main menu, and the 
     expect(await last(page)).toEqual({ type: "resume" });
     // The web's Main menu, and Backspace does the same without asking. Exit game is the row under it.
     expect(await page.locator(".rail-list .pause-home").innerText()).toMatch(/^Main menu\s*Backspace$/);
-    expect(await page.locator(".rail-list > .rail-item .ri-label").last().textContent()).toBe("Exit game");
+    expect(await page.locator(".rail-list .rail-item .ri-label").last().textContent()).toBe("Exit game");
     expect(await page.getByRole("button", { name: "Quit", exact: true }).count()).toBe(0);
     // A finished run: Exit game quits at once.
     await page.getByRole("button", { name: "Exit game", exact: true }).click();

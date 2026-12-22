@@ -114,6 +114,29 @@ test("This map: tracks restart in place, next maps, start point and Exit game st
   });
 }, 30_000);
 
+test("the longest pause menu keeps Main menu and Exit game in view, at common window sizes", async () => {
+  await open(async (page) => {
+    const practice = { available: true, unavailable: null, mode: true, active: true, timescale: 0.5 };
+    const timer = { status: 2, seconds: 61.234, jumps: 12, strafes: 34, sync: 98 };
+    await pause(page, { startPoint: true, track: 1, practice, timer });
+    for (const [width, height] of [
+      [1280, 720],
+      [1366, 768],
+      [1440, 900],
+      [1920, 1080],
+      [2560, 1440],
+    ]) {
+      await page.setViewportSize({ width, height });
+      const list = (await page.locator(".rail-list").boundingBox())!;
+      for (const name of [/^Main menu/, "Exit game"]) {
+        const button = (await page.locator(".rail-list").getByRole("button", { name }).boundingBox())!;
+        expect(button.y).toBeGreaterThanOrEqual(list.y);
+        expect(button.y + button.height).toBeLessThanOrEqual(list.y + list.height + 1);
+      }
+    }
+  });
+}, 30_000);
+
 test("This map in practice: the timescale row; none in a gauntlet's locked track", async () => {
   await open(async (page) => {
     const practice = { available: true, unavailable: null, mode: true, active: true, timescale: 0.5 };
