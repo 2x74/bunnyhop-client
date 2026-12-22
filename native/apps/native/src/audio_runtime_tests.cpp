@@ -328,13 +328,13 @@ int main(int argc, char **argv) {
             audio.play(id);
             return audio.render_samples(4)[0];
         };
-        const auto near = [](float value, float expected) {
+        const auto close_to = [](float value, float expected) {
             return std::abs(value - expected) < .001f;
         };
         const float full = level("ui_click", "new");
-        assert(near(level("jump", "new"), full * 2) && near(level("jump", "old"), full));
-        assert(near(level("ui_card", "new"), full * .5f) && level("ui_card", "old") == 0);
-        assert(near(level("restart", "old"), full * .5f) && level("restart", "new") == 0);
+        assert(close_to(level("jump", "new"), full * 2) && close_to(level("jump", "old"), full));
+        assert(close_to(level("ui_card", "new"), full * .5f) && level("ui_card", "old") == 0);
+        assert(close_to(level("restart", "old"), full * .5f) && level("restart", "new") == 0);
         // A split is ahead of or behind the best run's; the speed notes are off until they're asked for.
         settings["audioSpeedNotes"] = true;
         audio.preferences(settings);

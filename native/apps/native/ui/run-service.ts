@@ -364,6 +364,7 @@ export class NativeRunService {
       .catch(() => null)
       .then((id) => {
         if (revision !== this.accountRevision) return;
+        const cameBack = this.accountId === null;
         this.accountId = id;
         if (!id) {
           void this.checkAccountAgain(revision);
@@ -384,6 +385,8 @@ export class NativeRunService {
           }
         }
         this.storeWaiting(id);
+        // Runs that looked while the account was unknown wait for up to an hour: they look again now.
+        if (cameBack) this.online();
         void this.resumeStored(id);
       });
   }
@@ -669,8 +672,6 @@ export class NativeRunService {
   ): Promise<void> {
     const event = session.identity!;
     const context = session.detached ? {} : this.dependencies.context?.(event, session.generation);
-    const owner = this.dependencies.account ? await this.ownsAccount(session) : null;
-    if (owner === "blocked") return;
     if (typeof base64 !== "string") {
       this.kept(session, "No replay bytes were supplied.");
       return;
@@ -687,8 +688,13 @@ export class NativeRunService {
       return;
     }
     const upload: Upload = { bytes, ...details };
-    const held = context?.gauntlet ? null : this.holdStored(session, upload);
+    // On disk before anything is waited for: the account check alone can take ten seconds, and the record says which
+    // account the run was made on. A run whose account isn't known yet is stored after the check.
+    let held = context?.gauntlet ? null : this.holdStored(session, upload);
     try {
+      const owner = this.dependencies.account ? await this.ownsAccount(session) : null;
+      if (owner === "blocked") return;
+      if (!context?.gauntlet) held ??= this.holdStored(session, upload);
       await this.send(session, upload, context ?? {}, owner, busy);
     } finally {
       if (held) this.uploadingIds.delete(held);
@@ -735,7 +741,8 @@ export class NativeRunService {
       return;
     }
     const delivery = await this.deliver(session, upload, context);
-    if (delivery === "refused" || delivery === "stopped") await this.release(upload);
+    // "stopped" (another account signed in): the record stays for the account it belongs to.
+    if (delivery === "refused") await this.release(upload);
     if (delivery === "offline") this.retryLater(session, upload);
     else if (delivery === "not admitted" || delivery === "not yet") this.waitForAdmission(session, upload, delivery);
   }
@@ -848,6 +855,8 @@ export class NativeRunService {
           SEND_LIMIT_MS + upload.bytes.length / SLOW_LINE_BYTES_PER_MS,
         );
         // The website's API answers a refusal with a result that has no run id, not by throwing.
+        // An answer that isn't the API's own (a hotel's sign-in page, a proxy's 403) is no refusal: it's sent again.
+        if (!result.id && result.code === "error" && !context.gauntlet) return "offline";
         const wait = result.id ? null : refusalWait(result.code);
         return wait ?? result;
       } catch (error) {
@@ -942,7 +951,13 @@ export class NativeRunService {
         if ((await this.admission(session.identity!)) !== "admitted") continue;
         record = { ...record, attempts: record.attempts + 1 };
         await this.store(record);
-        if (!upload.bytes.length && !(await this.readBack(record, upload))) return;
+        const read = upload.bytes.length ? "read" : await this.readBack(record, upload);
+        if (read === "gone") return;
+        if (read === "later") {
+          record = { ...record, attempts: record.attempts - 1 };
+          await this.store(record);
+          continue;
+        }
         const delivery = await this.deliver(session, upload, {}, true);
         if (delivery === "offline") continue;
         if (delivery === "stopped") return;
@@ -968,25 +983,34 @@ export class NativeRunService {
       }
     }
   }
-  /** A restored run's replay, from the archive. False (and the record dropped) when the replay is gone. */
-  private async readBack(record: PendingUpload, upload: Upload): Promise<boolean> {
-    const base64 = await this.dependencies.uploads?.replay(record.id);
+  /**
+   * A restored run's replay, from the archive. The record is dropped only when the replay is gone: a disk that is busy or
+   * doesn't answer in time is asked again.
+   */
+  private async readBack(record: PendingUpload, upload: Upload): Promise<"read" | "gone" | "later"> {
+    let base64: string | null | undefined;
+    try {
+      base64 = await this.dependencies.uploads?.replay(record.id);
+    } catch {
+      return "later";
+    }
     try {
       upload.bytes = replayBytes(base64 ?? "");
-      return true;
+      return "read";
     } catch {
       await this.dependencies.uploads?.remove(record.id);
-      return false;
+      return "gone";
     }
   }
   /** Stored runs of this account, after a restart or a sign-in, are sent again. */
   private async resumeStored(account: string): Promise<void> {
     const store = this.dependencies.uploads;
     if (!store || this.dependencies.origin() !== LIVE_ORIGIN) return;
-    const records = await store.list();
-    if (!records.length) return;
-    const now = this.now();
+    if (!(await store.list()).length) return;
     const policy = await this.versionPolicy();
+    // Listed again after the wait: a run that finished meanwhile is on its way already.
+    const records = await store.list();
+    const now = this.now();
     for (const record of records) {
       if (expired(record, now)) {
         await store.remove(record.id);

@@ -6,14 +6,17 @@ const STORE_ANSWER_MS = 10_000;
 
 let nextRequest = 0;
 
-/** The host's list of records, or with an id that replay's bytes; null if it fails or doesn't answer in time. */
+/** What the host says when a replay is gone for good (pending_uploads.hpp answer). */
+const GONE = "The replay is no longer saved.";
+
+/** The host's list of records, or with an id that replay's bytes, or its error; null if it doesn't answer in time. */
 function ask(replayId?: string): Promise<Record<string, unknown> | null> {
   const request = `upload-${++nextRequest}`;
   return new Promise((resolve) => {
     const finish = (answer: Record<string, unknown> | null) => {
       clearTimeout(timer);
       removeEventListener("bunnyhop:native-upload-store", onAnswer);
-      resolve(answer && !answer.error ? answer : null);
+      resolve(answer);
     };
     const onAnswer = (event: Event) => {
       const answer = plainObject((event as CustomEvent<unknown>).detail);
@@ -47,6 +50,8 @@ export const nativeUploadStore: PendingUploadStore = {
   },
   async replay(id) {
     const answer = await ask(id);
-    return typeof answer?.replayBase64 === "string" ? answer.replayBase64 : null;
+    if (typeof answer?.replayBase64 === "string") return answer.replayBase64;
+    if (answer?.error === GONE) return null;
+    throw new Error(typeof answer?.error === "string" ? answer.error : "The replay could not be read in time.");
   },
 };

@@ -1,9 +1,9 @@
-import { beforeEach, describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import type { Profile, Submission } from "../../web/src/api";
 import { noteStanding } from "../../web/src/overall";
 import { levelInfo, xpForLevel } from "../../web/src/progression";
 import { RANK_GROUPS } from "../../web/src/ranking";
-import { mockHostBridge } from "./host-bridge-fixture";
+import { mockHostBridge, type HostBridge } from "./host-bridge-fixture";
 import { NativeRunEarned, wrapLines, type EarnedMessage } from "./run-earned";
 
 type Of<T extends EarnedMessage["type"]> = Extract<EarnedMessage, { type: T }>;
@@ -49,7 +49,11 @@ function fixture(after: Profile | null, binds: Record<string, string[]> = { use:
   return { earned, sent, equipped, pass, last };
 }
 
-beforeEach(() => void mockHostBridge());
+let host: HostBridge;
+beforeEach(() => {
+  host = mockHostBridge();
+});
+afterEach(() => host.restore());
 
 describe("a verified run's rows", () => {
   test("the numbers, the level, the achievement and the item it gave", async () => {

@@ -406,6 +406,83 @@ describe("a run finished while the account can't be checked", () => {
   });
 });
 
+describe("a waiting upload isn't lost", () => {
+  const held = () => {
+    let end!: (error: Error) => void;
+    const answer: Answer = () => new Promise((_resolve, reject) => (end = reject));
+    return { answer, fail: () => end(httpError(502)) };
+  };
+
+  test("another account signs in while it's sending and the send fails: it stays for its own account", async () => {
+    const sending = held();
+    const f = fixture([sending.answer]);
+    void finishedRun(f);
+    await settle();
+    expect(f.uploads).toHaveLength(1);
+    f.signIn("user-2");
+    await settle();
+    sending.fail();
+    await settle();
+    expect(f.uploads).toHaveLength(1);
+    expect((await f.store.list())[0]).toMatchObject({ id: replayId, account: "user-1" });
+    f.signIn("user-1");
+    await settle();
+    expect(f.uploads).toHaveLength(2);
+    expect(f.store.records.size).toBe(0);
+  });
+
+  test("it's on disk while the account is still being checked", async () => {
+    const f = fixture([]);
+    await settle();
+    await f.service.receive({ type: "reset", generation: 1 });
+    const beat = { type: "beat", generation: 1, ...identity, hash: "1234abcd", paused: false };
+    await f.service.receive({ ...beat, tick: 0 });
+    let answer!: (id: string) => void;
+    f.signIn(new Promise<string>((resolve) => (answer = resolve)) as unknown as string);
+    void f.service.receive({ type: "finish", generation: 1, ...identity, replayId, replayBase64: btoa(bytes) });
+    await settle();
+    expect(f.uploads).toEqual([]);
+    expect((await f.store.list())[0]).toMatchObject({ id: replayId, account: "user-1" });
+    answer("user-1");
+    await settle();
+    expect(f.uploads).toHaveLength(1);
+    expect(f.store.records.size).toBe(0);
+  });
+
+  test("a replay that can't be read right now is asked for again", async () => {
+    const closed = fixture(
+      [],
+      new MemoryStore(),
+      "user-1",
+      () => new Promise<never>(() => {}),
+      async () => {
+        throw new TypeError("Failed to fetch");
+      },
+    );
+    await finishedRun(closed);
+    const store = closed.store;
+    const read = store.replay.bind(store);
+    let reads = 0;
+    store.replay = async (id) => {
+      if (++reads < 3) throw new Error("The replay could not be read in time.");
+      return read(id);
+    };
+    const next = fixture([], store);
+    await settle();
+    expect(reads).toBe(3);
+    expect(next.uploads).toHaveLength(1);
+    expect(store.records.size).toBe(0);
+  });
+
+  test("a sign-in page in place of the server's answer isn't a refusal", async () => {
+    const f = fixture([async () => ({ id: "", status: "rejected", code: "error" })]);
+    await finishedRun(f);
+    expect(f.uploads).toHaveLength(2);
+    expect(f.uploaded).toEqual([identity.map]);
+    expect(f.store.records.size).toBe(0);
+  });
+});
+
 describe("quick finishes in a row", () => {
   const never = () => new Promise<never>(() => {});
   /** Finishes without waiting for the uploads, as the host does. */
