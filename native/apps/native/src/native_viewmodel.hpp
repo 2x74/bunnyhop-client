@@ -62,6 +62,8 @@ class NativeViewmodel {
         std::array<float, 24> palette{};
         std::array<float, 15> gloveColors{};
         // The colourway's pattern on the hoodie (web fabric.ts setGarmentPattern): kind 0 is none.
+        // A broad blade's half widths at the guard and the tip (0: the carrot's taper), for finish patterns.
+        std::array<float, 2> finishHalf{};
         std::array<float, 4> patternKind{0, 1, 1, 0}, patternShape{};
         std::array<float, 6> patternColors{};
         std::array<float, 3> accent{}, hairColor{};
@@ -158,7 +160,8 @@ class NativeViewmodel {
             }
         }
         if (parts && parts->outfit == actor.outfit && parts->loadout == actor.loadout
-            && parts->continuation == actor.charm && parts->weapon == actor.frame.weapon && parts->silenced == actor.silenced
+            && parts->continuation == actor.charm && parts->weapon == actor.frame.weapon
+            && parts->silenced == actor.silenced
             && parts->emptyHand == actor.emptyHand) {
             return {parts->names.data(), parts->count};
         }
@@ -388,6 +391,12 @@ class NativeViewmodel {
 
     // Packed loadout fields 13 and 14 (loadout.ts packLoadout): the back item and its options. An item this build
     // doesn't have is not drawn.
+    void read_finish_shape(Look &out) const {
+        const auto &shapes = metadata.at("finishShapes");
+        const auto found = shapes.find(out.knife);
+        if (found != shapes.end()) out.finishHalf = found->get<std::array<float, 2>>();
+    }
+
     void read_back(const std::vector<std::string> &fields, Look &out) const {
         constexpr size_t back_field = 13, options_field = 14;
         if (fields.size() <= back_field || fields[0] != "2") return;
@@ -558,6 +567,7 @@ class NativeViewmodel {
         for (size_t slot = 0; slot < 5; ++slot)
             linearColor(glove.at(gloveSlots[slot]), out.gloveColors.data() + slot * 3);
         fit_headwear(out);
+        read_finish_shape(out);
         read_back(f, out);
         read_worn(continuation, out);
         read_small_print(out);
@@ -622,6 +632,7 @@ class NativeViewmodel {
         p.accent = at("uAccent");
         p.glove = at("uGlove");
         p.finTime = at("uFinTime");
+        p.finHalf = at("uFinHalf");
         p.cosTier = at("uCosTier");
         p.playerLook = at("uPlayerLook");
         p.fabric = at("uFabric");
@@ -1306,6 +1317,8 @@ class NativeViewmodel {
         if (first_person && pattern[0] > 0) pattern[1] *= narrow_sleeve;
         gl.Uniform1f(p.fabric, look.bodyLook == "plush" ? 1.f : 0.f);
         gl.Uniform1f(p.sleeve, first_person ? sleeve_kind(look) : 0);
+        // The website spreads the pattern over a broad blade in the hand only.
+        gl.Uniform2f(p.finHalf, first_person ? look.finishHalf[0] : 0, first_person ? look.finishHalf[1] : 0);
         gl.Uniform3fv(p.palette, 8, look.palette.data());
         gl.Uniform3fv(p.accent, 1, look.accent.data());
         gl.Uniform3fv(p.glove, 5, look.gloveColors.data());

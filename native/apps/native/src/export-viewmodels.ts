@@ -64,7 +64,7 @@ import {
 import { fistFrames } from "../../web/src/player/bunny/gun-hold";
 import { holdData } from "./gun-hold-data";
 import { FINISH_STYLE, GLOVE_STYLE, GLOVE_STYLE_IDS, HAIR_DEFAULT, HILT_SKIN } from "../../web/src/loadout";
-import { FINISH_CODE } from "../../web/src/viewmodel/finishes/shader";
+import { FINISH_CODE, setFinishShape } from "../../web/src/viewmodel/finishes/shader";
 import { HILT_KIND_CODE } from "../../web/src/viewmodel/hilts/glsl";
 import { camoZoneColor } from "../../web/src/viewmodel/guns/camo";
 import { CAMO_KIND_CODE, CAMO_STAMP_CODE, CAMO_STYLE } from "../../web/src/camo";
@@ -409,6 +409,16 @@ for (const def of GUNS) {
   geometry(`worldgun:${def.id}`, worldGunGeometry(def).clone());
   const sil = bunnySilencerGeometry(def);
   if (sil) geometry(`tpsilencer:${def.id}`, onGunBones(sil));
+}
+/** The broad blades' half widths at the guard and the tip, which the finish shader spreads a pattern over. */
+function finishShapes(): Record<string, [number, number]> {
+  const uFinHalf = { value: new THREE.Vector2() };
+  const shapes: Record<string, [number, number]> = {};
+  for (const def of KNIVES) {
+    setFinishShape({ uFinHalf } as unknown as Parameters<typeof setFinishShape>[0], def.cosmeticId);
+    if (uFinHalf.value.x) shapes[def.id] = [uFinHalf.value.x, uFinHalf.value.y];
+  }
+  return shapes;
 }
 /** Samples a second of a knife's swings and draws. */
 const KNIFE_CLIP_RATE = 60;
@@ -780,6 +790,7 @@ await writeFile(
     gunLowerSeconds: GUN_LOWER_SECONDS,
     gripIdle: { indexOff: GRIP_INDEX_OFF, leftOpen: GRIP_LEFT_OPEN },
     finishes: Object.fromEntries(Object.entries(FINISH_STYLE).map(([id, spec]) => [id, FINISH_CODE[spec.kind]])),
+    finishShapes: finishShapes(),
     hilts: Object.fromEntries(
       Object.entries(HILT_SKIN).map(([id, skin]) => [
         id,
