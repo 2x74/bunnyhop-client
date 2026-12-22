@@ -21,4 +21,10 @@ void configure_allocator() {
 #endif
 }
 
+void release_unused_memory() {
+#ifdef __GLIBC__
+    malloc_trim(0);
+#endif
+}
+
 }  // namespace native

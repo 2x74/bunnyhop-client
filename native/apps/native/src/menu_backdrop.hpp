@@ -14,6 +14,7 @@
 #include "menu_tour.hpp"
 #include "menu_pb.hpp"
 #include "backbuffer_png.hpp"
+#include "process_memory.hpp"
 #include <atomic>
 #include <chrono>
 #include <future>
@@ -343,6 +344,7 @@ private:
         map_ = std::move(next_map);
         if (!wanted_replay.empty()) start_replay();
         status_ = Status::ready;
+        release_unused_memory();
     }
 
     void start_replay() {

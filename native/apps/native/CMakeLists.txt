@@ -463,7 +463,7 @@ if(BUNNYHOP_BUILD_CLIENT)
     # Explicit framebuffer check of the home backdrop over a local BSP: run on a
     # desktop or under Xvfb/Mesa, not in ordinary headless CTest. No network,
     # menu or gameplay context.
-    add_executable(bunnyhop-native-menu-backdrop-smoke src/menu_backdrop_smoke.cpp)
+    add_executable(bunnyhop-native-menu-backdrop-smoke src/menu_backdrop_smoke.cpp src/process_memory.cpp)
     target_include_directories(bunnyhop-native-menu-backdrop-smoke PRIVATE vendor include)
     target_link_libraries(bunnyhop-native-menu-backdrop-smoke PRIVATE bunnyhop_core_native SDL3::SDL3 OpenGL::GL ZLIB::ZLIB)
     target_compile_definitions(bunnyhop-native-menu-backdrop-smoke PRIVATE

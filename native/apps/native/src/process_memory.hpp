@@ -6,4 +6,7 @@ namespace native {
 // thread starts.
 void configure_allocator();
 
+// Hands the pages that a load left empty back to the system. About 10 ms, so only while a map or scene is loading.
+void release_unused_memory();
+
 }  // namespace native
