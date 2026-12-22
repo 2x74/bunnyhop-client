@@ -15,6 +15,7 @@ import { continueMap, dailyToday, suggestedMaps, weeklyGauntlet } from "../../we
 import { RECAP_MIN_RUNS, recapOfferedYear } from "../../web/src/recap";
 import { profileNotices } from "../../web/src/ui/unlocks";
 import type { StyleId } from "../../web/src/styles";
+import { logoIntro } from "../../web/src/brand/motion";
 import { wordmark } from "../../web/src/ui/brand";
 import { icon } from "../../web/src/ui/icons";
 import { hopIndicator } from "../../web/src/ui/hop";
@@ -459,13 +460,15 @@ export function homeScreen(a: HomeActions): HTMLElement {
       1500,
     ),
   );
+  const logo = wordmark("xl");
+  logoIntro(logo);
   return h(
     "section.home",
     null,
     h(
       "div.home-left",
       null,
-      h("header.home-brand", null, h("div.brand-row", null, wordmark("xl")), h("p.tagline", null, TAGLINE)),
+      h("header.home-brand", null, h("div.brand-row", null, logo), h("p.tagline", null, TAGLINE)),
       menu,
       h(
         "footer.home-foot",

@@ -165,42 +165,13 @@ html.native-clock-stopped *, html.native-clock-stopped *::before, html.native-cl
 /* Credits. Links are buttons because the webview refuses to navigate; they are
    styled as links so they still read as one. */
 .native-credits-body { overflow:auto;min-height:0;padding-right:.5rem; }
-.credits-people { list-style:none;margin:0 0 1.5rem;padding:0;display:flex;flex-direction:column;gap:.9rem; }
-.credit-row { display:flex;flex-wrap:wrap;align-items:baseline;gap:.15rem 1rem; }
-.credit-who { font-size:1.05rem; }
-.credit-name { font-weight:600; }
-.credit-role { flex:1 1 14rem; }
-.credit-link { background:none;border:0;padding:0;font:inherit;color:inherit;
-  text-decoration:underline;text-underline-offset:.15em;cursor:pointer; }
-.credit-link:hover,.credit-link:focus-visible { opacity:.75; }
-.credit-site { font-size:1.05rem; }
-.credits-links { margin:0 0 1rem;display:flex;flex-direction:column;align-items:flex-start;gap:.45rem; }
-.credits-foot { font-size:.85rem; }
 
 /* Settings, drawn like the game's own Settings screen (AIRTIME): a rail of
    sections, label | control rows on raised strips, a help line under the page.
    Controls (.switch, .seg, .num-input, .bind) come from the game's style.css. */
 .native-settings { width:min(74rem,100%);height:100%;display:flex;flex-direction:column;min-height:0; }
-.nset { flex:1;min-height:0;display:grid;grid-template-columns:11rem minmax(0,1fr);grid-template-rows:minmax(0,1fr) auto;gap:.75rem 1.5rem; }
-.nset-side { display:flex;flex-direction:column;min-height:0; }
-.nset-rail { display:flex;flex-direction:column;gap:2px; }
-.nset-rail-item { position:relative;display:flex;align-items:center;width:100%;padding:.5rem .75rem;border:0;border-radius:var(--r-2);background:none;color:var(--dim);font-weight:620;font-size:var(--fs-md);text-align:left;cursor:pointer;transition:background var(--t-fast),color var(--t-fast); }
-.nset-rail-item:hover { background:var(--raise);color:var(--text); }
-.nset-rail-item.on { background:var(--raise-2);color:var(--text); }
-.nset-rail-item::before { content:"";position:absolute;left:0;top:22%;bottom:22%;width:3px;border-radius:2px;background:var(--amber);transform:scaleY(0);transition:transform .2s cubic-bezier(.16,1,.3,1); }
-.nset-rail-item.on::before { transform:scaleY(1); }
-.nset-rail-item:focus-visible { outline:none;box-shadow:inset 0 0 0 2px var(--amber); }
-.nset-saved { margin:auto 0 0 .75rem;font-size:var(--fs-sm);font-weight:650;color:var(--gain);opacity:0;transform:translateY(.3rem);transition:opacity .3s linear,transform .3s cubic-bezier(.16,1,.3,1);pointer-events:none; }
-.nset-saved.on { opacity:1;transform:none;transition-duration:70ms,220ms; }
-.nset-scroll { min-height:0;min-width:0;overflow:hidden auto;padding-right:.4rem;overscroll-behavior:contain;outline:none;container:nset/inline-size;
-  mask-image:linear-gradient(to bottom,transparent 0,#000 .6rem,#000 calc(100% - 1.2rem),transparent 100%); }
-.nset-sec { display:flex;flex-direction:column;gap:1.1rem;padding:.6rem 0 1.6rem;scroll-margin-top:.4rem; }
-.nset-sec-head { display:flex;align-items:center;min-height:2.2rem;padding-bottom:.7rem;border-bottom:1px solid var(--line); }
-.nset-sec-head h2 { margin:0;font-size:var(--fs-xl);font-weight:750;letter-spacing:-.01em; }
-.nset-cols { display:grid;grid-template-columns:minmax(0,1fr);gap:1.1rem 1.5rem;align-items:start; }
-@container nset (min-width:46rem) { .nset-cols { grid-template-columns:repeat(2,minmax(0,1fr)); } }
+
 .nset-group { display:flex;flex-direction:column;min-width:0; }
-.nset-group-title { margin:0 0 .45rem;padding:0 .15rem;font-size:var(--fs-xs);font-weight:650;color:var(--dim); }
 .nset-group-rows { display:flex;flex-direction:column;gap:2px; }
 .nset-group-rows > :first-child { border-top-left-radius:var(--r-2);border-top-right-radius:var(--r-2); }
 .nset-group-rows > :last-child { border-bottom-left-radius:var(--r-2);border-bottom-right-radius:var(--r-2); }
@@ -212,8 +183,6 @@ html.native-clock-stopped *, html.native-clock-stopped *::before, html.native-cl
 .nset-name { display:flex;flex-direction:column;gap:.1rem;min-width:0;font-weight:600;font-size:var(--fs-md);line-height:1.25; }
 .nset-hint { font-size:var(--fs-xs);font-weight:500;color:var(--faint); }
 .nset-row .num-input { width:6.5rem; }
-.nset-bind { display:flex;align-items:center;gap:.5rem; }
-.nset-bind .bind { min-width:7.2rem;max-width:12rem; }
 /* The Custom CSS editor (custom-css/editor.ts). */
 dialog.css-dialog { width:min(56rem,96vw); }
 .css-dialog .css-lead { margin:0 0 .4rem; }
@@ -222,51 +191,9 @@ dialog.css-dialog { width:min(56rem,96vw); }
   font-family:var(--mono,ui-monospace,monospace);font-size:.82rem;
   white-space:pre;overflow-wrap:normal;tab-size:2;resize:vertical;
 }
-/* A row's buttons (Import / export, Custom CSS). */
-.nset-actions { display:flex;flex-wrap:wrap;align-items:center;justify-content:flex-end;gap:.5rem; }
-.nset-transfer-status[data-tone="ok"] { color:var(--gain); }
-.nset-transfer-status[data-tone="bad"] { color:var(--loss); }
-.nset-foot { grid-column:2;display:flex;flex-direction:column;gap:.3rem;min-width:0; }
-.nset-help { margin:0;min-height:2.6em;padding:0 .85rem;font-family:var(--font-text);font-size:var(--fs-sm);line-height:1.3;color:var(--dim);display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden; }
-.nset-status { margin:0;padding:0 .85rem;font-size:var(--fs-sm);color:var(--amber); }
-.nset-status:empty { display:none; }
-@media (prefers-reduced-motion:reduce) { .nset *,.nset *::before { transition-duration:0s !important; } }
-@media (max-width:52rem) {
-  .nset { grid-template-columns:minmax(0,1fr);grid-template-rows:auto minmax(0,1fr) auto; }
-  .nset-side { flex-direction:row;align-items:center; }
-  .nset-rail { flex-direction:row;overflow:auto hidden; }
-  .nset-rail-item { width:auto;flex:none; }
-  .nset-saved { margin:0 0 0 auto; }
-  .nset-foot { grid-column:1; }
-}
-.nset-sec-head h2 { flex:1; }
-.nset-state { display:inline-flex;align-items:center;gap:.45rem;color:var(--dim);font-size:var(--fs-sm); }
-.nset-state::before { content:"";width:.5rem;height:.5rem;border-radius:1px;background:var(--faint); }
-.nset-state[data-tone="ok"]::before { background:var(--gain); }
-.nset-state[data-tone="busy"]::before { background:var(--amber); }
-.nset-state[data-tone="bad"]::before { background:var(--loss); }
 
-/* HUD positions (Settings > HUD > Advanced) and settings search. */
-.nset [hidden] { display:none !important; }
-.nset-search { width:100%;margin:0 0 .7rem;padding:.5rem .75rem;border:1px solid var(--line);border-radius:var(--r-2);background:var(--raise);color:var(--text);font:inherit;font-size:var(--fs-md); }
-.nset-search:focus { outline:none;border-color:var(--amber);background:var(--raise-2); }
-.nset-rail-item.dim { color:var(--faint); }
-.nset-empty { margin:1rem .85rem;color:var(--dim); }
-.nset-advanced { border-radius:var(--r-2);background:none; }
-.nset-advanced > summary { display:flex;align-items:baseline;gap:.75rem;padding:.6rem .85rem;border-radius:var(--r-2);background:var(--raise);font-weight:650;cursor:pointer;list-style:none; }
-.nset-advanced > summary::-webkit-details-marker { display:none; }
-.nset-advanced > summary::before { content:"▸";color:var(--dim);transition:transform var(--t-fast); }
-.nset-advanced[open] > summary::before { transform:rotate(90deg); }
-.nset-advanced > summary:hover { background:var(--raise-2); }
-.nset-advanced-body { display:flex;flex-direction:column;gap:.6rem;padding-top:.6rem; }
-.nset-advanced-bar { display:flex;align-items:center;justify-content:space-between;gap:1rem;padding:0 .15rem; }
-.nset-pos { display:flex;flex-wrap:wrap;align-items:center;justify-content:flex-end;gap:.35rem 1rem; }
-.nset-axis { display:flex;align-items:center;gap:.45rem;font-size:var(--fs-sm);color:var(--dim); }
-.nset-axis-name { width:1ch;font-weight:650; }
-.nset-range { width:9rem;accent-color:var(--amber); }
-.nset-row .nset-pos-num { width:4.6rem; }
-.nset-row-pos.moved .nset-name { color:var(--amber); }
-.nset-hud { display:flex;flex-direction:column;gap:1.1rem; }
+@media (prefers-reduced-motion:reduce) { .nset-row,.nset-row * { transition-duration:0s !important; } }
+
 /* Watching a gauntlet attempt (gauntlet-watch.ts): its own line under the playback controls. */
 .native-gauntlet-watch { display: flex; flex-basis: 100%; align-items: center; gap: .6rem; flex-wrap: wrap; }
 .native-gauntlet-watch:empty { display: none; }
@@ -299,7 +226,6 @@ dialog.css-dialog { width:min(56rem,96vw); }
 .native-data div>.btn,.native-data-prompt .btn{margin:.25rem .5rem .25rem 0}
 
 /* Settings -> Import and export */
-.nset-transfer{box-sizing:border-box;width:100%;min-height:8rem;margin-top:.5rem;font-family:ui-monospace,monospace;font-size:.8rem;word-break:break-all}
 
 /* The replay viewer (replay-viewer.ts) over the host's playback, or the map's still without one: unblurred. */
 body.viewer-open #native-backdrop > * { filter: none; }
