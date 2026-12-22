@@ -7,7 +7,6 @@ import { createHash } from "node:crypto";
 import { resolve } from "node:path";
 import { Builder } from "../../web/src/player/bunny/builder";
 import { concat, rig as bunnyRig } from "../../web/src/player/bunny/rig";
-import { buildBunnyGeometry } from "../../web/src/player/bunny/mesh";
 import { BunnyProcedural } from "../../web/src/player/bunny/procedural";
 import {
   CAPE_ITEM,
@@ -35,6 +34,7 @@ import { writePlayerMaterials } from "./export-player-materials";
 import { writeHopEffects } from "./export-hop-effects";
 import { assertPortableDirectory } from "./glsl-portable";
 import { writeCharms } from "./export-charms";
+import { BODY_FITS, bodyWithMarkLast, writeSmallPrints, writeWorn } from "./export-worn";
 import { crownGeometry } from "../../web/src/player/bunny/crown";
 import { vmRig } from "../../web/src/viewmodel/rig";
 import { baseAction, VmProcedural, PROC_DURATION, type VmAction } from "../../web/src/viewmodel/procedural";
@@ -529,14 +529,16 @@ for (const glove of GLOVE_STYLE_IDS) {
   }
   console.log(`native assets: original knives/guns and ${glove} hands`);
 }
-for (const look of ["bunny", "tek", "plush", "bune"] as const)
-  for (const body of look === "bunny" ? (["classic", "feminine"] as const) : (["classic"] as const))
-    for (const glove of GLOVE_STYLE_IDS)
-      for (const hood of look === "bunny" ? (["up", "down"] as const) : (["up"] as const))
-        geometry(
-          `body:${look}:${body}:${glove}${hood === "down" ? ":down" : ""}`,
-          buildBunnyGeometry({ ...KNIVES[0], build: () => {} }, glove, look, body, hood),
-        );
+for (const fit of BODY_FITS)
+  for (const glove of GLOVE_STYLE_IDS) {
+    const name = `body:${fit.look}:${fit.body}:${glove}${fit.hood === "down" ? ":down" : ""}`;
+    const { geometry: bunny, markCorners } = bodyWithMarkLast(glove, fit);
+    geometry(name, bunny);
+    // Behind the Life Ring: the same buffers without the big mark on the back, whose triangles come last.
+    if (markCorners) meshes[`${name}:bare`] = { ...meshes[name], indices: meshes[name].indices - markCorners };
+  }
+writeSmallPrints(geometry);
+const worn = writeWorn(geometry);
 const headwearMesh = (name: string, g: THREE.BufferGeometry) => {
   const copy = g.clone();
   ensureHeadwear(copy);
@@ -744,6 +746,7 @@ await writeFile(
       sleeveAnchor: sleeveAnchor().at,
       firstPersonRobe: fpRobeUniform(0),
     },
+    worn,
     charms,
     hair: {
       hats: HAIR_HATS,

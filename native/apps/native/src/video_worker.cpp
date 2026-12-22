@@ -380,6 +380,7 @@ void run_job(const Spec &spec, const Job &job, Gl &gl, const VideoAvailability &
              loaded.session.style,
              loaded.outfit,
              loaded.loadout,
+             loaded.charm,
              spec.settings,
              spec.assets,
              spec.cache,

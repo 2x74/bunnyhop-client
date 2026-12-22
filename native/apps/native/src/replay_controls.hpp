@@ -326,6 +326,8 @@ private:
         actor_.loadout = info.contains("packedLoadout") && info.at("packedLoadout").is_string()
                                  ? info.at("packedLoadout").get<std::string>()
                                  : std::string();
+        const auto continuation = info.value("packedLoadoutExt", nlohmann::json());
+        actor_.charm = continuation.is_string() ? continuation.get<std::string>() : std::string();
         actor_.outfit = "outfit-cream";
         actor_.opacity = .55f;
         actor_.source = source;

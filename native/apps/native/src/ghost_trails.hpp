@@ -74,6 +74,8 @@ struct GhostPath {
     std::vector<Vec3> jumps;
     uint32_t start = 0, end = 0, track = 0;
     std::string style = "autohop", name = "Ghost", loadout;
+    // The loadout's continuation (loadout.ts packLoadoutExt), for what else its bunny wears.
+    std::string continuation;
     double interval = 1. / 64;
     GhostSource source = GhostSource::custom;
     bool enabled = false;
@@ -138,6 +140,8 @@ struct GhostPath {
         track = info.value("track", 0u);
         if (info.contains("player") && info.at("player").is_string()) name = info.at("player");
         if (info.contains("packedLoadout") && info.at("packedLoadout").is_string()) loadout = info.at("packedLoadout");
+        if (info.contains("packedLoadoutExt") && info.at("packedLoadoutExt").is_string())
+            continuation = info.at("packedLoadoutExt");
         style = info.value("style", std::string("autohop"));
         start = std::min(info.value("startTick", 0u), total);
         end = std::min(info.value("endTick", total), total);

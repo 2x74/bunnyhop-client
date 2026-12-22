@@ -402,7 +402,7 @@ int main(int argc, char **argv) {
         std::unique_ptr<native::NativeViewmodel> preview;
         if (!worldOnly && weapon >= 0 && !simulateFire) preview = std::make_unique<native::NativeViewmodel>(gl);
         if (preview) {
-            preview->cosmetics(outfit, loadout);
+            preview->cosmetics(outfit, loadout, {});
             preview->player_glow(glow);
             preview->glow_visibility(true, firstPersonGlow);
         }

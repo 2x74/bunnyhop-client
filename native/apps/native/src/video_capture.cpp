@@ -156,6 +156,7 @@ void VideoCapture::place_actor(const BhSnapshot &state) {
         actor.id = "video-target";
         actor.outfit = scene_.outfit;
         actor.loadout = scene_.loadout;
+        actor.charm = scene_.continuation;
         actor.opacity = 1;
         actor.emptyHand = !options_.weapon;
         std::copy(state.player.position, state.player.position + 3, actor.frame.position);

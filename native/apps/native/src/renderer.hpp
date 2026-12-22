@@ -447,7 +447,7 @@ class Renderer {
     ActorVolumes actorVolumes;
     std::optional<native_render::Actor> replayActor, compareActor;
     bool reducedMotion = false;
-    std::string outfit, packedLoadout;
+    std::string outfit, packedLoadout, loadoutContinuation;
     GLuint refractColor = 0, refractDepth = 0;
     int refractWidth = 0, refractHeight = 0, waterQuality = 1;
     bool hasWaterMaterials = false, waterBeneathFaces = false;
@@ -2087,6 +2087,8 @@ public:
 
     const std::string &ghost_loadout(unsigned slot) const { return ghostPaths.at(slot).loadout; }
 
+    const std::string &ghost_continuation(unsigned slot) const { return ghostPaths.at(slot).continuation; }
+
     void decorate_ghost(native_render::Actor &actor, unsigned slot) const {
         if (slot >= ghostPaths.size()) return;
         actor.ghost_slot = int(slot);
@@ -2094,7 +2096,10 @@ public:
         actor.near_fade = ghostOptions.near_fade;
         // As on the website: your PB ghost follows your loadout unless its replay carries one; other ghosts hold the
         // default carrot.
-        if (actor.source == native_render::GhostSource::pb && actor.loadout.empty()) actor.loadout = packedLoadout;
+        if (actor.source == native_render::GhostSource::pb && actor.loadout.empty()) {
+            actor.loadout = packedLoadout;
+            actor.charm = loadoutContinuation;
+        }
         actor.tint = actor.source == native_render::GhostSource::pb ? ghostRouteColor
                                                                     : native_render::ghost_source_color(actor.source);
     }
@@ -3281,14 +3286,15 @@ public:
         if (viewmodel) viewmodel->inspect_held(value);
     }
 
-    // The first-person look: an outfit, a packed loadout and the charm with its options (loadout.ts packLoadoutExt,
-    // which the packed loadout never carries; empty for none). Yours, a spectated player's or a replay's runner's.
+    // The first-person look: an outfit, a packed loadout and its continuation (loadout.ts packLoadoutExt: the charm and
+    // what else the bunny wears, which the packed loadout never carries; empty for none).
+    // Yours, a spectated player's or a replay's runner's.
     void set_cosmetics(const std::string &value, const std::string &loadout, const std::string &charm) {
         outfit = value;
         packedLoadout = loadout;
+        loadoutContinuation = charm;
         if (!viewmodel) return;
-        viewmodel->cosmetics(value, loadout);
-        viewmodel->charm_loadout(charm);
+        viewmodel->cosmetics(value, loadout, charm);
     }
 
     void set_replay_actor(const BhSnapshot *snapshot, float yaw, float pitch, float opacity = .45f) {
@@ -3311,6 +3317,7 @@ public:
         actor.frame.weapon = 1;
         actor.outfit = outfit;
         actor.loadout = packedLoadout;
+        actor.charm = loadoutContinuation;
         decorate_ghost(actor, 0);
         replayActor = actor;
     }

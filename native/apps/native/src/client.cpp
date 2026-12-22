@@ -4659,6 +4659,7 @@ int run(const native::Options &opt) {
                 if (bh_last_command(core.get(), &last_command)) self.sidemove = last_command.side;
                 self.outfit = viewer.active ? viewer.runner_outfit : outfit;
                 self.loadout = viewer.active ? viewer.runner_loadout : held_knife.loadout();
+                self.charm = viewer.active ? viewer.runner_charm : charm_loadout;
                 self.emptyHand = viewer.active && !viewer.weapon_third;
                 self.playerGlow = player_glow;
                 third_person_events.apply(self);

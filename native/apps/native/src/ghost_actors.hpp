@@ -82,6 +82,7 @@ inline PrimaryGhost append_ghost_actors(
         actor.name = renderer.ghost_name(index);
         actor.outfit = context.outfit;
         actor.loadout = renderer.ghost_loadout(index);
+        actor.charm = renderer.ghost_continuation(index);
         actor.opacity = context.opacity;
         renderer.decorate_ghost(actor, index);
         actors.push_back(std::move(actor));
