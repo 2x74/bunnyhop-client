@@ -59,12 +59,9 @@ public:
 
     // Split `count` (1 for the first) reached at `seconds`: how far that is from your best run there. `best_seconds` is
     // your best time as the boards know it: a run from another computer that beat this one's leaves nothing to compare.
-    std::optional<double>
-    reach(const std::string &style,
-          uint32_t track,
-          uint32_t count,
-          double seconds,
-          std::optional<double> best_seconds) {
+    std::optional<double> reach(
+            const std::string &style, uint32_t track, uint32_t count, double seconds, std::optional<double> best_seconds
+    ) {
         if (!count || count > maximum_splits) return std::nullopt;
         if (current_.size() < count) current_.resize(count, no_split);
         current_[count - 1] = seconds;

@@ -50,9 +50,7 @@ inline HudResult earned_smoke_result() {
     HudResult result;
     result.restart_bind("KeyR");
     result.finish(1, 58.731, 1, 60.104, true);
-    result.service(
-            {{"generation", 1}, {"status", "verified"}, {"pb", true}, {"rank", 3u}, {"prevRank", 16u}}, 2
-    );
+    result.service({{"generation", 1}, {"status", "verified"}, {"pb", true}, {"rank", 3u}, {"prevRank", 16u}}, 2);
     result.earned_message(
             "runNext",
             {{"generation", 1u},
@@ -65,10 +63,7 @@ inline HudResult earned_smoke_result() {
             true
     );
     result.earned_message(
-            "runEarned",
-            {{"generation", 1u}, {"points", 120u}, {"xp", 450u}, {"beats", earned_smoke_rows()}},
-            2,
-            true
+            "runEarned", {{"generation", 1u}, {"points", 120u}, {"xp", 450u}, {"beats", earned_smoke_rows()}}, 2, true
     );
     result.earned_message("runStanding", {{"generation", 1u}}, 2.5, true);
     return result;

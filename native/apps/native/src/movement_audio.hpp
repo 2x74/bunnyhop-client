@@ -40,7 +40,8 @@ public:
         tick(p, dt, depth, surface, play, [](const std::string &, double) {});
     }
 
-    // `play(id, gain, rate)` starts a sound; `soften(id, to)` turns the `id` that just started down to `to` of its level.
+    // `play(id, gain, rate)` starts a sound; `soften(id, to)` turns the `id` that just started down to `to` of its
+    // level.
     template <class Sink, class Soften>
     void tick(const BhState &p, double dt, double depth, const std::string &surface, Sink play, Soften soften) {
         const double speed = std::hypot(double(p.velocity[0]), double(p.velocity[1]));

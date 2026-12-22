@@ -7,7 +7,8 @@
 namespace native {
 enum class ResultStamp { pending, finished, personal_best, world_record, rejected };
 
-// What to press now (website hud/result.ts setNext): go again, with who is just ahead when that's known, and the next map.
+// What to press now (website hud/result.ts setNext): go again, with who is just ahead when that's known, and the next
+// map.
 struct ResultNext {
     bool offered = false;
     // The map Enter goes to; emptied once Enter was pressed. Its row stays.
@@ -328,8 +329,7 @@ inline ResultLayout result_layout(const HudGeometry &geometry, const HudResult &
     const bool two_lines = wide && !status_break(result.status_line.view(), layout.card_width).second.empty();
     layout.status_height = two_lines ? 52 : wide ? 36 : 32;
     layout.earned_height = earned_height(result.earned, now);
-    layout.next_height =
-            result.next.offered ? result_next_row_height * (result.next.detail.empty() ? 1.f : 2.f) : 0;
+    layout.next_height = result.next.offered ? result_next_row_height * (result.next.detail.empty() ? 1.f : 2.f) : 0;
     layout.bottom = layout.card_top + layout.card_height() + (result.daily_line.empty() ? 0 : 10 + 13 * 1.3f);
     if (!result.next.offered && age >= result_hint_delay_seconds && !result.restart_hint.empty())
         layout.bottom += result.daily_line.empty() ? 10 + 13 * 1.3f : result_daily_height;
@@ -411,7 +411,9 @@ void draw_result(Hud &hud, int width, int height, float percent, const HudResult
         line.format("%+.3f", *result.delta);
         hud.overlay_text(x, y, line.view(), 15, *result.delta < 0 ? gain_green : behind_red, true);
     }
-    const NameColor status_color = result.status_bad ? behind_red : wide && result.verified > -100 ? cream : quiet_white;
+    const NameColor status_color = result.status_bad                ? behind_red
+                                   : wide && result.verified > -100 ? cream
+                                                                    : quiet_white;
     if (!wide)
         hud.overlay_text(x, card_top + 8, result.status_line.view(), 13, status_color, true);
     else {

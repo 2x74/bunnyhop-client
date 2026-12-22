@@ -102,8 +102,8 @@ struct EarnedBeat {
     }
 };
 
-// Plays the beats one at a time, in order (EarnedSequence): the overall place and the title first, everything after them
-// waiting a moment for the standing, which is read after the verdict.
+// Plays the beats one at a time, in order (EarnedSequence): the overall place and the title first, everything after
+// them waiting a moment for the standing, which is read after the verdict.
 class EarnedRows {
 public:
     static constexpr size_t capacity = 8;
@@ -186,8 +186,7 @@ public:
             for (size_t i = 0; i < count_; ++i)
                 if (beats_[i].landed < 0 && (!next || beats_[i].kind < next->kind)) next = &beats_[i];
             if (!next) break;
-            const double from =
-                    std::max(free_, until_ > now && next->kind > EarnedKind::title ? until_ : 0.);
+            const double from = std::max(free_, until_ > now && next->kind > EarnedKind::title ? until_ : 0.);
             if (from > now) break;
             free_ = now + next->seconds;
             next->landed = now;
@@ -264,7 +263,8 @@ private:
 };
 
 // What the player left behind by restarting, told by one card once they have stood still for a moment (Owed): a
-// restart's second in the start zone isn't that. The menu decides what it says (laterCardOf) and is told when it was shown.
+// restart's second in the start zone isn't that. The menu decides what it says (laterCardOf) and is told when it was
+// shown.
 class LaterCard {
 public:
     static constexpr double idle_seconds = 2.5;
@@ -353,10 +353,14 @@ float draw_key(Hud &hud, float x, float y, std::string_view label, float alpha =
 
 inline float earned_row_height(const EarnedBeat &beat) {
     switch (beat.kind) {
-        case EarnedKind::overall: return 54;
-        case EarnedKind::title: return 52;
-        case EarnedKind::level: return 48;
-        default: return 33 + 15 * float(std::max<size_t>(1, beat.line_count));
+        case EarnedKind::overall:
+            return 54;
+        case EarnedKind::title:
+            return 52;
+        case EarnedKind::level:
+            return 48;
+        default:
+            return 33 + 15 * float(std::max<size_t>(1, beat.line_count));
     }
 }
 
