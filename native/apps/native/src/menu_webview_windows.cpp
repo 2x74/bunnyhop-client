@@ -191,6 +191,7 @@ struct MenuWebView::Impl {
             RECT bounds;
             GetClientRect(h, &bounds);
             self->controller->put_Bounds(bounds);
+            self->apply_visibility();
         }
         if (msg == WM_MOVE && self->controller) self->controller->NotifyParentWindowPositionChanged();
         if (msg == auth_close_message) {
@@ -203,6 +204,9 @@ struct MenuWebView::Impl {
         }
         return DefSubclassProc(h, msg, wp, lp);
     }
+
+    // A child window stays visible when its parent is minimised, so the page would go on animating for nobody.
+    void apply_visibility() { controller->put_IsVisible(shown && !IsIconic(window)); }
 
     static LRESULT CALLBACK auth_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         auto *self = reinterpret_cast<Impl *>(GetWindowLongPtrW(h, GWLP_USERDATA));
@@ -369,7 +373,7 @@ struct MenuWebView::Impl {
         RECT r;
         GetClientRect(window, &r);
         controller->put_Bounds(r);
-        controller->put_IsVisible(shown);
+        apply_visibility();
         const auto life = state;
         EventRegistrationToken token{};
         menu->add_NavigationStarting(
@@ -726,11 +730,11 @@ void MenuWebView::set_visible(bool visible) {
     impl_->shown = visible;
     if (!visible) {
         SetFocus(impl_->window);
-        impl_->controller->put_IsVisible(FALSE);
+        impl_->apply_visibility();
         if (impl_->auth_window) ShowWindow(impl_->auth_window, SW_HIDE);
         return;
     }
-    impl_->controller->put_IsVisible(TRUE);
+    impl_->apply_visibility();
     if (impl_->auth_window) ShowWindow(impl_->auth_window, SW_SHOW);
     auto &focus = impl_->auth_controller ? impl_->auth_controller : impl_->controller;
     focus->MoveFocus(COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC);
