@@ -201,6 +201,8 @@ export type MenuMessage =
   | { type: "daily"; line: string | null }
   /** The loaded map's tier for the solo Tab board (solo-tier.ts); 0 = unrated. */
   | { type: "mapTier"; map: string; tier: number }
+  /** "Press Y to chat" under the chat log, or "" to take it down (web net/chat-key-hint.ts). */
+  | { type: "chatKeyLine"; text: string }
   /** One line on the in-game HUD's toast (gauntlet split lines). */
   | { type: "hudToast"; text: string; ms: number; tone?: "good" | "bad"; key?: "gauntlet" | "practice" }
   /** The soundtrack's previous / play-pause / next (now-playing). */
@@ -215,6 +217,9 @@ export type MenuMessage =
   | import("./hud-leaderboard").HudLeaderboardMessage
   /** Avatar editor pictures (avatar-host.ts). */
   | import("./avatar-host").AvatarHostMessage
+  /** What the finish card in the game shows of a verified run (run-earned.ts), and the way on from it (next-map.ts). */
+  | import("./run-earned").EarnedMessage
+  | import("./next-map").NextMapMessage
   | RunServiceStatus;
 
 export const PRACTICE_ACTIONS = [
@@ -605,6 +610,8 @@ export interface PracticeState {
   count: number;
   current: number;
   keepVelocity: boolean;
+  /** Practice timescale (1: normal speed); absent until the host sends it. */
+  timescale?: number;
 }
 export type PlayerMode = "solo" | "multiplayer" | "practice" | "replay" | "gauntlet" | "tutorial";
 export const PLAYER_MODES: readonly PlayerMode[] = [
@@ -653,6 +660,8 @@ export interface MapLoadProgress {
 }
 export interface NativeMenuState {
   bonusTracks?: number[];
+  /** You saved a start point on this map and track. */
+  startPoint?: boolean;
   /** The map's stage zones, for !s / !stages (stages-native.ts). */
   stages?: HostStageZone[];
   loadProgress?: MapLoadProgress | null;
@@ -726,6 +735,11 @@ declare global {
       onRoomPractice?: (value: unknown) => void;
       /** The watched replay's speed graph and markers (replay-host.ts), once per replay. */
       onReplayTimeline?: (value: unknown) => void;
+      /** The finish card: rows that never had their turn, the later card shown, and its two keys (run-earned.ts, next-map.ts). */
+      onEarnedLeft?: (value: unknown) => void;
+      onLaterTold?: () => void;
+      onResultEquip?: (id: unknown) => void;
+      onResultNext?: () => void;
       /** The host's answer to Practice from here (replay-practice.ts). */
       onCopyStartResult?: (value: unknown) => void;
       onCopyStartPlayer?: (slot: number | null) => void;
@@ -1316,6 +1330,7 @@ export function applyState(value: unknown): boolean {
   if (isStyleId(next.style)) state.style = next.style;
   if (Number.isSafeInteger(next.track) && Number(next.track) >= 0) state.track = Number(next.track);
   if (Array.isArray(next.stages)) state.stages = parseHostStages(next.stages);
+  if (typeof next.startPoint === "boolean") state.startPoint = next.startPoint;
   if (Array.isArray(next.bonusTracks))
     state.bonusTracks = next.bonusTracks
       .filter((track): track is number => Number.isSafeInteger(track) && Number(track) > 0 && Number(track) <= 64)
@@ -1438,6 +1453,8 @@ export function applyState(value: unknown): boolean {
     } else if (practice.active === false && typeof practice.thirdPerson !== "boolean") out.thirdPerson = false;
     if (practice.tool === null || practice.tool === "teleport" || practice.tool === "noclip") out.tool = practice.tool;
     if (nonNegativeInt(practice.count)) out.count = Math.min(Number(practice.count), 1000);
+    if (typeof practice.timescale === "number" && practice.timescale > 0 && practice.timescale <= 1)
+      out.timescale = practice.timescale;
     if (nonNegativeInt(practice.current)) out.current = Math.min(Number(practice.current), out.count);
   }
   if (next.gauntlet === null) state.gauntlet = { id: null, map: null };

@@ -8,9 +8,21 @@
 namespace native {
 // The same thresholds and gains as web/audio/movement.ts, independent of audio devices.
 class MovementAudio {
+    // A chained hop: the jump goes off with the landing, or within this many seconds of it. The core reports the
+    // landing on one tick and the jump on the next at the earliest, and per-frame callers up to a frame later.
+    static constexpr double chain_seconds = .025;
+    // The jump and the landing of a chained hop, against .8 for a jump from standing and 1 for a landing that stays.
+    static constexpr double chain_jump_gain = .7;
+    static constexpr double chain_land_gain = .7;
+    static constexpr double landed_step_gain = .25;
+
     BhState previous{};
     bool first = true, in_water = false;
     double step_timer = .15, swim_timer = 0, boost_cool = 0;
+    // Seconds since the last soft landing, and the footstep under it: held until no chained jump can follow, dropped
+    // if one does.
+    double since_land = 1;
+    std::string held_step;
 
 public:
     bool classic = false, footsteps = true;
@@ -19,10 +31,19 @@ public:
         first = true;
         step_timer = .15;
         swim_timer = boost_cool = 0;
+        since_land = 1;
+        held_step.clear();
     }
 
     template <class Sink>
     void tick(const BhState &p, double dt, double depth, const std::string &surface, Sink play) {
+        tick(p, dt, depth, surface, play, [](const std::string &, double) {});
+    }
+
+    // `play(id, gain, rate)` starts a sound; `soften(id, to)` turns the `id` that just started down to `to` of its
+    // level.
+    template <class Sink, class Soften>
+    void tick(const BhState &p, double dt, double depth, const std::string &surface, Sink play, Soften soften) {
         const double speed = std::hypot(double(p.velocity[0]), double(p.velocity[1]));
         const bool water = depth > 6, swimming = water && depth > 34;
         const bool landed = p.events & 4, jumped = p.events & 2;
@@ -37,9 +58,14 @@ public:
             previous = p;
             in_water = water;
             step_timer = .2;
+            since_land = 1;
+            held_step.clear();
             return;
         }
         boost_cool -= dt;
+        // The update right after a landing always counts, however slow the frames are.
+        const bool chained = jumped && !landed && since_land + dt <= std::max(chain_seconds, dt * 1.01);
+        since_land += dt;
         if (water && !in_water)
             play("water_enter", std::clamp(.35 + std::max(0., -double(previous.velocity[2])) / 800, .35, 1.), 1.);
         else if (!water && in_water && !(depth > 0))
@@ -54,16 +80,28 @@ public:
                 play("land_hard", std::clamp(.55 + (fall - 560) / 900, .55, 1.), 1.);
                 play(step, .5, 1.);
             } else {
-                play("land_soft", std::clamp(.22 + fall / 700, .2, .75) * (jumped ? .7 : 1), 1.);
-                if (!jumped) play(step, .25, 1.);
+                // The landing starts now, whatever comes next: a jump on this update or the next ones turns it down.
+                play("land_soft", std::clamp(.22 + fall / 700, .2, .75) * (jumped ? chain_land_gain : 1), 1.);
+                since_land = 0;
+                held_step = jumped ? std::string() : step;
             }
             step_timer = .28;
         }
         if (jumped && !swimming) {
             if (classic) {
                 if (!landed) play("step_" + surface, .3, 1.);
-            } else
-                play("jump", landed ? .55 : .8, 1.);
+            } else {
+                if (chained) {
+                    soften("land_soft", chain_land_gain);
+                    held_step.clear();
+                }
+                play("jump", landed || chained ? chain_jump_gain : .8, 1.);
+            }
+        }
+        // No chained jump can come any more: the landing's footstep.
+        if (!held_step.empty() && since_land > 0 && since_land + dt > chain_seconds) {
+            play(held_step, landed_step_gain, 1.);
+            held_step.clear();
         }
         const auto dvz = p.velocity[2] - double(previous.velocity[2]),
                    dh = speed - std::hypot(double(previous.velocity[0]), double(previous.velocity[1]));

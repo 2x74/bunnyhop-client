@@ -33,15 +33,6 @@ const NEARBY_LIGHTS =
 const NO_SLIDE =
   "It stops a practice landing outside the simulation. The desktop client's practice mode has no such stop yet.";
 const BOUNCE = "Bounced light. The desktop client's Enhanced and Cinematic looks don't draw it yet.";
-const STYLE_SENSITIVITY =
-  "A sensitivity of a style's own (web mouse-settings.ts styleSensitivity). The desktop client turns with one " +
-  "sensitivity in every style.";
-const SOUND_SETS =
-  "The website's New and Old sound sets. The desktop client has the Old set's files only, and always plays those.";
-const LOST_RECORDS =
-  "The line in the website's home and pause menu about a record you lost. The desktop menus don't have it yet.";
-const MENU_MAPS =
-  "The maps behind the website's menu. The desktop client shows its own choice of maps there and can't change it yet.";
 const CLOUDS = "Volumetric clouds. The desktop client's Enhanced and Cinematic looks don't draw them yet.";
 
 /**
@@ -59,8 +50,8 @@ const DESKTOP_CHAT_ROWS: Record<string, Gate> = WEBSITE_CHAT_BIND
 const ROWS: Record<string, Gate> = {
   ...WEBSITE_CHAT_ROWS,
   "mouse/Mouse/Sensitivity": needs("sensitivity"),
-  "mouse/Mouse/Own sensitivity for this style": excluded(STYLE_SENSITIVITY),
-  "mouse/Mouse/Style sensitivity": excluded(STYLE_SENSITIVITY),
+  "mouse/Mouse/Own sensitivity for this style": needs("styleSensAutohop"),
+  "mouse/Mouse/Style sensitivity": needs("styleSensAutohop"),
   "mouse/Mouse input/m_yaw": needs("mYaw"),
   "mouse/Mouse input/m_pitch": needs("mPitch"),
   "mouse/From another game/Game": menuOnly,
@@ -106,7 +97,7 @@ const ROWS: Record<string, Gate> = {
   "hud/Show on screen/Ping": needs("hudNetGraph"),
   "hud/Chat/Join and leave messages": needs("hudChatJoins"),
   "hud/Chat/Chat lines stay": needs("hudChatSecs"),
-  "hud/Menu/Lost records": excluded(LOST_RECORDS),
+  "hud/Menu/Lost records": menuOnly,
   "hud/Hide UI/Hide UI": needs("hud"),
   "hud/Hide UI/Keep on screen": needs("hudHiddenKeeps"),
   "hud/Colours/Colour blind": needs("colorBlind"),
@@ -294,7 +285,7 @@ const ROWS: Record<string, Gate> = {
   "graphics/Display/Aspect ratio": needs("graphicsAspect"),
   "graphics/Display/Fit": needs("graphicsAspect", "graphicsAspectFit"),
   "graphics/Sharpness/Sharp pixels": needs("graphicsPixelated"),
-  "graphics/Menus/Main menu maps": excluded(MENU_MAPS),
+  "graphics/Menus/Main menu maps": menuOnly,
   "graphics/Menus/Menu background": needs("graphicsMenuBackground"),
   "graphics/Menus/Loadout previews": excluded(
     "The desktop client draws Loadout previews in the game and redraws them only when something changes.",
@@ -359,8 +350,8 @@ const ROWS: Record<string, Gate> = {
   "audio/Music/World record music": excluded(
     "The world record tunes play on the website only. The desktop client plays its world record sound.",
   ),
-  "audio/Sounds/Game sounds": excluded(SOUND_SETS),
-  "audio/Sounds/Speed notes": excluded(SOUND_SETS),
+  "audio/Sounds/Game sounds": needs("audioSounds"),
+  "audio/Sounds/Speed notes": needs("audioSpeedNotes"),
   "audio/Sounds/Footsteps": needs("footsteps"),
   "audio/Sounds/Wind": needs("wind"),
   "audio/Sounds/Other players": needs("othersAudio"),

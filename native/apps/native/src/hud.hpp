@@ -860,6 +860,14 @@ public:
         delta_line.clear();
     }
 
+    // `delta` is how far the split is from your best run's, without one when there is nothing to compare with.
+    void split_reached(unsigned count, double seconds, std::optional<double> delta) {
+        std::array<char, 100> split{}, difference{};
+        std::snprintf(split.data(), split.size(), "Split %u  %.3fs", count, seconds);
+        if (delta) std::snprintf(difference.data(), difference.size(), "%+.3fs", *delta);
+        set_run_comparison(split.data(), difference.data(), delta && *delta <= 0);
+    }
+
     void set_run_comparison(const std::string &split, const std::string &delta, bool good = false) {
         split_line = split;
         delta_line = delta;
@@ -1332,7 +1340,8 @@ public:
             const size_t maximum = size_t(std::max(1.f, std::min(most_rows, (h - 230) / step)));
             if (rows.size() > maximum) rows.erase(rows.begin(), rows.end() - maximum);
         }
-        const float top = h - 110 - float(rows.size()) * step - (typing ? 70.f : 0.f);
+        const float bottom = h - 110;
+        const float top = bottom - float(rows.size()) * step - (typing ? 70.f : 0.f);
         const auto &place = prefs_.layout[native::hud_index("chat")];
         const float box_height =
                 float(std::max<size_t>(rows.size(), editing_ ? 1 : 0)) * step + (typing ? 75.f : 0.f) + 18;
@@ -1354,6 +1363,10 @@ public:
                 box * element_scale * scale,
                 box_height * element_scale * scale
         };
+        if (editor && !typing && !editor->key_line.empty()) {
+            constexpr float below_log = 12, size = 13;
+            text(25, bottom + below_log, editor->key_line, size, dim);
+        }
         const bool has_text =
                 std::any_of(rows.begin(), rows.end(), [](const ChatRow &row) { return !row.text.empty(); });
         if (has_text || typing || editing_)
@@ -1915,8 +1928,14 @@ private:
         {
             const auto [x, y] = place("fps", w - fps_from_right, fps_top);
             native::HudLabel<32> label;
-            label.format("%.0f FPS", fps);
-            text(x, y, label.view(), 14, dim);
+            if (prefs_.net_graph && extras.ping)
+                label.format("%.0f FPS \xC2\xB7 %u ms", fps, *extras.ping);
+            else
+                label.format("%.0f FPS", fps);
+            // With a ping beside it the counter can outgrow its corner; it moves left rather than off the screen.
+            constexpr float size = 14, from_edge = 8;
+            const float label_width = float(label.view().size()) * size * atlas_advance_per_size * element_scale;
+            text(std::min(x, w - from_edge - label_width), y, label.view(), size, dim);
         }
         // The best time sits under the FPS counter, or in its place when the counter is off.
         float best_time_top = fps_top + (fps_shown ? pb_below_fps : 0);

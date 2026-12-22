@@ -18,9 +18,9 @@ export interface PendingUpload {
   gaps: number;
   mouse: RunMouse | null;
   diagnostics: RunDiagnostics | null;
-  /** Sends made since the first failure, counted before each send so a crash mid-send can't earn another. */
+  /** Sends made since the first one failed or was cut off, counted before each send so a crash mid-send can't earn another. */
   attempts: number;
-  /** When the first upload failed. */
+  /** When the first upload began. */
   at: number;
 }
 
@@ -32,10 +32,13 @@ export interface PendingUploadStore {
   replay(id: string): Promise<string | null>;
 }
 
-/** Sends after the first failure. With the backoff below they span about three hours of play. */
-export const RETRY_ATTEMPTS = 10;
+/**
+ * Sends after the first failure (web uploads.ts MAX_SLOW_ATTEMPTS): close together in the first hour, then one an hour,
+ * so a run outlasts a day without a connection.
+ */
+export const RETRY_ATTEMPTS = 30;
 export const RETRY_FIRST_MS = 30_000;
-export const RETRY_MAX_MS = 30 * 60_000;
+export const RETRY_MAX_MS = 60 * 60_000;
 /** A run still waiting after this is dropped (the replay stays in the archive), as on the web (uploads.ts KEEP_MS). */
 export const KEEP_MS = 30 * 24 * 3600_000;
 /** Replay archive names (run_vault.hpp valid_id). */

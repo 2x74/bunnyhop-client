@@ -26,9 +26,9 @@ test("offline menu routes styles, native settings, replay controls, tutorials an
       });
     });
     await page.goto("https://bunnyhop.lol/native-features-unit", { waitUntil: "domcontentloaded" });
-    // Styles: the web pause screen's Style tab, one row per style.
+    // Styles: the web pause screen's This map tab, one row per style.
     await page.evaluate(() => window.bunnyhopNativeMenu.onState({ map: "bhop_eazy", paused: true }));
-    await page.getByRole("tab", { name: "Style" }).click();
+    await page.getByRole("tab", { name: "This map" }).click();
     expect(await page.locator(".style-list .style-row").count()).toBe(12);
     await page.locator('.style-row[data-style="adonly"]').click();
     expect(await page.evaluate(() => (window as unknown as { messages: unknown[] }).messages.at(-1))).toEqual({

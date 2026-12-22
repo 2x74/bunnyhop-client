@@ -8,6 +8,7 @@ import { KINDS, TRIGGER_OPACITY, TRIGGER_THICKNESS } from "../../web/src/trigger
 import { HIDE_ABOVE_MAX, JHUD_BANDS } from "../../web/src/ssj/jhud";
 import { SSJ_FIELDS } from "../../web/src/ssj/stats";
 import { VIDEO_LIMITS } from "../../web/src/video-settings";
+import { SENS_RANGE } from "../../web/src/sens-convert";
 import { FPS_MENU_RANGE } from "../../web/src/console/cvars";
 
 export type KeyRule =
@@ -52,6 +53,7 @@ const hud = requestKey("hud");
 const render = requestKey("render");
 
 export const REQUESTED_KEYS: readonly RequestedKey[] = [
+  ...Object.keys(DEFAULT_PREFS.styleSens).map((style) => hud(`styleSens.${style}`, number(0, SENS_RANGE[1]))),
   hud("nullBinds", boolean),
   hud("wRelease", boolean),
   hud("landfix", boolean),
@@ -105,6 +107,8 @@ export const REQUESTED_KEYS: readonly RequestedKey[] = [
   hud("audio.musicMode", choice("always", "menus", "off")),
   hud("audio.shuffle", boolean),
   hud("audio.perfHud", boolean),
+  hud("audio.sounds", choice("new", "old")),
+  hud("audio.speedNotes", boolean),
   hud("audio.keySounds.enabled", boolean),
   hud("audio.keySounds.set", choice("thock", "click", "wood", "blip")),
   hud("audio.keySounds.volume", number(0, 1)),

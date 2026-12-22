@@ -153,6 +153,15 @@ test("a host without a website key gets no patch for it, and its rows wait", () 
   });
 });
 
+test("a style's own sensitivity goes to the host under that style, and 0 gives it back", () => {
+  state.settingsKeys = ["styleSensSideways"];
+  const own: Prefs = clone(DEFAULT_PREFS);
+  own.styleSens.sideways = 2.5;
+  const shared = nativeView(clone(DEFAULT_PREFS), host());
+  expect(patchBetween(shared, nativeView(own, host()))).toEqual({ styleSensSideways: 2.5 });
+  expect(patchBetween(nativeView(own, host()), shared)).toEqual({ styleSensSideways: 0 });
+});
+
 test("capabilities: HUD elements and bind actions", () => {
   expect(hostCan("hud:timer")).toBe(true);
   expect(hostCan("hud:spectators")).toBe(false);

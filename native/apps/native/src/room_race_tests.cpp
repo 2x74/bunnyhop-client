@@ -84,6 +84,16 @@ void loading_cancellation_and_reconnect() {
     assert(!reconnect.frozen());
     native::RoomModes countdown_reconnect;
     assert(countdown_reconnect.event(event(race(), "welcome"), "bhop_eazy", false, 6000).restart);
+    // A dropped connection still holds you: the room may be back before GO. A room gone for good can't say GO.
+    const auto status = [&](const char *value) {
+        auto message = event(race());
+        message["event"] = {{"t", "nativeStatus"}, {"status", value}};
+        return message;
+    };
+    countdown_reconnect.event(status("reconnecting"), "bhop_eazy", false, 6500);
+    assert(countdown_reconnect.frozen());
+    countdown_reconnect.event(status("closed"), "bhop_eazy", false, 7000);
+    assert(!countdown_reconnect.frozen() && !countdown_reconnect.has_race());
 }
 
 void observers_forfeits_and_results() {

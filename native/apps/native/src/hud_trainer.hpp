@@ -11,7 +11,6 @@ namespace native {
 // turn and coloured by this tick's real gain, with the last jump's average under it. Arc is a thin half dial whose
 // needle points at the Bar's average (or the pace); Gauge a filled half disc whose needle follows its own filter.
 // Sizes are HUD units.
-using HudPoint = std::array<float, 2>;
 
 struct TrainerLayout {
     static constexpr float width = 240;

@@ -97,9 +97,9 @@ test("home is the web title screen: menu, maps to try, footer, and native routes
     );
     // Daily stays hidden until the server says there is one (this fixture has none).
     expect(await page.locator(".home-menu .home-item:not([hidden]) .mb-title").allTextContents()).toEqual([
-      "Play",
-      "Learn to bhop",
       "Play online",
+      "Play solo",
+      "Learn to bhop",
       "Gauntlets",
       "Profile",
       "Ranks",
@@ -107,10 +107,16 @@ test("home is the web title screen: menu, maps to try, footer, and native routes
       "Settings",
       "Exit game",
     ]);
-    // Play is focused like the web's [data-autofocus].
-    expect(await page.evaluate(() => document.activeElement?.matches(".home-item.primary"))).toBe(true);
+    // Play online is the one Enter takes (the web's lead button); both play buttons are the primary look.
+    const focused = () => page.evaluate(() => (document.activeElement as HTMLElement)?.dataset.item);
+    expect(await focused()).toBe("play-online");
+    expect(await page.locator(".home-item.primary").count()).toBe(2);
     await page.keyboard.press("ArrowDown");
-    expect(await page.evaluate(() => document.activeElement?.textContent)).toBe("Learn to bhop");
+    expect(await focused()).toBe("play");
+    await page.keyboard.press("ArrowDown");
+    expect(await focused()).toBe("learn-to-bhop");
+    // The lost records line has its place on the right, empty while there is nothing to say.
+    expect(await page.locator(".home-right > .lost-slot.lost-home").getAttribute("hidden")).not.toBeNull();
     // Six maps to try, the background's map first, and the host is asked for that map's scene.
     await page.locator(".home-grid .home-tile").nth(5).waitFor();
     expect(await page.locator(".home-tile").first().getAttribute("data-name")).toBe("bhop_eazy");
@@ -128,7 +134,7 @@ test("home is the web title screen: menu, maps to try, footer, and native routes
       "What's new",
     ]);
     // Nothing to continue: Play goes straight into the first map to try (the one behind the menu), like the web.
-    await page.getByRole("button", { name: "Play", exact: true }).click();
+    await page.getByRole("button", { name: "Play solo", exact: true }).click();
     expect(await last(page)).toEqual({ type: "selectMap", id: "bhop_eazy", style: "autohop", track: 0 });
     for (const [button, screen] of [
       ["Learn to bhop", "tutorial"],
@@ -256,7 +262,16 @@ test("pause is the web pause screen: resume, restart, style, main menu, and the 
     expect(await page.locator(".rail-list .rail-item.primary").textContent()).toBe("ResumeEsc");
     expect(await page.locator(".native-finish-time").textContent()).toBe("01:01.234");
     expect(await page.locator(".native-finish-stats").textContent()).toBe("12 jumps · 34 strafes · 98.3% sync");
-    await page.getByRole("tab", { name: "Style" }).click();
+    // This map is the first tab, open on its own.
+    expect(await page.locator(".pp-tab").allTextContents()).toEqual([
+      "This map",
+      "Leaderboard",
+      "Replays",
+      "On screen",
+      "Help",
+    ]);
+    expect(await page.getByRole("tab", { name: "This map" }).getAttribute("aria-selected")).toBe("true");
+    expect(await page.locator(".pp-map .track-list").count()).toBe(0);
     await page.getByRole("radio", { name: /Low Gravity/ }).click();
     expect(await last(page)).toEqual({ type: "style", id: "lowgrav" });
     await page.evaluate(() => window.bunnyhopNativeMenu.onState({ style: "sideways" }));
@@ -269,7 +284,7 @@ test("pause is the web pause screen: resume, restart, style, main menu, and the 
     expect(await last(page)).toEqual({ type: "resume" });
     // The web's Main menu, and Backspace does the same without asking. Exit game is the row under it.
     expect(await page.locator(".rail-list .pause-home").innerText()).toMatch(/^Main menu\s*Backspace$/);
-    expect(await page.locator(".rail-list > .rail-item .ri-label").last().textContent()).toBe("Exit game");
+    expect(await page.locator(".rail-list .rail-item .ri-label").last().textContent()).toBe("Exit game");
     expect(await page.getByRole("button", { name: "Quit", exact: true }).count()).toBe(0);
     // A finished run: Exit game quits at once.
     await page.getByRole("button", { name: "Exit game", exact: true }).click();
@@ -362,7 +377,7 @@ test("home fits a small window and a 1440×900 one", async () => {
     try {
       await page.locator(".home-grid .home-tile").first().waitFor();
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
-      const play = await page.getByRole("button", { name: "Play", exact: true }).boundingBox();
+      const play = await page.getByRole("button", { name: "Play solo", exact: true }).boundingBox();
       expect(play!.x).toBeGreaterThanOrEqual(0);
       expect(play!.y + play!.height).toBeLessThan(height);
       await page.evaluate(() => (document.activeElement as HTMLElement)?.blur());
@@ -404,7 +419,7 @@ test("review regressions: feedback context, loads, backdrop re-request and relea
         settings: { fov: 100, sensitivity: 1.5 },
       }),
     );
-    await page.getByRole("tab", { name: "Style" }).click();
+    await page.getByRole("tab", { name: "This map" }).click();
     await page.evaluate(() => window.bunnyhopNativeMenu.onState({ loading: "Reading map…" }));
     const styleBefore = (await messages(page)).length;
     await page.locator('.style-row[data-style="scroll"]').dispatchEvent("click");

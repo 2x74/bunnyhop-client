@@ -14,6 +14,13 @@ namespace native {
 constexpr size_t max_checkpoints = 1000;
 
 // The bridge owns snapshots, replay paths and timer rules for practice and Segmented.
+// What turning third person on says: how to get back, and that the run won't count when this is what made it so (web
+// practice-mode/rules.ts thirdPersonLine). `key` is empty without a bind.
+inline std::string third_person_line(const std::string &key, bool counts) {
+    const std::string back = key.empty() ? "Type thirdperson in the console" : "Press " + key;
+    return std::string("Third person. ") + (counts ? "This run won't count. " : "") + back + " to go back.";
+}
+
 struct Practice {
     struct Checkpoint {
         // The bridge's snapshot; 0 for one kept from an earlier visit (kept_checkpoints.hpp), which has none.

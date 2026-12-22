@@ -108,6 +108,7 @@ struct ChatLine {
 // The editor owns text only. Opening it must clear gameplay input, not stop the
 // simulation or change the recorded camera. Byte cursors always sit on UTF-8 boundaries.
 class Chat {
+    static constexpr double longest_line_seconds = 60;
     std::deque<std::string> history;
     size_t history_index = 0;
     std::string draft;
@@ -146,6 +147,10 @@ class Chat {
 
 public:
     bool active = false, selected = false, cursor_secondary = false;
+    // How long a line stays up while the chat is closed (Settings -> HUD -> Chat).
+    double line_seconds = 12;
+    // "Press Y to chat" under the log in a player's first rooms, until they open the chat.
+    std::string key_line;
     std::string input, composition;
     size_t cursor = 0;
     std::vector<std::string> suggestions;
@@ -194,6 +199,7 @@ public:
         anchor_ = 0;
         input = command ? "!" : "";
         cursor = input.size();
+        key_line.clear();
         composition.clear();
         suggestions.clear();
         history_index = history.size();
@@ -378,12 +384,13 @@ public:
         }
     }
 
+    // `lifetime` is how long this line needs at least; the setting can keep it up longer.
     void
     push(std::string text,
          std::string name,
          std::string kind,
          double now,
-         double lifetime = 12,
+         double lifetime = 0,
          ChatDecoration decoration = {}) {
         text = clean(text, 2048);
         if (text.empty()) return;
@@ -401,7 +408,7 @@ public:
                 {std::move(text),
                  clean(name, 256),
                  clean(kind, 32),
-                 now + std::clamp(lifetime, 1., 60.),
+                 now + std::clamp(std::max(lifetime, line_seconds), 1., longest_line_seconds),
                  std::move(decoration),
                  ++next_sequence_}
         );

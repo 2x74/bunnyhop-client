@@ -75,7 +75,7 @@ async function openViewer(page: Page): Promise<string[]> {
   await page.goto("https://bunnyhop.lol/replay-viewer");
   const videoExport = { available: true, state: "idle", musicTracks: [] };
   await host(page, { map: "bhop_arcane", playback: TRIMMED, videoExport, replays: [REPLAY] });
-  await page.getByRole("button", { name: "Replays", exact: true }).click();
+  await page.evaluate(() => window.bunnyhopNativeMenu.open?.("replays"));
   await page.getByRole("dialog", { name: "Replay viewer" }).waitFor();
   return errors;
 }

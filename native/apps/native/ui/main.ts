@@ -12,10 +12,23 @@ import "../../web/src/style.css";
 import "./native.css";
 import { paintLoading } from "./loading-panel";
 import { api } from "../../web/src/api";
-import { accountChanged, setReplayIntro } from "../../web/src/ui/account-state";
+import {
+  accountChanged,
+  myProfile,
+  onMyProfile,
+  refreshMyProfile,
+  setReplayIntro,
+} from "../../web/src/ui/account-state";
+import { noteStanding } from "../../web/src/overall";
+import { equipNow } from "../../web/src/equip-now";
+import { noteVerifiedRun } from "../../web/src/ui/share";
+import { lastKnownMe } from "../../web/src/api";
+import { NativeRunEarned } from "./run-earned";
+import { finishOf, NativeNextMap } from "./next-map";
+import { TUTORIAL_MAP } from "./tutorial-entry";
 import { localName } from "../../web/src/ui/account";
 import { h } from "../../web/src/ui/dom";
-import { fetchMapIndex, mapBrowser, closeMapPanel, mapTier } from "../../web/src/ui/maps";
+import { fetchMapIndex, mapBrowser, closeMapPanel, mapTier, onlineMaps } from "../../web/src/ui/maps";
 import { MapZoneWarning } from "./map-zone-warning";
 import { onNavigate } from "../../web/src/ui/nav";
 import { recapPath } from "../../web/src/recap";
@@ -62,7 +75,7 @@ import { keyLabel, prefs } from "../../web/src/ui/settings";
 import { setLookMapNow } from "../../web/src/map-look";
 import { roomPanel } from "./rooms-panel";
 import { safeNativeChatUrl } from "./chat-links";
-import { NativeChatService } from "./chat-service";
+import { NativeChatService, type ChatAction } from "./chat-service";
 import { RoomAccountBoundary } from "./room-account";
 import { installNativeUiAudio } from "./audio";
 import { initDock } from "../../web/src/social/dock";
@@ -92,9 +105,10 @@ import { gainLogs } from "../../web/src/ssj";
 import { pauseScreen } from "./pause-menu";
 import { NativeRunGuard } from "./run-guard-native";
 import { SoloTier } from "./solo-tier";
-import { setGameInfo } from "../../web/src/feedback/state";
+import { noteSubmittedRun, setGameInfo } from "../../web/src/feedback/state";
 import { latestMouseDiagnostics } from "./mouse-diagnostics";
-import { installMenuBackdrop, requestBackdrop, syncBackdrop } from "./menu-backdrop";
+import { installMenuBackdrop, syncBackdrop } from "./menu-backdrop";
+import { installMenuMaps, showMenuBackground, syncMenuMaps } from "./menu-maps";
 import {
   gauntletResult,
   gauntletScreen,
@@ -404,6 +418,7 @@ function openGauntlet(slug: string, attempt: string | null): void {
   if (screen === "gauntlet") render();
   else show("gauntlet");
 }
+const sendChatAction = (action: ChatAction): void => send(action as unknown as Parameters<typeof send>[0]);
 const gauntletActions: GauntletScreens = { open: (slug, attempt) => openGauntlet(slug, attempt ?? null) };
 /** Where Back (and Esc) goes from a screen: a gauntlet's page back to the list, everything else home. */
 const backOf = (from: Screen): Screen => (from === "gauntlet" && !state.map ? "gauntlets" : "home");
@@ -472,6 +487,7 @@ function render(): void {
     state.error || (typeof state.loading === "string" ? state.loading : state.loading ? "Loading map…" : "");
   status.dataset.kind = state.error ? "error" : "";
   syncBackdrop();
+  syncMenuMaps();
   paintLoading();
   if (screen === "home" && state.map) {
     // The newest local replay of this map and track: the Replays tab's "last run".
@@ -497,6 +513,13 @@ function render(): void {
               send({ type: "practice", action: "menu" });
               send({ type: "resume" });
             },
+            timescale:
+              state.practice.timescale !== undefined && !roomService.view.id && state.style !== "segmented"
+                ? {
+                    value: state.practice.timescale,
+                    set: (value: number) => sendChatAction({ type: "chatAction", action: "timescale", value }),
+                  }
+                : null,
           }
         : null;
     const pause = pauseScreen({
@@ -511,14 +534,22 @@ function render(): void {
       quit: () => exitFromMenu(true),
       practice,
       binds: state.settings.binds,
-      // (No in-place track switch on the host: the map is selected again on its main track.)
-      mainTrack:
-        state.track && !gauntlet.id
-          ? () =>
-              void runGuard.menu("menuTrack", () =>
-                send({ type: "selectMap", id: state.map!, style: state.style, track: 0 }),
-              )
-          : null,
+      bonuses: state.bonusTracks ?? [],
+      // As !main and !b1 do it: the host restarts on the track in place.
+      playTrack: gauntlet.id
+        ? null
+        : (track) =>
+            void runGuard.menu("menuTrack", () => {
+              sendChatAction({ type: "chatAction", action: "restart", track });
+              send({ type: "resume" });
+            }),
+      clearStart: state.startPoint
+        ? () => {
+            sendChatAction({ type: "chatAction", action: "clearStart" });
+            send({ type: "resume" });
+          }
+        : null,
+      pick: (id) => selectMap(id),
       replayTab: {
         watchPB: () => void watchRequest({ target: { pb: true } }).catch((error) => notice((error as Error).message)),
         watchLast: last ? () => playLocalReplay(last.id) : null,
@@ -540,6 +571,7 @@ function render(): void {
         },
         set: (key, on) => send({ type: "settings", patch: { [key]: on } }),
         allHud: () => openSettings("hud"),
+        editLayout: () => send({ type: "hudEditor" }),
       },
       keys: () => openSettings("keys"),
       servers: () => show(roomService.view.id ? "room" : "servers"),
@@ -593,13 +625,12 @@ function render(): void {
       quit: () => exitFromMenu(false),
       web: openWeb,
       gauntlets: () => show("gauntlets"),
+      recap: () => void openRecap(null),
       playDaily: (day, map, style, endsAt) => {
         if (state.loading) logToHost(`daily ${map} ignored: another map is loading`);
         else playDaily(day, map, style, endsAt);
       },
-      background: (map, pb) => {
-        if (screen === "home" && !state.map) requestBackdrop(map, pb);
-      },
+      background: () => void showMenuBackground(),
     });
     for (const control of home.querySelectorAll<HTMLButtonElement>(".home-menu button, .home-tile"))
       control.disabled = !!state.loading;
@@ -885,6 +916,7 @@ function receive(value: unknown): void {
   applyChatFeatures(value);
   if (applied) applySemanticPalette(state.settings.colorBlind);
   // A newly picked map is up: the next Esc in game is the pause menu, not the browser it was picked from.
+  if (applied && state.map && state.map !== mapBefore) nextMap.opened(state.style);
   if (applied && state.map && state.map !== mapBefore && !state.playback.active && LEAVE_FOR_GAME.has(screen)) {
     backStack = [];
     screen = "home";
@@ -927,6 +959,7 @@ const roomService = new NativeRoomService({
   heldKnife: getHeldLoadout,
   connect: (id, handlers) => new RoomConnection(id, () => state.style, handlers),
   voiceEnabled: () => state.settings.voiceEnabled,
+  chatJoins: () => prefs.get().hud.chat.joins,
   dailyRoom: (daily) => playDailyRoom(daily),
   ensureAccount: async () => {
     try {
@@ -943,6 +976,7 @@ const roomService = new NativeRoomService({
 onHeldLoadout(() => roomService.heldKnifeChanged());
 // !logs, cl_logs and Settings change the bar the room is asked for.
 prefs.watch(() => roomService.syncLogs());
+prefs.watch(() => roomService.syncKeyLine());
 const chatService = new NativeChatService(
   roomService,
   () => {
@@ -959,6 +993,7 @@ function exitFromMenu(ask: boolean): void {
       uploading: () => uploadingStatus(runServiceStatus),
       confirm: () =>
         confirmDialog({ title: "Exit the game?", body: "The run you're on won't be saved.", confirm: "Exit game" }),
+      waiting: () => notice("Sending your run first."),
       quit: () => send({ type: "quit" }),
     },
     ask,
@@ -1093,6 +1128,40 @@ const gauntlet = new NativeGauntlet({
     };
   },
 });
+const gameBinds = () => ({ binds: state.settings.binds, cmdBinds: state.settings.cmdBinds });
+// The overall place and rank title before a run: every fresh own profile says them (web online.ts).
+onMyProfile(noteStanding);
+/** The rows of a verified run on the finish card. */
+const runEarned = new NativeRunEarned({
+  send,
+  profile: myProfile,
+  forget: () => {
+    refreshMyProfile();
+    forgetBoards();
+  },
+  account: () => lastKnownMe()?.id ?? null,
+  binds: gameBinds,
+  keyLabel,
+  equip: equipNow,
+});
+/** Enter on the finish card. */
+const nextMap = new NativeNextMap({
+  send,
+  index: fetchMapIndex,
+  online: (style) => onlineMaps(style),
+  kind: (run) => ({
+    practice: state.practice.active || run.map === TUTORIAL_MAP,
+    multiplayer: !!roomService.view.id,
+    racing: currentRace(run) !== null,
+    gauntlet: !!gauntlet.id,
+    queued: false,
+  }),
+  bound: (code) => {
+    const { binds, cmdBinds } = gameBinds();
+    return !!cmdBinds[code] || Object.values(binds).some((keys) => keys.includes(code));
+  },
+  open: (map) => selectMap(map),
+});
 const runService = new NativeRunService({
   api,
   dpi: profileDpi,
@@ -1113,6 +1182,19 @@ const runService = new NativeRunService({
   }),
   dailyLine: (result, run) => nativeDaily.result(result, run),
   holdGauntlet: (attempt, generation) => gauntlet.holds(attempt, generation),
+  verified: (generation, result, run) => {
+    void runEarned.verified(generation, result);
+    noteSubmittedRun(result.id);
+    if (!run) return;
+    noteVerifiedRun({
+      runId: result.id,
+      map: run.map,
+      style: run.style,
+      track: run.track,
+      time: result.time ?? finishSummary?.seconds ?? 0,
+      rank: result.pb ? (result.rank ?? null) : null,
+    });
+  },
   savedRunUploaded: (map) => send({ type: "hudToast", text: `Your saved run on ${map} was uploaded.`, ms: 5000 }),
   uploads: nativeUploadStore,
   version: () => api.version(),
@@ -1125,6 +1207,7 @@ const runService = new NativeRunService({
     if (message.status === "verified") refreshAccount();
   },
 });
+window.addEventListener("online", () => setTimeout(() => runService.online(), 1500 + Math.random() * 3000));
 // Replay headers carry the display name the web stamps on its own (account.ts's local name, "player" when signed out
 // or a guest without one). Sent at start, on account changes and whenever a rename lands, never repeated otherwise.
 let sentPlayerName: string | null = null;
@@ -1167,6 +1250,8 @@ window.bunnyhopNativeMenu = {
   onGainLog: (value) => nativeGainLogs.own(value),
   onRunEvent: (value) => {
     void runService.receive(value);
+    const run = finishOf(value);
+    if (run) void nextMap.finished(run);
   },
   open: (next, focus) => {
     if (next === "intro") {
@@ -1202,6 +1287,10 @@ window.bunnyhopNativeMenu = {
   settle,
   onLeaveMap: teardownMap,
   onReplayTimeline: applyReplayTimeline,
+  onEarnedLeft: (value) => runEarned.onLeft(value),
+  onLaterTold: () => runEarned.onTold(),
+  onResultEquip: (id) => void runEarned.onEquip(id),
+  onResultNext: () => nextMap.go(),
   onCopyStartResult: (value) => chatService.copyStart.receive(value),
   onCopyStartPlayer: (slot) => {
     void chatService.copyStart.player(slot);
@@ -1468,6 +1557,7 @@ installTutorialProgress();
 installHudTheme();
 initCustomCss();
 installMenuBackdrop();
+installMenuMaps();
 watchMenuMotion();
 render();
 void maybeStartOnboarding(introHooks);

@@ -430,7 +430,8 @@ describe("quick finishes in a row", () => {
     const f = fixture(Array(4).fill(never), new MemoryStore(), "user-1", never);
     await finishes(f, 5);
     expect(f.uploads).toHaveLength(4);
-    expect([...f.store.records.keys()]).toEqual(["bhop_eazy-5.bhr"]);
+    // The four on their way are on disk too, in case the game closes first.
+    expect([...f.store.records.keys()].sort()).toEqual([1, 2, 3, 4, 5].map((n) => `bhop_eazy-${n}.bhr`));
     expect(f.statuses.at(-1)?.message).toContain("uploads by itself");
   });
 });
@@ -496,8 +497,49 @@ describe("a practice finish sent to Segmented", () => {
   });
 });
 
-test("the backoff doubles from 30 s to half an hour", () => {
+describe("closing the game while a run uploads", () => {
+  const never = () => new Promise<never>(() => {});
+  test("loses nothing: the next start sends the same bytes and beats", async () => {
+    const store = new MemoryStore();
+    void finishedRun(fixture([never], store));
+    await settle();
+    expect([...store.records.keys()]).toEqual([replayId]);
+    const next = fixture([], store);
+    await settle();
+    expect(next.uploads).toEqual([{ bytes, beats: ["t0", "t0"] }]);
+    expect(store.records.size).toBe(0);
+  });
+  test("an account check while it uploads doesn't send it twice", async () => {
+    const f = fixture([never]);
+    void finishedRun(f);
+    await settle();
+    f.service.refreshAccount();
+    await settle();
+    expect(f.uploads).toHaveLength(1);
+  });
+  test("a run the server took leaves nothing on disk", async () => {
+    const f = fixture([]);
+    await finishedRun(f);
+    expect(f.uploads).toHaveLength(1);
+    expect(f.store.records.size).toBe(0);
+  });
+});
+
+test("the connection coming back sends a waiting run at once", async () => {
+  const f = fixture([() => Promise.reject(httpError(503))], new MemoryStore(), "user-1", () => new Promise(() => {}));
+  await finishedRun(f);
+  expect(f.uploads).toHaveLength(1);
+  f.service.online();
+  await settle();
+  expect(f.uploads).toHaveLength(2);
+  expect(f.uploads[1]).toEqual(f.uploads[0]);
+  expect(f.store.records.size).toBe(0);
+});
+
+test("the backoff doubles from 30 s to an hour, and lasts longer than a day", () => {
+  const waits = Array.from({ length: RETRY_ATTEMPTS }, (_, round) => retryDelayMs(round, 0.5));
+  expect(waits.reduce((a, b) => a + b, 0)).toBeGreaterThan(23 * 3600_000);
   expect([0, 1, 2, 5, 6, 12].map((round) => retryDelayMs(round, 0.5))).toEqual([
-    30_000, 60_000, 120_000, 960_000, 1_800_000, 1_800_000,
+    30_000, 60_000, 120_000, 960_000, 1_920_000, 3_600_000,
   ]);
 });

@@ -75,6 +75,8 @@ struct HudGeometry {
     HudGeometry(int w, int h, float percent) : scale(hud_scale(w, h, percent)), width(w / scale), height(h / scale) {}
 };
 
+using HudPoint = std::array<float, 2>;
+
 struct HudRect {
     float x = 0;
     float y = 0;

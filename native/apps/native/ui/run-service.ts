@@ -5,7 +5,6 @@ import { rankChange } from "../../web/src/hud/rank-change";
 import type { Submission, RequestDispatch, GauntletSplitResult } from "../../web/src/api";
 import { parseMouseSettings, type MouseSettings } from "../../web/src/mouse-settings";
 import { isStyleId, type StyleId } from "../../web/src/styles";
-import { runProgression, type RunProgression } from "./run-rewards";
 import {
   RETRY_ATTEMPTS,
   expired,
@@ -45,7 +44,7 @@ export type NativeRunEvent =
 export type RunDiagnostics = Record<string, unknown>;
 /** The mouse settings sent with the replay, as the website sends them (`mouse` in api.submitRun). */
 export type RunMouse = MouseSettings;
-export interface RunServiceStatus extends RunProgression {
+export interface RunServiceStatus {
   type: "runService";
   generation: number;
   status: "reset" | "beat" | "gap" | "checking" | "uploading" | "pending" | "verified" | "rejected" | "error" | "kept";
@@ -53,6 +52,8 @@ export interface RunServiceStatus extends RunProgression {
   id?: string;
   progress?: number;
   rank?: number;
+  /** Ranked players on the board, with this one. */
+  rankOf?: number;
   /** The place a PB moved up from (web hud/rank-change.ts); only when it moved up. */
   prevRank?: number;
   time?: number;
@@ -124,6 +125,8 @@ export interface RunServiceDependencies {
   pollDelayMs?: number;
   /** A verified new best, now safely on the server: a guest's moment to save their progress (ui/keep-run.ts). */
   verifiedBest?: () => void;
+  /** A run played now was verified: what it earned goes on the finish card (run-earned.ts). */
+  verified?: (generation: number, result: Submission, run: Identity | null) => void;
   /** The DPI the player entered in Settings (self-reported, null when unset or hidden), sent with the replay. */
   dpi?: () => number | null;
   /** The Daily Challenge line for a verdict (daily-native.ts), or null. */
@@ -218,6 +221,9 @@ const SENDS_ITSELF = "It uploads by itself once the server answers, even after a
 const SENDS_ITSELF_LATER = "This run uploads by itself soon, even after a restart.";
 const SENDS_ITSELF_IF_ACCEPTED =
   "Update from Settings. This run uploads by itself if the version is accepted again, even after a restart.";
+/** An upload may take this long, and longer for a big replay on a slow line (web api.ts). */
+const SEND_LIMIT_MS = 60_000,
+  SLOW_LINE_BYTES_PER_MS = 10;
 /** Finished runs uploading at once; each holds its replay in memory. */
 const MAX_UPLOADS = 4;
 /** Runs sent again at once; each holds its replay in memory while it waits. */
@@ -322,8 +328,12 @@ export class NativeRunService {
   private readonly retrying = new Set<Session>();
   /** Stored runs being sent again, by replay id, so a resume after an account check doesn't send one twice. */
   private readonly retryingIds = new Set<string>();
+  /** Runs on disk whose first upload is still going. */
+  private readonly uploadingIds = new Set<string>();
   /** Runs were stored while MAX_RETRYING_RUNS others were being sent; they're next once one of those is done. */
   private storedBacklog = false;
+  /** Ends every wait between resends (online). */
+  private wake: { now: Promise<void>; end: () => void } = wakeCall();
   private latestGeneration = -1;
   private readonly now: () => number;
   private readonly sleep: (ms: number) => Promise<void>;
@@ -376,6 +386,15 @@ export class NativeRunService {
         this.storeWaiting(id);
         void this.resumeStored(id);
       });
+  }
+  /** The connection came back: runs waiting for their next send look now instead of up to an hour later. */
+  online(): void {
+    const { end } = this.wake;
+    this.wake = wakeCall();
+    end();
+  }
+  private pause(ms: number): Promise<void> {
+    return Promise.race([this.sleep(ms), this.wake.now]);
   }
   /** Runs finished before any account was known can be stored now that one is. */
   private storeWaiting(account: string): void {
@@ -668,8 +687,38 @@ export class NativeRunService {
       return;
     }
     const upload: Upload = { bytes, ...details };
+    const held = context?.gauntlet ? null : this.holdStored(session, upload);
+    try {
+      await this.send(session, upload, context ?? {}, owner, busy);
+    } finally {
+      if (held) this.uploadingIds.delete(held);
+    }
+  }
+  /**
+   * The run goes to disk before its upload starts (web online.ts keepUntilUploaded), so closing the game in the middle
+   * loses nothing: the next start sends the same bytes and heartbeats, and the server knows a replay it already has. Its
+   * id, while this upload is going; null when it can't be stored.
+   */
+  private holdStored(session: Session, upload: Upload): string | null {
+    const record = this.dependencies.uploads ? this.pendingRecord(session, upload) : null;
+    if (!record) return null;
+    this.uploadingIds.add(record.id);
+    void this.store(record);
+    return record.id;
+  }
+  private async release(upload: Upload): Promise<void> {
+    if (upload.replayId) await this.dependencies.uploads?.remove(upload.replayId);
+  }
+  private async send(
+    session: Session,
+    upload: Upload,
+    context: RunContext,
+    owner: Ownership | null,
+    busy: boolean,
+  ): Promise<void> {
+    const event = session.identity!;
     // A gauntlet candidate goes on: submit holds it for its attempt.
-    if (owner === "unknown" && !context?.gauntlet) {
+    if (owner === "unknown" && !context.gauntlet) {
       this.waitForAccount(session, upload);
       return;
     }
@@ -685,7 +734,8 @@ export class NativeRunService {
       this.waitForAdmission(session, upload, admission);
       return;
     }
-    const delivery = await this.deliver(session, upload, context ?? {});
+    const delivery = await this.deliver(session, upload, context);
+    if (delivery === "refused" || delivery === "stopped") await this.release(upload);
     if (delivery === "offline") this.retryLater(session, upload);
     else if (delivery === "not admitted" || delivery === "not yet") this.waitForAdmission(session, upload, delivery);
   }
@@ -730,7 +780,7 @@ export class NativeRunService {
     const retries = this.dependencies.admissionRetries ?? ADMISSION_RETRIES;
     try {
       for (let tries = 0; tries < retries; tries++) {
-        await this.sleep(this.dependencies.admissionRetryMs ?? ADMISSION_RETRY_MS);
+        await this.pause(this.dependencies.admissionRetryMs ?? ADMISSION_RETRY_MS);
         if (session.accountBlocked || !this.waitingForAdmission.has(session)) return;
         if ((await this.admission(event)) !== "admitted") continue;
         // The room, race or gauntlet it was played for has moved on: it goes up as a plain run.
@@ -758,6 +808,7 @@ export class NativeRunService {
     const result = await this.submit(session, upload, context, tokens, gaps, retrying);
     if (result === null) return "stopped";
     if (typeof result === "string") return result;
+    if (!retrying) await this.release(upload);
     if (!this.active(session)) return "done";
     if (this.completed.delete(session)) this.awaitingVerdict.add(session);
     this.attachDiagnostics(result.id, upload.diagnostics);
@@ -794,7 +845,7 @@ export class NativeRunService {
             ...context,
             ...(this.dependencies.account ? { dispatch: this.accountDispatch(session, true) } : {}),
           }),
-          20_000,
+          SEND_LIMIT_MS + upload.bytes.length / SLOW_LINE_BYTES_PER_MS,
         );
         // The website's API answers a refusal with a result that has no run id, not by throwing.
         const wait = result.id ? null : refusalWait(result.code);
@@ -884,7 +935,7 @@ export class NativeRunService {
     try {
       await this.store(record);
       for (let round = 0; record.attempts < RETRY_ATTEMPTS; round++) {
-        await this.sleep((this.dependencies.retryDelayMs ?? retryDelayMs)(round));
+        await this.pause((this.dependencies.retryDelayMs ?? retryDelayMs)(round));
         if (session.accountBlocked || !this.active(session)) return; // still stored, for its own account
         if (expired(record, this.now())) break;
         // Waiting for the server to accept this build, or for the connection, uses up nothing.
@@ -941,7 +992,7 @@ export class NativeRunService {
         await store.remove(record.id);
         continue;
       }
-      if (record.account !== account || this.retryingIds.has(record.id)) continue;
+      if (record.account !== account || this.retryingIds.has(record.id) || this.uploadingIds.has(record.id)) continue;
       // Runs of a version that's no longer accepted stay on disk and are looked at next time: holding a place here,
       // they would keep newer runs from going up.
       if (policy && !nativeBuildAllowed(policy, record, now)) continue;
@@ -996,16 +1047,14 @@ export class NativeRunService {
   }
   private verdict(session: Session, result: Submission): void {
     const status = result.status === "queued" || result.status === "verifying" ? "pending" : result.status;
-    // XP, the level and unlocks feed the finish card's reward reel; only a verified run has earned them.
-    const progression = status === "verified" ? runProgression(result) : {};
     if (status === "verified" && result.pb) this.dependencies.verifiedBest?.();
     const announcer = result.announcer === "pb" || result.announcer === "wr" ? { announcer: result.announcer } : {};
     const daily = this.dependencies.dailyLine?.(result, session.identity) ?? null;
     this.status(session, status, {
-      ...progression,
       id: result.id,
       progress: result.progress,
       rank: result.rank,
+      ...(result.rankOf ? { rankOf: result.rankOf } : {}),
       ...(rankChange(result) ? { prevRank: result.prevRank } : {}),
       time: result.time,
       pb: result.pb,
@@ -1015,7 +1064,18 @@ export class NativeRunService {
       ...(result.gauntlet ? { gauntlet: result.gauntlet } : {}),
       ...(daily ? { daily: daily.text, dailyGood: daily.good } : {}),
     });
+    // After its status: the card says "world record" before the rows start.
+    if (status === "verified" && !session.quiet && !session.accountBlocked && this.active(session))
+      this.dependencies.verified?.(session.generation, result, session.identity);
   }
+}
+
+function wakeCall(): { now: Promise<void>; end: () => void } {
+  let end = () => {};
+  const now = new Promise<void>((resolve) => {
+    end = resolve;
+  });
+  return { now, end };
 }
 
 /** A finished attempt rebuilt from its stored record: same account, identity, tokens and gaps, and no statuses. */

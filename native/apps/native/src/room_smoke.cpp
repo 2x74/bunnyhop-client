@@ -270,7 +270,7 @@ void draw_room_frame(RoomSmokeFrame &frame, const RoomShot &shot, double at, BhS
     result.reset();
     if (shot.endcard) {
         result.finish(1, *shot.endcard, shot.endcard_at, std::nullopt, false);
-        result.status_line.assign("Rank #3");
+        result.status_line.assign("Map rank #3");
         draw_result(frame.hud, frame.width, frame.height, 100, result, at, race_bottom);
     }
     const RoomRaceStack stack{
