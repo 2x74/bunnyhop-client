@@ -1,7 +1,21 @@
 #include "native_chat.hpp"
 #include <cassert>
 
+// Settings -> HUD -> Chat: every line stays that long; one that asks for longer still gets it.
+void line_seconds() {
+    native::Chat chat;
+    chat.line_seconds = 5;
+    chat.push("short", "player", "chat", 0);
+    chat.push("long", "", "local", 0, 30);
+    assert(chat.visible(4.9).size() == 2 && chat.visible(5.1).size() == 1);
+    assert(chat.visible(29).back().text == "long" && chat.visible(31).empty());
+    chat.line_seconds = 60;
+    chat.push("kept", "", "local", 100, 30);
+    assert(chat.visible(159).size() == 1 && chat.visible(161).empty());
+}
+
 int main() {
+    line_seconds();
     native::Chat chat;
     chat.open();
     chat.insert("a😀é中");

@@ -410,6 +410,8 @@ public:
     std::string id, map, notice, status;
     nlohmann::json vote = nullptr, change = nullptr, nominations = nlohmann::json::array(), room_info;
     double clock_offset_ms = 0;
+    // Your round trip to the room in ms, once the connection has measured it.
+    std::optional<unsigned> ping;
     unsigned self = 256;
     std::optional<unsigned> spectator_target;
 
@@ -427,6 +429,7 @@ public:
         map.clear();
         notice.clear();
         self = 256;
+        ping.reset();
         spectator_target.reset();
     }
 
@@ -470,6 +473,12 @@ public:
         }
         if (e.contains("nativeClockOffsetMs") && e["nativeClockOffsetMs"].is_number())
             clock_offset_ms = e["nativeClockOffsetMs"].get<double>();
+        if (type == "nativePing") {
+            constexpr unsigned maximum_ping_ms = 9999;
+            const auto ms = json_value(e, "ms", 0u);
+            ping = ms ? std::optional(std::min(ms, maximum_ping_ms)) : std::nullopt;
+            return "";
+        }
         if (type == "nativeStatus") {
             status = json_value(e, "status", std::string());
             if (status == "closed") {

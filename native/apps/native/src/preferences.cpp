@@ -1,11 +1,16 @@
 #include "preferences.hpp"
 #include "settings.hpp"
 #include <nlohmann/json.hpp>
+#include <algorithm>
 
 namespace native {
 Preferences Preferences::from_settings(const nlohmann::json &settings) {
     Preferences preferences;
     preferences.sensitivity = settings.at("sensitivity").get<double>();
+    for (const auto &style : styles) {
+        const double own = settings.value(style_sensitivity_key(style), 0.);
+        if (own > 0) preferences.style_sensitivity[style] = own;
+    }
     preferences.m_yaw = settings.at("mYaw").get<double>();
     preferences.m_pitch = settings.at("mPitch").get<double>();
     preferences.show_pos = settings.at("showPos").get<int>();
@@ -47,5 +52,14 @@ Preferences Preferences::from_settings(const nlohmann::json &settings) {
     preferences.always_on_top = settings.value("alwaysOnTop", false);
     preferences.remember_window_bounds = settings.value("rememberWindowBounds", true);
     return preferences;
+}
+
+double Preferences::sensitivity_in(const std::string &style) const {
+    const auto own = style_sensitivity.find(style);
+    if (own == style_sensitivity.end()) return sensitivity;
+    constexpr double lowest = .01, highest = 100, css_yaw = .022;
+    const double low = std::max(lowest, lowest * css_yaw / m_yaw);
+    const double high = std::min(highest, highest * css_yaw / m_yaw);
+    return std::min(high, std::max(low, own->second));
 }
 }  // namespace native

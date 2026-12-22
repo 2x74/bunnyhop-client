@@ -959,6 +959,7 @@ const roomService = new NativeRoomService({
   heldKnife: getHeldLoadout,
   connect: (id, handlers) => new RoomConnection(id, () => state.style, handlers),
   voiceEnabled: () => state.settings.voiceEnabled,
+  chatJoins: () => prefs.get().hud.chat.joins,
   dailyRoom: (daily) => playDailyRoom(daily),
   ensureAccount: async () => {
     try {
@@ -975,6 +976,7 @@ const roomService = new NativeRoomService({
 onHeldLoadout(() => roomService.heldKnifeChanged());
 // !logs, cl_logs and Settings change the bar the room is asked for.
 prefs.watch(() => roomService.syncLogs());
+prefs.watch(() => roomService.syncKeyLine());
 const chatService = new NativeChatService(
   roomService,
   () => {

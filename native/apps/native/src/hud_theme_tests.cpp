@@ -841,7 +841,9 @@ void test_earned_rows() {
     const auto rows_owner = std::make_unique<native::EarnedRows>();
     auto &rows = *rows_owner;
     std::vector<std::string> played;
-    const auto play = [&](std::string_view id, float, float) { played.emplace_back(id); };
+    const auto play = [&](std::string_view id, float, float) {
+        played.emplace_back(id);
+    };
     const auto landed = [&](unsigned id) {
         for (size_t i = 0; i < rows.size(); ++i)
             if (rows[i].id == id) return rows[i].landed >= 0;
@@ -883,9 +885,11 @@ void test_earned_rows() {
     rows.stop();
     assert(!rows.take_left());
     // An achievement the verdict had missed joins a row that is still to come, else it follows as its own.
-    const Json merge{{"replaces", 1u},
-                     {"joined", earned_beat(5, "achievement", 1100, "2 achievements")},
-                     {"own", earned_beat(6, "achievement", 1100, "Night Owl")}};
+    const Json merge{
+            {"replaces", 1u},
+            {"joined", earned_beat(5, "achievement", 1100, "2 achievements")},
+            {"own", earned_beat(6, "achievement", 1100, "Night Owl")}
+    };
     const Json first = Json::array({earned_beat(1, "achievement", 1100, "First Hop")});
     rows.begin(9, first, 40, false);
     rows.standing(Json::array(), merge);
@@ -900,12 +904,16 @@ void test_result_card_rows() {
     using native::Json;
     const auto result_owner = std::make_unique<native::HudResult>();
     auto &result = *result_owner;
-    const auto silent = [](std::string_view, float, float) {};
+    const auto silent = [](std::string_view, float, float) {
+    };
     result.restart_bind("KeyR");
     result.finish(4, 12.345, 1, 13, true);
     // Not this run's: nothing changes, and its rows are handed back for a card later.
     result.earned_message(
-            "runEarned", {{"generation", 3u}, {"beats", Json::array({earned_beat(9, "level", 850, "Level up")})}}, 2, true
+            "runEarned",
+            {{"generation", 3u}, {"beats", Json::array({earned_beat(9, "level", 850, "Level up")})}},
+            2,
+            true
     );
     const auto refused = result.earned.take_left();
     assert(refused && refused->count == 1 && refused->ids[0] == 9 && !result.xp);
@@ -949,8 +957,18 @@ void test_result_card_rows() {
         native::draw_result(probe, 1280, 720, 100, result, 9);
     }
     for (const auto *text :
-         {"Map rank #16 → #3", "+120 pts", "+450 XP", "90 XP to level 14", "#1,228", "39 points to Elite", "Nebula",
-          "Equip", "Go again", "0.120 s behind Rose, #3", "bhop_easyhop", "Next map, record 00:41.747"})
+         {"Map rank #16 → #3",
+          "+120 pts",
+          "+450 XP",
+          "90 XP to level 14",
+          "#1,228",
+          "39 points to Elite",
+          "Nebula",
+          "Equip",
+          "Go again",
+          "0.120 s behind Rose, #3",
+          "bhop_easyhop",
+          "Next map, record 00:41.747"})
         assert(probe.has(text));
     assert(!probe.has("R to go again"));
     // Everything stays on the screen at the largest HUD scale too.
@@ -995,12 +1013,7 @@ void test_results_toasts_and_room_widgets() {
     result.service({{"generation", 4}, {"status", "uploading"}}, 1.5);
     assert(result.status_line.view() == "Verifying replay…");
     result.service(
-            {{"generation", 4},
-             {"status", "verified"},
-             {"announcer", "wr"},
-             {"rank", 1u},
-             {"rankOf", 603u}},
-            1.5
+            {{"generation", 4}, {"status", "verified"}, {"announcer", "wr"}, {"rank", 1u}, {"rankOf", 603u}}, 1.5
     );
     assert(result.status_line.view() == "Map rank #1 of 603" && result.record_started == 1.5);
     assert(result.daily_line.empty());
@@ -1140,6 +1153,12 @@ void test_movement_widgets_and_restart() {
     );
     for (const auto label : {"Start Pre", "Offset -1", "FJT", "LJ 275.50", "Watcher", "Practice", "Stage", "Ghost"})
         assert(probe.has(label));
+    // The practice keys follow the binds, and go with their setting.
+    assert(options.practice_keys == "C save \xC2\xB7 X load \xC2\xB7 Z noclip" && probe.has("C save"));
+    settings["binds"]["cpTeleport"] = native::Json::array();
+    assert(native::HudPreferences::from(settings).practice_keys == "C save \xC2\xB7 Z noclip");
+    settings["practiceShowKeys"] = false;
+    assert(native::HudPreferences::from(settings).practice_keys.empty());
     // The map line names the bonus; its own line only shows where the player put it.
     assert(!probe.has("Bonus"));
     settings["hudLayout"]["track"] = {{"x", 50}, {"y", 30}};

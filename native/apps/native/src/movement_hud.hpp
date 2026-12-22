@@ -120,6 +120,23 @@ struct HudPreferences {
     std::string auto_restart_when;
     bool auto_restart_sound = false;
     std::string place;
+    bool net_graph = false;
+    // "C save · X load · Z noclip", or empty when it is off or none of the keys is bound.
+    std::string practice_keys;
+
+    static std::string practice_keys_line(const Json &binds) {
+        constexpr std::array<std::array<const char *, 2>, 3> actions = {
+                {{"cpSave", "save"}, {"cpTeleport", "load"}, {"noclip", "noclip"}}
+        };
+        std::string result;
+        for (const auto &[action, what] : actions) {
+            const auto codes = binds.find(action);
+            if (codes == binds.end() || codes->empty()) continue;
+            if (!result.empty()) result += " \xC2\xB7 ";
+            result += hud_key_label(codes->front().get_ref<const std::string &>()) + " " + what;
+        }
+        return result;
+    }
 
     static HudPreferences from(const Json &settings) {
         HudPreferences result;
@@ -194,6 +211,8 @@ struct HudPreferences {
         result.auto_restart_when = settings.at("autoRestartWhen");
         result.auto_restart_sound = settings.at("autoRestartAction") == "sound";
         result.place = settings.at("hudPlace");
+        result.net_graph = settings.at("hudNetGraph");
+        if (settings.at("practiceShowKeys")) result.practice_keys = practice_keys_line(settings.at("binds"));
         return result;
     }
 };
@@ -622,6 +641,8 @@ struct HudExtras {
     uint32_t ghost_buttons = 0;
     bool have_ghost = false;
     std::optional<double> personal_best;
+    // Your ping to the room in ms, while connected to one.
+    std::optional<unsigned> ping;
     std::optional<double> ghost_seconds;
     HudLabel<128> ghost_name;
     HudLabel<128> ghost_map;
@@ -848,6 +869,11 @@ void draw_movement_widgets(
     } else if (practice) {
         label.format("Practice | checkpoint %u", checkpoint);
         line("practice", label.view(), width / 2, height / 2 + 28, true);
+        if (!prefs.practice_keys.empty() && wanted("practice", true)) {
+            constexpr float keys_below_line = 18;
+            const auto point = at("practice", width / 2, height / 2 + 28);
+            hud.overlay_text(point[0], point[1] + keys_below_line, prefs.practice_keys, 11, dim, true);
+        }
     }
     if (extras.have_ghost && wanted("ghostKeys", false)) {
         const auto point = at("ghostKeys", width / 2 + 140, height / 2 + 100);

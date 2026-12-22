@@ -148,7 +148,7 @@ class Audio {
     bool scroll_style = false, perfect_tick = false;
     LongjumpAnnouncements longjumps;
     std::string movement_style = "autohop";
-    bool focused = true, mute_background = true;
+    bool focused = true, hidden = false, mute_background = true, mute_unfocused = false;
     float master_volume = .65f;
     bool use_custom_sfx = false;
     std::string sfx_status_text;
@@ -224,6 +224,8 @@ class Audio {
         random_seed ^= random_seed << 5;
         return float(double(random_seed) / 4294967296.);
     }
+
+    bool away_muted() const { return (hidden && mute_background) || (!focused && mute_unfocused); }
 
     float bus_volume(int bus) const {
         if (bus == 1) return ui_volume;
@@ -480,10 +482,13 @@ public:
         scroll_style = native::scroll_style(style);
     }
 
-    void focus(bool value) {
-        focused = value;
+    // `in_front`: no other window has the keyboard. `out_of_sight`: minimized or fully covered.
+    void window(bool in_front, bool out_of_sight) {
+        if (focused == in_front && hidden == out_of_sight) return;
+        focused = in_front;
+        hidden = out_of_sight;
         Lock lock(stream);
-        volume = (!focused && mute_background) ? 0 : master_volume;
+        volume = away_muted() ? 0 : master_volume;
         music.gain(volume * music_volume);
     }
 
@@ -656,7 +661,7 @@ public:
     void gain(float value) {
         master_volume = std::clamp(value, 0.f, 1.f);
         Lock lock(stream);
-        volume = (!focused && mute_background) ? 0 : master_volume;
+        volume = away_muted() ? 0 : master_volume;
         if (mode_ == AudioMode::live) music.gain(volume * music_volume);
     }
 
@@ -665,7 +670,8 @@ public:
             Lock lock(stream);
             master_volume = p.value("muted", false) ? 0 : p.value("volume", .65f);
             mute_background = p.value("muteInBackground", true);
-            volume = (!focused && mute_background) ? 0 : master_volume;
+            mute_unfocused = p.value("audioMuteUnfocused", false);
+            volume = away_muted() ? 0 : master_volume;
             sfx_volume = p.value("muteSfx", false) ? 0 : p.value("sfxVolume", 1.f);
             ui_volume = p.value("muteUi", false) ? 0 : p.value("uiVolume", 1.f);
             ambience_volume = p.value("muteAmbience", false) ? 0 : p.value("ambienceVolume", 1.f);

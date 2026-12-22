@@ -33,9 +33,6 @@ const NEARBY_LIGHTS =
 const NO_SLIDE =
   "It stops a practice landing outside the simulation. The desktop client's practice mode has no such stop yet.";
 const BOUNCE = "Bounced light. The desktop client's Enhanced and Cinematic looks don't draw it yet.";
-const STYLE_SENSITIVITY =
-  "A sensitivity of a style's own (web mouse-settings.ts styleSensitivity). The desktop client turns with one " +
-  "sensitivity in every style.";
 const MENU_MAPS =
   "The maps behind the website's menu. The desktop client shows its own choice of maps there and can't change it yet.";
 const CLOUDS = "Volumetric clouds. The desktop client's Enhanced and Cinematic looks don't draw them yet.";
@@ -55,8 +52,8 @@ const DESKTOP_CHAT_ROWS: Record<string, Gate> = WEBSITE_CHAT_BIND
 const ROWS: Record<string, Gate> = {
   ...WEBSITE_CHAT_ROWS,
   "mouse/Mouse/Sensitivity": needs("sensitivity"),
-  "mouse/Mouse/Own sensitivity for this style": excluded(STYLE_SENSITIVITY),
-  "mouse/Mouse/Style sensitivity": excluded(STYLE_SENSITIVITY),
+  "mouse/Mouse/Own sensitivity for this style": needs("styleSensAutohop"),
+  "mouse/Mouse/Style sensitivity": needs("styleSensAutohop"),
   "mouse/Mouse input/m_yaw": needs("mYaw"),
   "mouse/Mouse input/m_pitch": needs("mPitch"),
   "mouse/From another game/Game": menuOnly,

@@ -262,12 +262,22 @@ int main(int argc, char **argv) {
         assert(!longjump(false, 0));
         assert(!longjump(true, 1));
         assert(!longjump(true, 2));
-        audio.focus(false);
-        audio.play("ui_click");
-        assert(!audible(audio.render_samples(100)));
-        audio.focus(true);
-        audio.play("ui_click");
-        assert(audible(audio.render_samples(100)));
+        // Out of sight goes quiet by default; another window in front only when asked to.
+        const auto heard = [&](bool in_front, bool out_of_sight) {
+            audio.window(in_front, out_of_sight);
+            audio.reset();
+            audio.play("ui_click");
+            return audible(audio.render_samples(100));
+        };
+        assert(heard(true, false) && heard(false, false) && !heard(false, true));
+        settings["muteInBackground"] = false;
+        settings["audioMuteUnfocused"] = true;
+        audio.preferences(settings);
+        assert(heard(true, false) && !heard(false, false) && heard(true, true));
+        settings["muteInBackground"] = true;
+        settings["audioMuteUnfocused"] = false;
+        audio.preferences(settings);
+        audio.window(true, false);
         audio.reset();
         settings["classicSounds"] = true;
         audio.preferences(settings);
@@ -318,7 +328,9 @@ int main(int argc, char **argv) {
             audio.play(id);
             return audio.render_samples(4)[0];
         };
-        const auto near = [](float value, float expected) { return std::abs(value - expected) < .001f; };
+        const auto near = [](float value, float expected) {
+            return std::abs(value - expected) < .001f;
+        };
         const float full = level("ui_click", "new");
         assert(near(level("jump", "new"), full * 2) && near(level("jump", "old"), full));
         assert(near(level("ui_card", "new"), full * .5f) && level("ui_card", "old") == 0);

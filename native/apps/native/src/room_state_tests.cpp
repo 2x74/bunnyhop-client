@@ -671,9 +671,15 @@ int main() {
     assert(room.actors(2)[0].frame.position[0] == 500 && room.actors(2)[0].snapped);
     room.event(envelope({{"t", "change"}, {"change", {{"map", "bhop_next"}, {"at", 10500}}}}));
     assert(room.change_notice(9000).find("1s") != std::string::npos);
+    room.event(envelope({{"t", "nativePing"}, {"ms", 42}}));
+    assert(room.ping == 42u);
+    room.event(envelope({{"t", "nativePing"}, {"ms", 0}}));
+    assert(!room.ping);
+    room.event(envelope({{"t", "nativePing"}, {"ms", 42}}));
     room.event(envelope({{"t", "nativeStatus"}, {"status", "closed"}}));
     assert(room.actors(3).empty() && !room.spectator_target);
     room.close();
+    assert(!room.ping);
     feed(room, J::array({sample(200, 999)}), 4);
     assert(room.actors(4).empty());
 }

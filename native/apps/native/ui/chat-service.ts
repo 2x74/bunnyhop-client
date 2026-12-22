@@ -254,10 +254,11 @@ export class NativeChatService {
       type: "chatLine",
       kind: "local",
       text: (opts?.label ? opts.label + ": " : "") + text,
-      ms: opts?.long ? 30000 : 12000,
+      ...(opts?.long ? { ms: 30000 } : {}),
     });
   }
   suggest(value: unknown): void {
+    this.room.chatOpened();
     const query = this.suggestions.take(value);
     if (query)
       emit({ type: "chatSuggestions", ...query, items: suggestChat(query.input, this.room.view.id ? "room" : "solo") });

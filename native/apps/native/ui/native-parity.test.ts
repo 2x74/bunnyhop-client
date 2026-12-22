@@ -884,7 +884,7 @@ test("!jhud opens its settings, and on or off switches it in the host", async ()
       window.bunnyhopNativeMenu.onChatSubmit!("!jhud sideways");
       window.bunnyhopNativeMenu.onChatSubmit!("!jhud speeds");
     });
-    const line = (text: string) => ({ type: "chatLine", kind: "local", text, ms: 12000 });
+    const line = (text: string) => ({ type: "chatLine", kind: "local", text });
     expect(await sent(page, from)).toEqual([
       { type: "chatAction", action: "jumpStats" },
       { type: "chatAction", action: "movementStat", stat: "jhud", on: true },
