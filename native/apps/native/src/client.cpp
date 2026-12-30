@@ -5131,7 +5131,8 @@ int run(const native::Options &opt) {
             activity_time = now;
         }
         if (menu && menu_ready && (menu->visible() || !room.id.empty())
-            && (now - ui_time >= std::chrono::milliseconds(200) || !backdrop_call.empty()
+            && (now - ui_time >= std::chrono::milliseconds(200) || menu_state.needs_full(menu->visible())
+                || !backdrop_call.empty()
                 || (!opt.menu_smoke.empty() && (renderer || opt.menu_home_smoke) && !download.valid()
                     && !smoke_requested))) {
             const bool visible = menu->visible();

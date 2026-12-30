@@ -52,7 +52,8 @@ void encodes_a_known_frame() {
     uLongf size = rows.size();
     const auto *data = reinterpret_cast<const Bytef *>(png.data() + idat + 8);
     assert(uncompress(rows.data(), &size, data, compressed) == Z_OK && size == rows.size());
-    const std::array<unsigned char, 14> expected{0, 7, 8, 9, 10, 11, 12, 0, 1, 2, 3, 4, 5, 6};
+    // The second row is stored as its difference from the first (PNG's "up" filter): 6 less, in every byte.
+    const std::array<unsigned char, 14> expected{0, 7, 8, 9, 10, 11, 12, 2, 250, 250, 250, 250, 250, 250};
     assert(rows == expected);
 
     native::StillEncoder encoder;
