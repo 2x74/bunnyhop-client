@@ -306,18 +306,50 @@ double middle(std::vector<double> &values, double share) {
     return values[std::min(values.size() - 1, size_t(double(values.size()) * share))];
 }
 
+// What the bench draws. `event` is what a panel is told `ago` seconds before the scene is measured.
+struct Scene {
+    const char *name;
+    std::function<void(double)> draw;
+    Json event = {};
+    double ago = 0;
+    Cost cost = {};
+};
+
+// The Diamond as it lands, the card a while later, a notice and a numbered menu.
+std::vector<Scene> panel_scenes(const std::function<void(double)> &draw) {
+    constexpr double landing_ago = 1.35, settled_ago = 6;
+    const Json finish = {
+            {"finish",
+             {{"seconds", 15.106}, {"best", 16.731}, {"mine", "gold"}, {"times", {22000, 18500, 16800, 15400}}}},
+            {"verdict", {{"status", "verified"}, {"pb", true}, {"rank", 3}, {"prevRank", 16}, {"rankOf", 603}}},
+            {"earned", {{"points", 120}, {"xp", 450}}}
+    };
+    const Json notice = {{"toast", {{"text", "Eazy Money. Finish bhop_eazy in under 30 seconds"}, {"ms", 5000}}}};
+    return {{"finish", draw, finish, landing_ago},
+            {"card", draw, finish, settled_ago},
+            {"notice", draw, notice, 1},
+            {"menu", draw, {{"guns", true}}, 1}};
+}
+
+Json costs(std::vector<Scene> &scenes) {
+    Json result;
+    for (auto &scene : scenes) {
+        result[scene.name] = {
+                {"cpuUs", middle(scene.cost.processor, .5) * 1000},
+                {"cpuP99Us", middle(scene.cost.processor, .99) * 1000},
+                {"gpuUs", middle(scene.cost.graphics, .5) * 1000}
+        };
+    }
+    return result;
+}
+
 // Each scene in turn, a few hundred frames at a time, so a change in clock speed falls on all of them.
 void bench(native::NativeHud &hud, Backdrop &backdrop, int width, int height) {
     constexpr int rounds = 6, frames = 400, settle = 60;
     constexpr double frame_seconds = 1. / 1000, epoch_ms = 1e12;
     Stage stage(hud, width, height);
+    native::StagePanels panels;
     GpuTimer timer;
-
-    struct Scene {
-        const char *name;
-        std::function<void(double)> draw;
-        Cost cost;
-    };
 
     const auto draw_chat = [&](double at, bool typing) {
         stage.play(at, true);
@@ -325,21 +357,29 @@ void bench(native::NativeHud &hud, Backdrop &backdrop, int width, int height) {
         stage.draw_chat(2);
     };
     std::vector<Scene> scenes;
-    scenes.push_back({"idle", [&](double at) { stage.play(at, false); }, {}});
-    scenes.push_back({"running", [&](double at) { stage.play(at, true); }, {}});
-    scenes.push_back({"chat", [&](double at) { draw_chat(at, false); }, {}});
-    scenes.push_back({"typing", [&](double at) { draw_chat(at, true); }, {}});
+    scenes.push_back({"idle", [&](double at) { stage.play(at, false); }});
+    scenes.push_back({"running", [&](double at) { stage.play(at, true); }});
+    scenes.push_back({"chat", [&](double at) { draw_chat(at, false); }});
+    scenes.push_back({"typing", [&](double at) { draw_chat(at, true); }});
     for (const size_t players : {16, 64}) {
         const auto board = [&, message = board_message(players, epoch_ms)](double at) {
             if (stage.board.count != message.at("rows").size()) stage.board.contract(message);
             stage.play(at, true);
             stage.scoreboard(at, epoch_ms + at * 1000, true);
         };
-        scenes.push_back({players == 16 ? "board16" : "board64", board, {}});
+        scenes.push_back({players == 16 ? "board16" : "board64", board});
     }
-    double seconds = 1;
+    for (auto &scene : panel_scenes([&](double at) {
+             panels.draw_under(hud, width, height, hud_percent, at);
+             stage.play(at, true);
+             panels.draw(hud, width, height, hud_percent, at, epoch_ms + at * 1000);
+         }))
+        scenes.push_back(std::move(scene));
+    double seconds = 10;
     for (int round = 0; round < rounds; ++round) {
         for (auto &scene : scenes) {
+            const double told = seconds - scene.ago;
+            if (!scene.event.empty()) panels.event(hud, scene.event, told, epoch_ms + told * 1000);
             for (int frame = -settle; frame < frames; ++frame) {
                 seconds += frame_seconds;
                 backdrop.draw();
@@ -354,17 +394,14 @@ void bench(native::NativeHud &hud, Backdrop &backdrop, int width, int height) {
                 scene.cost.processor.push_back(processor);
                 scene.cost.graphics.push_back(graphics);
             }
+            // The menu closes by the event that opened it; the others end by themselves or here.
+            if (scene.event.contains("guns")) panels.event(hud, scene.event, seconds, epoch_ms + seconds * 1000);
+            panels.event(hud, {{"restart", true}}, seconds, epoch_ms + seconds * 1000);
+            // A notice is gone before the next scene that draws the panels.
+            seconds += 10;
         }
     }
-    Json result;
-    for (auto &scene : scenes) {
-        result[scene.name] = {
-                {"cpuUs", middle(scene.cost.processor, .5) * 1000},
-                {"cpuP99Us", middle(scene.cost.processor, .99) * 1000},
-                {"gpuUs", middle(scene.cost.graphics, .5) * 1000}
-        };
-    }
-    std::printf("%s\n", result.dump().c_str());
+    std::printf("%s\n", costs(scenes).dump().c_str());
 }
 
 std::vector<char> read_picture(native::Gl &gl, int width, int height) {
