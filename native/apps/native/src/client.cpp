@@ -5068,7 +5068,8 @@ int run(const native::Options &opt) {
                         if (!still->error.empty()) throw std::runtime_error(still->error);
                         // A still that finished after the menu closed or moved to another map is stale.
                         if (menu->visible() && backdrop_source == "png" && still->tag == backdrop_shown) {
-                            backdrop_png = std::move(still->png);
+                            // The menu takes the data URI. Only the screenshot test needs the separate PNG.
+                            if (!opt.menu_smoke.empty()) backdrop_png = std::move(still->png);
                             backdrop_call = call(still->data_uri, still->tag);
                             backdrop_log = true;
                         }
