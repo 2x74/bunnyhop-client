@@ -232,18 +232,22 @@ void test_an_idle_window_keeps_its_picture() {
         return redraw.due(view, now += 10 * ms);
     };
     assert(due() && due());
-    // A menu over all of it: nothing to see, except once a second and when something reads the frame.
+    // An opaque menu only needs the picture when something reads it or the window changes size.
     view.covered = true;
     assert(!due() && !due());
     view.wanted = true;
     assert(due());
     view.wanted = false;
     assert(!due());
-    now += second;
+    now += 60 * second;
+    assert(!due());
+    view.height = 600;
     assert(due() && !due());
     // Uncovered, the next frame is drawn even if nothing moves.
     view.covered = false;
     view.moving = false;
+    assert(due() && !due());
+    now += second;
     assert(due() && !due());
     redraw.exposed();
     assert(due() && !due());
@@ -252,7 +256,14 @@ void test_an_idle_window_keeps_its_picture() {
     view.moving = true;
     assert(due() && due());
     view.on_screen = false;
+    now += 60 * second;
     assert(!due());
+    view.wanted = true;
+    assert(due());
+    view.wanted = false;
+    assert(!due());
+    view.on_screen = true;
+    assert(due());
 }
 
 void test_gl_errors_are_checked_once_per_interval() {
