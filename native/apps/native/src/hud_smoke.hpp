@@ -381,22 +381,63 @@ constexpr std::array<std::string_view, name_font_ids.size() + 1> supporter_font_
         "Сова"
 };
 
+// The finish card at the moments that matter: on its way, a medal's hit, the crown, a record without a medal, a popup.
 template <class Clear, class Save>
-void earned_rows_smoke(NativeHud &hud, int width, int height, Clear clear, Save save) {
-    auto result = earned_smoke_result();
+void result_smoke(NativeHud &hud, int width, int height, Clear clear, Save save) {
+    constexpr double finish_at = 1, verdict_at = 2.2;
+    double now = finish_at;
+    auto &result = hud.result;
     const auto silent = [](std::string_view, float, float) {
     };
-    double now = 2;
-    for (const auto &[at, name] :
-         {std::pair{3.3, "hud-result-place"},
-          std::pair{4.5, "hud-result-title-hop"},
-          std::pair{12., "hud-result-earned"}}) {
-        for (; now < at; now += .02)
-            result.earned.tick(now, false, false, silent);
+    const auto picture = [&](double at, const char *name) {
+        now = at;
+        const ResultFrame frame{.width = width, .height = height, .now = now};
         clear();
-        draw_result(hud, width, height, 100, result, now);
+        ResultView::draw_dark(hud, result, frame);
+        hud.result_card.draw(hud, result, frame);
+        const float bottom = hud.result_card.bottom(result, frame);
+        draw_corner_pops(hud, width, height, 100, now, ResultView::card_box(HudGeometry(width, height, 100), bottom));
         save(name);
-    }
+    };
+    const auto finish = [&](ResultRun run) {
+        hud.result = {};
+        hud.result_card = {};
+        result.restart_bind("KeyR");
+        result.finish(run, finish_at, false);
+    };
+    const auto verify = [&](nlohmann::json verdict) {
+        result.service(verdict, verdict_at);
+        result.message("runNext", sample_next(), verdict_at);
+        result.message("runEarned", sample_earned(), verdict_at);
+    };
+    ResultRun run = sample_run();
+    finish(run);
+    picture(1.2, "hud-result-flight");
+    picture(result.medal().hit() + .05, "hud-result-gold");
+    verify(sample_verdict());
+    picture(5, "hud-result-settled");
+    hud.pops.receive(sample_pops());
+    hud.pops.step(now, ResultPops::Gate::result, silent);
+    picture(6, "hud-result-pop");
+    run.seconds = 14.106;
+    finish(run);
+    picture(result.medal().leaves() + .5, "hud-result-dark");
+    picture(result.medal().hit() + .1, "hud-result-diamond");
+    auto record = sample_verdict();
+    record["announcer"] = "wr";
+    record["rank"] = 1u;
+    verify(record);
+    picture(result.medal().crown_lands() + .1, "hud-result-crown");
+    run.medals.reset();
+    finish(run);
+    picture(2, "hud-result-pending");
+    verify(record);
+    picture(3.5, "hud-result-wr");
+    const auto rasterizations = hud.rasterizations();
+    picture(3.5, "hud-result-wr");
+    if (hud.rasterizations() != rasterizations)
+        throw std::runtime_error("Unchanged result strings were rasterized again");
+    hud.result = {};
 }
 
 // Supporter name fonts where the host draws names: the Tab board, chat, a player's tag and the spectator bar.
@@ -567,24 +608,7 @@ void hud_parity_smoke(Gl &gl, NativeHud &hud, int width, int height, Save save) 
     hud.draw_chat(width, height, 100, chat, 2);
     save("hud-chat");
     supporter_names_smoke(hud, width, height, clear, save);
-    HudResult result;
-    result.restart_bind("KeyR");
-    result.finish(1, 16.731, 1, 17.421, true);
-    clear();
-    draw_result(hud, width, height, 100, result, 3.5);
-    save("hud-result-pending");
-    result.service({{"generation", 1}, {"status", "verified"}, {"announcer", "wr"}, {"rank", 1u}}, 3.2);
-    clear();
-    draw_result(hud, width, height, 100, result, 3.5);
-    save("hud-result-wr");
-    earned_rows_smoke(hud, width, height, clear, save);
-    clear();
-    draw_result(hud, width, height, 100, result, 3.5);
-    const auto rasterizations = hud.rasterizations();
-    clear();
-    draw_result(hud, width, height, 100, result, 3.5);
-    if (hud.rasterizations() != rasterizations)
-        throw std::runtime_error("Unchanged result strings were rasterized again");
+    result_smoke(hud, width, height, clear, save);
     clear();
     RoomState room;
     room.vote = {

@@ -78,14 +78,14 @@ private:
     static constexpr UiColor record_fill = {.047f, .055f, .075f, .9f};
 
     struct Room {
-        BandContent content;
+        BandContent content = {};
         float age = 0;
         // Since it was taken away; below 0 while it is wanted.
         float gone = -1;
     };
 
     struct Record {
-        BandContent content;
+        BandContent content = {};
         RecordKind kind = RecordKind::world;
         float age = 0;
     };

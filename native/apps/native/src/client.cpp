@@ -37,6 +37,7 @@
 #include "menu_gamepad.hpp"
 #include "hud.hpp"
 #include "hud_frame.hpp"
+#include "finish_card.hpp"
 #include "hud_editor.hpp"
 #include "hud_demo.hpp"
 #include "capabilities.hpp"
@@ -462,7 +463,7 @@ int run(const native::Options &opt) {
     native::AskAgain spectate_again;
     native::WatchedHud watched_hud;
     native::AutoRestart auto_restart;
-    native::LaterCard later_card;
+    native::FinishCard finish_card;
     native::RacePicker race_picker;
     native::StartPoints start_points;
     native::KeptCheckpoints kept_checkpoints;
@@ -1924,8 +1925,8 @@ int run(const native::Options &opt) {
                 if (room_bridge.voice().key(code, down, repeat)) return;
                 // On a finish: Enter goes to the next map, and the item a run unlocked has a key of its own.
                 if (down && !repeat && prefs.hud && !viewer.active && !hud_editor.active())
-                    if (const auto press = hud.result.press(code, double(SDL_GetTicksNS()) / 1e9)) {
-                        if (menu && menu_ready) menu->evaluate_js(native::result_press_script(*press));
+                    if (const auto press = native::FinishCard::press(hud, code, double(SDL_GetTicksNS()) / 1e9)) {
+                        if (menu && menu_ready) menu->evaluate_js(*press);
                         return;
                     }
                 std::string command_bind;
@@ -3609,11 +3610,8 @@ int run(const native::Options &opt) {
                             || message.value("track", ~0u) != active_track)
                             continue;
                         hud.extras.leaderboard(message.value("place", 0u), message.value("topPercent", 0.));
-                    } else if (type == "runEarned" || type == "runStanding" || type == "runNext" || type == "runWorn") {
-                        const double seconds = double(SDL_GetTicksNS()) / 1e9;
-                        hud.result.earned_message(type, message, seconds, prefs.hud && !viewer.active);
-                    } else if (type == "runLater") {
-                        later_card.set(message);
+                    } else if (native::FinishCard::owns(type)) {
+                        finish_card.receive(hud, type, message, double(SDL_GetTicksNS()) / 1e9);
                     } else if (type == "runService") {
                         updater.service_status(
                                 message.value("generation", uint64_t(-1)), message.value("status", std::string())
@@ -4360,12 +4358,19 @@ int run(const native::Options &opt) {
             if (just_finished) {
                 // A run started over in another track's start zone is compared with that track's best.
                 if (run_state.track != active_track) hud.context(replay_list, map_id, active_style, run_state.track);
-                hud.result.finish(
-                        heartbeat.generation,
-                        run_state.seconds,
-                        double(SDL_GetTicksNS()) / 1e9,
-                        hud.extras.personal_best,
-                        practice.counts() && !turn_admission.local_only && !run_too_short
+                const bool record_known = world_record_generation == heartbeat.generation;
+                finish_card.finish(
+                        hud,
+                        audio,
+                        {.attempt = heartbeat.generation,
+                         .run = run_state,
+                         .map = map_id,
+                         .style = active_style,
+                         .counts = practice.counts() && !turn_admission.local_only && !run_too_short,
+                         .world_record = record_known ? known_world_record : std::nullopt,
+                         .on_map = run_history.total(activity, map_id),
+                         .reduced_motion = menu_reduced_motion,
+                         .now = double(SDL_GetTicksNS()) / 1e9}
                 );
                 if (run_too_short && practice.counts()) hud.result.too_short(native::too_short_line);
                 const bool best_here =
@@ -4483,7 +4488,9 @@ int run(const native::Options &opt) {
                         std::cout << "Native finish " << run_state.seconds << " seconds; replay " << recorder.path
                                   << '\n';
                     } catch (const std::exception &e) {
-                        hud.result.failed("Not submitted: this run's replay couldn't be made.");
+                        hud.result.failed(
+                                "Not submitted: this run's replay couldn't be made.", double(SDL_GetTicksNS()) / 1e9
+                        );
                         error = std::string("Replay was not submitted: ") + e.what();
                         std::cerr << error << '\n';
                     }
@@ -4507,25 +4514,17 @@ int run(const native::Options &opt) {
                     act("restart", false, true);
             }
         }
-        // The result stays up until the next attempt; what the run earned lands on it one after another.
-        {
-            const double seconds = double(SDL_GetTicksNS()) / 1e9;
-            const bool menu_shown = menu && menu->visible();
-            const auto play_cue = [&](std::string_view id, float gain, float rate) {
-                audio.play(std::string(id), gain, rate);
-            };
-            if (hud.result.visible(seconds) && (!core || run_state.status != 2 || room.spectator_target))
-                hud.result.reset();
-            hud.result.earned.tick(seconds, menu_shown, menu_reduced_motion, play_cue);
-            if (const auto left = hud.result.earned.take_left(); left && menu && menu_ready)
-                menu->evaluate_js(native::earned_left_script(*left));
-            const bool run_going = core && run_state.status == 1;
-            if (later_card.take(seconds, core && !run_going && !menu_shown && !viewer.active && prefs.hud)) {
-                hud.toasts.push(later_card.text.view(), seconds, 5, native::ToastTone::unlock, later_card.title.view());
-                play_cue(later_card.cue.id.view(), later_card.cue.gain, later_card.cue.rate);
-                if (menu && menu_ready) menu->evaluate_js("window.bunnyhopNativeMenu?.onLaterTold?.()");
-            }
-        }
+        audio.card_plays_finish = !viewer.active;
+        const native::FinishCard::Turn card_turn{
+                .now = double(SDL_GetTicksNS()) / 1e9,
+                // The result stays up until the next attempt.
+                .finished = core && run_state.status == 2 && !room.spectator_target,
+                .running = core && run_state.status == 1,
+                .covered = (menu && menu->visible()) || viewer.active || hud_editor.active() || !prefs.hud
+        };
+        finish_card.frame(hud, audio, card_turn, [&](const std::string &script) {
+            if (menu && menu_ready) menu->evaluate_js(script);
+        });
         int width = 0, height = 0;
         SDL_GetWindowSizeInPixels(window.get(), &width, &height);
         const bool window_on_screen = native::window_on_screen(window.get(), focused);
@@ -4775,7 +4774,10 @@ int run(const native::Options &opt) {
             renderer->use_runner_view(viewer.active ? viewer.runner_view : std::nullopt);
             const float view_fov = viewer.active && viewer.runner_view ? float(viewer.runner_view->fov) : prefs.fov;
             const float own_fov = prefs.fov + float(eye_camera.fov());
-            renderer->set_camera_fov(local_scope ? scope.fov(own_fov) : view_fov);
+            const float still_fov = local_scope ? scope.fov(own_fov) : view_fov;
+            renderer->set_camera_fov(
+                    native::FinishCard::pushed_fov(hud.result, still_fov, double(SDL_GetTicksNS()) / 1e9)
+            );
             if (local_scope && scope.scoped()) renderer->set_viewmodel_visible(false);
             const bool world_record_finish =
                     !viewer.active && !spectator && !practice.active && !turn_admission.local_only

@@ -1,71 +1,76 @@
 #pragma once
 #include "hud_result.hpp"
 
-// For the picture smoke and the tests only.
+// A finish for the picture smokes, the stage and the tests only.
 namespace native {
-// A verified run's result with everything it can say: the numbers, the rows it earned and what to press now.
-inline nlohmann::json earned_smoke_rows() {
-    return nlohmann::json::array(
-            {{{"id", 1u},
-              {"kind", "overall"},
-              {"ms", 1000},
-              {"lines", nlohmann::json::array({"Up 12 places overall"})},
-              {"from", 1240u},
-              {"to", 1228u},
-              {"way", {{"was", .2}, {"now", 1}, {"from", "Platinum"}, {"to", "Diamond"}}}},
-             {{"id", 2u},
-              {"kind", "title"},
-              {"ms", 1700},
-              {"name", "Diamond"},
-              {"color", "#7ad7ff"},
-              {"oldName", "Platinum"},
-              {"oldColor", "#b9c3d6"},
-              {"lines", nlohmann::json::array({"New rank, up from Platinum"})}},
-             {{"id", 3u},
-              {"kind", "level"},
-              {"ms", 850},
-              {"name", "Level up"},
-              {"from", 13u},
-              {"to", 14u},
-              {"lines", nlohmann::json::array({"410 XP to level 15"})}},
-             {{"id", 4u},
-              {"kind", "achievement"},
-              {"ms", 1260},
-              {"name", "2 achievements"},
-              {"badges", nlohmann::json::array({"#f2b628", "#b9c3d6"})},
-              {"lines", nlohmann::json::array({"Eazy Money, Meadowlark", "4.2% of players have Eazy Money"})}},
-             {{"id", 5u},
-              {"kind", "item"},
-              {"ms", 1100},
-              {"name", "Nebula"},
-              {"color", "#8d5cff"},
-              {"side", "Equip"},
-              {"key", "E"},
-              {"code", "KeyE"},
-              {"lines", nlohmann::json::array({"New finish for Eazy Money"})}}}
-    );
+
+// bhop_eazy's medal times in this fixture, and Bronze held there.
+inline MapMedals sample_medals(Medal mine = Medal::bronze) {
+    return {.times = {{22'000, 18'500, 16'800, 15'400}}, .mine = mine};
 }
 
-inline HudResult earned_smoke_result() {
-    HudResult result;
-    result.restart_bind("KeyR");
-    result.finish(1, 58.731, 1, 60.104, true);
-    result.service({{"generation", 1}, {"status", "verified"}, {"pb", true}, {"rank", 3u}, {"prevRank", 16u}}, 2);
-    result.earned_message(
-            "runNext",
-            {{"generation", 1u},
-             {"map", "bhop_easyhop"},
-             {"tier", "T1"},
-             {"tierColor", "#7ee08a"},
-             {"detail", "Next map, record 00:41.747"},
-             {"behind", "0.120 s behind Rose, #2"}},
-            2,
-            true
-    );
-    result.earned_message(
-            "runEarned", {{"generation", 1u}, {"points", 120u}, {"xp", 450u}, {"beats", earned_smoke_rows()}}, 2, true
-    );
-    result.earned_message("runStanding", {{"generation", 1u}}, 2.5, true);
-    return result;
+// A best by 2.390 s, and Gold for whoever has Bronze.
+inline ResultRun sample_run(uint64_t attempt = 1) {
+    return {.attempt = attempt,
+            .seconds = 16.731,
+            .best = 19.121,
+            .record = 14.206,
+            .counts = true,
+            .medals = sample_medals(),
+            .jumps = 24,
+            .strafes = 51,
+            .sync = 92.4f,
+            .attempts = 38,
+            .played_seconds = 22 * 60};
 }
+
+inline nlohmann::json sample_verdict(uint64_t attempt = 1) {
+    return {{"generation", attempt},
+            {"status", "verified"},
+            {"pb", true},
+            {"rank", 3u},
+            {"prevRank", 16u},
+            {"rankOf", 603u}};
+}
+
+inline nlohmann::json sample_next(uint64_t attempt = 1) {
+    return {{"generation", attempt},
+            {"map", "bhop_easyhop"},
+            {"tier", "T1"},
+            {"tierColor", "#7ee08a"},
+            {"behind", "0.120 s behind Rose, #2"}};
+}
+
+inline nlohmann::json sample_earned(uint64_t attempt = 1) {
+    return {{"generation", attempt}, {"points", 120u}, {"xp", 450u}};
+}
+
+inline nlohmann::json sample_pops() {
+    return {
+            {"pops",
+             {{{"id", 1u},
+               {"kind", "rank"},
+               {"ms", 2800},
+               {"name", "Diamond II"},
+               {"sub", "New rank, up from Diamond I"},
+               {"color", "#7ad7ff"}},
+              {{"id", 2u}, {"kind", "level"}, {"ms", 2000}, {"name", "Level 14"}, {"number", "14"}},
+              {{"id", 3u},
+               {"kind", "achievement"},
+               {"ms", 2400},
+               {"name", "Eazy Money"},
+               {"sub", "4.2% of players have it"},
+               {"color", "#f2b628"}},
+              {{"id", 4u},
+               {"kind", "item"},
+               {"ms", 4500},
+               {"name", "Nebula"},
+               {"sub", "Knife, E to equip"},
+               {"color", "#8d5cff"},
+               {"code", "KeyE"},
+               {"idleSub", "Knife, J to equip"},
+               {"idleCode", "KeyJ"}}}}
+    };
+}
+
 }  // namespace native

@@ -12,7 +12,7 @@
 #include "hud.hpp"
 #include "room_state.hpp"
 #include "room_modes.hpp"
-#include "hud_result.hpp"
+#include "result_view.hpp"
 #include "copy_start_picker.hpp"
 #include "native_chat.hpp"
 #include "menu_backdrop.hpp"
@@ -276,11 +276,12 @@ void draw_room_frame(RoomSmokeFrame &frame, const RoomShot &shot, double at, BhS
     auto &result = frame.hud.result;
     result.reset();
     if (shot.endcard) {
-        result.finish(1, *shot.endcard, shot.endcard_at, std::nullopt, false);
-        result.status_line.assign("Map rank #3");
-        draw_result(frame.hud, frame.width, frame.height, 100, result, at, race_bottom);
+        result.finish({.attempt = 1, .seconds = *shot.endcard}, shot.endcard_at, false);
+        result.service({{"generation", 1}, {"status", "verified"}, {"rank", 3u}}, shot.endcard_at);
     }
-    const float card_bottom = result_bottom(geometry, result, at, race_bottom);
+    const ResultFrame card{.width = frame.width, .height = frame.height, .now = at, .below = race_bottom};
+    frame.hud.result_card.draw(frame.hud, result, card);
+    const float card_bottom = frame.hud.result_card.bottom(result, card);
     frame.hud.race.draw(frame.hud, {frame.width, frame.height, 100, at, card_bottom}, race);
     frame.hud.bands.show_still(
             frame.hud, {frame.width, frame.height, 100, at, race_bottom, card_bottom}, band_up ? &band : nullptr

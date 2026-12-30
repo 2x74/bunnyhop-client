@@ -492,6 +492,7 @@ public:
         music.gain(volume * music_volume);
     }
 
+    // A run of yours was verified as a best or a record: the announcer's line. The finish card plays the sounds.
     void verified_finish(const std::string &event, const std::string &id) {
         if (id.empty() || (event != "pb" && event != "wr") || finished_results.contains(id)) return;
         finished_results.insert(id);
@@ -500,7 +501,6 @@ public:
             finished_results.erase(finished_order.front());
             finished_order.pop_front();
         }
-        play(event == "wr" ? "finish_wr" : "finish_pb");
         announce(event, id);
         duck_music(.3f, 2.5);
     }
@@ -748,6 +748,17 @@ public:
             voice.positional = positional;
         }
         if (!def.layer.empty() && def.layer != id) play(def.layer, gain, rate, pan, positional);
+    }
+
+    // Whether the finish card picks the sound of a finish (your own runs), or every finish has the plain one (replays).
+    bool card_plays_finish = false;
+
+    // Lets every sound go quiet whose id `which` picks.
+    template <class Which>
+    void cut(Which &&which) {
+        Lock lock(stream);
+        for (auto &voice : voices)
+            if (voice.samples && !voice.loop && which(std::string_view(voice.id))) soften_voice(voice, 0);
     }
 
     // Turns down the `id` that just started, to `to` of its level: the landing as a chained jump goes off over it.
@@ -1020,7 +1031,7 @@ public:
         if (run.update_flags & 16) play(split_cue(split_delta));
         if (run.update_flags & 2) {
             duck_music(.3f, 1.2);
-            play("finish");
+            if (!card_plays_finish) play("finish");
         }
         const nlohmann::json *timeline = weapon_audio.is_array() && weapon.active < weapon_audio.size()
                                                          && weapon_audio[weapon.active].is_object()

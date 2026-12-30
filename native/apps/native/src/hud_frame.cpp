@@ -65,6 +65,7 @@ void HudFrame::draw() const {
         draw_layout_editor();
         return;
     }
+    if (prefs.hud) ResultView::draw_dark(hud, hud.result, result_frame());
     draw_status(shown, weapon);
     draw_diagnostics();
     draw_playback();
@@ -83,9 +84,7 @@ void HudFrame::draw_layout_editor() const {
 }
 
 void HudFrame::draw_status(const BhCmd &shown, const BhWeaponReport &weapon) const {
-    // The strafe trainer steps aside while the end card is up, as on the website: the card covers its place.
-    const double seconds = double(SDL_GetTicksNS()) / nanoseconds_per_second;
-    const bool trainer_shown = prefs.strafe_trainer && !hud.result.visible(seconds);
+    hud.set_result_up(prefs.hud && hud.result.visible(result_frame().now));
     hud.draw(
             width,
             height,
@@ -102,7 +101,7 @@ void HudFrame::draw_status(const BhCmd &shown, const BhWeaponReport &weapon) con
             weapon,
             prefs.jump_stats ? hud.ssj_line() : std::string_view(),
             feedback.ssj_gain,
-            trainer_shown ? feedback.strafe_reading : std::nullopt,
+            prefs.strafe_trainer ? feedback.strafe_reading : std::nullopt,
             prefs.strafe_trainer_hints,
             &hud_layout,
             prefs.hud_scale,
@@ -255,6 +254,14 @@ bool HudFrame::fill_band(BandContent &band, double epoch) const {
     return fill_race_band(band, room_modes.display()) || fill_room_race_band(band, room_modes.room_race_display());
 }
 
+ResultFrame HudFrame::result_frame() const {
+    return {.width = width,
+            .height = height,
+            .percent = prefs.hud_scale,
+            .now = double(SDL_GetTicksNS()) / nanoseconds_per_second,
+            .plain = prefs.potato};
+}
+
 void HudFrame::draw_notifications() const {
     const float percent = prefs.hud_scale;
     const double seconds = double(SDL_GetTicksNS()) / nanoseconds_per_second, epoch = epoch_ms();
@@ -265,8 +272,10 @@ void HudFrame::draw_notifications() const {
         RaceContent race;
         fill_race_screen(race, epoch);
         race_bottom = race_result_bottom(race, geometry.height);
-        draw_result(hud, width, height, percent, hud.result, seconds, race_bottom);
-        card_bottom = result_bottom(geometry, hud.result, seconds, race_bottom);
+        ResultFrame card = result_frame();
+        card.below = race_bottom;
+        hud.result_card.draw(hud, hud.result, card);
+        card_bottom = hud.result_card.bottom(hud.result, card);
         hud.notices.draw(hud, {width, height, percent, seconds, race_bottom, card_bottom}, hud.toasts);
         // A record's band takes the race line's place while the end card is up.
         if (card_bottom > 0 && hud.bands.record_up()) race.line_count = 0;
@@ -274,6 +283,7 @@ void HudFrame::draw_notifications() const {
         SpectatorBar bar = spectator_bar;
         bar.seconds = steady_seconds;
         hud.spectator_bar.draw(hud, width, height, percent, bar);
+        draw_corner_pops(hud, width, height, percent, seconds, ResultView::card_box(geometry, card_bottom));
     }
     BandContent band;
     const bool band_up = fill_band(band, epoch);

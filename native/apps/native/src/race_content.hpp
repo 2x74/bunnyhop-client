@@ -12,7 +12,7 @@ namespace native {
 enum class RaceInk { text, dim };
 
 struct RacePiece {
-    HudLabel<128> text;
+    HudLabel<128> text = {};
     RaceInk ink = RaceInk::text;
     bool strong = false;
     // The race clock: bigger, and as wide as it gets.

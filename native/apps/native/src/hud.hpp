@@ -23,7 +23,9 @@
 #include "movement_hud.hpp"
 #include "hud_trainer.hpp"
 #include "crosshair_shape.hpp"
-#include "hud_result.hpp"
+#include "result_pops.hpp"
+#include "result_view.hpp"
+#include "medal_sheet.hpp"
 #include "hud_readouts.hpp"
 #include "toasts.hpp"
 #include "toasts_view.hpp"
@@ -46,6 +48,7 @@ class NativeHud {
     UiAvatars avatars_;
     uint64_t own_avatar_ = 0;
     GLuint marks_texture_ = 0;
+    GLuint medals_texture_ = 0;
     native::NameFontSheet name_fonts_;
     ScoreboardView scoreboard_;
     // Between frame_begin() and frame_end() every overlay joins one draw.
@@ -74,6 +77,16 @@ class NativeHud {
     float keys_yaw_ = 0;
     bool have_keys_yaw_ = false;
     bool hidden_ = false;
+    // The finish card is up: it says what these elements say (web style.css #hud.result).
+    bool result_up_ = false;
+    static constexpr auto result_says_ = [] {
+        std::array<bool, native::hud_ids.size()> says{};
+        for (const std::string_view id :
+             {"timer", "status", "splits", "split", "runStats", "stats", "stage", "sync", "strafeTrainer"})
+            for (size_t i = 0; i < says.size(); ++i)
+                says[i] = says[i] || native::hud_ids[i] == id;
+        return says;
+    }();
     float element_shift_x_ = 0;
     float element_shift_y_ = 0;
 
@@ -100,6 +113,7 @@ class NativeHud {
             element_scale = place->scale;
         }
         if (hidden_ && (!prefs_.hidden_speed_keys || (id != "speed" && id != "keys"))) element_visible = false;
+        if (result_up_ && result_says_[index]) element_visible = false;
         const auto &style = element_styles_[index];
         element_alpha = style.opacity;
         element_color = style.color;
@@ -406,6 +420,8 @@ public:
     const native::HudPreferences &preferences() const { return prefs_; }
 
     native::HudResult result;
+    native::ResultView result_card;
+    native::ResultPops pops;
     native::Toasts toasts;
     native::ToastsView notices;
     native::MenuView menu;
@@ -925,6 +941,49 @@ public:
 
     UiAvatars &avatars() { return avatars_; }
 
+    // A map medal, the outline of one still to earn, or the record's crown, turned clockwise about the box's middle.
+    // The box is the website's 24-unit drawing; a crown shares its carrot's box.
+    void overlay_medal(const UiRect &box, native::MedalPicture picture, float radians = 0, float opacity = 1) {
+        if (!medals_texture_) return;
+        constexpr float margin = (native::medal_sheet::cell_per_drawing - 1) / 2;
+        canvas_.medal(in_pixels(box.inset(-margin * box.width)), unsigned(picture), radians, opacity);
+    }
+
+    void overlay_shard(float x, float y, float length, float width, float radians, const Color &color) {
+        canvas_.shard(x * scale, y * scale, length * scale, width * scale, radians, color);
+    }
+
+    // Light around the middle of `box`: `middle`, `second` at `stop` of the way out, nothing at the edge.
+    void overlay_glow(const UiRect &box, const Color &middle, const Color &second, float stop) {
+        canvas_.glow(in_pixels(box), middle, second, stop);
+    }
+
+    void overlay_rays(const UiRect &box, float radians, float apart, float width, const Color &color) {
+        canvas_.rays(in_pixels(box), radians, apart, width, color);
+    }
+
+    // `radius` is the ring's outer edge.
+    void overlay_ring(float x, float y, float radius, float thickness, const Color &color) {
+        if (color[3] <= 0) return;
+        canvas_.ring(x * scale, y * scale, (radius - thickness / 2) * scale, thickness * scale, 0, 1, color);
+    }
+
+    // Part of a ring about a point, clockwise from the top, in turns.
+    void overlay_arc(float x, float y, float radius, float thickness, float from, float to, const Color &color) {
+        if (color[3] <= 0) return;
+        canvas_.ring(x * scale, y * scale, (radius - thickness / 2) * scale, thickness * scale, from, to, color);
+    }
+
+    // The whole screen behind everything drawn after it.
+    void overlay_dim(const Color &color) { canvas_.rect({0, 0, 1e5f, 1e5f}, color); }
+
+    // As overlay_label, each point of the line in `ink(0 to 1 along it)`.
+    template <class Ink>
+    float overlay_inked(float x, float baseline, std::string_view value, const UiLabel &label, const Ink &ink) {
+        const float left = aligned(x, value, label);
+        return text_.draw_ink(left, baseline * scale, value, label_style(label), label.shadow, ink) / scale;
+    }
+
     // A picture from the menu page (ui/avatar-feed.ts). One that is broken is left out: the stand-in stays.
     void receive_avatar(const native::Json &message) {
         const auto key = native::avatar_key(native::json_text(message, "name", native::avatar_name_max_bytes));
@@ -1077,9 +1136,15 @@ public:
         name_fonts_ = native::load_name_font_sheet(assets / "name-fonts.json");
         if (!name_fonts_.em) std::cerr << "HUD name fonts are missing: supporters' names use the default font\n";
         canvas_.set_picture(UiPicture::marks, marks_texture_);
+        medals_texture_ = native::upload_medal_sheet(gl, native::load_medal_sheet(assets / "medals.bin.z"));
+        if (!medals_texture_) std::cerr << "Medal drawings are missing: the finish card shows none\n";
+        canvas_.set_picture(UiPicture::medals, medals_texture_);
     }
 
-    ~NativeHud() { gl.DeleteTextures(1, &marks_texture_); }
+    ~NativeHud() {
+        gl.DeleteTextures(1, &marks_texture_);
+        gl.DeleteTextures(1, &medals_texture_);
+    }
 
     // Where each element goes: element id -> {x, y} in percent of the screen.
     // An element that isn't listed stays at its built-in place (see draw()).
@@ -1224,6 +1289,9 @@ public:
     const native::HudRect &layout_box(std::string_view id) const { return layout_boxes_[native::hud_index(id)]; }
 
     std::array<float, 2> layout_size(std::string_view id) const { return element_size(id); }
+
+    // Whether the finish card is up in the next draw().
+    void set_result_up(bool up) { result_up_ = up; }
 
     // The layout editor's view: every element drawn, the hidden ones faint.
     void set_editing(bool on) { editing_ = on; }

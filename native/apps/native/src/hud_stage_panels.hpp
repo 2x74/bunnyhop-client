@@ -2,6 +2,7 @@
 // The panels a clip's script brings up over play: numbered menus, a vote, a race, notices. Each event of the script
 // changes what a player would see, as the menu page or the room would.
 #include "hud.hpp"
+#include "hud_result_fixture.hpp"
 #include "room_modes.hpp"
 #include "room_state.hpp"
 #include "spectate.hpp"
@@ -24,6 +25,9 @@ class StagePanels {
     RoomModes modes_;
     HudLabel<96> watching_;
     std::vector<std::string> talking_;
+    uint64_t attempt_ = 0;
+    bool plain_ = false;
+    ResultPops::Gate pops_ = ResultPops::Gate::no;
 
     bool fill_menu(MenuContent &content, double epoch_ms) const {
         if (guns_.open)
@@ -48,6 +52,7 @@ public:
         if (event.contains("record")) hud.receive_record(event["record"]);
         if (event.contains("watching")) watching_.assign(event["watching"].get_ref<const std::string &>());
         if (event.contains("talking")) talking_ = event["talking"];
+        finish_event(hud, event, now);
         if (event.contains("vote")) {
             room_->vote = event["vote"];
             room_->refresh_vote();
@@ -58,6 +63,13 @@ public:
             hud.menu.press(event["digit"]);
             guns_.key(event["digit"], {});
         }
+    }
+
+    // What goes behind the rest of the HUD.
+    void draw_under(NativeHud &hud, int width, int height, float percent, double now) const {
+        const ResultFrame frame = card(width, height, percent, now);
+        ResultView::draw_dark(hud, hud.result, frame);
+        hud.set_result_up(hud.result.visible(now));
     }
 
     void draw(NativeHud &hud, int width, int height, float percent, double now, double epoch_ms) {
@@ -72,17 +84,63 @@ public:
         else
             fill_race(race, duel, epoch_ms, "00:03.1");
         const float race_bottom = race_result_bottom(race, geometry.height);
-        hud.notices.draw(hud, {width, height, percent, now, race_bottom}, hud.toasts);
-        hud.race.draw(hud, {width, height, percent, now}, race);
+        ResultFrame frame = card(width, height, percent, now);
+        frame.below = race_bottom;
+        hud.result_card.draw(hud, hud.result, frame);
+        const float card_bottom = hud.result_card.bottom(hud.result, frame);
+        hud.notices.draw(hud, {width, height, percent, now, race_bottom, card_bottom}, hud.toasts);
+        hud.race.draw(hud, {width, height, percent, now, card_bottom}, race);
+        hud.pops.step(now, pops_, [](std::string_view, float, float) {});
+        draw_corner_pops(hud, width, height, percent, now, ResultView::card_box(geometry, card_bottom));
         BandContent band;
         const bool band_up = room_->fill_change(band, epoch_ms) || fill_race_band(band, duel)
                              || fill_room_race_band(band, modes_.room_race_display());
-        hud.bands.draw(hud, {width, height, percent, now, race_bottom}, band_up ? &band : nullptr);
+        hud.bands.draw(hud, {width, height, percent, now, race_bottom, card_bottom}, band_up ? &band : nullptr);
         draw_spectating(hud, width, height, percent, now);
         draw_talkers(hud, width, height, percent, now);
     }
 
 private:
+    // A finish and what the menu says about it: {"finish": {"seconds", "best", "record", "times", "mine"}}, then
+    // "verdict", "earned", "next" and "pops" as the menu page sends them, and "restart".
+    void finish_event(NativeHud &hud, const Json &event, double now) {
+        if (const auto found = event.find("finish"); found != event.end()) {
+            ResultRun run = sample_run(++attempt_);
+            run.seconds = found->value("seconds", run.seconds);
+            run.best = found->value("best", *run.best);
+            if (*run.best <= 0) run.best.reset();
+            run.record = found->value("record", *run.record);
+            run.medals->mine = medal_named(json_text(*found, "mine"));
+            run.medals->times.ms = found->value("times", run.medals->times.ms);
+            if (!found->value("medals", true)) run.medals.reset();
+            run.timer = hud.drawn_bounds("timer");
+            hud.result.restart_bind("KeyR");
+            hud.result.finish(run, now, hud.motion().reduced);
+            plain_ = found->value("plain", false);
+            pops_ = ResultPops::Gate::no;
+        }
+        const auto sent = [&](const char *key) {
+            Json message = event.value(key, Json::object());
+            message["generation"] = attempt_;
+            return message;
+        };
+        if (event.contains("verdict")) hud.result.service(sent("verdict"), now);
+        if (event.contains("earned")) hud.result.message("runEarned", sent("earned"), now);
+        if (event.contains("next")) hud.result.message("runNext", sent("next"), now);
+        if (event.contains("pops")) {
+            hud.pops.receive({{"pops", event["pops"]}});
+            pops_ = ResultPops::Gate::result;
+        }
+        if (event.value("restart", false)) {
+            hud.result.reset();
+            pops_ = ResultPops::Gate::no;
+        }
+    }
+
+    ResultFrame card(int width, int height, float percent, double now) const {
+        return {.width = width, .height = height, .percent = percent, .now = now, .plain = plain_};
+    }
+
     void draw_spectating(NativeHud &hud, int width, int height, float percent, double now) const {
         SpectatorBar bar;
         bar.shown = !watching_.empty();

@@ -449,6 +449,7 @@ void clip(native::Gl &gl, native::NativeHud &hud, Backdrop &backdrop, int width,
         }
         backdrop.draw();
         hud.frame_begin(width, height, 20 + at, spec.value("reducedMotion", false));
+        panels.draw_under(hud, width, height, percent, 20 + at);
         stage.play(20 + at, true);
         stage.draw_chat(chat_events.empty() ? 2 : 20 + at, percent);
         stage.scoreboard(20 + at, epoch_ms + at * 1000, at >= open_at && at < close_at, percent);
