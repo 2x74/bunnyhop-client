@@ -23,7 +23,7 @@ if (values["prebuilt-resources"]) {
     "target/native-assets/tp-inspects.json",
     "target/native-assets/avatar.json",
     "target/native-assets/audio.json",
-    "target/native-assets/hud.rgba",
+    "target/native-assets/ui-font.bin",
     "target/native-assets/hud-glyphs.json",
     "target/native-assets/name-fonts.json",
     "target/native-assets/tutorial.json",

@@ -49,7 +49,7 @@ for fixture in "${fixtures[@]}"; do
   if [[ ! -s $maps_dir/$map ]]; then echo "Missing fixture BSP: $maps_dir/$map" >&2; exit 2; fi
 done
 if [[ $with_client == 1 ]]; then
-  for asset in hud.rgba viewmodels.json viewmodels.bin.z cosmetic-vertex-pars.glsl cosmetic-vertex-main.glsl cosmetic-fragment-pars.glsl cosmetic-fragment-albedo.glsl cosmetic-fragment-light.glsl tutorial.json; do
+  for asset in ui-font.bin viewmodels.json viewmodels.bin.z cosmetic-vertex-pars.glsl cosmetic-vertex-main.glsl cosmetic-fragment-pars.glsl cosmetic-fragment-albedo.glsl cosmetic-fragment-light.glsl tutorial.json; do
     if [[ ! -s $repo_root/target/native-assets/$asset ]]; then
       echo "WITH_CLIENT=1 needs generated target/native-assets/$asset; run the native resource exporters first." >&2; exit 2
     fi

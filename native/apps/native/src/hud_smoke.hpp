@@ -1,6 +1,7 @@
 #pragma once
 #include "hud_result_fixture.hpp"
 #include "hud.hpp"
+#include "menu_backdrop.hpp"
 #include "hud_editor_layout.hpp"
 #include "look_menu.hpp"
 #include "room_state.hpp"

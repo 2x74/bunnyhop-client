@@ -5,14 +5,14 @@
 #include <map>
 #include <optional>
 #include <deque>
-#include <tuple>
+#include <utility>
 #include "settings.hpp"
 #include "strafe_trainer.hpp"
 #include "practice.hpp"
 #include "hud_geometry.hpp"
-#include "text_raster.hpp"
+#include "ui_motion.hpp"
+#include "ui_text.hpp"
 #include "hud_text.hpp"
-#include "name_font_sheet.hpp"
 #include "native_chat.hpp"
 #include "hud_theme.hpp"
 #include "movement_hud.hpp"
@@ -25,63 +25,19 @@
 
 namespace native {
 class NativeHud {
+    using Color = UiColor;
+
     Gl &gl;
-    GLuint program = 0, vao = 0, vbo = 0, atlas = 0;
-    GLint viewport_location = -1, font_location = -1;
-    GLuint glyph_atlas_ = 0;
+    UiCanvas canvas_;
+    // Measuring a line looks its letters up, which may draw them.
+    mutable UiText text_;
+    GLuint marks_texture_ = 0;
     native::NameFontSheet name_fonts_;
-    std::array<GLuint, native::name_font_ids.size()> name_font_textures_{};
-    std::vector<float> vertices;
-
-    struct Batch {
-        GLuint texture;
-        size_t first, count;
-    };
-
-    std::vector<Batch> batches;
-
-    struct Raster {
-        GLuint texture;
-        int width, height;
-        int pixels;
-        bool tabular;
-        uint64_t batch;
-        float origin_x, origin_y;
-        float advance;
-        float baseline;
-    };
-
-    // Shaped text is cached by its size in pixels, digit style and text; lookups take a view, so a hit copies nothing.
-    struct RasterKey {
-        int pixels;
-        bool tabular;
-        std::string text;
-    };
-
-    struct RasterKeyView {
-        int pixels;
-        bool tabular;
-        std::string_view text;
-    };
-
-    struct RasterKeyLess {
-        using is_transparent = void;
-
-        static std::tuple<int, bool, std::string_view> order(const RasterKey &key) {
-            return {key.pixels, key.tabular, key.text};
-        }
-
-        static std::tuple<int, bool, std::string_view> order(const RasterKeyView &key) {
-            return {key.pixels, key.tabular, key.text};
-        }
-
-        template <class Left, class Right>
-        bool operator()(const Left &left, const Right &right) const {
-            return order(left) < order(right);
-        }
-    };
-
-    std::map<RasterKey, Raster, RasterKeyLess> raster_cache;
+    // Between frame_begin() and frame_end() every overlay joins one draw.
+    bool frame_open_ = false;
+    UiClock clock_;
+    float frame_seconds_ = 0;
+    UiMotionPreference motion_;
 
     struct CaretEntry {
         std::string value;
@@ -122,86 +78,13 @@ class NativeHud {
 
     std::vector<ChatRow> chat_rows_;
     uint64_t chat_layout_hash_ = ~uint64_t(0);
-    GLuint current_texture = 0;
-    size_t raster_bytes = 0;
-    uint64_t raster_batch_ = 0;
-    uint64_t rasterizations_ = 0;
-
-    void begin_batch() {
-        vertices.clear();
-        batches.clear();
-        current_texture = atlas;
-        ++raster_batch_;
-    }
-
-    bool evict_raster() {
-        const auto stale = std::min_element(raster_cache.begin(), raster_cache.end(), [](const auto &a, const auto &b) {
-            return a.second.batch < b.second.batch;
-        });
-        if (stale == raster_cache.end() || stale->second.batch == raster_batch_) return false;
-        raster_bytes -= size_t(stale->second.width) * stale->second.height * 4;
-        gl.DeleteTextures(1, &stale->second.texture);
-        raster_cache.erase(stale);
-        return true;
-    }
-
-    const Raster *raster(std::string_view value, float size, bool tabular = false) {
-        if (value.empty()) return nullptr;
-        const int pixels = std::max(1, int(std::round(size * shaped_em_per_size * scale * element_scale)));
-        const auto cached = raster_cache.find(RasterKeyView{pixels, tabular, value});
-        if (cached != raster_cache.end()) {
-            cached->second.batch = raster_batch_;
-            return &cached->second;
-        }
-        if (raster_cache.size() >= 256 && !evict_raster()) return nullptr;
-        ++rasterizations_;
-        const auto bitmap = native::raster_text(std::string(value), float(pixels), tabular);
-        if (bitmap.width <= 0 || bitmap.height <= 0 || bitmap.rgba.size() != size_t(bitmap.width) * bitmap.height * 4)
-            return nullptr;
-        constexpr size_t raster_limit_bytes = 16u * 1024 * 1024;
-        while (raster_bytes + bitmap.rgba.size() > raster_limit_bytes) {
-            if (!evict_raster()) return nullptr;
-        }
-        raster_bytes += bitmap.rgba.size();
-        Raster result{
-                0,
-                bitmap.width,
-                bitmap.height,
-                pixels,
-                tabular,
-                raster_batch_,
-                bitmap.origin_x,
-                bitmap.origin_y,
-                bitmap.advance,
-                bitmap.baseline
-        };
-        gl.GenTextures(1, &result.texture);
-        gl.BindTexture(GL_TEXTURE_2D, result.texture);
-        gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
-        gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-        gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-        gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-        gl.PixelStorei(GL_UNPACK_ALIGNMENT, 1);
-        gl.TexImage2D(
-                GL_TEXTURE_2D,
-                0,
-                GL_RGBA8,
-                bitmap.width,
-                bitmap.height,
-                0,
-                GL_RGBA,
-                GL_UNSIGNED_BYTE,
-                bitmap.rgba.data()
-        );
-        return &raster_cache.emplace(RasterKey{pixels, tabular, std::string(value)}, result).first->second;
-    }
 
     const std::vector<native::TextCaret> &carets(const std::string &value, float pixels) {
         for (const auto &entry : caret_cache) {
             if (entry.pixels == int(pixels) && entry.value == value) return entry.carets;
         }
         if (caret_cache.size() == 512) caret_cache.erase(caret_cache.begin());
-        caret_cache.push_back({value, int(pixels), native::text_carets(value, pixels)});
+        caret_cache.push_back({value, int(pixels), text_.carets(value, chat_style(int(pixels)))});
         return caret_cache.back().carets;
     }
 
@@ -211,7 +94,9 @@ class NativeHud {
                 return entry.ranges;
         }
         if (range_cache.size() == 1024) range_cache.erase(range_cache.begin());
-        range_cache.push_back({value, int(pixels), begin, end, native::text_range_boxes(value, pixels, begin, end)});
+        range_cache.push_back(
+                {value, int(pixels), begin, end, text_.ranges(value, chat_style(int(pixels)), begin, end)}
+        );
         return range_cache.back().ranges;
     }
 
@@ -220,27 +105,23 @@ class NativeHud {
     std::string chat_input_identity_;
     float chat_input_left_ = 0, chat_input_top_ = 0, chat_input_width_ = 0, chat_input_height_ = 0;
 
-    void
-    shaped(float x,
-           float y,
-           std::string_view value,
-           float size,
-           std::array<float, 4> color,
-           float from = 0,
-           float until = 1e9f,
-           bool tabular = false) {
-        const auto *glyphs = raster(value, size, tabular);
-        if (!glyphs) {
-            text(x, y, value, size, color);
-            return;
-        }
-        const float ratio = scale * element_scale;
-        const float width = glyphs->width / ratio, height = glyphs->height / ratio;
-        const float left = std::clamp(from, 0.f, width), right = std::clamp(until, 0.f, width);
-        if (right <= left) return;
-        current_texture = glyphs->texture;
-        quad(x + left, y, right - left, height, left / width, 0, (right - left) / width, 1, color);
-        current_texture = atlas;
+    static UiTextStyle chat_style(int pixels) { return {pixels, UiWeight::body, false}; }
+
+    // A chat line, or the part of it between `from` and `until` (HUD units from its start).
+    void shaped(float x, float y, std::string_view value, float size, Color color, float from = 0, float until = 1e9f) {
+        if (!element_visible || until <= from) return;
+        const int pixels = std::max(1, int(std::round(size * shaped_em_per_size * ratio())));
+        const float left = std::round(element_x(x) * scale);
+        const float top = element_y(y) * scale;
+        const float height = size * chat_line_per_size * ratio();
+        const bool clipped = from > 0 || until < 1e9f;
+        if (clipped)
+            canvas_.push_clip({std::round(left + from * ratio()), top, std::round((until - from) * ratio()), height});
+        color[3] *= element_alpha;
+        const float width =
+                text_.draw(left, top + size * chat_baseline_per_size * ratio(), value, chat_style(pixels), color);
+        if (clipped) canvas_.pop_clip();
+        note_drawn(left / scale, top / scale, width / scale, height / scale);
     }
 
     float scale = 1;
@@ -292,7 +173,6 @@ class NativeHud {
         drawn_index_ = untracked_element;
     }
 
-    using Color = std::array<float, 4>;
     // The HUD's own colours; Custom CSS may replace them (set_theme).
     static constexpr Color kCream{.94f, .91f, .86f, 1};
     static constexpr Color kAmber{1, .71f, .24f, 1};
@@ -344,32 +224,19 @@ class NativeHud {
         box.height = box_bottom - box.y;
     }
 
-    void quad(float x, float y, float w, float h, float u, float v, float uw, float vh, Color c) {
+    // HUD units to screen pixels at the current element's scale.
+    float ratio() const { return scale * element_scale; }
+
+    void rect(float x, float y, float w, float h, Color c) {
         if (!element_visible) return;
         c[3] *= element_alpha;
         x = element_x(x);
         y = element_y(y);
         w *= element_scale;
         h *= element_scale;
-        const float points[6][4] = {
-                {x, y, u, v},
-                {x + w, y, u + uw, v},
-                {x + w, y + h, u + uw, v + vh},
-                {x, y, u, v},
-                {x + w, y + h, u + uw, v + vh},
-                {x, y + h, u, v + vh}
-        };
         note_drawn(x, y, w, h);
-        if (batches.empty() || batches.back().texture != current_texture)
-            batches.push_back({current_texture, vertices.size() / 8, 0});
-        batches.back().count += 6;
-        for (const auto &p : points)
-            vertices.insert(vertices.end(), {p[0] * scale, p[1] * scale, p[2], p[3], c[0], c[1], c[2], c[3]});
+        canvas_.rect({x * scale, y * scale, w * scale, h * scale}, c);
     }
-
-    // u = -2 marks a solid fill. The shader tests u < -1 so a text quad whose u lands a hair below 0 at its left edge
-    // still samples the texture.
-    void rect(float x, float y, float w, float h, Color c) { quad(x, y, w, h, -2, -2, 0, 0, c); }
 
     // A solid four-cornered shape with a colour per corner, in element units: the Gauge's arcs and needle.
     void solid_quad(const std::array<native::HudPoint, 4> &points, const std::array<Color, 4> &colors) {
@@ -384,16 +251,12 @@ class NativeHud {
             bottom = std::max(bottom, placed[i][1]);
         }
         note_drawn(left, top, right - left, bottom - top);
-        if (batches.empty() || batches.back().texture != current_texture)
-            batches.push_back({current_texture, vertices.size() / 8, 0});
-        batches.back().count += 6;
-        for (const size_t i : {0, 1, 2, 0, 2, 3}) {
-            const auto &c = colors[i];
-            vertices.insert(
-                    vertices.end(),
-                    {placed[i][0] * scale, placed[i][1] * scale, -2, -2, c[0], c[1], c[2], c[3] * element_alpha}
-            );
+        std::array<UiColor, 4> inks = colors;
+        for (size_t i = 0; i < placed.size(); ++i) {
+            placed[i] = {placed[i][0] * scale, placed[i][1] * scale};
+            inks[i][3] *= element_alpha;
         }
+        canvas_.solid(placed, inks);
     }
 
     static constexpr Color text_shadow{0, 0, 0, .85f};
@@ -402,113 +265,40 @@ class NativeHud {
 
     Color faded_shadow() const { return {0, 0, 0, text_shadow[3] * text_fade_}; }
 
-    // System-shaped text is rasterized with an em of 1.3 times its size.
+    // Chat's letters are 1.3 times its text size, on lines tall enough for every script.
     static constexpr float shaped_em_per_size = 1.3f;
-    static constexpr float atlas_advance_per_size = .6f;
-    static constexpr float atlas_height_per_size = 1.3f;
-    // export-presentation.ts draws the HUD font with its baseline 42 px down each 52 px cell.
-    static constexpr float atlas_baseline_per_size = atlas_height_per_size * 42 / 52;
-    static constexpr unsigned atlas_columns = 16;
-    static constexpr float atlas_cell_u = 1.f / atlas_columns;
-    static constexpr float atlas_cell_v = 1.f / 6;
-    native::HudLabel<512> folded_;
+    static constexpr float chat_line_per_size = 2;
+    static constexpr float chat_baseline_per_size = 1.4f;
+    // A line of text is 1.3 times its size tall, with its baseline this far down.
+    static constexpr float line_height_per_size = 1.3f;
+    static constexpr float baseline_per_size = line_height_per_size * 42 / 52;
 
-    // A few marks the menu and server use, folded so a line keeps the bitmap font.
-    static std::string_view ascii_fold(std::string_view bytes) {
-        if (bytes == "\xC2\xB7") return "|";
-        if (bytes == "\xE2\x80\x94" || bytes == "\xE2\x80\x93" || bytes == "\xE2\x88\x92") return "-";
-        if (bytes == "\xE2\x80\xA6") return "...";
-        if (bytes == "\xC3\x97") return "x";
-        if (bytes == "\xE2\x80\x98" || bytes == "\xE2\x80\x99") return "'";
-        if (bytes == "\xE2\x80\x9C" || bytes == "\xE2\x80\x9D") return "\"";
-        return {};
-    }
-
-    // v0.5.1's HUD font: printable ASCII from the JetBrains Mono atlas (hud.rgba). It never rasterizes, so a timer
-    // or speed that changes every frame costs no font work. Returns false for text only the system font can shape.
-    bool fold_to_atlas(std::string_view value) {
-        folded_.assign("");
-        if (value.size() >= sizeof(folded_.bytes)) return false;
-        for (size_t i = 0; i < value.size();) {
-            const auto byte = uint8_t(value[i]);
-            if (byte >= ' ' && byte <= '~') {
-                folded_.append(value.substr(i, 1));
-                ++i;
-                continue;
-            }
-            const size_t length = byte >= 0xF0 ? 4 : byte >= 0xE0 ? 3 : byte >= 0xC0 ? 2 : 1;
-            const auto fold = ascii_fold(value.substr(i, length));
-            if (fold.empty()) return false;
-            folded_.append(fold);
-            i += length;
-        }
-        return true;
-    }
-
-    void atlas_text(float x, float y, std::string_view value, float size, Color color) {
-        const float advance = size * atlas_advance_per_size;
-        const float height = size * atlas_height_per_size;
-        // A glyph's cell is wider than its advance; the text's box is what it inks, shadow included.
-        if (element_visible)
-            note_drawn(
-                    element_x(x),
-                    element_y(y),
-                    (float(value.size()) * advance + 1) * element_scale,
-                    (height + 1) * element_scale
-            );
-        noting_drawn_ = false;
-        for (const char character : value) {
-            const unsigned index = unsigned(character) - ' ';
-            const float u = float(index % atlas_columns) * atlas_cell_u;
-            const float v = float(index / atlas_columns) * atlas_cell_v;
-            quad(x + 1, y + 1, size, height, u, v, atlas_cell_u, atlas_cell_v, faded_shadow());
-            quad(x, y, size, height, u, v, atlas_cell_u, atlas_cell_v, color);
-            x += advance;
-        }
-        noting_drawn_ = true;
-    }
-
-    // Text that needs the system font (other scripts, emoji) as one shaped raster, or one '?' per code point when
-    // no platform font can draw it.
-    void shaped_text(float x, float y, std::string_view value, float size, Color color, bool center) {
-        if (const auto *glyphs = raster(value, size, true)) {
-            const float ratio = scale * element_scale;
-            const float width = glyphs->width / ratio, height = glyphs->height / ratio;
-            if (center) x -= width * .5f;
-            current_texture = glyphs->texture;
-            quad(x + 1, y + 1, width, height, 0, 0, 1, 1, faded_shadow());
-            quad(x, y, width, height, 0, 0, 1, 1, color);
-            current_texture = atlas;
-            return;
-        }
-        size_t points = 0;
-        for (const char byte : value) {
-            if ((uint8_t(byte) & 0xc0) != 0x80) ++points;
-        }
-        folded_.assign("");
-        for (size_t i = 0; i < points && i + 1 < sizeof(folded_.bytes); ++i)
-            folded_.append("?");
-        const float width = float(folded_.view().size()) * size * atlas_advance_per_size;
-        atlas_text(center ? x - width / 2 : x, y, folded_.view(), size, color);
+    UiTextStyle hud_style(float size) const {
+        return {std::max(1, int(std::round(size * ratio()))), UiWeight::strong, true};
     }
 
     // How wide text() draws `value`, in HUD units at the current element scale.
-    float text_width(std::string_view value, float size) {
-        if (fold_to_atlas(value)) return float(folded_.view().size()) * size * atlas_advance_per_size;
-        const auto *glyphs = raster(value, size, true);
-        return glyphs ? glyphs->width / (scale * element_scale) : float(value.size()) * size * atlas_advance_per_size;
+    float text_width(std::string_view value, float size) const { return text_.width(value, hud_style(size)) / ratio(); }
+
+    // Text starts on a whole pixel, so a value keeps its letters' shapes wherever its element sits.
+    template <class Ink>
+    void inked_text(float x, float y, std::string_view value, float size, bool center, const Ink &ink) {
+        if (!element_visible || value.empty()) return;
+        const auto style = hud_style(size);
+        float left = element_x(x) * scale;
+        if (center) left -= text_.width(value, style) / 2;
+        left = std::round(left);
+        const float top = element_y(y) * scale;
+        const float width = text_.draw_ink(
+                left, top + size * baseline_per_size * ratio(), value, style, faded_shadow()[3] * element_alpha, ink
+        );
+        note_drawn(left / scale, top / scale, width / scale, size * line_height_per_size * element_scale);
     }
 
     void text(float x, float y, std::string_view value, float size, Color color, bool center = false) {
-        if (!element_visible) return;
         color = themed_text(color);
-        if (!fold_to_atlas(value)) {
-            shaped_text(x, y, value, size, color, center);
-            return;
-        }
-        const auto ascii = folded_.view();
-        if (center) x -= float(ascii.size()) * size * atlas_advance_per_size * .5f;
-        atlas_text(x, y, ascii, size, color);
+        color[3] *= element_alpha;
+        inked_text(x, y, value, size, center, [&](float) { return color; });
     }
 
     void prepare_glyph_atlas(const std::vector<native::SheetGlyph> &sheet) {
@@ -545,8 +335,8 @@ class NativeHud {
                 std::copy_n(glyph.rgba.data() + y * row_bytes, row_bytes, pixels.data() + to);
             }
         }
-        gl.GenTextures(1, &glyph_atlas_);
-        gl.BindTexture(GL_TEXTURE_2D, glyph_atlas_);
+        gl.GenTextures(1, &marks_texture_);
+        gl.BindTexture(GL_TEXTURE_2D, marks_texture_);
         gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
         gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
         gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
@@ -564,30 +354,8 @@ class NativeHud {
         );
     }
 
-    // Each loaded name font's atlas as a texture of white letters; the sheet keeps only the letter boxes.
-    void prepare_name_fonts() {
-        for (size_t i = 0; i < name_fonts_.faces.size(); ++i) {
-            auto &face = name_fonts_.faces[i];
-            if (!face.loaded()) continue;
-            std::vector<uint8_t> rgba(face.alpha.size() * 4, 255);
-            for (size_t pixel = 0; pixel < face.alpha.size(); ++pixel)
-                rgba[pixel * 4 + 3] = face.alpha[pixel];
-            face.alpha = {};
-            gl.GenTextures(1, &name_font_textures_[i]);
-            gl.BindTexture(GL_TEXTURE_2D, name_font_textures_[i]);
-            gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
-            gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-            gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-            gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-            gl.TexImage2D(
-                    GL_TEXTURE_2D, 0, GL_RGBA8, face.width, face.height, 0, GL_RGBA, GL_UNSIGNED_BYTE, rgba.data()
-            );
-        }
-    }
-
     struct FaceName {
         const native::NameFontFace *face;
-        GLuint texture;
         native::NameFontFit fit;
     };
 
@@ -598,7 +366,7 @@ class NativeHud {
         if (!face) return std::nullopt;
         const auto fit = native::fit_name_font(*face, name_fonts_.em, value, em, widest);
         if (!fit) return std::nullopt;
-        return FaceName{face, name_font_textures_[size_t(font) - 1], *fit};
+        return FaceName{face, *fit};
     }
 
     // The HUD font's em is the text size.
@@ -607,10 +375,12 @@ class NativeHud {
         return face_name(value, look.font, size, text_width(value, size));
     }
 
+    // The halo of a glowing name: its own colour, wide and faint, under the letters.
+    static constexpr float glow_alpha = .25f;
     static constexpr std::array<std::array<float, 2>, 4> glow_offsets = {{{-1, 0}, {1, 0}, {0, -1}, {0, 1}}};
 
-    // Letter by letter from the font's atlas, from the pen at `x` on the `baseline`: the shadow, a glow's halo, then
-    // the name's colour or effect.
+    // Letter by letter from the font's sheet, from the pen at `x` on the `baseline`: a glow's halo, then the name's
+    // colour or effect.
     void draw_face_name(
             float x,
             float baseline,
@@ -621,46 +391,47 @@ class NativeHud {
             bool shadow
     ) {
         if (!element_visible) return;
-        current_texture = name.texture;
-        const auto letters = [&](float dx, float dy, const auto &ink) {
-            native::name_font_quads(*name.face, value, x + dx, baseline + dy, name.fit, [&](const auto &letter) {
-                quad(letter.x,
-                     letter.y,
-                     letter.width,
-                     letter.height,
-                     letter.u,
-                     letter.v,
-                     letter.u_width,
-                     letter.v_height,
-                     ink(letter.along));
-            });
+        const float left = std::round(element_x(x) * scale), line = element_y(baseline) * scale;
+        const float letter_scale = name.fit.scale * ratio();
+        const auto draw = [&](float dx, float dy, float shade, const auto &ink) {
+            text_.draw_name(left + dx, line + dy, value, *name.face, letter_scale, shade, ink);
         };
-        if (shadow) letters(1.f, 1.f, [](float) { return text_shadow; });
         if (look.effect == native::NameEffect::glow) {
             auto halo = look.color;
-            halo[3] *= .25f;
+            halo[3] *= glow_alpha * element_alpha;
             for (const auto &[dx, dy] : glow_offsets)
-                letters(dx, dy, [&](float) { return halo; });
+                draw(std::round(dx * ratio()), std::round(dy * ratio()), 0, [&](float) { return halo; });
         }
-        letters(0.f, 0.f, [&](float along) { return themed_text(native::name_ink(look, along, seconds)); });
-        current_texture = atlas;
+        draw(0, 0, shadow ? faded_shadow()[3] * element_alpha : 0, [&](float along) {
+            auto ink = themed_text(native::name_ink(look, along, seconds));
+            ink[3] *= element_alpha;
+            return ink;
+        });
+        const float height = name.fit.scale * name_fonts_.em * line_height_per_size;
+        note_drawn(
+                left / scale, element_y(baseline - height * .8f), name.fit.width * element_scale, height * element_scale
+        );
     }
 
-    void glyph(float x, float y, unsigned index, float width, float height, Color color, bool colored = false) {
-        if (!index) return;
-        current_texture = glyph_atlas_;
+    void glyph(float x, float y, unsigned index, float width, float height, Color color) {
+        if (!index || !element_visible) return;
         const float u = float(index % native::hud_glyph_columns) / native::hud_glyph_columns;
         const float v = float(index / native::hud_glyph_columns) * native::hud_glyph_cell / native::hud_glyph_height;
-        quad(x,
-             y,
-             width,
-             height,
-             u,
-             v + (colored ? 3 : 0),
-             1.f / native::hud_glyph_columns,
-             float(native::hud_glyph_cell) / native::hud_glyph_height,
-             color);
-        current_texture = atlas;
+        color[3] *= element_alpha;
+        x = element_x(x);
+        y = element_y(y);
+        width *= element_scale;
+        height *= element_scale;
+        note_drawn(x, y, width, height);
+        canvas_.picture(
+                UiPicture::marks,
+                {x * scale, y * scale, width * scale, height * scale},
+                {u,
+                 v,
+                 u + 1.f / native::hud_glyph_columns,
+                 v + float(native::hud_glyph_cell) / native::hud_glyph_height},
+                color
+        );
     }
 
 public:
@@ -887,12 +658,30 @@ public:
             speed_history.pop_front();
     }
 
-    uint64_t rasterizations() const { return rasterizations_; }
+    // How often the system's font was asked to draw something. The HUD's own letters aren't counted.
+    uint64_t rasterizations() const { return text_.rasterizations(); }
 
-    // Gameplay and overlays use cached system-shaped sans text.
-    // Failed or unavailable platform fonts retain one fallback per code point.
+    // Between these two, everything joins one draw. `seconds` is any steady clock; `reduced_motion` has things fade
+    // where they would have moved.
+    void frame_begin(int width, int height, double seconds, bool reduced_motion) {
+        canvas_.begin(width, height);
+        frame_open_ = true;
+        frame_seconds_ = clock_.step(seconds);
+        motion_.reduced = reduced_motion;
+    }
+
+    void frame_end() {
+        frame_open_ = false;
+        canvas_.flush();
+    }
+
+    // The time since the last frame, for whatever moves.
+    float frame_seconds() const { return frame_seconds_; }
+
+    const UiMotionPreference &motion() const { return motion_; }
+
     void overlay_begin(int width, int height, float percent = 100) {
-        begin_batch();
+        if (!frame_open_) canvas_.begin(width, height);
         scale = native::HudGeometry(width, height, percent).scale;
         element_visible = true;
         element_scale = 1;
@@ -947,21 +736,15 @@ public:
         return std::array<float, 3>{at[0], at[1], placed_scale};
     }
 
-    // How wide overlay_text draws `value` (bitmap-font text is exact; shaped text is rasterized once to measure).
+    // How wide overlay_text draws `value`.
     float overlay_text_width(std::string_view value, float size) { return text_width(value, size); }
 
     void overlay_mark(float x, float y, native::NameMark mark, Color color) {
-        glyph(x,
-              y,
-              unsigned(mark) + 1,
-              18,
-              18,
-              mark == native::NameMark::crown ? color : Color{1, 1, 1, color[3]},
-              true);
+        glyph(x, y, unsigned(mark) + 1, 18, 18, mark == native::NameMark::crown ? color : Color{1, 1, 1, color[3]});
     }
 
     void overlay_flag(float x, float y, std::string_view country) {
-        glyph(x, y, native::flag_glyph(country), 22, 18, {1, 1, 1, 1}, true);
+        glyph(x, y, native::flag_glyph(country), 22, 18, {1, 1, 1, 1});
     }
 
     void overlay_avatar(float x, float y, unsigned /*slot*/, Color color) {
@@ -976,7 +759,7 @@ public:
 
     void overlay_badge(float x, float y, const native::NameBadge &badge, double seconds) {
         const unsigned cell = badge.sheet ? badge.sheet : unsigned(badge.glyph) + 1;
-        glyph(x, y, cell, 18, 18, native::name_badge_color(badge, seconds), true);
+        glyph(x, y, cell, 18, 18, native::name_badge_color(badge, seconds));
     }
 
     void overlay_badges(float x, float y, const native::NameAppearance &look, double seconds) {
@@ -1006,48 +789,26 @@ public:
     ) {
         if (const auto face = overlay_face_name(value, size, look)) {
             if (center) x -= face->fit.width / 2;
-            draw_face_name(x, y + size * atlas_baseline_per_size, value, *face, look, seconds, true);
+            draw_face_name(x, y + size * baseline_per_size, value, *face, look, seconds, true);
             overlay_badges(x + face->fit.width + 3, y, look, seconds);
             return;
         }
-        const float advance = size * atlas_advance_per_size;
-        const bool bitmap_font = fold_to_atlas(value);
-        const auto *bitmap = bitmap_font ? nullptr : raster(value, size, true);
         const float name_width = text_width(value, size);
         if (center) x -= name_width / 2;
         if (look.effect == native::NameEffect::glow) {
             auto halo = look.color;
-            halo[3] *= .25f;
-            text(x - 1, y, value, size, halo);
-            text(x + 1, y, value, size, halo);
-            text(x, y - 1, value, size, halo);
-            text(x, y + 1, value, size, halo);
+            halo[3] *= glow_alpha * element_alpha;
+            const float shadow = std::exchange(text_fade_, 0.f);
+            for (const auto &[dx, dy] : glow_offsets)
+                inked_text(x + dx, y + dy, value, size, false, [&](float) { return halo; });
+            text_fade_ = shadow;
         }
-        if (look.effect == native::NameEffect::plain || look.effect == native::NameEffect::glow) {
-            text(x, y, value, size, look.color);
-            x += name_width;
-        } else {
-            // A shaped name is clipped into slices to keep joining and ligatures; a bitmap one goes letter by letter.
-            if (bitmap) {
-                constexpr unsigned slices = 16;
-                for (unsigned i = 0; i < slices; ++i) {
-                    const float left = name_width * float(i) / slices;
-                    const float right = name_width * float(i + 1) / slices;
-                    shaped(x, y, value, size, native::name_ink(look, float(i) / slices, seconds), left, right, true);
-                }
-                x += name_width;
-            } else {
-                for (size_t i = 0; i < value.size(); ++i) {
-                    text(x,
-                         y,
-                         value.substr(i, 1),
-                         size,
-                         native::name_ink(look, float(i) / std::max(1.f, float(value.size() - 1)), seconds));
-                    x += advance;
-                }
-            }
-        }
-        overlay_badges(x + 3, y, look, seconds);
+        inked_text(x, y, value, size, false, [&](float along) {
+            auto ink = themed_text(native::name_ink(look, along, seconds));
+            ink[3] *= element_alpha;
+            return ink;
+        });
+        overlay_badges(x + name_width + 3, y, look, seconds);
     }
 
     // How wide overlay_name draws a name, without its marks.
@@ -1056,7 +817,7 @@ public:
         return text_width(value, size);
     }
 
-    void overlay_end(int width, int height) { flush(width, height); }
+    void overlay_end(int /*width*/, int /*height*/) { flush(); }
 
     void draw_overlay(
             int width,
@@ -1114,7 +875,7 @@ public:
                 text(25, y + 29, native::text_prefix(list, columns), 12, dim);
             }
         }
-        flush(width, height);
+        flush();
     }
 
     // At most 680 wide, and clear of the run column's widest lines (jump stats, the stage beside the timer).
@@ -1146,14 +907,13 @@ private:
             || row.name_begin >= row.name_end)
             return std::nullopt;
         const auto &boxes = ranges(row.text, pixels, row.name_begin - row.begin, row.name_end - row.begin);
-        const auto *shaped_row = raster(row.text, font);
-        if (boxes.empty() || !shaped_row || shaped_row->baseline <= 0) return std::nullopt;
+        if (boxes.empty()) return std::nullopt;
         const float left = boxes.front().x / scale;
         const float right = (boxes.back().x + boxes.back().width) / scale;
         const auto value = std::string_view(row.text).substr(row.name_begin - row.begin, row.name_end - row.name_begin);
         const auto name = face_name(value, look.font, font * shaped_em_per_size, right - left);
         if (!name) return std::nullopt;
-        return ChatFaceName{value, left, right, shaped_row->baseline / (scale * element_scale), *name};
+        return ChatFaceName{value, left, right, font * chat_baseline_per_size, *name};
     }
 
     // shaped() for a chat row, leaving out the place of a name drawn in its own font.
@@ -1307,12 +1067,14 @@ public:
                         std::string section = part.substr(used);
                         const auto bounds = native::grapheme_boundaries(section);
                         size_t take = section.size();
-                        if (const auto r = raster(section, font); r && r->width / scale > box - 28) {
+                        const auto fits = [&](std::string_view piece) {
+                            return text_.width(piece, chat_style(int(pixels))) / scale <= box - 28;
+                        };
+                        if (!fits(section)) {
                             size_t lo = 1, hi = bounds.size() - 1;
                             while (lo < hi) {
                                 const auto mid = (lo + hi + 1) / 2;
-                                const auto probe = raster(section.substr(0, bounds[mid]), font);
-                                if (probe && probe->width / scale <= box - 28)
+                                if (fits(std::string_view(section).substr(0, bounds[mid])))
                                     lo = mid;
                                 else
                                     hi = mid - 1;
@@ -1439,7 +1201,7 @@ public:
             const size_t cursor = editor ? editor->cursor : value.size();
             const float inputFont = 15, inputPixels = float(std::max(1, int(std::round(inputFont * 1.3f * scale))));
             const auto &inputCarets = carets(value, inputPixels);
-            float caretX = 4;
+            float caretX = 0;
             for (const auto &c : inputCarets)
                 if (c.byte == cursor && c.secondary == (editor && editor->cursor_secondary)) {
                     caretX = c.x;
@@ -1486,7 +1248,7 @@ public:
             }
         }
         if (layout_changed) chat_hits_.set(std::move(hitboxes), viewportHash);
-        flush(width, height);
+        flush();
     }
 
     void draw_panel(
@@ -1500,43 +1262,14 @@ public:
         text(x + 20, y + 14, title, 22, amber);
         for (size_t i = 0; i < lines.size() && i * 23 + 62 < bh; ++i)
             text(x + 20, y + 55 + i * 23, lines[i], 14, cream);
-        flush(width, height);
+        flush();
     }
 
-    NativeHud(Gl &g, const std::filesystem::path &assets) : gl(g) {
-        std::ifstream f(assets / "hud.rgba", std::ios::binary);
-        std::vector<uint8_t> data{std::istreambuf_iterator<char>(f), {}};
-        if (data.size() != 640 * 312 * 4)
-            throw std::runtime_error("Native HUD atlas is absent; build presentation assets");
-        program = link_program(
-                gl,
-                R"(#version 330 core
-layout(location=0)in vec2 pos;layout(location=1)in vec2 coord;layout(location=2)in vec4 tint;
-uniform vec3 viewport;out vec2 uv;out vec4 ink;
-void main(){uv=coord;ink=tint;gl_Position=vec4(pos.x/viewport.x*2.-1.,1.-pos.y/viewport.y*2.,0,1);})",
-                R"(#version 330 core
-in vec2 uv;in vec4 ink;uniform sampler2D font;out vec4 color;
-void main(){if(uv.y>2.){color=texture(font,vec2(uv.x,uv.y-3.))*ink;}
-else{color=vec4(ink.rgb,ink.a*(uv.x<-1.?1.:texture(font,uv).a));}})"
-        );
-        viewport_location = gl.GetUniformLocation(program, "viewport");
-        font_location = gl.GetUniformLocation(program, "font");
-        gl.GenVertexArrays(1, &vao);
-        gl.BindVertexArray(vao);
-        gl.GenBuffers(1, &vbo);
-        gl.BindBuffer(GL_ARRAY_BUFFER, vbo);
-        gl.EnableVertexAttribArray(0);
-        gl.VertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, 8 * sizeof(float), nullptr);
-        gl.EnableVertexAttribArray(1);
-        gl.VertexAttribPointer(
-                1, 2, GL_FLOAT, GL_FALSE, 8 * sizeof(float), reinterpret_cast<void *>(2 * sizeof(float))
-        );
-        gl.EnableVertexAttribArray(2);
-        gl.VertexAttribPointer(
-                2, 4, GL_FLOAT, GL_FALSE, 8 * sizeof(float), reinterpret_cast<void *>(4 * sizeof(float))
-        );
-        vertices.reserve(512 * 1024);
-        batches.reserve(8192);
+    NativeHud(Gl &g, const std::filesystem::path &assets)
+        : gl(g)
+        , canvas_(g)
+        , text_(canvas_, UiFont::load(assets / "ui-font.bin")) {
+        if (!text_.has_font()) throw std::runtime_error("Native HUD font is absent; build presentation assets");
         caret_cache.reserve(512);
         range_cache.reserve(1024);
         chat_rows_.reserve(128);
@@ -1547,26 +1280,10 @@ else{color=vec4(ink.rgb,ink.a*(uv.x<-1.?1.:texture(font,uv).a));}})"
         prepare_glyph_atlas(sheet);
         name_fonts_ = native::load_name_font_sheet(assets / "name-fonts.json");
         if (!name_fonts_.em) std::cerr << "HUD name fonts are missing: supporters' names use the default font\n";
-        prepare_name_fonts();
-        gl.GenTextures(1, &atlas);
-        gl.BindTexture(GL_TEXTURE_2D, atlas);
-        gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
-        gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-        gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-        gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-        gl.TexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, 640, 312, 0, GL_RGBA, GL_UNSIGNED_BYTE, data.data());
+        canvas_.set_picture(UiPicture::marks, marks_texture_);
     }
 
-    ~NativeHud() {
-        gl.DeleteTextures(1, &glyph_atlas_);
-        gl.DeleteTextures(GLsizei(name_font_textures_.size()), name_font_textures_.data());
-        for (const auto &[key, raster] : raster_cache)
-            gl.DeleteTextures(1, &raster.texture);
-        gl.DeleteTextures(1, &atlas);
-        gl.DeleteBuffers(1, &vbo);
-        gl.DeleteVertexArrays(1, &vao);
-        gl.DeleteProgram(program);
-    }
+    ~NativeHud() { gl.DeleteTextures(1, &marks_texture_); }
 
     // Where each element goes: element id -> {x, y} in percent of the screen.
     // An element that isn't listed stays at its built-in place (see draw()).
@@ -1606,7 +1323,7 @@ else{color=vec4(ink.rgb,ink.a*(uv.x<-1.?1.:texture(font,uv).a));}})"
         if (width <= 0 || height <= 0) return;
         hidden_ = !visible;
         element_shift_x_ = element_shift_y_ = 0;
-        begin_batch();
+        if (!frame_open_) canvas_.begin(width, height);
         drawn_.fill({});
         const native::HudGeometry geometry(width, height, hud_percent);
         scale = geometry.scale;
@@ -1692,7 +1409,7 @@ else{color=vec4(ink.rgb,ink.a*(uv.x<-1.?1.:texture(font,uv).a));}})"
             constexpr float panel_width = 224;
             constexpr float panel_height = 54;
             // The panel is its own batch at 100% HUD size; starting it would drop the HUD queued so far.
-            flush(width, height);
+            flush();
             overlay_begin(width, height, 100);
             const float x = width / scale - panel_width;
             overlay_rect(x, 0, panel_width, panel_height, {.015f, .018f, .025f, .78f});
@@ -1701,7 +1418,7 @@ else{color=vec4(ink.rgb,ink.a*(uv.x<-1.?1.:texture(font,uv).a));}})"
                 overlay_text(x + 8, 5 + i * 15, lines[i], 12, ink);
         }
         hidden_ = false;
-        flush(width, height);
+        flush();
     }
 
     // Each element's box, in pixels, from the last draw(); an element that drew nothing has an empty box. The chat
@@ -1934,7 +1651,7 @@ private:
                 label.format("%.0f FPS", fps);
             // With a ping beside it the counter can outgrow its corner; it moves left rather than off the screen.
             constexpr float size = 14, from_edge = 8;
-            const float label_width = float(label.view().size()) * size * atlas_advance_per_size * element_scale;
+            const float label_width = text_width(label.view(), size) * element_scale;
             text(std::min(x, w - from_edge - label_width), y, label.view(), size, dim);
         }
         // The best time sits under the FPS counter, or in its place when the counter is off.
@@ -2198,7 +1915,7 @@ private:
         if (look.box[3] > 0) rect(left, top, width, height, look.box);
         if (look.cap)
             rect(left + cap_inset, top + height - cap_height - 1, width - 2 * cap_inset, cap_height, *look.cap);
-        const float label_top = top + (height - size * atlas_height_per_size) / 2;
+        const float label_top = top + (height - size * line_height_per_size) / 2;
         text(left + width / 2, label_top, label, size, look.label, true);
     }
 
@@ -2209,7 +1926,7 @@ private:
     float key_width(size_t i) const {
         constexpr float narrowest_key = 28;
         constexpr float label_padding = 10;
-        const float label = float(key_text(i).size()) * key_label_size * atlas_advance_per_size;
+        const float label = text_width(key_text(i), key_label_size);
         return std::max(narrowest_key, label + label_padding);
     }
 
@@ -2237,27 +1954,8 @@ private:
         keys_edges_ = 0;
     }
 
-    void flush(int width, int height) {
-        gl.Disable(GL_DEPTH_TEST);
-        gl.DepthMask(GL_FALSE);
-        gl.Disable(GL_CULL_FACE);
-        gl.Enable(GL_BLEND);
-        gl.BlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
-        gl.UseProgram(program);
-        const float viewport[3] = {float(width), float(height), 0};
-        gl.Uniform3fv(viewport_location, 1, viewport);
-        gl.Uniform1i(font_location, 0);
-        gl.ActiveTexture(GL_TEXTURE0);
-        gl.BindTexture(GL_TEXTURE_2D, atlas);
-        gl.BindVertexArray(vao);
-        gl.BindBuffer(GL_ARRAY_BUFFER, vbo);
-        gl.BufferData(GL_ARRAY_BUFFER, vertices.size() * sizeof(float), vertices.data(), GL_STREAM_DRAW);
-        for (const auto &batch : batches) {
-            gl.BindTexture(GL_TEXTURE_2D, batch.texture);
-            gl.DrawArrays(GL_TRIANGLES, GLint(batch.first), GLsizei(batch.count));
-        }
-        gl.DepthMask(GL_TRUE);
-        gl.Enable(GL_DEPTH_TEST);
+    void flush() {
+        if (!frame_open_) canvas_.flush();
     }
 };
 }  // namespace native

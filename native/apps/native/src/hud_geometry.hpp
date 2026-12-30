@@ -148,7 +148,7 @@ inline std::array<float, 2> hud_element_size(std::string_view id) {
     if (id == "strafeTrainer") return {240, 30};
     if (id == "splits") return {170, 40};
     if (id == "keys") return {292, 28};
-    if (id == "health") return {154, 19};
+    if (id == "health") return {166, 19};
     if (id == "speedGraph") return {260, 80};
     if (id == "notice") return {360, 21};
     if (id == "replay") return {288, 19};

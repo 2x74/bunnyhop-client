@@ -110,7 +110,7 @@ function releaseResources(stage: string, exe: string) {
     "native-assets/tp-inspects.json",
     "native-assets/audio.json",
     "native-assets/tutorial.json",
-    "native-assets/hud.rgba",
+    "native-assets/ui-font.bin",
     "native-assets/hud-glyphs.json",
     "native-assets/name-fonts.json",
     "licenses/SDL3.txt",

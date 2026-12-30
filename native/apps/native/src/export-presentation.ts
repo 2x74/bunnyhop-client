@@ -10,27 +10,15 @@ import { join, resolve } from "node:path";
 import { bundledMusic, exportMusic } from "./export-music";
 import { exportHudGlyphs } from "./export-hud-glyphs";
 import { exportNameFonts } from "./export-name-fonts";
+import { exportUiFont } from "./export-ui-font";
 import { startResvg } from "./resvg";
 const root = resolve(import.meta.dir, "../../..");
 const out = resolve(Bun.argv[2] ?? join(root, "target/native-assets"));
 await mkdir(join(out, "audio"), { recursive: true });
 const Resvg = await startResvg();
 const font = await readFile(join(root, "tools/hermes/fonts/JetBrainsMono-Bold.ttf"));
-const escape = (s: string) => s.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
-const texts = Array.from(
-  { length: 95 },
-  (_, i) =>
-    `<text x="${(i % 16) * 40 + 2}" y="${Math.floor(i / 16) * 52 + 42}">${escape(String.fromCharCode(i + 32))}</text>`,
-).join("");
-const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="640" height="312"><g font-family="JetBrains Mono" font-weight="700" font-size="40" fill="white">${texts}</g></svg>`;
-const r = new Resvg(svg, {
-  font: { fontBuffers: [font], loadSystemFonts: false, defaultFontFamily: "JetBrains Mono" },
-});
-const image = r.render();
-await writeFile(join(out, "hud.rgba"), image.pixels);
-image.free();
-r.free();
 const hudGlyphs = await exportHudGlyphs(out, Resvg, font);
+const uiGlyphs = await exportUiFont(out, join(root, "apps/web/src/assets/fonts/onest.woff2"));
 const nameFonts = await exportNameFonts(out, Resvg, join(root, "apps/web/src/assets/name-fonts"));
 const source = join(root, "apps/web/src/assets/audio");
 const manifest = JSON.parse(await readFile(join(source, "manifest.json"), "utf8"));
@@ -143,7 +131,7 @@ manifest.music = bundledMusic(manifest.music);
 exportMusic(out, manifest.music);
 await writeFile(join(out, "audio.json"), JSON.stringify(manifest));
 console.log(
-  `Native presentation assets: 95 font glyphs, ${hudGlyphs} marks and flags, ${nameFonts} name fonts, ` +
+  `Native presentation assets: ${uiGlyphs} letters, ${hudGlyphs} marks and flags, ${nameFonts} name fonts, ` +
     `${tasks.length} sound variants, ` +
     `${manifest.music.length} bundled OST tracks`,
 );

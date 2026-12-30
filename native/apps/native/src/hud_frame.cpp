@@ -37,6 +37,21 @@ double epoch_ms() {
     return std::chrono::duration<double, std::milli>(std::chrono::system_clock::now().time_since_epoch()).count();
 }
 
+// The whole HUD is one draw, whatever is on screen.
+class HudDrawing {
+    NativeHud &hud_;
+
+public:
+    HudDrawing(NativeHud &hud, int width, int height, double seconds, bool reduced_motion) : hud_(hud) {
+        hud_.frame_begin(width, height, seconds, reduced_motion);
+    }
+
+    ~HudDrawing() { hud_.frame_end(); }
+
+    HudDrawing(const HudDrawing &) = delete;
+    HudDrawing &operator=(const HudDrawing &) = delete;
+};
+
 }  // namespace
 
 void HudFrame::draw() const {
@@ -46,6 +61,7 @@ void HudFrame::draw() const {
     BhWeaponReport weapon{};
     bh_weapon_report(core, &weapon);
     if (!visible) return;
+    const HudDrawing drawing(hud, width, height, steady_seconds, reduced_motion);
     if (layout_editor.active()) {
         draw_layout_editor();
         return;

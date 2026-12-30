@@ -335,9 +335,9 @@ struct RoomRaceStack {
 };
 
 namespace room_race_look {
-// The HUD font's baseline and cap height, per unit of text size (hud.hpp atlas metrics, JetBrains Mono).
+// The HUD font's baseline and cap height, per unit of text size (hud.hpp).
 inline constexpr float baseline = 1.3f * 42 / 52;
-inline constexpr float cap = .73f;
+inline constexpr float cap = .71f;
 // Line: top of the screen, as web's #mp-race. Standings: just under it.
 inline constexpr float line_top = .032f, result_top = .04f;
 inline constexpr float line_size = 16, clock_size = 20, row_size = 16, time_size = 24, top_time_size = 36;
