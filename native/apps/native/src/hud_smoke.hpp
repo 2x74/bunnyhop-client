@@ -450,7 +450,7 @@ void supporter_names_smoke(NativeHud &hud, int width, int height, Clear clear, S
     bar.name = supporter_font_names[8];
     bar.hint = "Mouse 1 and 2 switch players";
     bar.look = watched_name_look(host_name_appearance(supporter_font_look(8), marks), 8);
-    draw_spectator_bar(hud, width, height, 100, bar);
+    hud.spectator_bar.draw(hud, width, height, 100, bar);
     save("hud-supporter-fonts-tags");
 }
 

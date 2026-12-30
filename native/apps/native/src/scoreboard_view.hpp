@@ -755,24 +755,10 @@ private:
     static void draw_picture(Hud &hud, const UiRect &box, Row &row) {
         constexpr float fade_seconds = .22f;
         const float progress = row.picture.progress();
-        if (progress < 1) draw_stand_in(hud, box, slot_color(row.score.slot));
+        if (progress < 1) draw_avatar_stand_in(hud, box, slot_color(row.score.slot));
         const uint64_t avatar = row.score.avatar || !row.score.you ? row.score.avatar : hud.own_avatar();
         if (hud.overlay_picture(box, avatar, progress)) row.picture.set(true);
         row.picture.step(hud.frame_seconds(), fade_seconds, fade_seconds);
-    }
-
-    template <class Hud>
-    static void draw_stand_in(Hud &hud, const UiRect &box, const UiColor &color) {
-        const float unit = box.width / 24;
-        const auto part = [&](float x, float y, float width, float height, float radius) {
-            hud.overlay_shape(
-                    {{box.x + x * unit, box.y + y * unit, width * unit, height * unit}, color, radius * unit}
-            );
-        };
-        hud.overlay_shape({box, {.16f, .17f, .2f, 1}, box.width / 2});
-        part(7, 4, 4, 10, 2);
-        part(13, 4, 4, 10, 2);
-        part(6, 10, 12, 9.5f, 4.5f);
     }
 
     template <class Hud>

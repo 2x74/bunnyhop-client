@@ -1,4 +1,6 @@
 #include "room_modes.hpp"
+#include "kit_probe.hpp"
+#include "race_view.hpp"
 #ifdef NDEBUG
 #undef NDEBUG
 #endif
@@ -138,57 +140,51 @@ void observers_forfeits_and_results() {
     assert(!bounded.frozen() && !bounded.room_race_display().visible);
 }
 
-struct Drawn {
-    std::string text;
-    float x, y, size;
-    native::NameColor color;
-};
+// One frame of a race on the screen.
+struct Picture {
+    using Label = native::KitProbe::Label;
 
-// Records what draw_room_race puts on screen (monospace widths, as the HUD font's).
-struct RecordingHud {
-    std::vector<Drawn> drawn;
+    native::KitProbe probe;
 
-    void overlay_begin(int, int, float) {}
-
-    void overlay_end(int, int) {}
-
-    void overlay_fade(float) {}
-
-    size_t rects = 0;
-
-    void overlay_rect(float, float, float, float, native::NameColor) { ++rects; }
-
-    void overlay_text(float x, float y, std::string_view text, float size, native::NameColor color, bool = false) {
-        drawn.push_back({std::string(text), x, y, size, color});
-    }
-
-    float overlay_text_width(std::string_view text, float size) const { return float(text.size()) * size * .6f; }
-
-    const Drawn *find(std::string_view text) const {
-        for (const auto &d : drawn)
-            if (d.text == text) return &d;
+    const Label *find(std::string_view text) const {
+        for (size_t i = 0; i < probe.texts; ++i)
+            if (probe.labels[i].text.view() == text) return &probe.labels[i];
         return nullptr;
     }
 
-    const Drawn *last(std::string_view text) const {
-        for (auto d = drawn.rbegin(); d != drawn.rend(); ++d)
-            if (d->text == text) return &*d;
+    const Label *last(std::string_view text) const {
+        for (size_t i = probe.texts; i-- > 0;)
+            if (probe.labels[i].text.view() == text) return &probe.labels[i];
         return nullptr;
+    }
+
+    size_t times(std::string_view text) const {
+        size_t count = 0;
+        for (size_t i = 0; i < probe.texts; ++i)
+            count += probe.labels[i].text.view() == text;
+        return count;
     }
 };
 
-native::RoomRaceStack stack(bool reduced_motion, bool banner = true, float endcard_bottom = 0) {
-    native::RoomRaceStack value;
-    value.reduced_motion = reduced_motion;
-    value.banner = banner;
-    value.endcard_bottom = endcard_bottom;
-    return value;
+struct Look {
+    bool calm = false;
+    float card_bottom = 0;
+    native::HudTheme theme;
+};
+
+Picture draw_race(const native::RaceContent &race, const Look &look) {
+    Picture picture;
+    picture.probe.preference.reduced = look.calm;
+    picture.probe.probe_theme = look.theme;
+    native::RaceView view;
+    view.draw(picture.probe, {1600, 900, 100, 1, look.card_bottom}, race);
+    return picture;
 }
 
-RecordingHud draw(const native::RoomModes &modes, double now, native::RoomRaceStack stack = {}) {
-    RecordingHud hud;
-    native::draw_room_race(hud, 1600, 900, 100, modes.room_race_display(), now, stack);
-    return hud;
+Picture draw(const native::RoomModes &modes, double now, const Look &look = {}) {
+    native::RaceContent race;
+    native::fill_room_race(race, modes.room_race_display(), now);
+    return draw_race(race, look);
 }
 
 J racer(const char *name, J place = nullptr, J real = nullptr, J dnf = nullptr) {
@@ -230,14 +226,17 @@ void racer_visuals() {
     modes.event(event(countdown), "bhop_eazy", false, 6000);
     assert(modes.room_race_display().board.view() == "2 racers, Bonus 1");
     hud = draw(modes, 6500);
-    assert(hud.find("3") && hud.find("2 racers, Bonus 1") && !hud.find("starts in "));
+    assert(hud.find("3") && !hud.find("starts in "));
+    native::BandContent band;
+    assert(native::fill_room_race_band(band, modes.room_race_display()));
+    assert(band.title.view() == "Room race" && band.sub.view() == "2 racers, Bonus 1");
     // The numeral stamps in: big and faint at first, its own size once landed.
     const auto landing_hud = draw(modes, 8001), landed_hud = draw(modes, 8400);
     const auto *landing = landing_hud.find("1");
     const auto *landed = landed_hud.find("1");
-    assert(landing && landed && landing->size > landed->size && landing->color[3] < landed->color[3]);
-    // "1" holds until the room's GO, with no explainer; no banner while the map is changing.
-    hud = draw(modes, 9500, stack(false, false));
+    assert(landing && landed && landing->size > landed->size && landing->opacity < landed->opacity);
+    // "1" holds until the room's GO, with no explainer.
+    hud = draw(modes, 9500);
     assert(hud.find("1") && !hud.find("Room race") && !hud.find("Waiting for GO"));
     auto live = countdown;
     live["state"] = "live";
@@ -247,13 +246,13 @@ void racer_visuals() {
     assert(!draw(modes, 9700).find("GO"));
     // Reduced motion: GO only fades, it never changes size.
     for (const double at : {9050., 9200., 9400.}) {
-        const auto calm = draw(modes, at, stack(true));
-        if (const auto *go = calm.find("GO")) assert(go->size == 88);
+        const auto calm = draw(modes, at, {.calm = true});
+        if (const auto *go = calm.find("GO")) assert(go->size == native::race_look::numeral_size);
     }
     // Theme colours (Custom CSS): GO in the accent, numerals and the line in the text colour.
-    native::RoomRaceStack themed;
-    themed.colors.accent = {0, 0, 1, 1};
-    themed.colors.text = {1, 0, 0, 1};
+    Look themed;
+    themed.theme.accent = {0, 0, 1, 1};
+    themed.theme.text = {1, 0, 0, 1};
     const auto themed_hud = draw(modes, 9200, themed);
     assert(themed_hud.find("GO")->color[2] == 1 && themed_hud.find("GO")->color[0] == 0);
     assert(themed_hud.find("Room race")->color[0] == 1 && themed_hud.find("Room race")->color[1] == 0);
@@ -261,16 +260,16 @@ void racer_visuals() {
     placed["racers"][0] = racer("Alice", 1, 3.51);
     modes.event(event(placed), "bhop_eazy", false, 12000);
     hud = draw(modes, 12500);
-    assert(hud.find("1st") && hud.find("00:03.510") && hud.find("you ") && hud.find("1 of 2 finished"));
+    assert(hud.find("1st") && hud.find("1st 00:03.510") && hud.find("you ") && hud.find("1 of 2 finished"));
     const auto *place = hud.last("1st");
     // Above the crosshair; under an end card that reaches further down.
     assert(place->y < 450 && place->color[1] == 1 && place->color[0] < .5f);
-    const auto under_card = draw(modes, 12500, stack(false, true, 500));
+    const auto under_card = draw(modes, 12500, {.card_bottom = 500});
     const auto *under = under_card.last("1st");
-    assert(under->y + under->size * (native::room_race_look::baseline - native::room_race_look::cap) >= 516 - .01f);
+    assert(under->y - under->size * native::race_look::cap >= 516 - .01f);
     // Gone after 2.4 s and its fade.
     hud = draw(modes, 12000 + 2400 + 401);
-    assert(std::count_if(hud.drawn.begin(), hud.drawn.end(), [](const Drawn &d) { return d.text == "1st"; }) == 1);
+    assert(!hud.find("1st") && hud.find("1st 00:03.510"));
     // Standings: place order, DNFs last, four rows and yours; the winner's time biggest; yours in white.
     native::RoomModes six;
     auto over = race("over");
@@ -285,19 +284,25 @@ void racer_visuals() {
     six.event(event(over), "bhop_eazy", false, 20000);
     const auto &standings = six.room_race_display();
     assert(standings.row_count == 5 && standings.rows[0].name.view() == "Dim" && standings.rows[0].top);
-    assert(standings.rows[4].me && standings.rows[4].name.view() == "you" && standings.rows[4].place.view() == "5th");
+    assert(standings.rows[4].lit && standings.rows[4].name.view() == "you" && standings.rows[4].place.view() == "5th");
     assert(standings.verdict.view() == "5th of 6" && !standings.won);
     hud = draw(six, 21500);
     const auto *top = hud.find("00:05.871");
     const auto *mine = hud.find("00:08.904");
     const auto *second = hud.find("00:06.112");
-    assert(top && mine && second && top->size > second->size && mine->color[3] == 1 && second->color[3] < 1);
+    assert(top && mine && second && top->size > second->size);
+    assert(mine->color[0] == 1 && second->color[0] < 1);
     // Times line up on their right edge; places on theirs.
-    assert(std::abs((top->x + top->text.size() * top->size * .6f) - (mine->x + mine->text.size() * mine->size * .6f))
-           < .01f);
+    const auto right_edge = [](const Picture::Label &label) {
+        return label.x + float(label.text.view().size()) * label.size * .58f;
+    };
+    assert(std::abs(right_edge(*top) - right_edge(*mine)) < .01f);
     assert(hud.find("5th of 6") && !hud.find("leo"));
-    assert(native::room_race_result_bottom(standings, 900, 21500) > 150);
-    assert(native::room_race_result_bottom(standings, 900, 28001) == 0);
+    native::RaceContent board;
+    native::fill_room_race(board, standings, 21500);
+    assert(native::race_result_bottom(board, 900) > 150);
+    native::fill_room_race(board, standings, 28001);
+    assert(native::race_result_bottom(board, 900) == 0);
     // Verdicts.
     auto won = over;
     won["racers"] = J::array({racer("Alice", 1, 3.5), racer("Bob", 2, 4.)});
@@ -326,7 +331,7 @@ void racer_visuals() {
     // Observers: nothing on screen.
     native::RoomModes observer;
     observer.event(event(race("joining", -1)), "bhop_eazy", false, 1000);
-    assert(!observer.room_race_display().visible && draw(observer, 1000).drawn.empty());
+    assert(!observer.room_race_display().visible && draw(observer, 1000).probe.texts == 0);
 }
 
 J duel(std::string state, J a = nullptr, J b = nullptr, J winner = nullptr) {
@@ -351,10 +356,10 @@ J duel_event(J race) {
     return {{"id", "test"}, {"generation", 1}, {"event", {{"t", "race"}, {"race", race}}}};
 }
 
-RecordingHud draw_duel(const native::RoomModes &modes, double now, native::RoomRaceStack stack = {}) {
-    RecordingHud hud;
-    native::draw_race(hud, 1600, 900, 100, modes.display(), now, stack);
-    return hud;
+Picture draw_duel(const native::RoomModes &modes, double now, const Look &look = {}) {
+    native::RaceContent race;
+    native::fill_race(race, modes.display(), now);
+    return draw_race(race, look);
 }
 
 // The 1v1 duel looks like the room race and web's duel: no panel, white numerals, amber GO, the line, the result.
@@ -362,20 +367,23 @@ void duel_visuals() {
     native::RoomModes modes;
     modes.event(duel_event(duel("challenge")), "bhop_eazy", false, 1000);
     auto hud = draw_duel(modes, 1000);
-    assert(!hud.find("keyuu") && hud.rects == 0);  // The challenge is a numbered menu.
+    assert(hud.probe.texts == 0);  // The challenge is a numbered menu.
     modes.event(duel_event(duel("countdown")), "bhop_eazy", false, 7000);
     hud = draw_duel(modes, 7500);
-    assert(hud.rects == 0 && hud.find("Race vs keyuu") && hud.find("3") && hud.find("3")->color[0] == 1);
+    assert(hud.find("3") && hud.find("3")->color[0] == 1);
     assert(hud.find("3")->color[2] == 1);
+    native::BandContent band;
+    assert(native::fill_race_band(band, modes.display()));
+    assert(band.title.view() == "Race vs keyuu" && band.sub.view().starts_with("bhop_eazy, "));
     hud = draw_duel(modes, 10300);
     assert(hud.find("1") && !hud.find("Waiting for GO"));
     modes.event(duel_event(duel("live")), "bhop_eazy", false, 10000);
     hud = draw_duel(modes, 10100);
     const auto *go = hud.find("GO");
     assert(go && go->color[0] == 1 && go->color[2] < .5f && hud.find("Race vs ") && hud.find("keyuu"));
-    assert(hud.find("00:00.1") && hud.rects == 0);
-    const auto calm = draw_duel(modes, 10050, stack(true));
-    assert(calm.find("GO")->size == 88);
+    assert(hud.find("00:00.1"));
+    const auto calm = draw_duel(modes, 10050, {.calm = true});
+    assert(calm.find("GO")->size == native::race_look::numeral_size);
     assert(!draw_duel(modes, 10700).find("GO"));
     auto finished = duel(
             "live", nullptr, {{"name", "you"}, {"slot", 4}, {"finish", {{"real", 5.402}, {"status", "verifying"}}}}
@@ -393,8 +401,12 @@ void duel_visuals() {
     assert(result.top_name.view() == "keyuu" && result.top_time.view() == "00:05.111");
     assert(result.second_name.view() == "you" && result.result.view() == "keyuu won" && !result.won);
     hud = draw_duel(modes, 21000);
-    assert(hud.rects == 0 && hud.find("keyuu won") && hud.find("00:05.111")->size > hud.find("00:05.402")->size);
-    assert(native::race_result_bottom(result, 900, 21000) > 100 && native::race_result_bottom(result, 900, 28001) == 0);
+    assert(hud.find("keyuu won") && hud.find("00:05.111")->size > hud.find("00:05.402")->size);
+    native::RaceContent board;
+    native::fill_race(board, result, 21000);
+    assert(native::race_result_bottom(board, 900) > 100);
+    native::fill_race(board, result, 28001);
+    assert(native::race_result_bottom(board, 900) == 0);
     native::RoomModes winner;
     over["winner"] = "b";
     over["a"] = {{"name", "keyuu"}, {"slot", 3}, {"finish", nullptr}, {"out", "forfeit"}};

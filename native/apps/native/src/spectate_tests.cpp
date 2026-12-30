@@ -1,4 +1,5 @@
 // Room spectating: the camera cycle, the hint under the spectator bar, the N / !spec menu and the chat lines.
+#include "kit_probe.hpp"
 #include "free_cameras.hpp"
 #include "settings.hpp"
 #ifdef NDEBUG
@@ -304,35 +305,6 @@ void test_chat_lines() {
     assert(chat.lines[1] == "Back in the run. N or !spec to watch again.");
 }
 
-// Records what the spectator bar draws.
-struct BarProbe {
-    std::vector<std::string> texts;
-    std::string name;
-    native::NameAppearance look;
-    float name_x = 0;
-
-    void overlay_begin(int, int, float) {}
-
-    void overlay_end(int, int) {}
-
-    void overlay_text(float, float, std::string_view text, float, native::NameColor, bool = false) {
-        texts.emplace_back(text);
-    }
-
-    float overlay_text_width(std::string_view text, float size) const { return float(text.size()) * size * .6f; }
-
-    // A supporter font draws this name narrower than the HUD font.
-    float overlay_name_width(std::string_view text, float size, const native::NameAppearance &) const {
-        return overlay_text_width(text, size) / 2;
-    }
-
-    void overlay_name(float x, float, std::string_view text, float, const native::NameAppearance &shown, double) {
-        name = text;
-        look = shown;
-        name_x = x;
-    }
-};
-
 void test_watched_name_has_its_look() {
     native::NameAppearance plain;
     plain.marks = 1;
@@ -345,13 +317,35 @@ void test_watched_name_has_its_look() {
     const auto styled = native::watched_name_look(supporter, 2);
     assert(styled.color == supporter.color && styled.font == native::NameFont::block && styled.badge_count == 0);
 
-    BarProbe probe;
-    native::draw_spectator_bar(probe, 1280, 720, 100, {true, true, "goobert", "R stops watching.", styled, 1});
-    assert(probe.name == "goobert" && probe.look.font == native::NameFont::block);
-    assert((probe.texts == std::vector<std::string>{"Watching ", ", waiting for them", "R stops watching."}));
-    // The line is centred on its drawn width: "Watching " (86.4) + the name (33.6) + the rest (172.8).
+    native::KitProbe probe;
+    probe.step_seconds = 1.f / 60;
+    native::SpectatorBarView view;
+    native::SpectatorBar bar{true, true, "goobert", "R stops watching.", styled, 1};
+    view.draw(probe, 1280, 720, 100, bar);
+    assert(probe.names == 1 && probe.find("goobert")->color == supporter.color);
+    assert(probe.has("Watching ") && probe.has(", waiting for them") && probe.has("R stops watching."));
+    // The line is centred on its drawn width.
     const native::HudGeometry geometry(1280, 720, 100);
-    assert(std::abs(probe.name_x - ((geometry.width - 292.8f) / 2 + 86.4f)) < 1e-3f);
+    const auto &rest = *probe.find(", waiting for them");
+    const float right = rest.x + float(rest.text.view().size()) * rest.size * .58f;
+    assert(std::abs(probe.find("Watching ")->x + right - geometry.width) <= 1);
+    // Another player's name takes over; a bar that is no longer wanted fades out with the last name.
+    bar.name = "keyuu";
+    bar.waiting = false;
+    bar.seconds += 1. / 60;
+    probe.clear();
+    view.draw(probe, 1280, 720, 100, bar);
+    assert(probe.find("keyuu")->opacity < 1 && probe.find("Watching ")->opacity == 1 && !probe.has("waiting"));
+    bar = {.seconds = bar.seconds + 1. / 60};
+    probe.clear();
+    view.draw(probe, 1280, 720, 100, bar);
+    assert(probe.has("keyuu"));
+    for (int frame = 0; frame < 30; ++frame) {
+        bar.seconds += 1. / 60;
+        probe.clear();
+        view.draw(probe, 1280, 720, 100, bar);
+    }
+    assert(probe.texts == 0);
 }
 
 }  // namespace

@@ -24,7 +24,7 @@ import {
 } from "../../web/src/net/protocol";
 import { nativeChatDecoration } from "./chat-decoration";
 import { chatKeyHintDue, chatKeyKnown, chatKeyLine } from "../../web/src/net/chat-key-hint";
-import { announceLine, roomChatLines, type RoomChatLine } from "./room-chat-lines";
+import { announceLine, recordBand, roomChatLines, type RoomChatLine } from "./room-chat-lines";
 import { isStyleId } from "../../web/src/styles";
 import { validRoomRace } from "./room-race";
 import { roomStyleId } from "./room-styles";
@@ -771,6 +771,8 @@ export class NativeRoomService {
         });
       }
       this.cue(a.kind === "wr" || a.kind === "sr" ? "shine" : "chat");
+      const band = recordBand(a);
+      if (band) this.dependencies.send({ type: "recordBand", ...band });
     }
     if (message.t === "welcome") {
       // After a reconnect, keep watching the same player (by id; their slot may have changed): web net/mp.ts.

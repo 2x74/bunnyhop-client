@@ -15,6 +15,8 @@
 #include <string>
 
 namespace native {
+inline constexpr double race_result_ms = 8000;
+
 // Native counterpart of web net/race.ts. All outcomes and transitions come from
 // the existing room protocol. Deadlines are display-only: local time never
 // starts a race, chooses a winner, or releases the countdown's movement hold.
@@ -41,23 +43,6 @@ struct RaceDisplay {
     // The race's style is one this build only shows (room_styles.hpp): it can be declined, not accepted.
     bool playable = true;
 };
-
-namespace race_look {
-inline constexpr double result_ms = 8000, second_row_ms = 200, verdict_delay_ms = 360;
-inline constexpr float row_size = 16, top_time_size = 36, time_size = 24, verdict_size = 19;
-
-inline float row_size_of(bool top) {
-    return top ? top_time_size : time_size;
-}
-}  // namespace race_look
-
-// Where a duel's result ends (HUD units), so the end card and notices sit under it. 0 while it's not up.
-inline float race_result_bottom(const RaceDisplay &race, float screen_height, double now) {
-    using namespace room_race_look;
-    if (race.state != RaceDisplay::State::over || now > race.result_until) return 0;
-    const float base = screen_height * result_top + cap * race_look::top_time_size + 1.1f * race_look::time_size;
-    return base + 4 + race_look::verdict_size * 1.2f + race_look::verdict_size * (1.3f - baseline) + 6;
-}
 
 // The opponent's running timer for the race line (tenths, as the website's), "start zone" before they leave it, or
 // nothing once their finish (or exit) is in the race itself. `now`: the room's sample clock (steady seconds).
@@ -95,132 +80,61 @@ inline bool fill_race_challenge(MenuContent &content, const RaceDisplay &race, d
     return true;
 }
 
-// Native counterpart of web net/race.ts's duel HUD, with the room race's pieces (room_race.hpp): the countdown banner
-// and numerals, GO in the accent, the race line at the top, then both times stacked with one line under them. The
-// challenger sees nothing until the countdown (chat says it), as on the website. `opponent_live`: their running timer.
-template <class Hud>
-void draw_race(
-        Hud &hud,
-        int width,
-        int height,
-        float percent,
-        const RaceDisplay &race,
-        double now,
-        const RoomRaceStack &stack = {},
-        std::string_view opponent_live = {}
-) {
-    using namespace room_race_look;
-    using State = RaceDisplay::State;
-    if (race.state == State::none || (race.state == State::over && now > race.result_until)) return;
-    if (race.state == State::challenge) return;
-    const HudGeometry geometry(width, height, percent);
-    const float x = geometry.width / 2, middle = geometry.height / 2;
-    const bool calm = stack.reduced_motion;
-    const NameColor text = stack.colors.text, dim = stack.colors.dim, accent = stack.colors.accent;
-    const NameColor gain = stack.colors.gain, quiet = alpha(text, .7f);
-    hud.overlay_begin(width, height, percent);
-    const float numeral_middle = middle - 30 - numeral_size * cap / 2;
-    if (race.state == State::countdown) {
-        if (stack.banner) {
-            HudLabel<192> label;
-            label.format("Race vs %.*s", int(race.opponent.view().size()), race.opponent.view().data());
-            hud.overlay_text(x, 58, label.view(), 16, accent, true);
-            label.format(
-                    "%.*s, %.*s",
-                    int(race.map.view().size()),
-                    race.map.view().data(),
-                    int(race.board.view().size()),
-                    race.board.view().data()
-            );
-            hud.overlay_text(x, 80, label.view(), 13, dim, true);
-        }
-        // 3, 2, 1 stamp in; "1" holds until the room's GO.
-        const int seconds = int(std::clamp(std::ceil((race.go_at - now) / 1000), 1., 99.));
-        HudLabel<8> numeral;
-        numeral.format("%d", seconds);
-        const double since = now - (race.go_at - seconds * 1000.);
-        posed_text(hud, x, numeral_middle, numeral.view(), numeral_size, text, stamp_in(since, calm));
-    } else if (race.state == State::live || race.state == State::settling) {
-        if (race.state == State::live && now >= race.go_at && now < race.go_at + go_ms)
-            posed_text(hud, x, numeral_middle, "GO", numeral_size, accent, go_out(now - race.go_at, calm));
-        HudLabel<48> clock;
-        if (race.state == State::settling)
-            clock.assign("checking");
-        else {
-            // Tenths, as the website's race clock.
-            format_hud_time(clock, std::max(0., (now - race.go_at) / 1000));
-            clock.bytes[std::max<size_t>(clock.view().size(), 2) - 2] = '\0';
-        }
-        HudLabel<160> them;
-        them.format("%.*s ", int(race.opponent.view().size()), race.opponent.view().data());
-        const std::string_view theirs = race.theirs.empty() ? opponent_live : race.theirs.view();
-        const float gap = line_size * 1.2f;
-        std::array<Piece, 7> line{};
-        size_t count = 0;
-        line[count++] = {"Race vs ", line_size, text};
-        line[count++] = {race.opponent.view(), line_size, text};
-        line[count++] = {clock.view(), clock_size, text, gap};
-        if (!race.mine.empty()) {
-            line[count++] = {"you ", line_size, dim, gap};
-            line[count++] = {race.mine.view(), line_size, text};
-        }
-        if (!theirs.empty()) {
-            line[count++] = {them.view(), line_size, dim, gap};
-            line[count++] = {theirs, line_size, text};
-        }
-        pieces(hud, x, geometry.height * line_top + clock_size * baseline, line, count);
-    } else {
-        // Both times stacked, the leader's on top (bigger; green when it's yours), one line under them.
-        const double age = now - (race.result_until - race_look::result_ms);
-        float base = geometry.height * result_top;
-        for (int k = 0; k < 2; ++k) {
-            const bool top = k == 0;
-            const auto name = top ? race.top_name.view() : race.second_name.view();
-            const auto time = top ? race.top_time.view() : race.second_time.view();
-            const float size = race_look::row_size_of(top);
-            base += (top ? cap : 1.1f) * size;
-            const double since = age - k * race_look::second_row_ms;
-            const float a = calm ? 1 : float(std::clamp(since / 160, 0., 1.));
-            if (a <= 0) continue;
-            const float drop = calm ? 0 : -10 * (1 - ease_out(float(since / 350), 3));
-            const NameColor ink = top ? text : quiet;
-            const float gap = race_look::row_size * .7f;
-            const float name_width = hud.overlay_text_width(name, race_look::row_size);
-            const float left = x - (name_width + gap + hud.overlay_text_width(time, size)) / 2;
-            hud.overlay_fade(a);
-            hud.overlay_text(
-                    left, base + drop - race_look::row_size * baseline, name, race_look::row_size, alpha(ink, a)
-            );
-            hud.overlay_text(
-                    left + name_width + gap,
-                    base + drop - size * baseline,
-                    time,
-                    size,
-                    alpha(top && race.won ? gain : ink, a)
-            );
-            hud.overlay_fade(1);
-        }
-        const double verdict_age = age - race_look::verdict_delay_ms;
-        Pose pose{1, 1};
-        if (!calm) {
-            const float e = ease_out(float(verdict_age / verdict_ms), 4);
-            pose = verdict_age < 0 ? Pose{1, 0}
-                   : e < .4f       ? Pose{1.7f - .76f * e / .4f, e / .4f}
-                   : e < .7f       ? Pose{.94f + .08f * (e - .4f) / .3f, 1}
-                                   : Pose{1.02f - .02f * (e - .7f) / .3f, 1};
-        }
-        const float verdict_base = base + 4 + race_look::verdict_size * 1.2f;
-        posed_text(
-                hud,
-                x,
-                verdict_base - race_look::verdict_size * cap / 2,
-                race.result.view(),
-                race_look::verdict_size,
-                race.won ? gain : text,
-                pose
-        );
+// The duel's countdown in the room's band.
+inline bool fill_race_band(BandContent &band, const RaceDisplay &race) {
+    if (race.state != RaceDisplay::State::countdown) return false;
+    band.title.assign("Race vs ");
+    band.title.append(race.opponent.view());
+    band.sub.assign(race.map.view());
+    band.sub.append(", ");
+    band.sub.append(race.board.view());
+    return true;
+}
+
+inline void fill_race_line(RaceContent &content, const RaceDisplay &race, double now, std::string_view opponent_live) {
+    content.add("Race vs ");
+    content.add(race.opponent.view()).strong = true;
+    if (race.state == RaceDisplay::State::settling)
+        content.add_clock("checking");
+    else
+        content.add_clock((now - race.go_at) / 1000);
+    if (!race.mine.empty()) {
+        content.add_apart("you ", RaceInk::dim);
+        content.add(race.mine.view());
     }
-    hud.overlay_end(width, height);
+    const std::string_view theirs = race.theirs.empty() ? opponent_live : race.theirs.view();
+    if (theirs.empty()) return;
+    HudLabel<130> them;
+    them.assign(race.opponent.view());
+    them.append(" ");
+    content.add_apart(them.view(), RaceInk::dim);
+    content.add(theirs);
+}
+
+// Both times stacked, the leader's on top.
+inline void fill_race_result(RaceContent &content, const RaceDisplay &race, double now) {
+    if (now > race.result_until) return;
+    content.over_age = std::max(0., now - (race.result_until - race_result_ms));
+    content.rows[0] = {.name = race.top_name, .time = race.top_time, .top = true};
+    content.rows[1] = {.name = race.second_name, .time = race.second_time};
+    content.row_count = 2;
+    content.verdict = race.result;
+    content.won = race.won;
+}
+
+// What a duel shows at `now` (the room's clock, milliseconds). `opponent_live`: race_opponent_live().
+inline void fill_race(RaceContent &content, const RaceDisplay &race, double now, std::string_view opponent_live = {}) {
+    using State = RaceDisplay::State;
+    constexpr double go_ms = 650;
+    content = {};
+    if (race.state == State::countdown)
+        fill_race_numeral(content, now, race.go_at);
+    else if (race.state == State::live || race.state == State::settling) {
+        if (race.state == State::live && now >= race.go_at && now < race.go_at + go_ms)
+            content.go_age = now - race.go_at;
+        fill_race_line(content, race, now, opponent_live);
+    } else if (race.state == State::over)
+        fill_race_result(content, race, now);
 }
 
 inline bool race_menu_command(std::string_view text) {

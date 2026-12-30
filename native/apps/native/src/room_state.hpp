@@ -1,6 +1,7 @@
 #pragma once
 #include "bunnyhop_native.h"
 #include "hud_scoreboard.hpp"
+#include "band_view.hpp"
 #include "menu_content.hpp"
 #include "room_styles.hpp"
 #include "spectate_input.hpp"
@@ -256,6 +257,7 @@ public:
     VoteDisplay vote_display;
     HudLabel<128> changing_map;
     double changing_at = 0;
+    int changing_tier = 0;
 
     template <class Extras>
     void refresh_spectators(Extras &extras) const {
@@ -287,16 +289,20 @@ public:
         }
     }
 
-    template <class Hud>
-    void draw_change(Hud &hud, int width, int height, float percent, double now) const {
-        if (changing_map.empty()) return;
-        HudLabel<192> label;
-        const int seconds = int(std::clamp(std::ceil((changing_at - now) / 1000), 0., 999.));
-        label.format("Changing to %.*s in %ds", int(changing_map.view().size()), changing_map.view().data(), seconds);
-        const HudGeometry geometry(width, height, percent);
-        hud.overlay_begin(width, height, percent);
-        hud.overlay_text(geometry.width / 2, 65, label.view(), 16, {1, .71f, .24f, 1}, true);
-        hud.overlay_end(width, height);
+    // The map change in the room's band, counting down at `now` (milliseconds).
+    bool fill_change(BandContent &band, double now) const {
+        if (changing_map.empty()) return false;
+        band.title.assign("Changing map to ");
+        band.title.append(changing_map.view());
+        band.title.append(" in ");
+        band.title.append_number(uint64_t(std::clamp(std::ceil((changing_at - now) / 1000), 0., 999.)));
+        band.title.append("s\u2026");
+        band.sub.assign(display_.head.room);
+        if (changing_tier) {
+            band.sub.assign("Tier ");
+            band.sub.append_number(uint64_t(changing_tier));
+        }
+        return true;
     }
 
     void voted(int index) { vote_display.choice = index; }
@@ -378,6 +384,7 @@ public:
             refresh_vote();
             changing_map.assign(change.is_object() ? json_text(change, "map") : "");
             changing_at = change.is_object() ? json_value(change, "at", 0.) - clock_offset_ms : 0;
+            changing_tier = change.is_object() ? json_value(change, "tier", 0) : 0;
             return;
         }
         const auto previous_head = display_.head;
@@ -386,6 +393,7 @@ public:
         refresh_vote();
         changing_map.assign(change.is_object() ? json_text(change, "map") : "");
         changing_at = change.is_object() ? json_value(change, "at", 0.) - clock_offset_ms : 0;
+        changing_tier = change.is_object() ? json_value(change, "tier", 0) : 0;
         display_.head.room = room_info.is_object() ? json_text(room_info, "name") : id;
         display_.head.map = map;
         if (room_info.is_object()) display_.head.max = json_value(room_info, "maxPlayers", 0u);

@@ -120,6 +120,7 @@ void test_notices_keep_clear_of_what_is_up() {
     // Above the end card; the whisper is under it.
     assert(screen.label("uploaded").y < 900 * .1f && screen.label("First person").y > 500);
     screen.result = 300;
+    screen.say("First person", 30, native::ToastTone::whisper);
     screen.frames(second);
     assert(screen.label("uploaded").y > 500 && screen.label("First person").y > screen.label("uploaded").y + 20);
 }

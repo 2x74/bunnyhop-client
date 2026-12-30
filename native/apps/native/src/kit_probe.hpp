@@ -8,6 +8,7 @@
 #include "ui_types.hpp"
 #include <cassert>
 #include <cmath>
+#include <optional>
 #include <string_view>
 #include <vector>
 
@@ -22,6 +23,7 @@ struct KitProbe {
         float x = 0;
         float y = 0;
         float opacity = 1;
+        float size = 0;
         UiColor color{};
     };
 
@@ -56,7 +58,7 @@ struct KitProbe {
 
     bool has(std::string_view value) const { return find(value) != nullptr; }
 
-    void note(float x, float y, std::string_view text, const UiColor &color) {
+    void note(float x, float y, std::string_view text, float size, const UiColor &color) {
         assert(std::isfinite(x) && std::isfinite(y));
         if (texts == labels.size()) return;
         auto &label = labels[texts++];
@@ -64,6 +66,7 @@ struct KitProbe {
         label.x = pose_.x + x * pose_.scale;
         label.y = pose_.y + y * pose_.scale;
         label.opacity = pose_.opacity;
+        label.size = size * pose_.scale;
         label.color = color;
     }
 
@@ -105,6 +108,26 @@ struct KitProbe {
         pose_ = poses_[--depth_];
     }
 
+    struct ElementFrame {
+        float left = 0;
+        float top = 0;
+        float scale = 1;
+        float opacity = 1;
+    };
+
+    void overlay_frame(const ElementFrame &frame) {
+        overlay_push({.scale = frame.scale, .x = frame.left, .y = frame.top, .opacity = frame.opacity});
+    }
+
+    void overlay_unframe() { overlay_pop(); }
+
+    std::optional<std::array<float, 3>> voice_list_place(float x, float y) const {
+        return voice_place.value_or(std::array<float, 3>{x, y, 1});
+    }
+
+    // Where the player put the voice list, if they moved it.
+    std::optional<std::array<float, 3>> voice_place;
+
     void overlay_clip(const UiRect &box, float = 0, float = 0) { assert(box.width >= 0 && std::isfinite(box.height)); }
 
     void overlay_unclip() {}
@@ -118,11 +141,15 @@ struct KitProbe {
         if (washes < gradients.size()) gradients[washes++] = {box, colors[0]};
     }
 
+    void overlay_band(const UiRect &box, const UiColor &color, float) {
+        if (washes < gradients.size()) gradients[washes++] = {box, color};
+    }
+
     void overlay_shadow(const UiRect &, float, const UiShadow &) {}
 
     float overlay_label(float x, float baseline, std::string_view text, const UiLabel &label, const UiColor &color) {
         const float width = overlay_label_width(text, label);
-        note(x - (label.align == UiAlign::right ? width : 0), baseline, text, color);
+        note(x - (label.align == UiAlign::right ? width : 0), baseline, text, label.size, color);
         return width;
     }
 
@@ -172,7 +199,7 @@ struct KitProbe {
 
     void overlay_bare_name(float x, float y, std::string_view text, float size, const NameAppearance &look, double) {
         ++names;
-        note(x, y + overlay_baseline(size), text, look.color);
+        note(x, y + overlay_baseline(size), text, size, look.color);
     }
 
     void overlay_badges(float, float, const NameAppearance &, double, float = 18) {}

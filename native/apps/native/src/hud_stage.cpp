@@ -440,7 +440,7 @@ void clip(native::Gl &gl, native::NativeHud &hud, Backdrop &backdrop, int width,
         for (; next_chat < chat_events.size() && chat_events[next_chat].at("at").get<double>() <= at; ++next_chat)
             chat_event(stage.chat(), chat_events[next_chat], 20 + at);
         for (; next_panel < panel_events.size() && panel_events[next_panel].at("at").get<double>() <= at; ++next_panel)
-            panels.event(hud, panel_events[next_panel], 20 + at);
+            panels.event(hud, panel_events[next_panel], 20 + at, epoch_ms + at * 1000);
         for (; next < changes.size() && changes[next].at("at").get<double>() <= at; ++next) {
             message["rows"] = changes[next].at("rows").is_array()
                                       ? changes[next].at("rows")

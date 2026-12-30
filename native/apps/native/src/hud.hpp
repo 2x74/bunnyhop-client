@@ -29,6 +29,10 @@
 #include "toasts_view.hpp"
 #include "room_styles.hpp"
 #include "menu_view.hpp"
+#include "race_view.hpp"
+#include "band_view.hpp"
+#include "spectator_bar_view.hpp"
+#include "voice_hud.hpp"
 #include "scoreboard_view.hpp"
 
 namespace native {
@@ -405,6 +409,10 @@ public:
     native::Toasts toasts;
     native::ToastsView notices;
     native::MenuView menu;
+    native::RaceView race;
+    native::BandView bands;
+    native::SpectatorBarView spectator_bar;
+    native::voice_hud::VoiceView voice;
     native::MovementHud movement;
     native::HudExtras extras;
     native::JhudReadout jhud;
@@ -505,6 +513,16 @@ public:
     // One short line that says what the player just did, with no box around it.
     void echo(std::string_view text) {
         toasts.push(text, double(SDL_GetTicksNS()) / 1e9, 0, native::ToastTone::whisper);
+    }
+
+    // Somebody set a record in the room.
+    void receive_record(const native::Json &message) {
+        const bool world = native::json_text(message, "kind") == "wr";
+        bands.announce(
+                world ? native::RecordKind::world : native::RecordKind::server,
+                native::json_text(message, "title", 191),
+                native::json_text(message, "sub", 191)
+        );
     }
 
     void receive_toast(const native::Json &message, double now) {
@@ -841,6 +859,11 @@ public:
     // Colours for the corners from the top left, clockwise.
     void overlay_gradient(const UiRect &box, const std::array<Color, 4> &colors, float radius = 0) {
         canvas_.gradient(in_pixels(box), colors, radius * scale);
+    }
+
+    // A band that fades out over `ends` at its left and right.
+    void overlay_band(const UiRect &box, const Color &color, float ends) {
+        canvas_.band(in_pixels(box), color, ends * scale);
     }
 
     void overlay_shadow(const UiRect &box, float radius, UiShadow shadow) {

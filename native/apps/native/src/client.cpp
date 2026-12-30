@@ -2856,6 +2856,8 @@ int run(const native::Options &opt) {
                         room.map_tier(message.at("map").get<std::string>(), message.value("tier", 0));
                     else if (type == "hudData")
                         hud.receive_data(message, heartbeat.generation, map_id, active_style, active_track);
+                    else if (type == "recordBand")
+                        hud.receive_record(message);
                     else if (type == "hudToast")
                         hud.receive_toast(message, double(SDL_GetTicksNS()) / 1e9);
                     else if (type == "chatSuggestions") {

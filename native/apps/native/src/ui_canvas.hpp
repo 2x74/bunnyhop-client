@@ -165,6 +165,7 @@ void main() {
         vec2 half_size = (part_box.zw - part_box.xy) * .5;
         float edge = rounded(at - part_box.xy - half_size, half_size, part_extra.x);
         float inside = clamp(.5 - edge, 0., 1.);
+        if (part_extra.w > 0.) cover *= smoothstep(0., part_extra.w, min(at.x - part_box.x, part_box.z - at.x));
         float within = part_extra.y > 0. ? clamp(.5 - edge - part_extra.y, 0., 1.) : 1.;
         vec4 fill = vec4(ink.rgb, 1.) * ink.a;
         // The line lies on the fill, so a faint one tints the panel instead of cutting a hole in it.
@@ -311,6 +312,16 @@ public:
         instance->extra = {radius * placed_.scale, 0, 0, 0};
         for (size_t i = 0; i < colors.size(); ++i)
             instance->ink[i] = ui_detail::pack(colors[i], placed_.opacity);
+    }
+
+    // A band that fades out over `ends` at its left and right.
+    void band(const UiRect &box, const UiColor &color, float ends) {
+        if (color[3] <= 0 || hidden(box)) return;
+        auto *instance = add(ui_detail::Kind::shape);
+        if (!instance) return;
+        set_box(*instance, snapped(box));
+        instance->extra = {0, 0, 0, ends * placed_.across};
+        instance->ink.fill(ui_detail::pack(color, placed_.opacity));
     }
 
     void shape(const UiShape &shape) {

@@ -91,6 +91,8 @@ private:
     void draw_panels() const;
     void draw_menu(bool board_open) const;
     bool fill_menu(MenuContent &content) const;
+    void fill_race_screen(RaceContent &content, double epoch) const;
+    bool fill_band(BandContent &band, double epoch) const;
     void draw_notifications() const;
 };
 

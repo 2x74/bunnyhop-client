@@ -75,7 +75,9 @@ public:
     void show_still(Hud &hud, const Frame &frame, const Toasts &toasts) {
         last_drawn_ = frame.now;
         const HudGeometry geometry(frame.width, frame.height, frame.percent);
+        hud.overlay_begin(frame.width, frame.height, frame.percent);
         take(hud, frame, toasts, std::min(toast_look::most_width, geometry.width - 2 * toast_look::side));
+        hud.overlay_end(frame.width, frame.height);
         for (auto &item : list_.items())
             item.value.age = ui_moves::hop_seconds;
         whisper_fade_.jump(toasts.whisper.shown(frame.now));

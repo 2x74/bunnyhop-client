@@ -31,6 +31,14 @@ PanelColors panel_colors(const Hud &hud) {
     return colors;
 }
 
+// From one colour towards another; both solid.
+inline UiColor mixed(const UiColor &from, const UiColor &to, float share) {
+    UiColor color = from;
+    for (size_t i = 0; i < color.size(); ++i)
+        color[i] += (to[i] - from[i]) * share;
+    return color;
+}
+
 inline UiColor faded(UiColor color, float alpha) {
     color[3] *= alpha;
     return color;
@@ -62,6 +70,19 @@ public:
         return shown_.view();
     }
 };
+
+// The bunny in a player's colour, for one whose picture isn't there.
+template <class Hud>
+void draw_avatar_stand_in(Hud &hud, const UiRect &box, const UiColor &color) {
+    const float unit = box.width / 24;
+    const auto part = [&](float x, float y, float width, float height, float radius) {
+        hud.overlay_shape({{box.x + x * unit, box.y + y * unit, width * unit, height * unit}, color, radius * unit});
+    };
+    hud.overlay_shape({box, {.16f, .17f, .2f, 1}, box.width / 2});
+    part(7, 4, 4, 10, 2);
+    part(13, 4, 4, 10, 2);
+    part(6, 10, 12, 9.5f, 4.5f);
+}
 
 // A rank in its colour, in a thin frame, before a name (net.css .chat-tag).
 struct RankTag {

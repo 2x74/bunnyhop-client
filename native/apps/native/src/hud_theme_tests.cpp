@@ -58,8 +58,8 @@ struct DrawProbe : native::KitProbe {
     size_t rects = 0;
     bool particle_after_text = false;
 
-    void overlay_text(float x, float y, std::string_view text, float, native::NameColor color, bool = false) {
-        note(x, y, text, color);
+    void overlay_text(float x, float y, std::string_view text, float size, native::NameColor color, bool = false) {
+        note(x, y, text, size, color);
     }
 
     void overlay_quad(const std::array<native::HudPoint, 4> &, const std::array<native::NameColor, 4> &) {}

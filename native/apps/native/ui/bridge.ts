@@ -203,6 +203,8 @@ export type MenuMessage =
   | { type: "mapTier"; map: string; tier: number }
   /** "Press Y to chat" under the chat log, or "" to take it down (web net/chat-key-hint.ts). */
   | { type: "chatKeyLine"; text: string }
+  /** A record somebody just set in the room: the band across the top of the game (room-chat-lines.ts recordBand). */
+  | { type: "recordBand"; kind: "wr" | "sr"; title: string; sub: string }
   /** One line on the in-game HUD's toast (gauntlet split lines). */
   | { type: "hudToast"; text: string; ms: number; tone?: "good" | "bad"; key?: "gauntlet" | "practice" }
   /** The soundtrack's previous / play-pause / next (now-playing). */

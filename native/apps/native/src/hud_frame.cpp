@@ -9,7 +9,6 @@
 #include "leave_hold.hpp"
 #include "start_point.hpp"
 #include <algorithm>
-#include "voice_hud.hpp"
 #include <chrono>
 #include <cstdio>
 
@@ -176,7 +175,14 @@ void HudFrame::draw_chat() const {
         hud.draw_chat(width, height, prefs.hud_scale, chat, epoch_ms() / milliseconds_per_second);
     if (voice_chat && prefs.hud) {
         const std::array<HudRect, 2> taken{hud.drawn_bounds("keys"), hud.drawn_bounds("chat")};
-        voice_hud::draw(hud, width, height, prefs.hud_scale, voice_chat->rows(), voice_chat->line(epoch_ms()), taken);
+        hud.voice.draw(
+                hud,
+                {width, height, prefs.hud_scale, steady_seconds},
+                voice_chat->rows(),
+                voice_chat->line(epoch_ms()),
+                room.display(),
+                taken
+        );
     }
 }
 
@@ -231,29 +237,48 @@ void HudFrame::draw_menu(bool board_open) const {
     );
 }
 
-void HudFrame::draw_notifications() const {
-    if (prefs.hud) {
-        const float percent = prefs.hud_scale;
-        const double seconds = double(SDL_GetTicksNS()) / nanoseconds_per_second, epoch = epoch_ms();
-        const native::HudGeometry geometry(width, height, percent);
-        // A race result (room or duel) sits at the top; the end card and notices step down under it.
-        const auto &duel = room_modes.display();
-        const bool room_race = duel.state == native::RaceDisplay::State::none;
-        const auto &standings = room_modes.room_race_display();
-        const float race_bottom = room_race ? native::room_race_result_bottom(standings, geometry.height, epoch)
-                                            : native::race_result_bottom(duel, geometry.height, epoch);
-        native::draw_result(hud, width, height, percent, hud.result, seconds, race_bottom);
-        const float card_bottom = native::result_bottom(geometry, hud.result, seconds, race_bottom);
-        hud.notices.draw(hud, {width, height, percent, seconds, race_bottom, card_bottom}, hud.toasts);
-        const native::RoomRaceStack stack{
-                reduced_motion, room.changing_map.empty(), card_bottom, native::room_race_colors(hud)
-        };
-        const auto opponent = native::race_opponent_live<BhRunState>(room, duel, steady_seconds, epoch);
-        native::draw_race(hud, width, height, percent, duel, epoch, stack, opponent.view());
-        if (room_race) native::draw_room_race(hud, width, height, percent, standings, epoch, stack);
-        native::draw_spectator_bar(hud, width, height, percent, spectator_bar);
+// The race the player is in: a duel, or the room's.
+void HudFrame::fill_race_screen(RaceContent &content, double epoch) const {
+    const auto &duel = room_modes.display();
+    if (duel.state == RaceDisplay::State::none) {
+        fill_room_race(content, room_modes.room_race_display(), epoch);
+        return;
     }
-    room.draw_change(hud, width, height, prefs.hud_scale, epoch_ms());
+    const auto opponent = race_opponent_live<BhRunState>(room, duel, steady_seconds, epoch);
+    fill_race(content, duel, epoch, opponent.view());
+}
+
+// What the room's band says: the map change first, then the race that is about to start.
+bool HudFrame::fill_band(BandContent &band, double epoch) const {
+    if (room.fill_change(band, epoch)) return true;
+    if (!prefs.hud) return false;
+    return fill_race_band(band, room_modes.display()) || fill_room_race_band(band, room_modes.room_race_display());
+}
+
+void HudFrame::draw_notifications() const {
+    const float percent = prefs.hud_scale;
+    const double seconds = double(SDL_GetTicksNS()) / nanoseconds_per_second, epoch = epoch_ms();
+    const HudGeometry geometry(width, height, percent);
+    float race_bottom = 0, card_bottom = 0;
+    if (prefs.hud) {
+        // A race's standings sit at the top; the end card and notices step down under them.
+        RaceContent race;
+        fill_race_screen(race, epoch);
+        race_bottom = race_result_bottom(race, geometry.height);
+        draw_result(hud, width, height, percent, hud.result, seconds, race_bottom);
+        card_bottom = result_bottom(geometry, hud.result, seconds, race_bottom);
+        hud.notices.draw(hud, {width, height, percent, seconds, race_bottom, card_bottom}, hud.toasts);
+        // A record's band takes the race line's place while the end card is up.
+        if (card_bottom > 0 && hud.bands.record_up()) race.line_count = 0;
+        hud.race.draw(hud, {width, height, percent, seconds, card_bottom}, race);
+        SpectatorBar bar = spectator_bar;
+        bar.seconds = steady_seconds;
+        hud.spectator_bar.draw(hud, width, height, percent, bar);
+    }
+    BandContent band;
+    const bool band_up = fill_band(band, epoch);
+    if (!prefs.hud) hud.bands.clear();
+    hud.bands.draw(hud, {width, height, percent, seconds, race_bottom, card_bottom}, band_up ? &band : nullptr);
 }
 
 }  // namespace native

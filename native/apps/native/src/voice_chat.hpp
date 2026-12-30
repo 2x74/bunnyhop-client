@@ -6,6 +6,7 @@
 // In a room that relays voice the push to talk key is voice's, even where it shares a key with another bind (X is
 // also the checkpoint teleport): the same rule as the website. Outside such a room the key does its other job.
 #include "voice_engine.hpp"
+#include "voice_row.hpp"
 #include "voice_wire.hpp"
 #include <nlohmann/json.hpp>
 #include <algorithm>
@@ -38,14 +39,6 @@ inline float slider_gain(float value) {
 enum class Line { none, guest, muted, blocked, failed, limit, busy, asking };
 
 std::string_view line_text(Line line);
-
-struct HudRow {
-    unsigned slot = 0;
-    bool self = false;
-    std::string_view name;
-    float level = 0;
-    Bands bands{};
-};
 
 struct Person {
     bool present = false, guest = false, room_muted = false;
