@@ -113,7 +113,7 @@ inline constexpr std::array<std::string_view, 36> hud_ids = {
         "jhud",          "ghostSpeed", "voice",      "wr"
 };
 
-inline std::string_view canonical_hud_id(std::string_view id) {
+constexpr std::string_view canonical_hud_id(std::string_view id) {
     if (id == "split") return "splits";
     if (id == "stats") return "runStats";
     if (id == "graph") return "speedGraph";
@@ -121,7 +121,7 @@ inline std::string_view canonical_hud_id(std::string_view id) {
     return id;
 }
 
-inline size_t hud_index(std::string_view id) {
+constexpr size_t hud_index(std::string_view id) {
     id = canonical_hud_id(id);
     for (size_t i = 0; i < hud_ids.size(); ++i) {
         if (hud_ids[i] == id) return i;

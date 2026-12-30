@@ -279,11 +279,9 @@ public:
         );
     }
 
-    void chat(bool typing) {
-        hud_.draw_chat_overlay(
-                width_, height_, chat_.visible(2), "", "", {}, typing, 0, hud_percent, &chat_, chat_.viewport(2)
-        );
-    }
+    native::Chat &chat() { return chat_; }
+
+    void draw_chat(double now, float percent = hud_percent) { hud_.draw_chat(width_, height_, percent, chat_, now); }
 
     void scoreboard(double seconds, double epoch_ms, bool open, float percent = hud_percent) {
         hud_.scoreboard(width_, height_, percent, board, seconds, epoch_ms, run_, "autohop", open);
@@ -320,11 +318,16 @@ void bench(native::NativeHud &hud, Backdrop &backdrop, int width, int height) {
         Cost cost;
     };
 
+    const auto draw_chat = [&](double at, bool typing) {
+        stage.play(at, true);
+        stage.chat().active = typing;
+        stage.draw_chat(2);
+    };
     std::vector<Scene> scenes;
     scenes.push_back({"idle", [&](double at) { stage.play(at, false); }, {}});
     scenes.push_back({"running", [&](double at) { stage.play(at, true); }, {}});
-    scenes.push_back({"chat", [&](double at) { stage.play(at, true), stage.chat(false); }, {}});
-    scenes.push_back({"typing", [&](double at) { stage.play(at, true), stage.chat(true); }, {}});
+    scenes.push_back({"chat", [&](double at) { draw_chat(at, false); }, {}});
+    scenes.push_back({"typing", [&](double at) { draw_chat(at, true); }, {}});
     for (const size_t players : {16, 64}) {
         const auto board = [&, message = board_message(players, epoch_ms)](double at) {
             if (stage.board.count != message.at("rows").size()) stage.board.contract(message);
@@ -390,6 +393,29 @@ void add_avatars(native::NativeHud &hud, const std::string &file) {
         hud.avatars().add(native::avatar_key("picture-" + std::to_string(index)), pixels);
 }
 
+// One thing that happens in a clip's chat: a line that arrives, the chat opening or closing, or what is typed.
+void chat_event(native::Chat &chat, const Json &event, double now) {
+    if (event.contains("say")) {
+        const auto &line = event["say"];
+        chat.push(
+                line.at("text"),
+                line.value("name", std::string()),
+                line.value("kind", std::string("player")),
+                now,
+                line.value("seconds", 0.),
+                native::chat_decoration(line)
+        );
+    }
+    if (event.value("open", false)) chat.open(false);
+    if (event.contains("type")) chat.insert(event["type"].get<std::string>());
+    if (event.contains("suggest")) chat.suggestions = event["suggest"].get<std::vector<std::string>>();
+    if (event.contains("scroll")) chat.scroll(event["scroll"]);
+    if (event.contains("select")) chat.position(event["select"].get<size_t>(), true);
+    if (event.contains("compose")) chat.composition = event["compose"];
+    if (event.contains("keyLine")) chat.key_line = event["keyLine"];
+    if (event.value("send", false)) chat.submit();
+}
+
 void clip(native::Gl &gl, native::NativeHud &hud, Backdrop &backdrop, int width, int height, const Json &spec) {
     constexpr double frames_per_second = 60, epoch_ms = 1e12;
     Stage stage(hud, width, height);
@@ -402,8 +428,13 @@ void clip(native::Gl &gl, native::NativeHud &hud, Backdrop &backdrop, int width,
     Json message = board_message(spec.value("players", size_t(12)), epoch_ms);
     stage.board.contract(message);
     std::ofstream output(spec.at("out").get<std::string>(), std::ios::binary);
+    const Json chat_events = spec.value("chat", Json::array());
+    size_t next_chat = 0;
+    if (!chat_events.empty()) stage.chat() = {};
     for (int frame = 0; frame < int(length * frames_per_second); ++frame) {
         const double at = double(frame) / frames_per_second;
+        for (; next_chat < chat_events.size() && chat_events[next_chat].at("at").get<double>() <= at; ++next_chat)
+            chat_event(stage.chat(), chat_events[next_chat], 20 + at);
         for (; next < changes.size() && changes[next].at("at").get<double>() <= at; ++next) {
             message["rows"] = changes[next].at("rows").is_array()
                                       ? changes[next].at("rows")
@@ -413,7 +444,7 @@ void clip(native::Gl &gl, native::NativeHud &hud, Backdrop &backdrop, int width,
         backdrop.draw();
         hud.frame_begin(width, height, 20 + at, spec.value("reducedMotion", false));
         stage.play(20 + at, true);
-        stage.chat(false);
+        stage.draw_chat(chat_events.empty() ? 2 : 20 + at, percent);
         stage.scoreboard(20 + at, epoch_ms + at * 1000, at >= open_at && at < close_at, percent);
         hud.frame_end();
         const auto pixels = read_picture(gl, width, height);

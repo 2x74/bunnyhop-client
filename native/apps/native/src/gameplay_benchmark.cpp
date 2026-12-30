@@ -477,9 +477,7 @@ private:
                 feedback_.strafe_reading,
                 true
         );
-        hud_->draw_chat_overlay(
-                spec_.width, spec_.height, chat_.visible(chat_seconds), "", "", {}, false, 0, overlay_scale
-        );
+        hud_->draw_chat(spec_.width, spec_.height, overlay_scale, chat_, chat_seconds);
         hud_->scoreboard(
                 spec_.width, spec_.height, overlay_scale, board_, double(ticks_) * tick_seconds, 0, run_, "autohop"
         );

@@ -2,6 +2,7 @@
 #include "hud_text.hpp"
 #include "hud_theme.hpp"
 #include "name_tags.hpp"
+#include "text_raster.hpp"
 #include "ui_motion.hpp"
 #include "ui_number.hpp"
 #include "ui_types.hpp"
@@ -133,6 +134,26 @@ struct KitProbe {
     overlay_number(float x, float baseline, const UiRollingNumber &number, const UiLabel &label, const UiColor &color) {
         return overlay_label(x, baseline, number.value(), label, color);
     }
+
+    static bool overlay_reorders(std::string_view text) { return text.find("\xd8") != std::string_view::npos; }
+
+    std::vector<TextCaret> overlay_carets(const std::string &text, const UiLabel &label) const {
+        std::vector<TextCaret> carets;
+        for (size_t byte = 0; byte <= text.size(); ++byte)
+            carets.push_back({byte, overlay_label_width(std::string_view(text).substr(0, byte), label), false});
+        return carets;
+    }
+
+    std::vector<TextRangeBox>
+    overlay_ranges(std::string_view text, const UiLabel &label, size_t begin, size_t end) const {
+        if (begin >= end) return {};
+        const float left = overlay_label_width(text.substr(0, begin), label);
+        return {{left, overlay_label_width(text.substr(0, end), label) - left}};
+    }
+
+    float overlay_pixel() const { return 1; }
+
+    static float overlay_whole(float length) { return std::round(length); }
 
     float overlay_cap(float size) const { return size * .7f; }
 

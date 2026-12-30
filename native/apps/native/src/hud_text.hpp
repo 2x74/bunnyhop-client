@@ -39,13 +39,6 @@ inline std::vector<TextCluster> text_clusters(const std::string &s) {
     return out;
 }
 
-inline unsigned text_columns(const std::string &s) {
-    unsigned total = 0;
-    for (const auto &cluster : text_clusters(s))
-        total += cluster.columns;
-    return total;
-}
-
 inline std::string text_prefix(const std::string &s, unsigned columns) {
     std::string out;
     unsigned used = 0;
@@ -54,54 +47,6 @@ inline std::string text_prefix(const std::string &s, unsigned columns) {
         out += c.text;
         used += c.columns;
     }
-    return out;
-}
-
-inline std::string text_tail(const std::string &s, unsigned columns) {
-    const auto clusters = text_clusters(s);
-    std::string out;
-    unsigned used = 0;
-    size_t first = clusters.size();
-    while (first && used + clusters[first - 1].columns <= columns) {
-        --first;
-        used += clusters[first].columns;
-    }
-    for (size_t i = first; i < clusters.size(); ++i)
-        out += clusters[i].text;
-    return out;
-}
-
-// Breaks after the last space that fits, or inside a word longer than a line. Spaces stay at the end of their line,
-// so the lines put together are `s` without its line breaks.
-inline std::vector<std::string> wrap_text(const std::string &s, unsigned columns) {
-    std::vector<std::string> out;
-    std::string line;
-    unsigned used = 0;
-    size_t after_space = 0;
-    unsigned used_after_space = 0;
-    columns = std::max(1u, columns);
-    for (const auto &c : text_clusters(s)) {
-        if (c.text == "\n" || c.text == "\r\n") {
-            out.push_back(line);
-            line.clear();
-            used = after_space = used_after_space = 0;
-            continue;
-        }
-        if (used + c.columns > columns && !line.empty() && c.text != " ") {
-            const size_t cut = after_space ? after_space : line.size();
-            out.push_back(line.substr(0, cut));
-            line.erase(0, cut);
-            used = after_space ? used - used_after_space : 0;
-            after_space = used_after_space = 0;
-        }
-        line += c.text;
-        used += c.columns;
-        if (c.text == " ") {
-            after_space = line.size();
-            used_after_space = used;
-        }
-    }
-    if (!line.empty() || out.empty()) out.push_back(line);
     return out;
 }
 }  // namespace native
@@ -144,51 +89,4 @@ struct HudLabel {
 
     bool empty() const { return bytes[0] == '\0'; }
 };
-}  // namespace native
-
-namespace native {
-// Numeric HUD text (timer, speed, FPS, run stats) changes every frame, and shaping a new string
-// means a system-font rasterization. Such strings are drawn from cached pieces instead: one
-// piece per digit and one per run of other characters. Tabular figures have equal advances and
-// no kerning, so the pieces line up like the shaped string.
-struct HudTextPiece {
-    size_t begin = 0;
-    size_t length = 0;
-};
-
-template <size_t Capacity>
-struct HudTextPieces {
-    std::array<HudTextPiece, Capacity> pieces{};
-    size_t count = 0;
-};
-
-inline bool hud_digit(char character) {
-    return character >= '0' && character <= '9';
-}
-
-inline bool hud_printable_ascii(char character) {
-    return character >= ' ' && character <= '~';
-}
-
-// Returns false for text that should be shaped whole: no digits, anything outside printable
-// ASCII (scripts that join or reorder), or more pieces than fit.
-template <size_t Capacity>
-bool split_numeric_text(std::string_view text, HudTextPieces<Capacity> &out) {
-    out.count = 0;
-    if (!std::any_of(text.begin(), text.end(), hud_digit)) return false;
-    if (!std::all_of(text.begin(), text.end(), hud_printable_ascii)) return false;
-    size_t begin = 0;
-    while (begin < text.size()) {
-        size_t end = begin + 1;
-        if (!hud_digit(text[begin])) {
-            while (end < text.size() && !hud_digit(text[end]))
-                ++end;
-        }
-        if (out.count == Capacity) return false;
-        out.pieces[out.count] = {begin, end - begin};
-        ++out.count;
-        begin = end;
-    }
-    return true;
-}
 }  // namespace native

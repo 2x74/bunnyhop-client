@@ -101,6 +101,24 @@ public:
         place_line(start, top, int(std::round(scale * name_em)), width - (x - start), shadow, ink);
     }
 
+    // Whether a line has letters that run from right to left; the system lays those out.
+    static bool right_to_left(std::string_view value) {
+        for (size_t at = 0; at < value.size();) {
+            if (uint8_t(value[at]) < 0xd6) {
+                ++at;
+                continue;
+            }
+            const auto point = decode(value, at);
+            const char32_t code = point.code;
+            if ((code >= 0x590 && code < 0x900) || (code >= 0xfb1d && code < 0xfe00)
+                || (code >= 0xfe70 && code < 0xff00) || (code >= 0x10800 && code < 0x11000)
+                || (code >= 0x1e800 && code < 0x1f000))
+                return true;
+            at = point.end;
+        }
+        return false;
+    }
+
     // The places between letters a caret can stand, in pixels from the line's start.
     std::vector<TextCaret> carets(const std::string &value, const UiTextStyle &style) {
         if (right_to_left(value) || !font_.loaded())
@@ -427,23 +445,6 @@ private:
         const auto property = unicode_grapheme::property(uint32_t(code));
         constexpr unsigned extend = 4, joiner = 5, spacing_mark = 8;
         return property == extend || property == joiner || property == spacing_mark;
-    }
-
-    static bool right_to_left(std::string_view value) {
-        for (size_t at = 0; at < value.size();) {
-            if (uint8_t(value[at]) < 0xd6) {
-                ++at;
-                continue;
-            }
-            const auto point = decode(value, at);
-            const char32_t code = point.code;
-            if ((code >= 0x590 && code < 0x900) || (code >= 0xfb1d && code < 0xfe00)
-                || (code >= 0xfe70 && code < 0xff00) || (code >= 0x10800 && code < 0x11000)
-                || (code >= 0x1e800 && code < 0x1f000))
-                return true;
-            at = point.end;
-        }
-        return false;
     }
 
     // Letters that stand alone in the system's font, each worth keeping by itself: Chinese, Japanese, Korean, emoji.

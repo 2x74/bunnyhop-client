@@ -11,6 +11,7 @@ struct HudDemoState {
     std::string split_line = "Split 3  16.731s";
     std::string delta_line;
     Chat chat;
+    ChatView chat_view;
 
     HudDemoState() {
         extras.contract(
@@ -40,8 +41,8 @@ struct HudDemoState {
         movement.long_jump.assign("LJ 254.32");
         movement.long_jump_details.assign("278 pre | 342 max | 6 str | 91% sync");
         constexpr double chat_lifetime_seconds = 1e9;
-        chat.push("Bunny: gg", "", "player", 0, chat_lifetime_seconds);
-        chat.push("Runner: one more", "", "player", 0, chat_lifetime_seconds);
+        chat.push("gg", "Bunny", "player", 0, chat_lifetime_seconds);
+        chat.push("one more", "Runner", "player", 0, chat_lifetime_seconds);
     }
 };
 
@@ -98,7 +99,7 @@ inline void draw_hud_demo(
             percent,
             &practice
     );
-    hud.draw_chat_overlay(width, height, demo.chat.visible(1), "", "", {}, false, 0, percent, &demo.chat, 1);
+    hud.draw_chat(width, height, percent, demo.chat, 1);
     hud.swap_demo(demo);
 }
 }  // namespace native

@@ -17,6 +17,7 @@
 #include "ui_number.hpp"
 #include "ui_text.hpp"
 #include "hud_text.hpp"
+#include "chat_view.hpp"
 #include "native_chat.hpp"
 #include "hud_theme.hpp"
 #include "movement_hud.hpp"
@@ -47,92 +48,18 @@ class NativeHud {
     float frame_seconds_ = 0;
     UiMotionPreference motion_;
 
-    struct CaretEntry {
-        std::string value;
-        int pixels;
-        std::vector<native::TextCaret> carets;
-    };
-
-    struct RangeEntry {
-        std::string value;
-        int pixels;
-        size_t begin;
-        size_t end;
-        std::vector<native::TextRangeBox> ranges;
-    };
-
-    std::vector<CaretEntry> caret_cache;
-    std::vector<RangeEntry> range_cache;
-
-    struct ChatSpan {
-        size_t begin;
-        size_t end;
-        std::optional<native::ChatTarget> target;
-        std::array<float, 4> color;
-    };
-
-    struct ChatRow {
-        std::string text;
-        size_t begin;
-        uint64_t sequence;
-        std::vector<ChatSpan> spans;
-        std::array<float, 4> body;
-        const native::ChatLine *source;
-        size_t flag_begin;
-        size_t mark_begin;
-        size_t name_begin;
-        size_t name_end;
-    };
-
-    std::vector<ChatRow> chat_rows_;
-    uint64_t chat_layout_hash_ = ~uint64_t(0);
-
-    const std::vector<native::TextCaret> &carets(const std::string &value, float pixels) {
-        for (const auto &entry : caret_cache) {
-            if (entry.pixels == int(pixels) && entry.value == value) return entry.carets;
-        }
-        if (caret_cache.size() == 512) caret_cache.erase(caret_cache.begin());
-        caret_cache.push_back({value, int(pixels), text_.carets(value, chat_style(int(pixels)))});
-        return caret_cache.back().carets;
-    }
-
-    const std::vector<native::TextRangeBox> &ranges(const std::string &value, float pixels, size_t begin, size_t end) {
-        for (const auto &entry : range_cache) {
-            if (entry.pixels == int(pixels) && entry.begin == begin && entry.end == end && entry.value == value)
-                return entry.ranges;
-        }
-        if (range_cache.size() == 1024) range_cache.erase(range_cache.begin());
-        range_cache.push_back(
-                {value, int(pixels), begin, end, text_.ranges(value, chat_style(int(pixels)), begin, end)}
-        );
-        return range_cache.back().ranges;
-    }
-
+    ChatView chat_view_;
     native::ChatLinkHits chat_hits_;
+    // Where the links stood when their places were last written down.
+    std::array<float, 4> chat_hits_place_{};
+    uint64_t chat_hits_viewport_ = 0;
     std::vector<native::TextCaret> chat_input_carets_;
     std::string chat_input_identity_;
-    float chat_input_left_ = 0, chat_input_top_ = 0, chat_input_width_ = 0, chat_input_height_ = 0;
-
-    static UiTextStyle chat_style(int pixels) { return {pixels, UiWeight::body, false}; }
-
-    // A chat line, or the part of it between `from` and `until` (HUD units from its start).
-    void shaped(float x, float y, std::string_view value, float size, Color color, float from = 0, float until = 1e9f) {
-        if (!element_visible || until <= from) return;
-        const int pixels = std::max(1, int(std::round(size * shaped_em_per_size * ratio())));
-        const float left = std::round(element_x(x) * scale);
-        const float top = element_y(y) * scale;
-        const float height = size * chat_line_per_size * ratio();
-        const bool clipped = from > 0 || until < 1e9f;
-        if (clipped)
-            canvas_.push_clip({std::round(left + from * ratio()), top, std::round((until - from) * ratio()), height});
-        color[3] *= element_alpha;
-        const float width =
-                text_.draw(left, top + size * chat_baseline_per_size * ratio(), value, chat_style(pixels), color);
-        if (clipped) canvas_.pop_clip();
-        note_drawn(left / scale, top / scale, width / scale, height / scale);
-    }
+    UiRect chat_input_box_;
 
     float scale = 1;
+    // The scale outside overlay_frame().
+    float unframed_scale_ = 1;
     native::HudPreferences prefs_ = native::HudPreferences::from(native::default_settings());
     std::array<native::HudElementStyle, native::hud_ids.size()> element_styles_;
     native::KeyFlash key_flash_;
@@ -287,10 +214,6 @@ class NativeHud {
 
     Color faded_shadow() const { return {0, 0, 0, text_shadow[3] * text_fade_}; }
 
-    // Chat's letters are 1.3 times its text size, on lines tall enough for every script.
-    static constexpr float shaped_em_per_size = 1.3f;
-    static constexpr float chat_line_per_size = 2;
-    static constexpr float chat_baseline_per_size = 1.4f;
     // A line of text is 1.3 times its size tall, with its baseline this far down.
     static constexpr float line_height_per_size = 1.3f;
     static constexpr float baseline_per_size = line_height_per_size * 42 / 52;
@@ -470,7 +393,6 @@ public:
             ssj_line_ = labels.hud;
             ssj_chat_line_ = labels.chat;
         }
-        chat_layout_hash_ = ~uint64_t(0);
         const auto &restart = value.at("binds").at("restart");
         result.restart_bind(restart.empty() ? "" : restart[0].get_ref<const std::string &>());
     }
@@ -779,16 +701,6 @@ public:
         glyph(x, y, native::flag_glyph(country), height * flag_shape, height, {1, 1, 1, 1});
     }
 
-    void overlay_avatar(float x, float y, unsigned /*slot*/, Color color) {
-        // The room protocol has no avatar image. Keep the website's bunny silhouette as the fallback.
-        rect(x, y, 23, 25, {.12f, .13f, .16f, 1});
-        rect(x + 5, y + 3, 4, 9, color);
-        rect(x + 14, y + 3, 4, 9, color);
-        rect(x + 4, y + 11, 15, 11, color);
-        rect(x + 7, y + 14, 2, 2, {0, 0, 0, 1});
-        rect(x + 14, y + 14, 2, 2, {0, 0, 0, 1});
-    }
-
     void overlay_badge(float x, float y, const native::NameBadge &badge, double seconds, float side = mark_side) {
         const unsigned cell = badge.sheet ? badge.sheet : unsigned(badge.glyph) + 1;
         glyph(x, y, cell, side, side, native::name_badge_color(badge, seconds));
@@ -867,6 +779,31 @@ public:
     // Panels on the interface kit. Everything is in HUD units; text stands on its baseline and has no shadow of its
     // own unless the label asks for one.
 
+    // An element's own units: until overlay_unframe() everything stands at `left` and `top`, `scale` times as large.
+    // Its letters are laid out at the size they are seen at, unlike in a pose that grows them.
+    struct ElementFrame {
+        float left = 0;
+        float top = 0;
+        float scale = 1;
+        float opacity = 1;
+    };
+
+    void overlay_frame(const ElementFrame &frame) {
+        canvas_.push_pose(
+                {.x = std::round(frame.left * scale), .y = std::round(frame.top * scale), .opacity = frame.opacity}
+        );
+        unframed_scale_ = scale;
+        scale *= frame.scale;
+    }
+
+    void overlay_unframe() {
+        scale = unframed_scale_;
+        canvas_.pop_pose();
+    }
+
+    // The nearest length that is whole pixels.
+    float overlay_whole(float length) const { return std::round(length * scale) / scale; }
+
     // Everything until the matching overlay_pop() is drawn in this pose.
     void overlay_push(UiPose pose) {
         pose.pivot_x *= scale;
@@ -914,6 +851,28 @@ public:
         return text_.width(value, label_style(label)) / scale;
     }
 
+    // Whether a line has right-to-left letters: drawing it in pieces would change its order.
+    bool overlay_reorders(std::string_view value) const { return UiText::right_to_left(value); }
+
+    // The places between letters where a caret can stand.
+    std::vector<native::TextCaret> overlay_carets(const std::string &value, const UiLabel &label) {
+        auto carets = text_.carets(value, label_style(label));
+        for (auto &caret : carets)
+            caret.x /= scale;
+        return carets;
+    }
+
+    // What bytes `begin` to `end` of a line cover.
+    std::vector<native::TextRangeBox>
+    overlay_ranges(std::string_view value, const UiLabel &label, size_t begin, size_t end) {
+        auto ranges = text_.ranges(std::string(value), label_style(label), begin, end);
+        for (auto &range : ranges) {
+            range.x /= scale;
+            range.width /= scale;
+        }
+        return ranges;
+    }
+
     float
     overlay_number(float x, float baseline, const UiRollingNumber &number, const UiLabel &label, const Color &color) {
         const float left = aligned(x, number.value(), label);
@@ -948,65 +907,6 @@ public:
     // Your own picture, for a board the menu page doesn't fill in.
     uint64_t own_avatar() const { return own_avatar_; }
 
-    void draw_overlay(
-            int width,
-            int height,
-            const std::vector<std::string> &lines,
-            const std::string &input,
-            const std::string &composition,
-            const std::vector<std::string> &suggestions,
-            bool typing,
-            float percent = 100
-    ) {
-        overlay_begin(width, height, percent);
-        const float h = height / scale, w = width / scale;
-        const float box = std::min(680.f, w - 40);
-        const unsigned columns = unsigned(std::max(4.f, (box - 25) / 8.4f));
-        std::vector<std::string> wrapped;
-        for (const auto &line : lines) {
-            auto parts = native::wrap_text(line, columns);
-            wrapped.insert(wrapped.end(), parts.begin(), parts.end());
-        }
-        const size_t max_lines = size_t(std::max(1.f, std::min(14.f, (h - 230) / 21)));
-        if (wrapped.size() > max_lines) wrapped.erase(wrapped.begin(), wrapped.end() - max_lines);
-        const float bottom = h - 110, top = bottom - float(wrapped.size()) * 21 - (typing ? 60.f : 0.f);
-        if (!wrapped.empty() || typing)
-            rect(16,
-                 top - 10,
-                 box,
-                 float(wrapped.size()) * 21 + (typing ? 60.f : 0.f) + 18,
-                 {.02f, .02f, .035f, typing ? .9f : .65f});
-        float y = top;
-        for (const auto &line : wrapped) {
-            text(25, y, line, 14, cream);
-            y += 21;
-        }
-        if (typing) {
-            const unsigned input_columns = unsigned(std::max(4.f, (box - 25) / 9.f));
-            const auto cursor = input.find('|');
-            std::string display;
-            if (cursor == std::string::npos)
-                display = native::text_tail(input + composition, input_columns - 2);
-            else {
-                const auto before = native::text_tail(input.substr(0, cursor), input_columns / 2);
-                const auto pre = native::text_tail(before + composition, input_columns - 3);
-                const auto used = native::text_columns(pre);
-                display = pre + "|"
-                          + native::text_prefix(
-                                  input.substr(cursor + 1), unsigned(std::max(0, int(input_columns) - int(used) - 3))
-                          );
-            }
-            text(25, y + 5, "> " + display, 15, amber);
-            if (!suggestions.empty()) {
-                std::string list;
-                for (size_t i = 0; i < std::min(size_t(4), suggestions.size()); ++i)
-                    list += (i ? "   " : "") + suggestions[i];
-                text(25, y + 29, native::text_prefix(list, columns), 12, dim);
-            }
-        }
-        flush();
-    }
-
     // At most 680 wide, and clear of the run column's widest lines (jump stats, the stage beside the timer).
     static float chat_box_width(float width) {
         constexpr float widest = 680;
@@ -1016,93 +916,14 @@ public:
         return std::clamp(width / 2 - column_half_width - left, narrowest, widest);
     }
 
-    static constexpr float max_chat_rows = 8;
-    static constexpr float max_chat_rows_typing = 14;
-    static constexpr float chat_text_left = 25;
-
-private:
-    // A chat row's name drawn in its supporter font: the place the default font gives it (HUD units from the row's
-    // left) and the row's baseline. Only a name that sits whole on its row.
-    struct ChatFaceName {
-        std::string_view value;
-        float left, right, baseline;
-        FaceName name;
-    };
-
-    std::optional<ChatFaceName> chat_face_name(const ChatRow &row, float font, float pixels) {
-        const auto &look = row.source->decoration.appearance;
-        const size_t row_end = row.begin + row.text.size();
-        if (look.font == native::NameFont::none || row.name_begin < row.begin || row.name_end > row_end
-            || row.name_begin >= row.name_end)
-            return std::nullopt;
-        const auto &boxes = ranges(row.text, pixels, row.name_begin - row.begin, row.name_end - row.begin);
-        if (boxes.empty()) return std::nullopt;
-        const float left = boxes.front().x / scale;
-        const float right = (boxes.back().x + boxes.back().width) / scale;
-        const auto value = std::string_view(row.text).substr(row.name_begin - row.begin, row.name_end - row.name_begin);
-        const auto name = face_name(value, look.font, font * shaped_em_per_size, right - left);
-        if (!name) return std::nullopt;
-        return ChatFaceName{value, left, right, font * chat_baseline_per_size, *name};
-    }
-
-    // shaped() for a chat row, leaving out the place of a name drawn in its own font.
-    void chat_shaped(
-            float y,
-            const std::string &value,
-            float size,
-            Color color,
-            float from,
-            float until,
-            const std::optional<ChatFaceName> &name
-    ) {
-        if (!name) {
-            shaped(chat_text_left, y, value, size, color, from, until);
-            return;
-        }
-        shaped(chat_text_left, y, value, size, color, from, std::min(until, name->left));
-        shaped(chat_text_left, y, value, size, color, std::max(from, name->right), until);
-    }
-
-    // A chat name in the row's own letters: the shaped row clipped to the name in its colour, with a halo for glow and
-    // in slices for paint and sparkle.
-    void paint_chat_name(const ChatRow &row, float y, float font, float pixels, const native::NameAppearance &look) {
-        const size_t begin = std::max(row.name_begin, row.begin);
-        const size_t end = std::min(row.name_end, row.begin + row.text.size());
-        if (begin >= end) return;
-        const double seconds = double(SDL_GetTicksNS()) / 1e9;
-        const bool sliced = look.effect == native::NameEffect::paint || look.effect == native::NameEffect::sparkle;
-        const unsigned slices = sliced ? 16 : 1;
-        for (const auto &range : ranges(row.text, pixels, begin - row.begin, end - row.begin)) {
-            const float from = range.x / scale, until = (range.x + range.width) / scale;
-            if (look.effect == native::NameEffect::glow) {
-                auto halo = look.color;
-                halo[3] = .25f;
-                shaped(chat_text_left - 1, y, row.text, font, halo, from, until);
-                shaped(chat_text_left + 1, y, row.text, font, halo, from, until);
-            }
-            for (unsigned i = 0; i < slices; ++i) {
-                const float left = (range.x + range.width * float(i) / slices) / scale;
-                const float right = (range.x + range.width * float(i + 1) / slices) / scale;
-                const auto ink = native::name_ink(look, float(i) / slices, seconds);
-                shaped(chat_text_left, y, row.text, font, ink, left, right);
-            }
-        }
-    }
-
-public:
     std::optional<native::ChatTarget> chat_hit(float xPixels, float yPixels, uint64_t viewportHash) const {
         return chat_hits_.hit(xPixels, yPixels, viewportHash);
     }
 
-    void chat_invalidate_hits() {
-        chat_hits_.clear();
-        chat_input_carets_.clear();
-    }
-
     bool chat_input_contains(float xPixels, float yPixels) const {
-        return !chat_input_carets_.empty() && xPixels >= chat_input_left_
-               && xPixels < chat_input_left_ + chat_input_width_ && yPixels >= chat_input_top_
-               && yPixels < chat_input_top_ + chat_input_height_;
+        const UiRect &box = chat_input_box_;
+        return !chat_input_carets_.empty() && xPixels >= box.x && xPixels < box.right() && yPixels >= box.y
+               && yPixels < box.bottom();
     }
 
     std::optional<native::TextCaret> chat_input_byte(float xPixels, float yPixels, std::string_view current) const {
@@ -1115,271 +936,87 @@ public:
         return *at;
     }
 
-    std::vector<native::TextCaret> chat_carets() const { return chat_input_carets_; }
-
     std::vector<native::TextCaret> chat_carets(std::string_view current) const {
         return current == chat_input_identity_ ? chat_input_carets_ : std::vector<native::TextCaret>{};
     }
 
-    void draw_chat_overlay(
-            int width,
-            int height,
-            const std::vector<native::ChatLine> &lines,
-            const std::string &input,
-            const std::string &composition,
-            const std::vector<std::string> &suggestions,
-            bool typing,
-            size_t scroll_offset = 0,
-            float percent = 100,
-            const native::Chat *editor = nullptr,
-            uint64_t viewportHash = 0
-    ) {
+    // The chat at its place. `now` is the clock its lines run out by.
+    void draw_chat(int width, int height, float percent, const native::Chat &chat, double now) {
         overlay_begin(width, height, percent);
-        chat_input_carets_.clear();
-        drawn_index_ = native::hud_index("chat");
-        drawn_[drawn_index_] = {};
-        const float h = height / scale, w = width / scale, box = chat_box_width(w), font = 14, step = 30;
-        const float pixels = float(std::max(1, int(std::round(font * 1.3f * scale))));
-        using Span = ChatSpan;
-        auto &rows = chat_rows_;
-        const uint64_t layout_hash = viewportHash ^ uint64_t(width) << 32 ^ uint64_t(height) << 16
-                                     ^ uint64_t(percent * 100) ^ uint64_t(typing) << 63;
-        const bool layout_changed = layout_hash != chat_layout_hash_;
-        if (layout_changed) {
-            chat_layout_hash_ = layout_hash;
-            rows.clear();
-            chat_hits_.clear();
-            for (const auto &line : lines) {
-                const auto &d = line.decoration;
-                const auto kind = native::chat_kind_style(line.kind, d.tone);
-                Color name = amber, body = kind.color;
-                name = d.appearance.color;
-                if (d.color.size() == 7) {
-                    try {
-                        const auto rgb = std::stoul(d.color.substr(1), nullptr, 16);
-                        name = {
-                                float((rgb >> 16) & 255) / 255, float((rgb >> 8) & 255) / 255, float(rgb & 255) / 255, 1
-                        };
-                    } catch (...) {
-                    }
-                }
-                std::string prefix;
-                if (!d.rank.empty()) prefix += d.rank + " ";
-                const size_t flag_begin = prefix.size();
-                if (!d.country.empty()) prefix += "      ";
-                const size_t nameBegin = prefix.size();
-                if (!line.name.empty()) prefix += line.name;
-                const size_t name_end = prefix.size();
-                const size_t mark_begin = prefix.size();
-                for (size_t mark = 0; mark < native::name_badge_count(d.appearance); ++mark)
-                    prefix += "     ";
-                if (!line.name.empty()) prefix += ": ";
-                prefix += kind.prefix;
-                const std::string full = prefix + line.text;
-                std::vector<Span> spans;
-                const size_t name_part = prefix.size() - kind.prefix.size();
-                if (name_part) spans.push_back({0, name_part, std::nullopt, name});
-                if (!d.rank.empty())
-                    spans.push_back({0, d.rank.size(), std::nullopt, native::name_color(d.rank_color, dim)});
-                if (!line.name.empty())
-                    if (const auto target = native::chat_profile_target(d.profile))
-                        spans.push_back({nameBegin, nameBegin + line.name.size(), target, name});
-                for (const auto &link : native::chat_links(line.text))
-                    spans.push_back(
-                            {prefix.size() + link.begin, prefix.size() + link.end, link.target, {.45f, .75f, 1, 1}}
-                    );
-                size_t offset = 0;
-                for (const auto &part : native::wrap_text(full, unsigned(std::max(4.f, (box - 28) / 10.f)))) {
-                    // Split unusually wide shaped text at an actual grapheme boundary.
-                    size_t used = 0;
-                    while (used < part.size()) {
-                        std::string section = part.substr(used);
-                        const auto bounds = native::grapheme_boundaries(section);
-                        size_t take = section.size();
-                        const auto fits = [&](std::string_view piece) {
-                            return text_.width(piece, chat_style(int(pixels))) / scale <= box - 28;
-                        };
-                        if (!fits(section)) {
-                            size_t lo = 1, hi = bounds.size() - 1;
-                            while (lo < hi) {
-                                const auto mid = (lo + hi + 1) / 2;
-                                if (fits(std::string_view(section).substr(0, bounds[mid])))
-                                    lo = mid;
-                                else
-                                    hi = mid - 1;
-                            }
-                            take = bounds[lo];
-                        }
-                        rows.push_back(
-                                {section.substr(0, take),
-                                 offset + used,
-                                 line.sequence,
-                                 spans,
-                                 body,
-                                 &line,
-                                 flag_begin,
-                                 mark_begin,
-                                 nameBegin,
-                                 name_end}
-                        );
-                        used += take;
-                    }
-                    offset += part.size();
-                }
-            }
-            const float most_rows = typing ? max_chat_rows_typing : max_chat_rows;
-            const size_t maximum = size_t(std::max(1.f, std::min(most_rows, (h - 230) / step)));
-            if (rows.size() > maximum) rows.erase(rows.begin(), rows.end() - maximum);
-        }
-        const float bottom = h - 110;
-        const float top = bottom - float(rows.size()) * step - (typing ? 70.f : 0.f);
-        const auto &place = prefs_.layout[native::hud_index("chat")];
-        const float box_height =
-                float(std::max<size_t>(rows.size(), editing_ ? 1 : 0)) * step + (typing ? 75.f : 0.f) + 18;
-        pivot_x = 16;
-        pivot_y = top - 10;
-        if (place) {
-            element_scale = place->scale;
-            element_visible = typing || editing_ || place->visible;
-            if (editing_ && !place->visible) element_alpha = hidden_while_editing_alpha;
-        }
-        if (place && place->placed) {
-            const auto bounds = place->rect(w, h, box, box_height);
-            element_shift_x_ = bounds.x - pivot_x;
-            element_shift_y_ = bounds.y - pivot_y;
-        }
-        layout_boxes_[native::hud_index("chat")] = {
-                element_x(16) * scale,
-                element_y(top - 10) * scale,
-                box * element_scale * scale,
-                box_height * element_scale * scale
-        };
-        if (editor && !typing && !editor->key_line.empty()) {
-            constexpr float below_log = 12, size = 13;
-            text(25, bottom + below_log, editor->key_line, size, dim);
-        }
-        const bool has_text =
-                std::any_of(rows.begin(), rows.end(), [](const ChatRow &row) { return !row.text.empty(); });
-        if (has_text || typing || editing_)
-            rect(16,
-                 top - 10,
-                 box,
-                 float(rows.size()) * step + (typing ? 75.f : 0.f) + 18,
-                 {.02f, .02f, .035f, typing ? .94f : .7f});
-        float y = top;
-        std::vector<native::ChatHitBox> hitboxes;
-        if (typing && scroll_offset) {
-            native::HudLabel<96> label;
-            label.format("SCROLLBACK +%zu | End: latest", scroll_offset);
-            text(25, y - 23, label.view(), 12, amber);
-        }
-        for (const auto &row : rows) {
-            const auto face = chat_face_name(row, font, pixels);
-            chat_shaped(y, row.text, font, row.body, 0, 1e9f, face);
-            for (const auto &span : row.spans) {
-                const auto begin = std::max(span.begin, row.begin),
-                           end = std::min(span.end, row.begin + row.text.size());
-                if (begin >= end) continue;
-                for (const auto &range : ranges(row.text, pixels, begin - row.begin, end - row.begin)) {
-                    const float x = 25 + range.x / scale, rw = range.width / scale;
-                    chat_shaped(y, row.text, font, span.color, range.x / scale, (range.x + range.width) / scale, face);
-                    if (span.target) {
-                        rect(x, y + step - 4, rw, 1, span.color);
-                        if (typing && layout_changed)
-                            hitboxes.push_back(
-                                    {element_x(x) * scale,
-                                     element_y(y) * scale,
-                                     rw * element_scale * scale,
-                                     step * element_scale * scale,
-                                     *span.target,
-                                     row.sequence}
-                            );
-                    }
-                }
-            }
-            const auto &look = row.source->decoration.appearance;
-            const auto region = [&](size_t begin, size_t end, const auto &paint) {
-                begin = std::max(begin, row.begin);
-                end = std::min(end, row.begin + row.text.size());
-                if (begin >= end) return;
-                for (const auto &range : ranges(row.text, pixels, begin - row.begin, end - row.begin))
-                    paint(range);
-            };
-            if (face) {
-                const double seconds = double(SDL_GetTicksNS()) / 1e9;
-                draw_face_name(
-                        chat_text_left + face->left, y + face->baseline, face->value, face->name, look, seconds, false
-                );
-            } else {
-                paint_chat_name(row, y, font, pixels, look);
-            }
-            if (row.begin == 0) {
-                if (!row.source->decoration.country.empty()) {
-                    region(row.flag_begin, row.flag_begin + 6, [&](const auto &range) {
-                        overlay_flag(25 + range.x / scale, y + 2, row.source->decoration.country);
-                    });
-                }
-                region(row.mark_begin, row.mark_begin + native::name_badge_count(look) * 5, [&](const auto &range) {
-                    overlay_badges(25 + range.x / scale, y + 2, look, double(SDL_GetTicksNS()) / 1e9);
-                });
-            }
-            y += step;
-        }
-        if (typing) {
-            const std::string &value = editor ? editor->input : input;
-            const size_t cursor = editor ? editor->cursor : value.size();
-            const float inputFont = 15, inputPixels = float(std::max(1, int(std::round(inputFont * 1.3f * scale))));
-            const auto &inputCarets = carets(value, inputPixels);
-            float caretX = 0;
-            for (const auto &c : inputCarets)
-                if (c.byte == cursor && c.secondary == (editor && editor->cursor_secondary)) {
-                    caretX = c.x;
-                    break;
-                }
-            const float available = (box - 45) * scale, shift = std::max(0.f, caretX - available + 12 * scale);
-            const float origin = 40 - shift / scale;
-            text(25, y + 5, ">", 15, amber);
-            rect(37, y + 2, box - 32, 32, {.015f, .015f, .025f, 1});
-            if (editor && editor->selected) {
-                const auto [a, b] = editor->selection();
-                for (const auto &range : ranges(value, inputPixels, a, b)) {
-                    const float left = std::max(40.f, origin + range.x / scale),
-                                right = std::min(16 + box - 10, origin + (range.x + range.width) / scale);
-                    if (right > left) rect(left, y + 3, right - left, 29, {.25f, .38f, .65f, .75f});
-                }
-            }
-            shaped(origin, y + 3, value, inputFont, amber, (40 - origin), 16 + box - 10 - origin);
-            rect(std::clamp(origin + caretX / scale, 40.f, 16 + box - 11), y + 5, 1, 24, cream);
-            if (!composition.empty())
-                shaped(std::clamp(origin + caretX / scale, 40.f, 16 + box - 11),
-                       y + 3,
-                       composition,
-                       inputFont,
-                       cream,
-                       0,
-                       box / 2);
-            chat_input_identity_ = value;
-            chat_input_left_ = element_x(40) * scale;
-            chat_input_top_ = element_y(y + 2) * scale;
-            chat_input_width_ = (box - 45) * element_scale * scale;
-            chat_input_height_ = 32 * element_scale * scale;
-            for (auto c : inputCarets) {
-                c.x = element_x(c.x / scale + origin) * scale;
-                chat_input_carets_.push_back(c);
-            }
-            if (!suggestions.empty()) {
-                native::HudLabel<1024> list;
-                for (size_t i = 0; i < std::min(size_t(4), suggestions.size()); ++i) {
-                    if (i) list.append("   ");
-                    list.append(suggestions[i]);
-                }
-                text(25, y + 40, list.view().substr(0, size_t(std::max(4.f, (box - 25) / 8))), 12, dim);
-            }
-        }
-        if (layout_changed) chat_hits_.set(std::move(hitboxes), viewportHash);
+        constexpr size_t element = native::hud_index("chat");
+        drawn_[element] = {};
+        const auto &style = element_styles_[element];
+        const auto &place = prefs_.layout[element];
+        const float by = place ? place->scale : 1;
+        const bool shown = !place || place->visible;
+        if (!shown && !chat.active && !editing_) return;
+        PanelColors colors = panel_colors(*this);
+        if (style.color) colors.text = *style.color;
+        constexpr float most_rows = 8, most_rows_typing = 14, rest_of_screen = 230;
+        const float rows_that_fit = (height / scale - rest_of_screen) / (chat_look::row + chat_look::gap);
+        const float box_width = chat_box_width(width / scale);
+        overlay_frame({.scale = by});
+        chat_view_.update(
+                *this,
+                {.chat = chat,
+                 .now = now,
+                 .width = box_width,
+                 .most_rows = std::clamp(rows_that_fit, 1.f, chat.active ? most_rows_typing : most_rows)}
+        );
+        overlay_unframe();
+        const auto drawn = chat_box(width, height, box_width, chat_view_.shown_height());
+        const float faint = editing_ && !shown ? hidden_while_editing_alpha : 1;
+        overlay_frame({drawn.x, drawn.y + drawn.height, by, style.opacity * faint});
+        chat_view_.paint(*this, chat, now, colors);
+        overlay_unframe();
+        note_chat(chat, now, chat_box(width, height, box_width, chat_view_.height()), by);
         flush();
     }
 
+private:
+    // The chat's box, in HUD units: by default it stands above the keys and grows up.
+    native::HudRect chat_box(int width, int height, float box_width, float box_height) const {
+        constexpr float left = 16, below = 102;
+        const auto &place = prefs_.layout[native::hud_index("chat")];
+        const float by = place ? place->scale : 1, tall = std::max(box_height, editing_ ? chat_look::row : 0);
+        const float screen_width = width / scale, screen_height = height / scale;
+        if (place && place->placed) return place->rect(screen_width, screen_height, box_width, tall);
+        return {left, screen_height - below - tall * by, box_width * by, tall * by};
+    }
+
+    // Where the chat, its links and the text being typed are, in pixels: for the layout editor, the voice list beside
+    // it and the mouse.
+    void note_chat(const native::Chat &chat, double now, const native::HudRect &box, float by) {
+        constexpr size_t element = native::hud_index("chat");
+        const float left = std::round(box.x * scale), bottom = std::round((box.y + box.height) * scale);
+        const float ratio = scale * by, width = box.width * scale, height = box.height * scale;
+        layout_boxes_[element] = {left, bottom - height, width, height};
+        const float text = chat.active || editing_ ? width : std::min(width, chat_view_.text_width() * ratio);
+        if (chat_view_.height() > 0) drawn_[element] = {left, bottom - height, text, height};
+        chat_input_carets_.clear();
+        if (!chat.active) return;
+        const auto &input = chat_view_.input();
+        const UiRect &field = input.field();
+        chat_input_identity_ = chat.input;
+        chat_input_box_ = {left + field.x * ratio, bottom + field.y * ratio, field.width * ratio, field.height * ratio};
+        for (auto caret : input.carets()) {
+            caret.x = left + (input.text_left() + caret.x) * ratio;
+            chat_input_carets_.push_back(caret);
+        }
+        const std::array<float, 4> stands{left, bottom - chat_view_.below_log() * ratio, ratio, chat_view_.height()};
+        const uint64_t viewport = chat.viewport(now);
+        if (viewport == chat_hits_viewport_ && stands == chat_hits_place_) return;
+        chat_hits_viewport_ = viewport;
+        chat_hits_place_ = stands;
+        std::vector<native::ChatHitBox> hits;
+        chat_view_.log().each_link([&](const UiRect &link, const native::ChatTarget &target, uint64_t sequence) {
+            const float x = stands[0] + link.x * ratio, y = stands[1] + link.y * ratio;
+            hits.push_back({x, y, link.width * ratio, link.height * ratio, target, sequence});
+        });
+        chat_hits_.set(std::move(hits), viewport);
+    }
+
+public:
     void draw_panel(
             int width, int height, const std::string &title, const std::vector<std::string> &lines, float percent = 100
     ) {
@@ -1400,9 +1037,6 @@ public:
         , text_(canvas_, UiFont::load(assets / "ui-font.bin"))
         , avatars_(g) {
         if (!text_.has_font()) throw std::runtime_error("Native HUD font is absent; build presentation assets");
-        caret_cache.reserve(512);
-        range_cache.reserve(1024);
-        chat_rows_.reserve(128);
         chat_input_carets_.reserve(1024);
         chat_input_identity_.reserve(512);
         const auto sheet = native::load_glyph_sheet(assets / "hud-glyphs.json");
@@ -1552,7 +1186,7 @@ public:
     }
 
     // Each element's box, in pixels, from the last draw(); an element that drew nothing has an empty box. The chat
-    // box is the "chat" entry after draw_chat_overlay.
+    // box is the "chat" entry after draw_chat.
     const native::HudRect &drawn_bounds(std::string_view id) const {
         return id == "boardPlace" ? drawn_[board_place_slot] : drawn_[native::hud_index(id)];
     }
@@ -1575,6 +1209,7 @@ public:
         std::swap(movement, demo.movement);
         std::swap(split_line, demo.split_line);
         std::swap(delta_line, demo.delta_line);
+        std::swap(chat_view_, demo.chat_view);
     }
 
     // The display's scale (CSS pixels to screen pixels), for the crosshair.

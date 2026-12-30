@@ -1,6 +1,6 @@
 #pragma once
 #include "hud_scoreboard.hpp"
-#include "hud_theme.hpp"
+#include "panel_look.hpp"
 #include "ui_list.hpp"
 #include "ui_number.hpp"
 #include "ui_types.hpp"
@@ -14,27 +14,6 @@
 // after the press already shows it.
 namespace native {
 
-struct BoardColors {
-    UiColor text = {.937f, .914f, .867f, 1};
-    UiColor dim = {.722f, .694f, .643f, 1};
-    UiColor faint = {.545f, .522f, .475f, 1};
-    UiColor accent = {1, .706f, .235f, 1};
-    UiColor gain = {.302f, 1, .533f, 1};
-    UiColor practice = {.949f, .902f, .29f, 1};
-};
-
-// The player's Custom CSS and colour-blind palette over the website's colours.
-template <class Hud>
-BoardColors board_colors(const Hud &hud) {
-    BoardColors colors;
-    const auto &theme = hud.theme();
-    if (theme.text) colors.text = *theme.text;
-    if (theme.secondary) colors.dim = *theme.secondary;
-    if (theme.accent) colors.accent = *theme.accent;
-    colors.gain = hud.semantic_colors().gain;
-    return colors;
-}
-
 namespace board_look {
 constexpr UiColor panel = {.039f, .047f, .063f, .93f};
 constexpr UiColor moving_row = {.055f, .064f, .082f, .96f};
@@ -43,7 +22,6 @@ constexpr UiColor line = {.937f, .914f, .867f, .08f};
 constexpr UiColor row_line = {1, 1, 1, .05f};
 constexpr UiShadow shadow = {.inset = 16, .drop = 18, .blur = 21, .color = {0, 0, 0, .55f}};
 constexpr UiColor white = {1, 1, 1, 1};
-constexpr UiColor tag_fill = {0, 0, 0, .35f};
 constexpr float you_wash = .1f;
 
 constexpr float width = 860;
@@ -395,7 +373,7 @@ private:
         using namespace board_look;
         hud.overlay_begin(frame.width, frame.height, frame.percent);
         hud.overlay_fade(0);
-        const BoardColors colors = board_colors(hud);
+        const PanelColors colors = panel_colors(hud);
         UiRect panel = layout.panel;
         panel.height = height_.value();
         const float opacity =
@@ -450,7 +428,7 @@ private:
             const Frame &frame,
             const HudScoreboard &board,
             const BoardLayout &layout,
-            const BoardColors &colors
+            const PanelColors &colors
     ) {
         using namespace board_look;
         const auto &head = board.head;
@@ -517,14 +495,9 @@ private:
         );
     }
 
-    static UiColor faded(UiColor color, float alpha) {
-        color[3] *= alpha;
-        return color;
-    }
-
     template <class Hud>
     static void draw_column_names(
-            Hud &hud, const BoardLayout &layout, const BoardColumns &columns, size_t table, const BoardColors &colors
+            Hud &hud, const BoardLayout &layout, const BoardColumns &columns, size_t table, const PanelColors &colors
     ) {
         constexpr float baseline_up = 10;
         const float left = layout.table_left(float(table)), baseline = layout.rows_top() - baseline_up;
@@ -548,7 +521,7 @@ private:
             const Frame &frame,
             const BoardLayout &layout,
             const BoardColumns &columns,
-            const BoardColors &colors
+            const PanelColors &colors
     ) {
         constexpr float beside = 12;
         const float height = height_.value() - (layout.panel.height - (layout.rows_bottom() - layout.rows_top()));
@@ -599,7 +572,7 @@ private:
             const BoardColumns &columns,
             Row &row,
             bool moving,
-            const BoardColors &colors
+            const PanelColors &colors
     ) {
         constexpr float beside = 6;
         const float left = layout.inner_left(), top = layout.rows_top();
@@ -639,15 +612,15 @@ private:
 
     // A finish sweeps across its row and fades.
     template <class Hud>
-    static void draw_light(Hud &hud, const UiRect &box, const Row &row, const BoardColors &colors) {
+    static void draw_light(Hud &hud, const UiRect &box, const Row &row, const PanelColors &colors) {
         using namespace board_look;
         if (row.lit >= light_seconds) return;
         constexpr float strongest = .3f, weakest = .1f, hold = .35f;
         const float sweep = hud.motion().reduced ? 1 : ui_curves::ease_out.at(row.lit / light_sweep_seconds);
         const float gone = std::clamp((row.lit - hold) / (light_seconds - hold), 0.f, 1.f);
         const float strength = (1 - gone) * (1 - gone);
-        const UiColor near = faded(colors.gain, strongest * strength), far = faded(colors.gain, weakest * strength);
-        hud.overlay_gradient({box.x, box.y, box.width * sweep, box.height}, {near, far, far, near});
+        const UiColor from = faded(colors.gain, strongest * strength), to = faded(colors.gain, weakest * strength);
+        hud.overlay_gradient({box.x, box.y, box.width * sweep, box.height}, {from, to, to, from});
         hud.overlay_shape({{box.x, box.y, 3, box.height}, faded(colors.gain, strength), 1.5f});
     }
 
@@ -659,7 +632,7 @@ private:
             float baseline,
             const Row &row,
             const UiLabel &clock,
-            const BoardColors &colors
+            const PanelColors &colors
     ) {
         HudLabel<48> time;
         const UiColor color = time_cell(time, row.score, frame, colors);
@@ -675,7 +648,7 @@ private:
     }
 
     // The time cell: its text and the website's colour for the row's state (net.css .sb-time).
-    static UiColor time_cell(HudLabel<48> &time, const ScoreRow &row, const Frame &frame, const BoardColors &colors) {
+    static UiColor time_cell(HudLabel<48> &time, const ScoreRow &row, const Frame &frame, const PanelColors &colors) {
         if (row.you && frame.local) {
             if (frame.local->status) {
                 format_hud_time(time, frame.local->seconds);
@@ -711,7 +684,7 @@ private:
             Row &row,
             float baseline,
             double now,
-            const BoardColors &colors
+            const PanelColors &colors
     ) {
         const auto &score = row.score;
         const float left = layout.inner_left();
@@ -722,28 +695,17 @@ private:
         x += side + 9;
         const float mark = layout.size(17), flag_width = mark * 22 / 18;
         const float marks = float(name_badge_count(score.look)) * mark;
-        const UiLabel rank{.size = layout.size(11), .weight = UiWeight::display};
+        const RankTag tag{score.rank, {.size = layout.size(11), .weight = UiWeight::display}};
         const UiLabel host{.size = layout.size(12.5f)};
-        constexpr float tag_padding = 5, gap = 6, host_gap = 7;
-        const float rank_width = score.rank.empty() ? 0 : hud.overlay_label_width(score.rank, rank) + 2 * tag_padding;
+        constexpr float gap = 6, host_gap = 7;
+        const float rank_width = tag.width(hud);
         const float host_width = score.host ? hud.overlay_label_width("host", host) + host_gap : 0;
         const float flag = score.country.empty() ? 0 : flag_width + gap;
         const float name_size = layout.size(14);
         const float room = left + columns.player_end - x - flag - marks - 3 - host_width;
         fit_name(hud, row, name_size, room, rank_width > 0 ? rank_width + gap : 0);
         if (rank_width > 0 && row.shows_rank) {
-            constexpr float tag_radius = 3.5f, tag_edge = .5f;
-            const float tag_height = layout.size(17);
-            hud.overlay_shape(
-                    {{x, middle - tag_height / 2, rank_width, tag_height},
-                     board_look::tag_fill,
-                     tag_radius,
-                     1,
-                     faded(score.rank_color, tag_edge)}
-            );
-            hud.overlay_label(
-                    x + tag_padding, middle + hud.overlay_cap(rank.size) / 2, score.rank, rank, score.rank_color
-            );
+            tag.draw(hud, x, middle, rank_width, layout.size(17), score.rank_color);
             x += rank_width + gap;
         }
         if (flag > 0) {
@@ -815,7 +777,7 @@ private:
 
     template <class Hud>
     static void draw_foot(
-            Hud &hud, const HudScoreboard &board, const BoardLayout &layout, const BoardColors &colors, float bottom
+            Hud &hud, const HudScoreboard &board, const BoardLayout &layout, const PanelColors &colors, float bottom
     ) {
         constexpr float hint_up = 14;
         const float left = layout.inner_left(), hint = bottom - hint_up;
@@ -843,7 +805,7 @@ private:
     // "Spectating  Glowy → NativeBun, …" under the table, as many as fit on its line.
     template <class Hud>
     static void draw_spectators(
-            Hud &hud, const HudScoreboard &board, const BoardLayout &layout, float baseline, const BoardColors &colors
+            Hud &hud, const HudScoreboard &board, const BoardLayout &layout, float baseline, const PanelColors &colors
     ) {
         constexpr UiLabel label{.size = 12.5f, .weight = UiWeight::body};
         constexpr float more_room = 80;

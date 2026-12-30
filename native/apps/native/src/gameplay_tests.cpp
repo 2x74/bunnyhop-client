@@ -293,27 +293,10 @@ int main() {
     assert((native::pan_gains(1) == std::array<float, 2>{0, 1})
            && (native::pan_gains(0) == std::array<float, 2>{1, 1}));
     assert(native::text_prefix("héllo", 2) == "hé");
-    assert(native::text_tail("ab猫狗", 2) == "狗");
     assert(native::text_prefix("e\xcc\x81x", 1) == "e\xcc\x81");
     const auto emoji = native::text_clusters("👩🏽‍💻!");
     assert(emoji.size() == 2 && emoji[0].text == "👩🏽‍💻");
-    const auto wrapped = native::wrap_text("猫狗猫", 2);
-    assert(wrapped.size() == 3 && wrapped[1] == "狗");
-    // Chat lines break between words when they can, inside a word only when it is longer than a line.
-    const auto words = native::wrap_text("Watcher: nice route through the second room", 20);
-    assert(words.size() == 3 && words[0] == "Watcher: nice route " && words[1] == "through the second "
-           && words[2] == "room");
-    const auto long_word = native::wrap_text("abcdefghij klm", 4);
-    assert(long_word.size() == 4 && long_word[0] == "abcd" && long_word[2] == "ij " && long_word[3] == "klm");
     assert(native::text_clusters("🇺🇸!").size() == 2);
-    native::HudTextPieces<8> pieces;
-    assert(native::split_numeric_text("1:05.20", pieces) && pieces.count == 7);
-    assert(pieces.pieces[1].begin == 1 && pieces.pieces[1].length == 1 && pieces.pieces[6].begin == 6);
-    assert(native::split_numeric_text("812 u/s", pieces) && pieces.count == 4);
-    assert(pieces.pieces[3].begin == 3 && pieces.pieces[3].length == 4);
-    assert(!native::split_numeric_text("PERFECT", pieces));
-    assert(!native::split_numeric_text("12 · 3", pieces));
-    assert(!native::split_numeric_text("123456789", pieces));
     native::KeptWeapons kept;
     BhWeaponReport report{};
     report.active = report.secondary = 3;

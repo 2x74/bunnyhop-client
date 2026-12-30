@@ -174,19 +174,7 @@ void HudFrame::draw_playback() const {
 
 void HudFrame::draw_chat() const {
     if (chat.active || prefs.hud)
-        hud.draw_chat_overlay(
-                width,
-                height,
-                chat.visible(epoch_ms() / milliseconds_per_second),
-                chat.input,
-                chat.composition,
-                chat.suggestions,
-                chat.active,
-                chat.scroll_offset(),
-                prefs.hud_scale,
-                &chat,
-                chat.viewport(epoch_ms() / milliseconds_per_second)
-        );
+        hud.draw_chat(width, height, prefs.hud_scale, chat, epoch_ms() / milliseconds_per_second);
     if (voice_chat && prefs.hud) {
         const std::array<HudRect, 2> taken{hud.drawn_bounds("keys"), hud.drawn_bounds("chat")};
         voice_hud::draw(hud, width, height, prefs.hud_scale, voice_chat->rows(), voice_chat->line(epoch_ms()), taken);

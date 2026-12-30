@@ -2,6 +2,7 @@
 #include "hud_geometry.hpp"
 #include "hud_text.hpp"
 #include "name_tags.hpp"
+#include "panel_look.hpp"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -308,11 +309,6 @@ inline constexpr float pad = 19;
 inline constexpr float mark_width = 66;
 inline constexpr float grow_seconds = .2f;
 }  // namespace earned_look
-
-inline NameColor faded(NameColor color, float alpha) {
-    color[3] *= alpha;
-    return color;
-}
 
 inline float ease_out(float t) {
     t = std::clamp(t, 0.f, 1.f);

@@ -40,6 +40,7 @@ public:
     }
 
     // The item of this key, on its way to `place`. A new one starts there. The reference holds until the next keep().
+    // One that has no room for the moment can be kept out of sight: item.presence.set(false).
     Item &keep(uint64_t key, float place, const UiMotionPreference &motion = {}) {
         Item *item = find(key);
         if (!item) {
@@ -73,7 +74,7 @@ public:
         std::erase_if(items_, [](const Item &item) { return !item.listed; });
         for (auto &item : items_) {
             item.place.jump(item.place.target());
-            item.presence.jump(true);
+            item.presence.jump(item.presence.shown());
         }
     }
 

@@ -229,9 +229,7 @@ void draw_room_frame(RoomSmokeFrame &frame, const RoomShot &shot, double at, BhS
     if (shot.chat) {
         auto &chat = frame.replay.chat;
         const double now = epoch_ms / 1000;
-        frame.hud.draw_chat_overlay(
-                frame.width, frame.height, chat.visible(now), "", "", {}, false, 0, 100, &chat, chat.viewport(now)
-        );
+        frame.hud.draw_chat(frame.width, frame.height, 100, chat, now);
     }
     if (shot.scoreboard)
         draw_scoreboard(frame.hud, frame.width, frame.height, 100, frame.replay.room.display(), at, epoch_ms);

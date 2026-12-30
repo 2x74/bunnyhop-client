@@ -189,9 +189,7 @@ draw_hud_layout_fixture(NativeHud &hud, Chat &chat, int width, int height, const
             nullptr,
             fixture.percent
     );
-    hud.draw_chat_overlay(
-            width, height, chat.visible(2), "", "", {}, false, 0, fixture.percent, &chat, chat.viewport(2)
-    );
+    hud.draw_chat(width, height, fixture.percent, chat, 2);
 }
 
 // Fails when two elements overlap or one leaves the screen, at the sizes and HUD scales players use (2560x1441 is a
@@ -437,7 +435,7 @@ void supporter_names_smoke(NativeHud &hud, int width, int height, Clear clear, S
     draw_scoreboard(hud, width, height, 100, board, 1, 0);
     save("hud-supporter-fonts-board");
     clear();
-    hud.draw_chat_overlay(width, height, chat.visible(2), "", "", {}, true, 0, 100, &chat, chat.viewport(2));
+    hud.draw_chat(width, height, 100, chat, 2);
     save("hud-supporter-fonts-chat");
     clear();
     hud.overlay_begin(width, height, 100);
@@ -566,7 +564,7 @@ void hud_parity_smoke(Gl &gl, NativeHud &hud, int width, int height, Save save) 
             )
     );
     clear();
-    hud.draw_chat_overlay(width, height, chat.visible(2), "", "", {}, true, 0, 100, &chat, chat.viewport(2));
+    hud.draw_chat(width, height, 100, chat, 2);
     save("hud-chat");
     supporter_names_smoke(hud, width, height, clear, save);
     HudResult result;
