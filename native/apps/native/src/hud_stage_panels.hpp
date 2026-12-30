@@ -39,10 +39,12 @@ public:
         // A duel or room race as the menu page passes it on, its times on the stage's clock.
         if (event.contains("race"))
             modes_.event({{"id", "stage"}, {"generation", 1}, {"event", event["race"]}}, "bhop_eazy", false, epoch_ms);
-        if (event.contains("change"))
+        if (event.contains("change")) {
             room_->event(
                     {{"id", "stage"}, {"generation", 1}, {"event", {{"t", "change"}, {"change", event["change"]}}}}
             );
+            room_->refresh_display(epoch_ms);
+        }
         if (event.contains("record")) hud.receive_record(event["record"]);
         if (event.contains("watching")) watching_.assign(event["watching"].get_ref<const std::string &>());
         if (event.contains("talking")) talking_ = event["talking"];

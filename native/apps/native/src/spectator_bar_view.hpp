@@ -74,7 +74,7 @@ private:
 
     template <class Hud>
     void paint(Hud &hud, const HudGeometry &geometry) const {
-        constexpr float hint_from_bottom = 21, line_from_bottom = 40, comes_from = 6, name_from = 5;
+        constexpr float hint_from_bottom = 20, line_from_bottom = 38, comes_from = 6, name_from = 5;
         constexpr std::string_view lead = "Watching ";
         const PanelColors colors = panel_colors(hud);
         const std::string_view rest = waiting_ ? ", waiting for them" : "";
