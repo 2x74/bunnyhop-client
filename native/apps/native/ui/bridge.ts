@@ -220,7 +220,9 @@ export type MenuMessage =
   | import("./hud-leaderboard").HudLeaderboardMessage
   /** Avatar editor pictures (avatar-host.ts). */
   | import("./avatar-host").AvatarHostMessage
-  /** What the finish card in the game shows of a verified run (run-earned.ts), and the way on from it (next-map.ts). */
+  /** The map's medals for the finish card (map-medals.ts), what a verified run earned (run-earned.ts, run-pops.ts), and
+   * the way on (next-map.ts). */
+  | import("./map-medals").MapMedalsMessage
   | import("./run-earned").EarnedMessage
   | import("./next-map").NextMapMessage
   | RunServiceStatus;
@@ -738,9 +740,8 @@ declare global {
       onRoomPractice?: (value: unknown) => void;
       /** The watched replay's speed graph and markers (replay-host.ts), once per replay. */
       onReplayTimeline?: (value: unknown) => void;
-      /** The finish card: rows that never had their turn, the later card shown, and its two keys (run-earned.ts, next-map.ts). */
-      onEarnedLeft?: (value: unknown) => void;
-      onLaterTold?: () => void;
+      /** A popup came up, or had to go before it was read (run-pops.ts); the keys on it and on the finish card. */
+      onPop?: (id: unknown, shown: unknown) => void;
       onResultEquip?: (id: unknown) => void;
       onResultNext?: () => void;
       /** The host's answer to Practice from here (replay-practice.ts). */

@@ -114,8 +114,6 @@ Check sensitivity with a physical mouse before using Raw; it has not completed t
   or off puts it back as it was, for the USP too.
 - Two exports of the same replay show the same viewmodel frames.
 
-
-
 Replays opens the local vault: finished and imported BHR files with search, filters and sorting. Playback has a
 timeline over the live scene with the speed graph, jumps, strafe switches and splits: drag to scrub, Space pauses,
 `,` and `.` step a tick, J and N go to the next jump or split, L loops a part, 1-6 pick the camera (in-eye, chase,
@@ -151,18 +149,21 @@ drops pending uploads; the BHR stays on disk.
 The native host reads ghost keys, progress delta and finish milliseconds from the simulation. Account data stays
 in the menu, which forwards what the HUD shows:
 
-- `runService`: `generation`, `status`, `rank` and the verdict fields.
-- `runEarned`, then `runStanding`: the points, XP and rows of a verified run on the finish card, as finished lines,
-  colours and sounds (`src/hud_earned.hpp` lists the fields). The host answers `onEarnedLeft({generation, ids})` with
-  the rows a restart took away; `runLater` is the one card that tells them once the player stands still.
+- `runService`: `generation`, `status`, `rank` and the verdict fields. `medal` has the map's times and the medal
+  before and after the run.
+- `mapMedals`: the map's four medal times and the player's own medal, for the finish card before the verdict is in.
+- `runEarned`: the points and XP of a verified run. The finish card counts them up.
+- `runPops`: every popup still to be shown (title, level, achievements, an item), as finished lines and colours. The host
+  answers `onPop(id, true)` when one comes up and `onPop(id, false)` if a restart took it away before it was readable;
+  the menu then sends it again.
 - `runNext`: the finish card's "Go again" and next map. Enter calls `onResultNext()`; the key of an unlocked item calls
   `onResultEquip(id)`, answered with `runWorn`.
 - `hudLeaderboard`: `{type: "hudLeaderboard", generation, map, style, track, place, topPercent}` once the board
   entry is fetched. `place` is the board rank, `topPercent` is optional in (0, 100], and `place: 0` clears it.
   Replies for another run, map, style or track are ignored.
 
-The menu sends these from `ui/run-earned.ts`, `ui/next-map.ts` and `ui/hud-leaderboard.ts`. Neither affects recording or
-verification.
+The menu sends these from `ui/run-earned.ts`, `ui/map-medals.ts`, `ui/next-map.ts` and `ui/hud-leaderboard.ts`. None of
+them affects recording or verification.
 
 The HUD layout editor runs in the host, over the game (`src/hud_editor.cpp`): F2 or Settings → HUD → Edit layout
 (`hudEditor`) opens it. Places are the website's anchored `hudLayoutWeb` entries, so a `bhl1.` layout code imports on
@@ -253,8 +254,17 @@ console of its own for support.
       "replay": "/path/to/run.bhr",
       "map": "bhop_eazy",
       "output": "/path/to/folder",
-      "options": { "width": 1920, "height": 1080, "fps": 60, "quality": "high", "camera": "chase", "hud": true,
-                   "codec": "hevc", "samples": 4, "shutter": 90 }
+      "options": {
+        "width": 1920,
+        "height": 1080,
+        "fps": 60,
+        "quality": "high",
+        "camera": "chase",
+        "hud": true,
+        "codec": "hevc",
+        "samples": 4,
+        "shutter": 90
+      }
     }
   ]
 }

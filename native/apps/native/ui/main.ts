@@ -1,7 +1,7 @@
 import { closeMenus } from "../../web/src/social/menu";
 import { roomRaceTag } from "./room-race";
 import { NativeRaceGhosts } from "./race-ghosts";
-import { loadPBReplay } from "../../web/src/pb";
+import { getPB, loadPBReplay } from "../../web/src/pb";
 import { base64Bytes } from "./base64";
 import { applyHostSkies } from "./sky-settings";
 import { applySemanticPalette } from "./semantic-palette";
@@ -24,6 +24,7 @@ import { equipNow } from "../../web/src/equip-now";
 import { noteVerifiedRun } from "../../web/src/ui/share";
 import { lastKnownMe } from "../../web/src/api";
 import { NativeRunEarned } from "./run-earned";
+import { NativeMapMedals, verdictMedal } from "./map-medals";
 import { finishOf, NativeNextMap } from "./next-map";
 import { TUTORIAL_MAP } from "./tutorial-entry";
 import { localName, me } from "../../web/src/ui/account";
@@ -830,6 +831,12 @@ const nativeWorldRecord = new NativeWorldRecord(worldRecord, (context, seconds) 
   send({ type: "worldRecord", ...context, seconds }),
 );
 const hudLeaderboard = new NativeHudLeaderboard(placeBoard, (message) => send(message));
+const mapMedals = new NativeMapMedals({
+  map: async (map, style) => (await onlineMaps(style))?.get(map),
+  best: (map, style) => getPB(map, style),
+  send,
+});
+window.addEventListener("bunnyhop:pbs", () => mapMedals.refresh());
 /** After your own verified run or an account change the cached board's `me` row is out of date. */
 function refreshHudLeaderboard(): void {
   forgetBoards();
@@ -859,7 +866,9 @@ function receive(value: unknown): void {
   if (board !== undefined) {
     nativeWorldRecord.update(board);
     // The tutorial has no board (the website's HUD skips it too).
-    hudLeaderboard.update(board && board.map !== "bhop_lol_tutorial" ? board : null);
+    const ranked = board && board.map !== "bhop_lol_tutorial" ? board : null;
+    hudLeaderboard.update(ranked);
+    mapMedals.update(ranked);
   }
 
   if (value && typeof value === "object" && (value as { type?: string }).type === "auth") {
@@ -1154,7 +1163,7 @@ const gauntlet = new NativeGauntlet({
 const gameBinds = () => ({ binds: state.settings.binds, cmdBinds: state.settings.cmdBinds });
 // The overall place and rank title before a run: every fresh own profile says them (web online.ts).
 onMyProfile(noteStanding);
-/** The rows of a verified run on the finish card. */
+/** What a verified run earned, on the finish card and in the popups after it. */
 const runEarned = new NativeRunEarned({
   send,
   profile: myProfile,
@@ -1207,6 +1216,7 @@ const runService = new NativeRunService({
   holdGauntlet: (attempt, generation) => gauntlet.holds(attempt, generation),
   verified: (generation, result, run) => {
     void runEarned.verified(generation, result);
+    mapMedals.verdict(run, verdictMedal(result));
     noteSubmittedRun(result.id);
     if (!run) return;
     noteVerifiedRun({
@@ -1310,8 +1320,7 @@ window.bunnyhopNativeMenu = {
   settle,
   onLeaveMap: teardownMap,
   onReplayTimeline: applyReplayTimeline,
-  onEarnedLeft: (value) => runEarned.onLeft(value),
-  onLaterTold: () => runEarned.onTold(),
+  onPop: (id, shown) => runEarned.onPop(id, shown),
   onResultEquip: (id) => void runEarned.onEquip(id),
   onResultNext: () => nextMap.go(),
   onCopyStartResult: (value) => chatService.copyStart.receive(value),

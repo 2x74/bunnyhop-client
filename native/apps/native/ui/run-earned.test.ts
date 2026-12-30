@@ -4,10 +4,14 @@ import { noteStanding } from "../../web/src/overall";
 import { levelInfo, xpForLevel } from "../../web/src/progression";
 import { RANK_GROUPS } from "../../web/src/ranking";
 import { mockHostBridge, type HostBridge } from "./host-bridge-fixture";
-import { NativeRunEarned, wrapLines, type EarnedMessage } from "./run-earned";
+import { clipUtf8 } from "./host-text";
+import { NativeRunEarned, type EarnedMessage } from "./run-earned";
+import type { PopRow } from "./run-pops";
 
 type Of<T extends EarnedMessage["type"]> = Extract<EarnedMessage, { type: T }>;
 const [best, second] = RANK_GROUPS;
+const STANDING_READ = 500;
+const STANDING_WAIT = 2200;
 
 function profile(rank: number, points: number, group: string, achievements: string[] = []): Profile {
   return {
@@ -46,7 +50,8 @@ function fixture(after: Profile | null, binds: Record<string, string[]> = { use:
   };
   const last = <T extends EarnedMessage["type"]>(type: T) =>
     [...sent].reverse().find((m): m is Of<T> => m.type === type);
-  return { earned, sent, equipped, pass, last };
+  const pops = (): PopRow[] => last("runPops")?.pops ?? [];
+  return { earned, sent, equipped, pass, last, pops };
 }
 
 let host: HostBridge;
@@ -55,103 +60,122 @@ beforeEach(() => {
 });
 afterEach(() => host.restore());
 
-describe("a verified run's rows", () => {
-  test("the numbers, the level, the achievement and the item it gave", async () => {
-    const after = xpForLevel(3) + 10;
+describe("a verified run", () => {
+  test("its points and XP at once, the rest as popups once the standing is in", async () => {
     const f = fixture(null);
-    void f.earned.verified(
-      4,
-      verdict({ xp: 60, points: 120.4, level: levelOf(after), achievements: ["first_finish"] }),
-    );
-    const message = f.last("runEarned")!;
-    expect(message).toMatchObject({ generation: 4, xp: 60, points: 120 });
-    expect(message.beats.map((beat) => beat.kind)).toEqual(["level", "achievement", "item"]);
-    const [level, achievement, item] = message.beats;
-    expect(level).toMatchObject({ name: "Level up", from: 2, to: 3 });
-    expect(achievement).toMatchObject({ name: "First Hop", badges: ["#c98a50"] });
-    expect(achievement.lines[0]).toBe("Finish a run on any map");
-    expect(item).toMatchObject({ code: "KeyE", key: "E", side: "Equip" });
-    expect(new Set(message.beats.map((beat) => beat.id)).size).toBe(3);
+    const level = levelOf(xpForLevel(3) + 10);
+    void f.earned.verified(4, verdict({ xp: 60, points: 120.4, level, achievements: ["first_finish"] }));
+    expect(f.last("runEarned")).toEqual({ type: "runEarned", generation: 4, xp: 60, points: 120 });
+    expect(f.pops()).toEqual([]);
+    await f.pass(STANDING_READ);
+    const [levelUp, achievement, item] = f.pops();
+    expect(f.pops()).toHaveLength(3);
+    expect(levelUp).toMatchObject({ kind: "level", name: "Level 3", number: "3" });
+    expect(achievement).toMatchObject({ name: "First Hop", sub: "Finish a run on any map", color: "#c98a50" });
+    expect(item).toMatchObject({ kind: "item", code: "KeyE" });
+    expect(item.sub).toEndWith(", E to equip");
+    expect(new Set(f.pops().map((pop) => pop.id)).size).toBe(3);
   });
 
-  test("the overall place and a new title follow, with the way between them", async () => {
+  test("a new title and the way up are one popup", async () => {
     noteStanding(profile(400, second.minPoints + 5, second.id));
     const f = fixture(profile(1, best.minPoints + 500, best.id));
     void f.earned.verified(1, verdict({ xp: 10 }));
-    expect(f.last("runStanding")).toBeUndefined();
-    await f.pass(500);
-    const [overall, title] = f.last("runStanding")!.beats;
-    expect(overall).toMatchObject({ kind: "overall", from: 400, to: 1, lines: ["Up 399 places overall"] });
-    expect(overall.way).toMatchObject({ now: 1, from: second.name, to: best.name });
-    expect(title).toMatchObject({ kind: "title", name: best.name, oldName: second.name, color: best.color });
+    await f.pass(STANDING_READ);
+    expect(f.pops()).toMatchObject([{ kind: "rank", name: best.name, sub: "New rank, #1", color: best.color }]);
   });
 
-  test("an achievement the verdict missed joins the row that is still to come", async () => {
+  test("places without a title say how far up", async () => {
+    noteStanding(profile(1400, 1000, second.id));
+    const f = fixture(profile(1200, 1010, second.id));
+    void f.earned.verified(1, verdict({ xp: 10 }));
+    await f.pass(STANDING_READ);
+    expect(f.pops()).toMatchObject([{ kind: "rank", name: "#1,200 overall", sub: "Up 200 places" }]);
+  });
+
+  test("an achievement the verdict missed joins the other", async () => {
     noteStanding(profile(400, 1000, second.id));
     const f = fixture(profile(400, 1000, second.id, ["first_finish", "time_bhop_eazy_30"]));
     void f.earned.verified(1, verdict({ xp: 10, achievements: ["first_finish"] }));
-    const row = f.last("runEarned")!.beats.find((beat) => beat.kind === "achievement")!;
-    await f.pass(500);
-    const { merge } = f.last("runStanding")!;
-    expect(merge).toMatchObject({ replaces: row.id, joined: { name: "2 achievements" }, own: { name: "Eazy Money" } });
+    await f.pass(STANDING_READ);
+    const [achievements] = f.pops().filter((pop) => pop.kind === "achievement");
+    expect(achievements).toMatchObject({ name: "2 achievements", sub: "First Hop, Eazy Money" });
   });
 
-  test("a run is told once", () => {
+  test("a profile that never comes holds nothing back", async () => {
+    const f = fixture(null);
+    void f.earned.verified(1, verdict({ xp: 10, achievements: ["first_finish"] }));
+    await f.pass(STANDING_WAIT);
+    expect(f.pops()).not.toEqual([]);
+  });
+
+  test("is told once", () => {
     const f = fixture(null);
     const result = verdict({ xp: 10 });
     void f.earned.verified(1, result);
     void f.earned.verified(1, result);
     expect(f.sent.filter((m) => m.type === "runEarned")).toHaveLength(1);
   });
-
-  test("a key you use for something else is left alone", () => {
-    const f = fixture(null, { use: ["KeyE"], inspect: ["KeyE"] });
-    void f.earned.verified(1, verdict({ xp: 10, achievements: ["first_finish"] }));
-    expect(f.last("runEarned")!.beats.at(-1)!.code).toBe("KeyJ");
-  });
 });
 
-describe("what a restart took away", () => {
-  test("comes on one card, once the standing is in", async () => {
+describe("popups", () => {
+  const twoRuns = async () => {
     const f = fixture(null);
     void f.earned.verified(1, verdict({ xp: 10, achievements: ["first_finish"] }));
-    const ids = f.last("runEarned")!.beats.map((beat) => beat.id);
-    f.earned.onLeft({ generation: 1, ids });
-    expect(f.last("runLater")).toBeUndefined();
-    await f.pass(500);
-    const card = f.last("runLater")!;
-    expect(card.title).toMatch(/^New .+: /);
-    expect(card.text).toContain("First Hop");
-    f.earned.onTold();
-    f.earned.onLeft({ generation: 1, ids });
-    expect(f.sent.filter((m) => m.type === "runLater")).toHaveLength(1);
+    await f.pass(STANDING_READ);
+    return f;
+  };
+
+  test("the ones that weren't read come again and join the next run's", async () => {
+    const f = await twoRuns();
+    const [achievement, item] = f.pops();
+    f.earned.onPop(achievement.id, true);
+    f.earned.onPop(achievement.id, false);
+    expect(f.pops().map((pop) => pop.kind)).toEqual(["achievement", "item"]);
+    f.earned.onPop(f.pops()[0].id, true);
+    void f.earned.verified(2, verdict({ xp: 10, achievements: ["time_bhop_eazy_30"] }));
+    // Nothing while the new run's standing is still on its way.
+    expect(f.pops()).toEqual([]);
+    await f.pass(STANDING_READ);
+    expect(f.pops().map((pop) => pop.name)).toContain("Eazy Money");
+    expect(f.pops().filter((pop) => pop.kind === "item")).toHaveLength(1);
+    expect(item.name).toBeTruthy();
   });
 
-  test("a level alone isn't worth one", async () => {
-    const f = fixture(null);
-    const xp = xpForLevel(5) + 10;
-    void f.earned.verified(1, verdict({ xp: 40, level: levelOf(xp) }));
-    const rows = f.last("runEarned")!.beats.filter((beat) => beat.kind === "level");
-    expect(rows).toHaveLength(1);
-    f.earned.onLeft({ generation: 1, ids: rows.map((beat) => beat.id) });
-    await f.pass(500);
-    expect(f.last("runLater")).toBeUndefined();
+  test("one the game showed from an older list isn't told twice", async () => {
+    const f = await twoRuns();
+    const [older] = f.pops();
+    void f.earned.verified(2, verdict({ xp: 10 }));
+    await f.pass(STANDING_READ);
+    expect(f.pops()[0]).toMatchObject({ name: older.name });
+    f.earned.onPop(older.id, true);
+    expect(f.pops().map((pop) => pop.kind)).toEqual(["item"]);
+  });
+
+  test("the item's key is one the game doesn't use, off the result too", async () => {
+    const f = await twoRuns();
+    const item = f.pops().at(-1)!;
+    expect(item).toMatchObject({ code: "KeyE", idleCode: "KeyJ" });
+    expect(item.idleSub).toEndWith(", J to equip");
+    const inspecting = fixture(null, { use: ["KeyE"], inspect: ["KeyE"] });
+    void inspecting.earned.verified(1, verdict({ xp: 10, achievements: ["first_finish"] }));
+    await inspecting.pass(STANDING_READ);
+    expect(inspecting.pops().at(-1)).toMatchObject({ code: "KeyJ", idleCode: "KeyJ" });
+  });
+
+  test("the item's key puts it on and says how that went", async () => {
+    const f = await twoRuns();
+    const item = f.pops().at(-1)!;
+    f.earned.onPop(item.id, true);
+    await f.earned.onEquip(item.id);
+    expect(f.equipped).toHaveLength(1);
+    expect(f.last("runWorn")).toEqual({ type: "runWorn", id: item.id, ok: true });
+    await f.earned.onEquip(9999);
+    expect(f.equipped).toHaveLength(1);
   });
 });
 
-test("the item's key puts it on and says how that went", async () => {
-  const f = fixture(null);
-  void f.earned.verified(6, verdict({ xp: 10, achievements: ["first_finish"] }));
-  const item = f.last("runEarned")!.beats.at(-1)!;
-  await f.earned.onEquip(item.id);
-  expect(f.equipped).toHaveLength(1);
-  expect(f.last("runWorn")).toEqual({ type: "runWorn", generation: 6, id: item.id, ok: true });
-  await f.earned.onEquip(9999);
-  expect(f.equipped).toHaveLength(1);
-});
-
-test("long lines wrap on words and end in an ellipsis", () => {
-  expect(wrapLines("one two three", 7, 2)).toEqual(["one two", "three"]);
-  expect(wrapLines("one two three four", 7, 1)).toEqual(["one tw…"]);
-  expect(wrapLines("“".repeat(200), 57, 1)[0]).toEndWith("“");
+test("a long name is cut between characters", () => {
+  expect(clipUtf8("Сова", 5)).toBe("Со");
+  expect(clipUtf8("hop", 3)).toBe("hop");
 });
