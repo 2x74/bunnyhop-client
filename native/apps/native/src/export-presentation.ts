@@ -49,6 +49,8 @@ for (const [id, entry] of Object.entries(manifest.newSounds) as [string, { varia
       source: join(source, "sfx/felt", `${id}-${i}.webm`),
       dest: join(out, "audio/new", `${id}-${i}.f32`),
     });
+// The medal sounds are stereo: their two sides are averaged. ffmpeg would otherwise add them up, 3 dB louder.
+const ONE_CHANNEL = ["-af", "aresample=rematrix_maxval=1", "-ac", "1"];
 let next = 0;
 await Promise.all(
   Array.from({ length: 4 }, async () => {
@@ -57,10 +59,11 @@ await Promise.all(
       const input = await stat(task.source);
       const existing = await stat(task.dest).catch(() => null);
       if (existing && existing.mtimeMs >= input.mtimeMs && existing.size > 0) continue;
-      const process = Bun.spawn(
-        ["ffmpeg", "-v", "error", "-y", "-i", task.source, "-ar", "22050", "-ac", "1", "-f", "f32le", task.dest],
-        { stdout: "ignore", stderr: "pipe" },
-      );
+      const format = [...ONE_CHANNEL, "-ar", "22050", "-f", "f32le"];
+      const process = Bun.spawn(["ffmpeg", "-v", "error", "-y", "-i", task.source, ...format, task.dest], {
+        stdout: "ignore",
+        stderr: "pipe",
+      });
       if (await process.exited)
         throw Error(`Native audio conversion failed for ${task.id}: ${await new Response(process.stderr).text()}`);
     }
