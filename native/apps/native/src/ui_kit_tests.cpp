@@ -264,6 +264,34 @@ void check_canvas(Gl &gl) {
     assert(calls.draws == draws + 1);
 }
 
+// Turned things are left out only when no corner of theirs can reach the clip, and nothing invisible is sent.
+void check_medal_shapes(Gl &gl) {
+    constexpr UiColor white{1, 1, 1, 1}, nothing{1, 1, 1, 0};
+    UiCanvas canvas(gl);
+    canvas.begin(800, 600);
+    canvas.push_clip({0, 0, 800, 600});
+    canvas.medal({-90, 100, 80, 80}, 0, .8f, 1);
+    assert(canvas.instance_count() == 1);
+    canvas.medal({-100, 100, 80, 80}, 0, .8f, 1);
+    canvas.medal({100, 100, 80, 80}, 0, 0, 0);
+    assert(canvas.instance_count() == 1);
+    canvas.shard(100, 100, 20, 8, 1, white);
+    canvas.shard(100, 100, 20, 8, 1, nothing);
+    canvas.shard(100, 700, 20, 8, 1, white);
+    assert(canvas.instance_count() == 2);
+    canvas.glow({100, 100, 200, 200}, white, nothing, .5f);
+    canvas.rays({100, 100, 200, 200}, 0, .4f, .1f, white);
+    canvas.glow({900, 100, 200, 200}, white, nothing, .5f);
+    assert(canvas.instance_count() == 4);
+    // A pose moves and scales them like everything else.
+    canvas.push_pose({.x = -800});
+    canvas.medal({700, 100, 80, 80}, 0, 0, 1);
+    canvas.shard(700, 100, 20, 8, 1, white);
+    assert(canvas.instance_count() == 4);
+    canvas.pop_pose();
+    canvas.pop_clip();
+}
+
 float settle(const UiSpring &spring, int frames_per_second, float seconds, float &rest) {
     UiMotion motion(0);
     motion.aim(1, spring);
@@ -315,6 +343,11 @@ void check_curves() {
     for (int step = 0; step <= 100; ++step)
         most = std::max(most, ui_curves::land.at(float(step) / 100));
     assert(most > 1.02f && most < 1.2f);
+    // A move in parts; past its end it goes on as far as the spring that drives it.
+    constexpr std::array drop = {UiKey{0, 3}, UiKey{.5f, 2}, UiKey{1, 1}};
+    assert(along(drop, -1) == 3 && near(along(drop, .25f), 2.5f, .001f) && near(along(drop, 1.1f), .8f, .001f));
+    assert(spring_progress(ui_springs::pop, 0) == 0 && spring_progress(ui_springs::pop, 1) == 1);
+    assert(near(spring_progress(ui_springs::pop, .2f), settle(ui_springs::pop, 60, .2f, most), .003f));
     UiFade fade;
     fade.set(true);
     for (int frame = 0; frame < 6; ++frame)
@@ -405,6 +438,7 @@ int main(int argc, char **argv) {
     check_font(UiFont::load(font));
     Gl gl = silent_gl();
     check_canvas(gl);
+    check_medal_shapes(gl);
     check_text(gl, font);
     check_springs();
     check_curves();

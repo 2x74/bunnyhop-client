@@ -11,7 +11,7 @@
 #include <vector>
 
 // Everything the game draws over the world, in screen pixels: rounded shapes, hairline borders, gradients, soft
-// shadows, rings, pictures and text are one shader and one instanced draw, in the order they were added.
+// shadows, rings, pictures, sparks, glows and text are one shader and one instanced draw, in the order they were added.
 namespace native {
 
 // A letter of a line that has been laid out.
@@ -23,10 +23,23 @@ struct UiPlacedLetter {
     float advance;
 };
 
-enum class UiPicture : uint8_t { marks, avatars };
+enum class UiPicture : uint8_t { marks, avatars, medals };
 
 namespace ui_detail {
-enum class Kind : uint8_t { solid, shape, shadow, letter, letter_shadow, marks, avatar, ring };
+enum class Kind : uint8_t {
+    solid,
+    shape,
+    shadow,
+    letter,
+    letter_shadow,
+    marks,
+    avatar,
+    ring,
+    medal,
+    shard,
+    glow,
+    rays
+};
 
 struct Instance {
     std::array<float, 4> box;
@@ -91,6 +104,12 @@ void main() {
     if (shape == 0) {
         at = corner == 0 ? box.xy : corner == 1 ? box.zw : corner == 2 ? extra.xy : extra.zw;
         uv = vec2(0);
+    } else if (shape == 8 || shape == 9) {
+        // Turned about its middle: extra has the cosine and sine, then a medal's cell or a shard's half size.
+        vec2 half_size = shape == 8 ? (box.zw - box.xy) * .5 : extra.zw + 1.;
+        vec2 from = (side * 2. - 1.) * half_size;
+        at = (box.xy + box.zw) * .5 + vec2(from.x * extra.x - from.y * extra.y, from.x * extra.y + from.y * extra.x);
+        uv = shape == 8 ? (vec2(mod(extra.z, 3.), floor(extra.z / 3.)) + side) / vec2(3., 2.) : from;
     } else {
         vec4 area = box;
         int part = int(kind.y + .5);
@@ -129,6 +148,7 @@ in vec2 uv;
 uniform sampler2D letters;
 uniform sampler2D marks;
 uniform sampler2D avatars;
+uniform sampler2D medals;
 out vec4 color;
 float rounded(vec2 point, vec2 half_size, float radius) {
     vec2 q = abs(point) - half_size + radius;
@@ -193,6 +213,28 @@ void main() {
         float edge = rounded(at - part_box.xy - half_size, half_size, part_edge.r * 255.);
         vec4 picture = texture(avatars, uv) * ink;
         color = vec4(picture.rgb, 1.) * (picture.a * cover * clamp(.5 - edge, 0., 1.));
+    } else if (shape == 8) {
+        // The sheet's colours are already multiplied by their opacity.
+        color = texture(medals, uv) * (ink.a * cover);
+    } else if (shape == 9) {
+        float edge = (dot(abs(uv), 1. / part_extra.zw) - 1.) / length(1. / part_extra.zw);
+        color = vec4(ink.rgb, 1.) * (ink.a * cover * clamp(.5 - edge, 0., 1.));
+    } else if (shape == 10) {
+        // From the middle's colour over another one at extra.x to nothing at the rim.
+        float out_from = length((at - (part_box.xy + part_box.zw) * .5) / (part_box.zw - part_box.xy)) * 2.;
+        vec4 middle = vec4(part_edge.rgb, 1.) * part_edge.a, second = vec4(ink.rgb, 1.) * ink.a;
+        float stop = part_extra.x;
+        color = out_from < stop ? mix(middle, second, out_from / stop)
+                                : second * max(0., 1. - (out_from - stop) / max(1. - stop, .001));
+        color = max(color + noise() / 255. * step(.001, color.a), 0.) * cover;
+    } else if (shape == 11) {
+        // Beams of light: extra is the first one's angle, how far apart they are, how wide, and where they start to fade.
+        vec2 from = at - (part_box.xy + part_box.zw) * .5;
+        float radius = length(from), reach = (part_box.z - part_box.x) * .5;
+        float beam = mod(atan(from.x, -from.y) - part_extra.x, part_extra.y);
+        float side = clamp(min(beam, part_extra.z - beam) * radius + .5, 0., 1.);
+        float fade = 1. - clamp((radius / reach - part_extra.w) / (.95 - part_extra.w), 0., 1.);
+        color = vec4(ink.rgb, 1.) * (ink.a * cover * side * fade);
     } else {
         // A ring from the top, clockwise: extra is radius, thickness, start and end in turns.
         vec2 from = at - (part_box.xy + part_box.zw) * .5;
@@ -212,7 +254,7 @@ public:
         using ui_detail::Instance;
         program_ = link_program(gl, ui_detail::vertex_shader, ui_detail::fragment_shader);
         viewport_location_ = gl.GetUniformLocation(program_, "viewport");
-        const std::array<const char *, 3> samplers = {"letters", "marks", "avatars"};
+        const std::array<const char *, 4> samplers = {"letters", "marks", "avatars", "medals"};
         gl.UseProgram(program_);
         for (size_t i = 0; i < samplers.size(); ++i)
             gl.Uniform1i(gl.GetUniformLocation(program_, samplers[i]), GLint(i));
@@ -375,6 +417,54 @@ public:
         instance->ink.fill(ui_detail::pack(color, placed_.opacity));
     }
 
+    // A drawing from the medal sheet, turned clockwise about the middle of its box.
+    void medal(const UiRect &box, unsigned cell, float radians, float opacity) {
+        if (opacity <= 0) return;
+        const UiRect placed = moved(box);
+        if (outside_clip(turned_bounds(placed, placed.width, placed.height))) return;
+        auto *instance = add(ui_detail::Kind::medal);
+        if (!instance) return;
+        set_box(*instance, placed);
+        instance->extra = {std::cos(radians), std::sin(radians), float(cell), 0};
+        instance->ink.fill(ui_detail::pack({1, 1, 1, opacity}, placed_.opacity));
+    }
+
+    // A pointed splinter: `length` from tip to tip, turned clockwise about its middle.
+    void shard(float x, float y, float length, float width, float radians, const UiColor &color) {
+        if (color[3] <= 0) return;
+        const auto [centre_x, centre_y] = moved(std::array<float, 2>{x, y});
+        const UiRect middle{centre_x, centre_y, 0, 0};
+        const float half_length = length / 2 * placed_.scale, half_width = width / 2 * placed_.scale;
+        if (outside_clip(turned_bounds(middle, 2 * half_length, 2 * half_length))) return;
+        auto *instance = add(ui_detail::Kind::shard);
+        if (!instance) return;
+        set_box(*instance, middle);
+        instance->extra = {std::cos(radians), std::sin(radians), std::max(half_length, .5f), std::max(half_width, .5f)};
+        instance->ink.fill(ui_detail::pack(color, placed_.opacity));
+    }
+
+    // Light around a point: `middle` there, `second` at `stop` (0 to 1) of the way out, nothing at the box's edge.
+    void glow(const UiRect &box, const UiColor &middle, const UiColor &second, float stop) {
+        if (hidden(box)) return;
+        auto *instance = add(ui_detail::Kind::glow);
+        if (!instance) return;
+        set_box(*instance, moved(box));
+        instance->extra = {std::clamp(stop, .001f, 1.f), 0, 0, 0};
+        instance->ink.fill(ui_detail::pack(second, placed_.opacity));
+        instance->edge = ui_detail::pack(middle, placed_.opacity);
+    }
+
+    // Beams of light around a point, `width` radians wide and `apart` radians from each other.
+    void rays(const UiRect &box, float radians, float apart, float width, const UiColor &color) {
+        constexpr float fades_from = .15f;
+        if (hidden(box)) return;
+        auto *instance = add(ui_detail::Kind::rays);
+        if (!instance) return;
+        set_box(*instance, moved(box));
+        instance->extra = {radians, apart, width, fades_from};
+        instance->ink.fill(ui_detail::pack(color, placed_.opacity));
+    }
+
     // Part of a picture sheet; `uv` is {left, top, right, bottom} from 0 to 1.
     void
     picture(UiPicture sheet, const UiRect &box, const std::array<float, 4> &uv, const UiColor &ink, float radius = 0) {
@@ -477,7 +567,7 @@ private:
     GLuint vertex_array_ = 0;
     GLuint buffer_ = 0;
     GLint viewport_location_ = -1;
-    std::array<GLuint, 2> pictures_{};
+    std::array<GLuint, 3> pictures_{};
     std::vector<ui_detail::Instance> instances_;
     std::vector<UiClip> clips_;
     UiClip clip_;
@@ -590,6 +680,12 @@ private:
     bool outside_clip(const UiRect &placed) const {
         return placed.right() <= clip_edges_[0] || placed.x >= clip_edges_[2] || placed.bottom() <= clip_edges_[1]
                || placed.y >= clip_edges_[3];
+    }
+
+    // What a turned thing can cover, whatever its angle.
+    static UiRect turned_bounds(const UiRect &box, float width, float height) {
+        const float reach = std::hypot(width, height) / 2;
+        return {box.x + box.width / 2 - reach, box.y + box.height / 2 - reach, 2 * reach, 2 * reach};
     }
 
     static void set_box(ui_detail::Instance &instance, const UiRect &box) {

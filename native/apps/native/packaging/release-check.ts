@@ -46,6 +46,7 @@ if (import.meta.main) {
       "native-assets/ui-font.bin",
       "native-assets/hud-glyphs.json",
       "native-assets/name-fonts.json",
+      "native-assets/medals.bin.z",
       "licenses/SDL3.txt",
       "licenses/dr_libs.txt",
       "licenses/stb.txt",

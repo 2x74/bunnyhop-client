@@ -18,17 +18,18 @@ enum class Medal : uint8_t { none, bronze, silver, gold, diamond };
 
 inline constexpr std::array medal_ids = {Medal::bronze, Medal::silver, Medal::gold, Medal::diamond};
 
-inline Medal medal_named(std::string_view name) {
-    if (name == "bronze") return Medal::bronze;
-    if (name == "silver") return Medal::silver;
-    if (name == "gold") return Medal::gold;
-    if (name == "diamond") return Medal::diamond;
-    return Medal::none;
-}
-
 // Bronze is 0: for tables with an entry for each medal.
 constexpr size_t medal_index(Medal medal) {
     return medal == Medal::none ? 0 : size_t(medal) - 1;
+}
+
+// As the server and the menu write them.
+inline constexpr std::array<const char *, 4> medal_keys = {"bronze", "silver", "gold", "diamond"};
+
+inline Medal medal_named(std::string_view name) {
+    for (const auto medal : medal_ids)
+        if (name == medal_keys[medal_index(medal)]) return medal;
+    return Medal::none;
 }
 
 struct MedalLook {

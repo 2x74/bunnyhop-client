@@ -58,7 +58,31 @@ constexpr UiCurve linear{0, 0, 1, 1};
 constexpr UiCurve ease_in{.55f, 0, .75f, .3f};
 constexpr UiCurve ease_out{.16f, 1, .3f, 1};
 constexpr UiCurve land{.34f, 1.45f, .64f, 1};
+// CSS's own ease-in, ease-out and ease-in-out.
+constexpr UiCurve slow_start{.42f, 0, 1, 1};
+constexpr UiCurve slow_end{0, 0, .58f, 1};
+constexpr UiCurve slow_ends{.42f, 0, .58f, 1};
 }  // namespace ui_curves
+
+// A value on the way through a move, at the part `at` of it; `curve` leads from it to the next one.
+struct UiKey {
+    float at = 0;
+    float value = 0;
+    UiCurve curve = ui_curves::linear;
+};
+
+// Where a move is at the part `time` of it. Past the end it carries on the way it was going: a spring that overshoots.
+template <size_t Count>
+float along(const std::array<UiKey, Count> &keys, float time) {
+    static_assert(Count >= 2);
+    if (time <= keys.front().at) return keys.front().value;
+    size_t next = 1;
+    while (next + 1 < Count && time > keys[next].at)
+        ++next;
+    const UiKey &from = keys[next - 1], &to = keys[next];
+    const float share = (time - from.at) / (to.at - from.at);
+    return from.value + (to.value - from.value) * (share > 1 ? share : from.curve.at(share));
+}
 
 // A number on its way somewhere. Setting a new target mid-way keeps its speed, so it never jumps or stops short.
 class UiMotion {
@@ -136,6 +160,15 @@ public:
         if (std::abs(value_ - target_) < rest_distance && std::abs(speed_) < rest_speed) jump(target_);
     }
 };
+
+// How far a spring from 0 to 1 is after `seconds`, for a move that is drawn from a clock.
+inline float spring_progress(const UiSpring &spring, float seconds) {
+    if (seconds <= 0) return 0;
+    UiMotion motion(0);
+    motion.aim(1, spring);
+    motion.step(seconds);
+    return motion.value();
+}
 
 // Progress from 0 to 1 along a curve; it can turn round mid-way and runs back over what it covered.
 class UiFade {

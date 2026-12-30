@@ -1,6 +1,7 @@
 #pragma once
 #include "hud_text.hpp"
 #include "hud_theme.hpp"
+#include "medal_picture.hpp"
 #include "name_tags.hpp"
 #include "text_raster.hpp"
 #include "ui_motion.hpp"
@@ -32,6 +33,15 @@ struct KitProbe {
         UiColor color;
     };
 
+    // A medal, an outline or a crown, where it lands on the screen.
+    struct Picture {
+        MedalPicture medal = MedalPicture::bronze;
+        float x = 0;
+        float y = 0;
+        float width = 0;
+        float opacity = 1;
+    };
+
     // On the heap: several probes share one test function, and Windows gives the main thread a 1 MB stack.
     std::vector<Label> labels = std::vector<Label>(2048);
     std::vector<Gradient> gradients = std::vector<Gradient>(64);
@@ -42,13 +52,31 @@ struct KitProbe {
     size_t names = 0;
     size_t avatars = 0;
     size_t frames = 0;
+    size_t shards = 0;
+    size_t rings = 0;
+    size_t lights = 0;
+    float dim = 0;
+    std::array<Picture, 16> pictures{};
+    size_t picture_count = 0;
     float step_seconds = 0;
     UiMotionPreference preference;
     HudTheme probe_theme;
     // Pictures it says are there.
     uint64_t known_picture = 0;
 
-    void clear() { texts = washes = shapes = flags = names = avatars = frames = 0; }
+    void clear() {
+        texts = washes = shapes = flags = names = avatars = frames = 0;
+        shards = rings = lights = picture_count = 0;
+        dim = 0;
+    }
+
+    // The largest picture of `medal` that can be seen.
+    const Picture *picture(MedalPicture medal) const {
+        const Picture *found = nullptr;
+        for (size_t i = 0; i < picture_count; ++i)
+            if (pictures[i].medal == medal && (!found || pictures[i].width > found->width)) found = &pictures[i];
+        return found;
+    }
 
     const Label *find(std::string_view value) const {
         for (size_t i = 0; i < texts; ++i)
@@ -205,6 +233,48 @@ struct KitProbe {
     void overlay_badges(float, float, const NameAppearance &, double, float = 18) {}
 
     void overlay_flag(float, float, std::string_view, float = 18) { ++flags; }
+
+    void overlay_medal(const UiRect &box, MedalPicture medal, float radians = 0, float opacity = 1) {
+        assert(std::isfinite(box.x) && std::isfinite(box.y) && box.width > 0 && std::isfinite(radians));
+        if (opacity <= 0 || picture_count == pictures.size()) return;
+        pictures[picture_count++] = {
+                medal,
+                pose_.x + box.x * pose_.scale,
+                pose_.y + box.y * pose_.scale,
+                box.width * pose_.scale,
+                opacity * pose_.opacity
+        };
+    }
+
+    void overlay_shard(float x, float y, float length, float, float, const UiColor &color) {
+        assert(std::isfinite(x) && std::isfinite(y) && length > 0);
+        if (color[3] > 0) ++shards;
+    }
+
+    void overlay_glow(const UiRect &, const UiColor &middle, const UiColor &, float) {
+        if (middle[3] > 0) ++lights;
+    }
+
+    void overlay_rays(const UiRect &, float, float, float, const UiColor &color) {
+        if (color[3] > 0) ++lights;
+    }
+
+    void overlay_ring(float, float, float radius, float, const UiColor &color) {
+        assert(radius > 0);
+        if (color[3] > 0) ++rings;
+    }
+
+    void overlay_arc(float, float, float radius, float, float, float, const UiColor &) {
+        assert(radius > 0);
+        ++shapes;
+    }
+
+    void overlay_dim(const UiColor &color) { dim = std::max(dim, color[3]); }
+
+    template <class Ink>
+    float overlay_inked(float x, float baseline, std::string_view text, const UiLabel &label, const Ink &ink) {
+        return overlay_label(x, baseline, text, label, ink(.5f));
+    }
 
 private:
     std::array<UiPose, 16> poses_{};

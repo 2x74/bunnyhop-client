@@ -26,6 +26,7 @@ if (values["prebuilt-resources"]) {
     "target/native-assets/ui-font.bin",
     "target/native-assets/hud-glyphs.json",
     "target/native-assets/name-fonts.json",
+    "target/native-assets/medals.bin.z",
     "target/native-assets/tutorial.json",
   ]) {
     if (!existsSync(join(root, file))) throw new Error(`Prebuilt resource missing: ${file}`);
