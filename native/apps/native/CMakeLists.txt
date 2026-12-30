@@ -667,6 +667,14 @@ if(BUILD_TESTING)
     target_link_libraries(bunnyhop-native-room-race-tests PRIVATE ZLIB::ZLIB)
     add_test(NAME native_room_race COMMAND bunnyhop-native-room-race-tests
         "${CMAKE_CURRENT_SOURCE_DIR}/src/room_race_vectors.json")
+    # The finish card's medal moment against the website's (regenerate with tools/medal-plan/generate-vectors.ts).
+    add_executable(bunnyhop-native-medal-plan-tests src/medal_plan_tests.cpp)
+    target_include_directories(bunnyhop-native-medal-plan-tests PRIVATE vendor)
+    target_link_libraries(bunnyhop-native-medal-plan-tests PRIVATE ZLIB::ZLIB)
+    target_compile_options(bunnyhop-native-medal-plan-tests PRIVATE
+        $<$<CXX_COMPILER_ID:MSVC>:/UNDEBUG> $<$<NOT:$<CXX_COMPILER_ID:MSVC>>:-UNDEBUG>)
+    add_test(NAME native_medal_plan COMMAND bunnyhop-native-medal-plan-tests
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/medal_plan_vectors.json")
     add_executable(bunnyhop-native-room-modes-tests src/room_modes_tests.cpp)
     target_include_directories(bunnyhop-native-room-modes-tests PRIVATE vendor)
     add_executable(bunnyhop-native-latest-worker-tests src/latest_worker_tests.cpp)
