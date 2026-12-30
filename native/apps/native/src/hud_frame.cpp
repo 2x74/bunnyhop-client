@@ -108,7 +108,6 @@ void HudFrame::draw_status(const BhCmd &shown, const BhWeaponReport &weapon) con
             &hud_layout,
             prefs.hud_scale,
             &practice,
-            prefs.practice_keep_velocity,
             gauntlet_line,
             gauntlet_delta,
             gauntlet_good,
@@ -195,16 +194,41 @@ void HudFrame::draw_panels() const {
             active_style,
             board_open
     );
-    if (board_open) return;
-    if (gun_menu.open && !chat.active) {
-        gun_menu.draw(hud, width, height, prefs.hud_scale, weapon_menu_context);
-    } else if (trigger_menu.open && !chat.active) {
-        trigger_menu.draw(
-                hud, width, height, prefs.hud_scale, hud.preferences().triggers_visible, hud.preferences().clips_visible
-        );
-    } else if (!chat.active) {
-        native::draw_vote(hud, width, height, prefs.hud_scale, room.vote_display, epoch_ms());
-    }
+    draw_menu(board_open);
+}
+
+// The one numbered menu on screen: the one the digit keys belong to, in the order client.cpp reads them.
+bool HudFrame::fill_menu(MenuContent &content) const {
+    if (copy_start && copy_start->open())
+        copy_start->fill(content);
+    else if (race_picker.step != RacePicker::Step::closed)
+        race_picker.fill(content);
+    else if (spectate_picker.open())
+        spectate_picker.fill(content);
+    else if (look_menu && look_menu->open())
+        look_menu->fill(content);
+    else if (chat.active)
+        return false;
+    else if (gun_menu.open)
+        gun_menu.fill(content, weapon_menu_context);
+    else if (trigger_menu.open)
+        trigger_menu.fill(content, hud.preferences().triggers_visible, hud.preferences().clips_visible);
+    else if (fill_race_challenge(content, room_modes.display(), epoch_ms()))
+        return true;
+    else if (fill_vote(content, room.vote_display, room.display().count, epoch_ms()))
+        return true;
+    else if (practice.menu_open)
+        fill_checkpoint_menu(content, practice, prefs.practice_keep_velocity);
+    else
+        return false;
+    return true;
+}
+
+void HudFrame::draw_menu(bool board_open) const {
+    const bool open = !board_open && fill_menu(hud.menu.draft());
+    hud.menu.draw(
+            hud, {width, height, prefs.hud_scale, steady_seconds, menu_pointer}, open ? &hud.menu.draft() : nullptr
+    );
 }
 
 void HudFrame::draw_notifications() const {
@@ -229,11 +253,7 @@ void HudFrame::draw_notifications() const {
         const auto opponent = native::race_opponent_live<BhRunState>(room, duel, steady_seconds, epoch);
         native::draw_race(hud, width, height, percent, duel, epoch, stack, opponent.view());
         if (room_race) native::draw_room_race(hud, width, height, percent, standings, epoch, stack);
-        native::draw_race_picker(hud, width, height, percent, race_picker, menu_pointer);
         native::draw_spectator_bar(hud, width, height, percent, spectator_bar);
-        spectate_picker.draw(hud, width, height, percent, menu_pointer);
-        if (copy_start) copy_start->draw(hud, width, height, percent, menu_pointer);
-        if (look_menu) look_menu->draw(hud, width, height, percent, menu_pointer);
     }
     room.draw_change(hud, width, height, prefs.hud_scale, epoch_ms());
 }

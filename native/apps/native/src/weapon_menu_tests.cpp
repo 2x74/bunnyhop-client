@@ -5,20 +5,38 @@
 #include <cassert>
 #include <set>
 
+namespace {
+
+native::MenuContent shown(const native::NativeWeaponMenu &menu, const native::WeaponMenuContext &context) {
+    native::MenuContent content;
+    menu.fill(content, context);
+    return content;
+}
+
+}  // namespace
+
 int main() {
     native::NativeWeaponMenu menu;
     native::WeaponMenuContext ranked, practice;
     practice.anyGun = true;
     menu.show();
-    assert(menu.rows(ranked).size() == 9);
+    assert(shown(menu, ranked).count == 7 && shown(menu, ranked).footer_lines == 1);
+    assert(shown(menu, practice).footer_lines == 0);
     menu.key(1, ranked);
-    assert(menu.title().find("Bunnyhop") != std::string::npos);
+    {
+        const auto guns = shown(menu, ranked);
+        assert(guns.title.view() == "Bunnyhop guns" && guns.items[0].label.view() == "Cottontail / USP");
+        // The Glock and the USP are ranked guns; the other five are there, but off.
+        assert(guns.items[1].ink == native::MenuItem::Ink::plain && guns.items[2].ink == native::MenuItem::Ink::off);
+        assert(guns.count == 9 && guns.items[8].digit == 9 && guns.items[8].detail.view() == "2/2");
+    }
     assert(menu.key(3, ranked).refusal.find("Ranked") != std::string::npos && menu.open);
     assert(menu.key(1, ranked).weapon == 3 && !menu.open);
     menu.show();
     menu.key(1, practice);
     menu.key(9, practice);
-    assert(menu.title().find("2/2") != std::string::npos);
+    assert(shown(menu, practice).items[0].label.view() == "Beanpole / AWP");
+    assert(shown(menu, practice).items[2].label.view() == "Previous page");
     assert(menu.key(1, practice).weapon == 22);
     menu.show();
     menu.key(1, ranked);
@@ -46,7 +64,7 @@ int main() {
         assert(!menu.key(1, context).refusal.empty() && menu.open);
     }
     menu.key(8, practice);
-    assert(menu.title() == "Weapons");
+    assert(shown(menu, practice).title.view() == "Weapons");
     menu.key(0, practice);
     assert(!menu.open && !menu.key(1, practice).handled);
 }

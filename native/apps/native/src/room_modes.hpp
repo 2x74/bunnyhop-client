@@ -1,7 +1,7 @@
 #pragma once
 #include <nlohmann/json.hpp>
 #include "hud_scoreboard.hpp"
-#include "menu_rows.hpp"
+#include "menu_content.hpp"
 #include "room_styles.hpp"
 #include "room_mode_action.hpp"
 #include "room_race.hpp"
@@ -77,34 +77,22 @@ HudLabel<48> race_opponent_live(const Room &room, const RaceDisplay &race, doubl
     return out;
 }
 
-// The challenge to you: a numbered menu like Spectate's (1 Accept, 2 Decline; the keys are RoomModes::challenge_key).
-template <class Hud>
-void draw_race_challenge(Hud &hud, const HudGeometry &geometry, const RaceDisplay &race, double now) {
-    constexpr NameColor cream = {.94f, .91f, .86f, 1}, dim = {.63f, .65f, .70f, 1}, amber = {1, .71f, .24f, 1};
-    constexpr float panel_width = 440, first_row = 52, row_height = 28, footer_height = 30, inset = 18;
-    const float height = first_row + 2 * row_height + footer_height;
-    const float left = geometry.width / 2 - panel_width / 2, top = geometry.height / 2 - height / 2;
-    hud.overlay_rect(left, top, panel_width, height, {.025f, .027f, .04f, .96f});
-    HudLabel<192> label;
-    label.format("Race challenge from %.*s", int(race.opponent.view().size()), race.opponent.view().data());
-    hud.overlay_text(left + inset, top + 16, label.view(), 20, amber);
-    const float accept = top + first_row, decline = accept + row_height;
-    hud.overlay_text(left + inset, accept + 6, "1. Accept", 14, race.playable ? cream : dim);
-    if (race.playable)
-        label.format(
-                "%.*s \xC2\xB7 %.*s",
-                int(race.map.view().size()),
-                race.map.view().data(),
-                int(race.board.view().size()),
-                race.board.view().data()
-        );
-    else
-        label.assign("Not in this version yet");
-    hud.overlay_text(left + inset + hud.overlay_text_width("1. Accept  ", 14), accept + 7, label.view(), 12, dim);
-    hud.overlay_text(left + inset, decline + 6, "2. Decline", 14, cream);
+// The challenge to you: 1 Accept, 2 Decline (the keys are RoomModes::challenge_key).
+inline bool fill_race_challenge(MenuContent &content, const RaceDisplay &race, double now) {
+    if (race.state != RaceDisplay::State::challenge || !race.recipient) return false;
+    const auto opponent = race.opponent.view();
+    content.begin(MenuContent::Kind::challenge, 0, "", "");
+    content.wide = true;
+    content.title.format("Race challenge from %.*s", int(opponent.size()), opponent.data());
+    if (race.playable) {
+        content.add(1, "Accept", race.map.view());
+        content.add_footer(race.board.view());
+    } else
+        content.add(1, "Accept", "Not in this version yet").ink = MenuItem::Ink::off;
+    content.add(2, "Decline");
     const int seconds = int(std::clamp(std::ceil((race.deadline - now) / 1000), 0., 999.));
-    label.format("%d s", seconds);
-    hud.overlay_text(left + inset, top + height - footer_height + 8, label.view(), 12, dim);
+    content.add_footer("").format("%d s left", seconds);
+    return true;
 }
 
 // Native counterpart of web net/race.ts's duel HUD, with the room race's pieces (room_race.hpp): the countdown banner
@@ -124,7 +112,7 @@ void draw_race(
     using namespace room_race_look;
     using State = RaceDisplay::State;
     if (race.state == State::none || (race.state == State::over && now > race.result_until)) return;
-    if (race.state == State::challenge && !race.recipient) return;
+    if (race.state == State::challenge) return;
     const HudGeometry geometry(width, height, percent);
     const float x = geometry.width / 2, middle = geometry.height / 2;
     const bool calm = stack.reduced_motion;
@@ -132,9 +120,7 @@ void draw_race(
     const NameColor gain = stack.colors.gain, quiet = alpha(text, .7f);
     hud.overlay_begin(width, height, percent);
     const float numeral_middle = middle - 30 - numeral_size * cap / 2;
-    if (race.state == State::challenge) {
-        draw_race_challenge(hud, geometry, race, now);
-    } else if (race.state == State::countdown) {
+    if (race.state == State::countdown) {
         if (stack.banner) {
             HudLabel<192> label;
             label.format("Race vs %.*s", int(race.opponent.view().size()), race.opponent.view().data());
@@ -244,12 +230,14 @@ inline bool race_menu_command(std::string_view text) {
 class RacePicker {
 public:
     enum class Step { closed, player, track, style };
+    static constexpr size_t page_size = 8;
     Step step = Step::closed;
     std::array<unsigned, 256> slots{};
     std::array<HudLabel<128>, 256> names;
     size_t count = 0;
     size_t page = 0;
     unsigned opponent = 256;
+    HudLabel<128> opponent_name;
     std::array<unsigned, 65> tracks{};
     size_t track_count = 0;
     unsigned track = 0;
@@ -278,23 +266,29 @@ public:
         return step == Step::player ? count : step == Step::track ? track_count : race_styles.size();
     }
 
-    // The panel and its rows: this page's choices, the next page when there is one, and Cancel.
-    MenuRows rows(int width, int height, float percent) const {
-        constexpr float panel_width = 440, panel_height = 380, first_row = 56, row_height = 30;
-        constexpr float next_page_top = 305, cancel_top = 331, footer_height = 26;
-        constexpr size_t page_size = 8;
-        const HudGeometry geometry(width, height, percent);
-        MenuRows out;
-        out.width = panel_width;
-        out.height = panel_height;
-        out.left = geometry.width / 2 - panel_width / 2;
-        out.top = geometry.height / 2 - panel_height / 2;
-        const size_t shown = std::min(available(), (page + 1) * page_size) - std::min(available(), page * page_size);
-        for (size_t i = 0; i < shown; ++i)
-            out.add(unsigned(i + 1), out.top + first_row + float(i) * row_height, row_height);
-        if (available() > page_size) out.add(9, out.top + next_page_top, footer_height);
-        out.add(0, out.top + cancel_top, footer_height);
-        return out;
+    void fill(MenuContent &content) const {
+        constexpr unsigned most_pages = 64;
+        content.begin(MenuContent::Kind::race, unsigned(step) * most_pages + unsigned(page), "Race a player", "Cancel");
+        if (step != Step::player) {
+            const auto name = opponent_name.view();
+            const char *what = step == Step::track ? "track" : "style";
+            content.title.format("Race %.*s: %s", int(name.size()), name.data(), what);
+        }
+        for (size_t i = page * page_size; i < std::min(available(), (page + 1) * page_size); ++i) {
+            auto &item = content.add(unsigned(i % page_size + 1), "");
+            if (step == Step::player)
+                item.label.assign(names[i].view());
+            else if (step == Step::style)
+                item.label.assign(wire_style_name(race_styles[i]));
+            else if (tracks[i])
+                item.label.format("Bonus %u", tracks[i]);
+            else
+                item.label.assign("Main track");
+        }
+        if (available() <= page_size) return;
+        auto &more = content.add(9, "More");
+        more.ink = MenuItem::Ink::quiet;
+        more.detail.format("%zu/%zu", page + 1, (available() + page_size - 1) / page_size);
     }
 
     bool key(std::string_view code, bool down, bool repeat) {
@@ -305,14 +299,15 @@ public:
             return true;
         }
         const size_t available = this->available();
-        if (pick == 9 && available > 8) {
-            page = (page + 1) % ((available + 7) / 8);
+        if (pick == 9 && available > page_size) {
+            page = (page + 1) % ((available + page_size - 1) / page_size);
             return true;
         }
-        const size_t index = page * 8 + pick - 1;
-        if (index >= available || pick > 8) return true;
+        const size_t index = page * page_size + pick - 1;
+        if (index >= available || pick > page_size) return true;
         if (step == Step::player) {
             opponent = slots[index];
+            opponent_name = names[index];
             step = track_count > 1 ? Step::track : Step::style;
             page = 0;
         } else if (step == Step::track) {
@@ -331,56 +326,6 @@ public:
         return true;
     }
 };
-
-// `pointer`: the cursor in HUD units while a chat line holds it out, for the row it is on.
-template <class Hud>
-void draw_race_picker(
-        Hud &hud,
-        int width,
-        int height,
-        float percent,
-        const RacePicker &picker,
-        std::optional<std::array<float, 2>> pointer = std::nullopt
-) {
-    using Step = RacePicker::Step;
-    constexpr float text_inset = 6;
-    constexpr NameColor cream = {.94f, .91f, .86f, 1};
-    constexpr NameColor dim = {.64f, .66f, .7f, 1};
-    if (picker.step == Step::closed) return;
-    const auto layout = picker.rows(width, height, percent);
-    const float x = layout.left, y = layout.top;
-    hud.overlay_begin(width, height, percent);
-    hud.overlay_rect(x, y, layout.width, layout.height, {.025f, .027f, .04f, .96f});
-    draw_menu_hover(hud, layout, layout.hovered(pointer));
-    hud.overlay_text(
-            x + 18,
-            y + 16,
-            picker.step == Step::player  ? "Race a player"
-            : picker.step == Step::track ? "Choose a track"
-                                         : "Choose a style",
-            20,
-            {1, .71f, .24f, 1}
-    );
-    HudLabel<160> label;
-    for (size_t row = 0; row < layout.count; ++row) {
-        const auto &place = layout.rows[row];
-        const size_t i = picker.page * 8 + place.digit - 1;
-        if (place.digit == 0 || place.digit == 9) {
-            hud.overlay_text(x + 18, place.top + text_inset, place.digit ? "9. Next page" : "0. Cancel", 12, dim);
-            continue;
-        }
-        if (picker.step == Step::player)
-            label.format("%u. %.*s", place.digit, int(picker.names[i].view().size()), picker.names[i].view().data());
-        else if (picker.step == Step::track)
-            label.format(picker.tracks[i] ? "%u. Bonus %u" : "%u. Main track", place.digit, picker.tracks[i]);
-        else {
-            const auto name = wire_style_name(race_styles[i]);
-            label.format("%u. %.*s", place.digit, int(name.size()), name.data());
-        }
-        hud.overlay_text(x + 18, place.top + text_inset, label.view(), 14, cream);
-    }
-    hud.overlay_end(width, height);
-}
 
 class RoomModes {
     using J = nlohmann::json;

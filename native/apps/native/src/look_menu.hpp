@@ -2,10 +2,8 @@
 // !bright's quick menu over the game (web look-menu.ts): this map's Brightness and Fullbright (map_look.hpp). A pick
 // changes the map's own values and keeps the menu open on them; 0, Esc or a click elsewhere closes it. Changes come
 // back as a settings patch, which the host saves and the menu's prefs then follow, as for its own changes.
-#include "hud_geometry.hpp"
-#include "hud_text.hpp"
 #include "map_look.hpp"
-#include "menu_rows.hpp"
+#include "menu_content.hpp"
 #include <nlohmann/json.hpp>
 #include <algorithm>
 #include <array>
@@ -89,59 +87,36 @@ public:
         return {true, digit <= everywhere ? pick(digit, settings) : std::nullopt};
     }
 
-    MenuRows rows(int width, int height, float percent) const {
-        const HudGeometry geometry(width, height, percent);
-        MenuRows out;
-        out.width = panel_width;
-        out.height = panel_height;
-        out.left = geometry.width / 2 - panel_width / 2;
-        out.top = geometry.height / 2 - panel_height / 2;
-        for (unsigned digit = darker; digit <= everywhere; ++digit)
-            out.add(digit, out.top + first_row + float(digit - 1) * row_height, row_height);
-        out.add(0, out.top + close_top, row_height);
-        return out;
+    void fill(MenuContent &content) const {
+        constexpr std::array<std::string_view, 5> labels = {
+                "Darker", "Brighter", "Fullbright", "Reset this map", "Use on all maps"
+        };
+        content.begin(MenuContent::Kind::look, 0, "Brightness");
+        content.wide = true;
+        content.bar = float((brightness_ - map_brightness_min) / (map_brightness_max - map_brightness_min));
+        content.bar_label = brightness_label_;
+        for (unsigned digit = darker; digit <= everywhere; ++digit) {
+            auto &item = content.add(digit, labels[digit - 1]);
+            if (digit == fullbright) item.on = fullbright_;
+            if (digit == everywhere) item.ink = MenuItem::Ink::quiet;
+            if (!own_ && (digit == reset || digit == everywhere)) item.ink = MenuItem::Ink::off;
+        }
+        content.add_footer(footer_.view());
     }
 
     // The brightness at a click on the bar, like the website's slider; nothing off the bar.
     std::optional<double> bar_value(int width, int height, float percent, float x, float y) const {
-        constexpr float reach = 8;
+        constexpr float reach = 9;
         if (!open_) return std::nullopt;
-        const auto layout = rows(width, height, percent);
-        const float left = layout.left + text_left, middle = layout.top + bar_top + bar_height / 2;
-        if (x < left - reach || x > left + bar_width + reach || std::abs(y - middle) > reach) return std::nullopt;
-        const double share = std::clamp(double(x - left) / bar_width, 0., 1.);
+        const auto bar = menu_layout_of(*this, width, height, percent).bar;
+        if (x < bar.x - reach || x > bar.right() + reach || std::abs(y - bar.y) > reach) return std::nullopt;
+        const double share = std::clamp(double(x - bar.x) / bar.width, 0., 1.);
         const double value = map_brightness_min + share * (map_brightness_max - map_brightness_min);
         return std::round(value / map_brightness_step) * map_brightness_step;
     }
 
-    // `pointer`: the cursor in HUD units while a chat line holds it out, for the row it is on.
-    template <class Hud>
-    void draw(
-            Hud &hud, int width, int height, float percent, std::optional<std::array<float, 2>> pointer = std::nullopt
-    ) const {
-        if (!open_) return;
-        const auto layout = rows(width, height, percent);
-        hud.overlay_begin(width, height, percent);
-        hud.overlay_rect(layout.left, layout.top, layout.width, layout.height, {.025f, .027f, .04f, .96f});
-        draw_menu_hover(hud, layout, layout.hovered(pointer));
-        hud.overlay_text(layout.left + text_left, layout.top + 16, "Brightness", 20, amber);
-        draw_bar(hud, layout);
-        draw_items(hud, layout);
-        hud.overlay_text(layout.left + text_left, layout.top + footer_top, footer_.view(), 12, dim);
-        hud.overlay_text(layout.left + text_left, layout.rows[layout.count - 1].top + text_inset, "0. Close", 13, dim);
-        hud.overlay_end(width, height);
-    }
-
 private:
     static constexpr double percent_per_unit = 100;
-    static constexpr float panel_width = 440, panel_height = 296, text_left = 18, text_inset = 6;
-    static constexpr float bar_top = 56, bar_width = 330, bar_height = 6;
-    static constexpr float first_row = 78, row_height = 28, footer_top = 228, close_top = 252;
-    static constexpr NameColor cream = {.94f, .91f, .86f, 1};
-    static constexpr NameColor dim = {.63f, .65f, .70f, 1};
-    static constexpr NameColor amber = {1, .71f, .24f, 1};
-    // A row that does nothing yet (web .mm-item.off).
-    static constexpr NameColor off_ink = {.94f, .91f, .86f, .4f};
 
     bool open_ = false;
     std::string map_;
@@ -164,32 +139,6 @@ private:
         if (change.fullbright) look.fullbright = change.fullbright;
         looks[map_] = map_look_json(look);
         return nlohmann::json{{map_looks_key, looks}};
-    }
-
-    template <class Hud>
-    void draw_bar(Hud &hud, const MenuRows &layout) const {
-        const float x = layout.left + text_left, y = layout.top + bar_top;
-        const float share = float((brightness_ - map_brightness_min) / (map_brightness_max - map_brightness_min));
-        hud.overlay_rect(x, y, bar_width, bar_height, {1, 1, 1, .12f});
-        hud.overlay_rect(x, y, bar_width * std::clamp(share, 0.f, 1.f), bar_height, amber);
-        hud.overlay_text(x + bar_width + 16, y - 6, brightness_label_.view(), 14, cream);
-    }
-
-    template <class Hud>
-    void draw_items(Hud &hud, const MenuRows &layout) const {
-        constexpr std::array<std::string_view, 5> labels = {
-                "1. Darker", "2. Brighter", "3. Fullbright", "4. Reset this map", "5. Use on all maps"
-        };
-        for (unsigned digit = darker; digit <= everywhere; ++digit) {
-            const float y = layout.rows[digit - 1].top + text_inset;
-            const bool off = !own_ && (digit == reset || digit == everywhere);
-            const NameColor ink = off ? off_ink : digit == everywhere ? dim : cream;
-            hud.overlay_text(layout.left + text_left, y, labels[digit - 1], 14, ink);
-            if (digit == fullbright)
-                hud.overlay_text(
-                        layout.left + text_left + 150, y, fullbright_ ? "on" : "off", 14, fullbright_ ? amber : dim
-                );
-        }
     }
 };
 

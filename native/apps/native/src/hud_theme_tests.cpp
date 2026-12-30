@@ -541,12 +541,6 @@ void test_merged_menu_contracts() {
     triggers.toggle();
     assert(triggers.key("Digit1", true, false) == "showTriggers");
     assert(triggers.key("Digit2", true, false) == "showClips");
-    DrawProbe trigger_probe;
-    {
-        NoAllocations no_allocations;
-        triggers.draw(trigger_probe, 1280, 720, 100, true, false);
-    }
-    assert(trigger_probe.has("Triggers: shown") && trigger_probe.has("Player clips: hidden"));
     assert(triggers.key("Digit0", true, false) && !triggers.open);
 }
 
@@ -1078,17 +1072,21 @@ void test_results_toasts_and_room_widgets() {
     };
     room.refresh_vote();
     room.voted(1);
-    DrawProbe vote_probe;
-    native::draw_vote(vote_probe, 1280, 720, 100, room.vote_display, 2000);
-    assert(vote_probe.has("10s") && vote_probe.has("[3]") && vote_probe.has("Extend 10 minutes")
-           && vote_probe.has("<"));
+    native::MenuContent ballot;
+    assert(native::fill_vote(ballot, room.vote_display, 5, 2000));
+    assert(ballot.items[0].votes == 3u && ballot.items[1].label.view() == "Extend map (+10 min)");
+    assert(ballot.items[1].chosen && !ballot.items[0].chosen && ballot.hint.empty());
+    assert(ballot.footer[0].view() == "10 s left, 4 of 5 voted");
     native::RaceDisplay race;
     race.state = native::RaceDisplay::State::challenge;
     race.recipient = true;
     race.deadline = 12000;
-    DrawProbe race_probe;
-    native::draw_race(race_probe, 1280, 720, 100, race, 2000);
-    assert(race_probe.has("1. Accept") && race_probe.has("2. Decline"));
+    race.opponent.assign("goobert");
+    assert(native::fill_race_challenge(ballot, race, 2000) && ballot.title.view() == "Race challenge from goobert");
+    assert(ballot.items[0].label.view() == "Accept" && ballot.items[1].label.view() == "Decline");
+    assert(ballot.exit.empty() && ballot.footer[1].view() == "10 s left");
+    race.recipient = false;
+    assert(!native::fill_race_challenge(ballot, race, 2000));
 }
 
 void test_movement_widgets_and_restart() {

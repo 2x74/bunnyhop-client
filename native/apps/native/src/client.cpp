@@ -1962,6 +1962,8 @@ int run(const native::Options &opt) {
                 }
                 if (numbered_menus.closes_guns(code, down, repeat, input_timeline.binds())) return;
                 if (const auto action = trigger_menu.key(code, down, repeat)) {
+                if (const auto digit = native::menu_key(code, input_timeline.binds()); digit && down && !repeat)
+                    hud.menu.press(unsigned(*digit));
                     if (!action->empty()) act(std::string(*action));
                     return;
                 }
@@ -1997,9 +1999,13 @@ int run(const native::Options &opt) {
                     return;
                 }
                 const auto vote_digit = native::menu_key(code, input_timeline.binds());
-                if (!practice.menu_open && !room.vote.is_null() && down && !repeat && vote_digit) {
+                if (room.vote_display.shown() && !look_menu.open() && down && !repeat && vote_digit) {
                     const int pick = *vote_digit;
-                    if (pick > 0 && room.vote.contains("options") && size_t(pick) <= room.vote.at("options").size()) {
+                    if (pick == 0) {
+                        room.hide_vote();
+                        return;
+                    }
+                    if (size_t(pick) <= room.vote_display.count) {
                         room.voted(pick - 1);
                         room_control({{"action", "vote"}, {"option", pick - 1}});
                         return;
@@ -2031,7 +2037,7 @@ int run(const native::Options &opt) {
                     }
                     return;
                 }
-                if (numbered_menus.owns(code, down, room.vote_display.count != 0, input_timeline.binds())) return;
+                if (numbered_menus.owns(code, down, room.vote_display.shown(), input_timeline.binds())) return;
                 if (room.spectator_target && down && !repeat
                     && free_cameras.spectator.changes_camera(code, input_timeline.binds())) {
                     free_cameras.spectator.cycle(free_look_input);

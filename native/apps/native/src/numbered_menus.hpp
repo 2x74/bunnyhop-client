@@ -135,10 +135,10 @@ private:
     };
 
     std::optional<MenuRows> chat_menu_rows(int width, int height, float percent) const {
-        if (is_open(Menu::copy_start)) return copy_start.rows(width, height, percent);
-        if (is_open(Menu::race)) return race.rows(width, height, percent);
-        if (is_open(Menu::spectate)) return spectate.rows(width, height, percent);
-        if (is_open(Menu::look)) return look.rows(width, height, percent);
+        if (is_open(Menu::copy_start)) return menu_layout_of(copy_start, width, height, percent).rows;
+        if (is_open(Menu::race)) return menu_layout_of(race, width, height, percent).rows;
+        if (is_open(Menu::spectate)) return menu_layout_of(spectate, width, height, percent).rows;
+        if (is_open(Menu::look)) return menu_layout_of(look, width, height, percent).rows;
         return std::nullopt;
     }
 

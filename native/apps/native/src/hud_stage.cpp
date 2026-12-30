@@ -2,6 +2,7 @@
 // `clip` writes a scene at 60 frames a second as raw RGB for ffmpeg, `pictures` writes the presentation smoke's set.
 #include "hud.hpp"
 #include "hud_smoke.hpp"
+#include "hud_stage_panels.hpp"
 #include "settings.hpp"
 #include <algorithm>
 #include <chrono>
@@ -431,10 +432,15 @@ void clip(native::Gl &gl, native::NativeHud &hud, Backdrop &backdrop, int width,
     const Json chat_events = spec.value("chat", Json::array());
     size_t next_chat = 0;
     if (!chat_events.empty()) stage.chat() = {};
+    native::StagePanels panels;
+    const Json panel_events = spec.value("panels", Json::array());
+    size_t next_panel = 0;
     for (int frame = 0; frame < int(length * frames_per_second); ++frame) {
         const double at = double(frame) / frames_per_second;
         for (; next_chat < chat_events.size() && chat_events[next_chat].at("at").get<double>() <= at; ++next_chat)
             chat_event(stage.chat(), chat_events[next_chat], 20 + at);
+        for (; next_panel < panel_events.size() && panel_events[next_panel].at("at").get<double>() <= at; ++next_panel)
+            panels.event(hud, panel_events[next_panel]);
         for (; next < changes.size() && changes[next].at("at").get<double>() <= at; ++next) {
             message["rows"] = changes[next].at("rows").is_array()
                                       ? changes[next].at("rows")
@@ -446,6 +452,7 @@ void clip(native::Gl &gl, native::NativeHud &hud, Backdrop &backdrop, int width,
         stage.play(20 + at, true);
         stage.draw_chat(chat_events.empty() ? 2 : 20 + at, percent);
         stage.scoreboard(20 + at, epoch_ms + at * 1000, at >= open_at && at < close_at, percent);
+        panels.draw(hud, width, height, percent, 20 + at, epoch_ms + at * 1000);
         hud.frame_end();
         const auto pixels = read_picture(gl, width, height);
         output.write(pixels.data(), std::streamsize(pixels.size()));

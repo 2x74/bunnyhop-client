@@ -89,6 +89,8 @@ private:
     void draw_playback() const;
     void draw_chat() const;
     void draw_panels() const;
+    void draw_menu(bool board_open) const;
+    bool fill_menu(MenuContent &content) const;
     void draw_notifications() const;
 };
 

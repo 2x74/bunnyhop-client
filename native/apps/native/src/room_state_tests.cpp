@@ -330,13 +330,28 @@ void test_vote_shows_tiers() {
     assert(vote.count == 3);
     assert(vote.options[0].view() == "bhop_blue" && vote.tiers[0] == 3 && vote.counts[0] == 2);
     assert(vote.options[1].view() == "bhop_a" && vote.tiers[1] == 0);
-    assert(vote.options[2].view() == "Extend 10 minutes" && vote.tiers[2] == 0 && vote.counts[2] == 1);
+    assert(vote.options[2].view() == "Extend map (+10 min)" && vote.tiers[2] == 0 && vote.counts[2] == 1);
     assert(vote.needs[2] == 0);
     // Past the free extends, Extend shows the votes it needs (rooms 0.0.43 voteView `needs`).
     welcome["vote"]["options"][2]["needs"] = 3;
     room->event(envelope(welcome));
     room->refresh_display(2);
     assert(room->vote_display.needs[2] == 3 && room->vote_display.needs[0] == 0);
+    // 0 puts this vote away, also when its counts change; the next one shows.
+    assert(room->vote_display.shown());
+    welcome["vote"]["id"] = 7;
+    room->event(envelope(welcome));
+    room->refresh_display(3);
+    room->hide_vote();
+    assert(!room->vote_display.shown() && room->vote_display.count == 3);
+    welcome["vote"]["counts"] = J::array({2u, 1u, 1u});
+    room->event(envelope(welcome));
+    room->refresh_display(4);
+    assert(!room->vote_display.shown());
+    welcome["vote"]["id"] = 8;
+    room->event(envelope(welcome));
+    room->refresh_display(5);
+    assert(room->vote_display.shown());
 }
 
 // The solo Tab board showed "T?" on every map: the host now keeps the tier the menu sends for the loaded map.

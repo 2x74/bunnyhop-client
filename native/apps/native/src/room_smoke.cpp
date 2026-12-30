@@ -178,7 +178,9 @@ void draw_spectating(NativeHud &hud, int width, int height, const RoomShot &shot
     if (!shot.spectate_menu) return;
     SpectatePicker picker;
     picker.show(room.display(), room.spectator_target);
-    picker.draw(hud, width, height, 100);
+    MenuContent menu;
+    picker.fill(menu);
+    hud.menu.show_still(hud, {width, height, 100, at}, menu);
 }
 
 // The run HUD with freecam's line in the practice slot.
@@ -254,7 +256,9 @@ void draw_room_frame(RoomSmokeFrame &frame, const RoomShot &shot, double at, BhS
     if (shot.copy_start_menu) {
         CopyStartPicker picker;
         picker.show(frame.replay.room.display());
-        picker.draw(frame.hud, frame.width, frame.height, 100, std::nullopt);
+        MenuContent menu;
+        picker.fill(menu);
+        frame.hud.menu.show_still(frame.hud, {frame.width, frame.height, 100, at}, menu);
     }
     auto &modes = frame.replay.modes;
     modes.room_race_tick(epoch_ms);

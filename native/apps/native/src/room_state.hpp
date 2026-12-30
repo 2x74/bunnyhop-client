@@ -1,6 +1,7 @@
 #pragma once
 #include "bunnyhop_native.h"
 #include "hud_scoreboard.hpp"
+#include "menu_content.hpp"
 #include "room_styles.hpp"
 #include "spectate_input.hpp"
 #include "spectate_stairs.hpp"
@@ -26,57 +27,42 @@ struct VoteDisplay {
     size_t count = 0;
     double ends_at = 0;
     int choice = -1;
+    // Voted for by the room, not the end of the map's time.
+    bool rock_the_vote = false;
+    // Put away with 0 until the next vote.
+    bool hidden = false;
+
+    bool shown() const { return count != 0 && !hidden; }
 };
 
-template <class Hud>
-void draw_vote(Hud &hud, int width, int height, float percent, const VoteDisplay &vote, double epoch_ms) {
-    if (!vote.count) return;
-    const HudGeometry geometry(width, height, percent);
-    const float x = 24;
-    const float y = geometry.height * .32f;
-    const float panel_width = std::min(370.f, geometry.width - 48);
-    hud.overlay_begin(width, height, percent);
-    hud.overlay_rect(x, y, panel_width, 92 + float(vote.count) * 28, {.025f, .027f, .04f, .94f});
-    HudLabel<128> text;
-    const int seconds = int(std::clamp(std::ceil((vote.ends_at - epoch_ms) / 1000), 0., 999.));
-    text.format("Map vote | %ds", seconds);
-    hud.overlay_text(x + 14, y + 12, text.view(), 17, {1, .71f, .24f, 1});
+// The map vote (web net/ballot.ts): your pick is lit, and each row fills with its part of the votes. `voters`: how
+// many are in the room.
+inline bool fill_vote(MenuContent &content, const VoteDisplay &vote, size_t voters, double epoch_ms) {
+    if (!vote.shown()) return false;
+    content.begin(
+            MenuContent::Kind::vote, 0, vote.rock_the_vote ? "Rock the vote: next map" : "Vote for the next map", "Hide"
+    );
     unsigned total = 0;
     for (size_t i = 0; i < vote.count; ++i)
         total += vote.counts[i];
     for (size_t i = 0; i < vote.count; ++i) {
-        const float row_y = y + 46 + float(i) * 28;
-        const bool chosen = int(i) == vote.choice;
-        hud.overlay_rect(
-                x + 10,
-                row_y - 2,
-                (panel_width - 20) * float(vote.counts[i]) / std::max(1u, total),
-                25,
-                {.27f, .21f, .09f, chosen ? .9f : .45f}
-        );
+        auto &item = content.add(unsigned(i + 1), vote.options[i].view());
+        item.chosen = int(i) == vote.choice;
+        item.share = float(vote.counts[i]) / float(std::max(1u, total));
+        if (vote.needs[i]) {
+            item.detail.format("%u of %u needed", vote.counts[i], vote.needs[i]);
+            continue;
+        }
+        item.votes = vote.counts[i];
         HudLabel<8> tier;
         if (vote.tiers[i] > 0) format_tier_label(tier, vote.tiers[i]);
-        HudLabel<32> tally;
-        if (vote.needs[i])
-            tally.format("%u of %u needed", vote.counts[i], vote.needs[i]);
-        else
-            tally.format("%u", vote.counts[i]);
-        text.format(
-                "%zu. %.*s  [%s%s%s]%s",
-                i + 1,
-                int(vote.options[i].view().size()),
-                vote.options[i].view().data(),
-                tier.view().data(),
-                vote.tiers[i] > 0 ? " | " : "",
-                tally.view().data(),
-                chosen ? "  <" : ""
-        );
-        hud.overlay_text(
-                x + 14, row_y, text.view(), 13, chosen ? NameColor{1, .71f, .24f, 1} : NameColor{.94f, .91f, .86f, 1}
-        );
+        item.detail.assign(tier.view());
     }
-    hud.overlay_text(x + 14, y + 58 + float(vote.count) * 28, "Press 1-9 to vote", 12, {.64f, .66f, .70f, 1});
-    hud.overlay_end(width, height);
+    content.hint_leaves = true;
+    if (vote.choice < 0) content.hint.assign("Press a number to vote.");
+    const int seconds = int(std::clamp(std::ceil((vote.ends_at - epoch_ms) / 1000), 0., 999.));
+    content.add_footer("").format("%d s left, %u of %zu voted", seconds, total, std::max(voters, size_t(total)));
+    return true;
 }
 
 // " · 0.5x" after a slowed player's practice tag (web practice-mode/timescale.ts timescaleLabel: two decimals at most).
@@ -132,10 +118,17 @@ class RoomState {
 
     std::unordered_map<unsigned, Peer> peers;
     bool closed_ = false;
+    std::optional<int64_t> hidden_vote_;
     HudScoreboard display_;
     bool decorated_display_ = false;
     std::string solo_tier_map_;
     int solo_tier_ = 0;
+
+    std::optional<int64_t> vote_id() const {
+        const auto id = vote.is_object() ? vote.find("id") : vote.end();
+        if (!vote.is_object() || id == vote.end() || !id->is_number_integer()) return std::nullopt;
+        return id->get<int64_t>();
+    }
 
     void player(const nlohmann::json &p, bool patch = false) {
         const unsigned slot = p.at("slot").get<unsigned>();
@@ -308,6 +301,12 @@ public:
 
     void voted(int index) { vote_display.choice = index; }
 
+    // Puts this vote away; the next one shows again.
+    void hide_vote() {
+        hidden_vote_ = vote_id();
+        vote_display.hidden = true;
+    }
+
     void refresh_vote() {
         const int choice = vote_display.choice;
         vote_display = {};
@@ -317,6 +316,8 @@ public:
             return;
         }
         vote_display.ends_at = json_value(vote, "endsAt", 0.) - clock_offset_ms;
+        vote_display.rock_the_vote = json_text(vote, "kind") == "rtv";
+        vote_display.hidden = hidden_vote_ && hidden_vote_ == vote_id();
         const auto counts = vote.find("counts");
         for (const auto &option : vote["options"]) {
             if (vote_display.count == vote_display.options.size()) break;
@@ -325,7 +326,7 @@ public:
                 vote_display.options[index].assign(json_text(option, "map"));
                 vote_display.tiers[index] = json_value(option, "tier", 0);
             } else {
-                vote_display.options[index].format("Extend %u minutes", json_value(option, "minutes", 0u));
+                vote_display.options[index].format("Extend map (+%u min)", json_value(option, "minutes", 0u));
                 vote_display.needs[index] = json_value(option, "needs", 0u);
             }
             if (counts != vote.end() && counts->is_array() && index < counts->size()

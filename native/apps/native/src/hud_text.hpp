@@ -52,6 +52,14 @@ inline std::string text_prefix(const std::string &s, unsigned columns) {
 }  // namespace native
 
 namespace native {
+// The longest prefix of `text` within `bytes` that ends on a UTF-8 code point boundary.
+inline std::string_view utf8_prefix(std::string_view text, size_t bytes) {
+    if (bytes >= text.size()) return text;
+    while (bytes > 0 && (uint8_t(text[bytes]) & 0xc0) == 0x80)
+        --bytes;
+    return text.substr(0, bytes);
+}
+
 // Fixed storage for changing numeric HUD labels. Formatting never enters the allocator.
 template <size_t Capacity = 256>
 struct HudLabel {

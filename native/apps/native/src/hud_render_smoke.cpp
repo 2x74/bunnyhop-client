@@ -96,7 +96,6 @@ Picture draw_frame(native::Gl &gl, native::NativeHud &hud, float hud_percent, in
             nullptr,
             hud_percent,
             nullptr,
-            false,
             "",
             "",
             false,

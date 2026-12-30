@@ -218,7 +218,7 @@ void test_clicks_pick_rows() {
     assert(!menus->numbered.chat_menu_open());
     menus->open(Menu::spectate);
     assert(menus->numbered.chat_menu_open());
-    const auto rows = menus->spectate.rows(width, height, percent);
+    const auto rows = native::menu_layout_of(menus->spectate, width, height, percent).rows;
     const auto middle = [&](size_t row) {
         const auto &place = rows.rows[row];
         return std::array<float, 2>{rows.left + rows.width / 2, place.top + place.height / 2};
@@ -233,7 +233,7 @@ void test_clicks_pick_rows() {
     assert(!menus->numbered.chat_menu_open() && !menus->numbered.click(width, height, percent, {1, 1}).outside);
 }
 
-// Ten race styles take two pages: the picker's own "9. Next page" line takes the click.
+// Ten race styles take two pages: the picker's own "9. More" line takes the click.
 void test_race_pages_click() {
     constexpr int width = 1920, height = 1080;
     constexpr float percent = 100;
@@ -241,7 +241,7 @@ void test_race_pages_click() {
     menus->open(Menu::race);
     menus->digit("Digit1");
     assert(menus->race.step == native::RacePicker::Step::style);
-    const auto rows = menus->race.rows(width, height, percent);
+    const auto rows = native::menu_layout_of(menus->race, width, height, percent).rows;
     bool next_page = false;
     for (size_t i = 0; i < rows.count; ++i) {
         const auto &row = rows.rows[i];
@@ -259,7 +259,7 @@ void test_copy_start_menu_owns_its_rows() {
     menus->numbered.opened(Menu::copy_start);
     assert(!menus->guns.open && menus->numbered.chat_menu_open());
     assert(menus->numbered.owns("Digit1", true, false, menus->binds));
-    const auto rows = menus->numbered.copy_start.rows(1920, 1080, 100);
+    const auto rows = native::menu_layout_of(menus->numbered.copy_start, 1920, 1080, 100).rows;
     const auto &row = rows.rows[1];
     const auto click = menus->numbered.click(1920, 1080, 100, {rows.left + 30, row.top + row.height / 2});
     assert(click.code == "Digit2");

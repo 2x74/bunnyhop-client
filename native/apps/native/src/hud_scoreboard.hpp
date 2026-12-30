@@ -1,6 +1,7 @@
 #pragma once
 #include "avatar_key.hpp"
 #include "hud_geometry.hpp"
+#include "hud_text.hpp"
 #include "map_tiers.hpp"
 #include "name_tags.hpp"
 #include "room_styles.hpp"
@@ -261,13 +262,5 @@ struct ScoreLocal {
 // The website's style names (styles.ts STYLES), for the Style column.
 inline std::string_view score_style_label(std::string_view id) {
     return wire_style_name(id);
-}
-
-// The longest prefix of `text` within `bytes` that ends on a UTF-8 code point boundary.
-inline std::string_view utf8_prefix(std::string_view text, size_t bytes) {
-    if (bytes >= text.size()) return text;
-    while (bytes > 0 && (uint8_t(text[bytes]) & 0xc0) == 0x80)
-        --bytes;
-    return text.substr(0, bytes);
 }
 }  // namespace native

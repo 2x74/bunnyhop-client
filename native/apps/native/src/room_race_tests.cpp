@@ -362,9 +362,7 @@ void duel_visuals() {
     native::RoomModes modes;
     modes.event(duel_event(duel("challenge")), "bhop_eazy", false, 1000);
     auto hud = draw_duel(modes, 1000);
-    assert(hud.find("Race challenge from keyuu") && hud.find("1. Accept") && hud.find("2. Decline")
-           && hud.find("30 s"));
-    assert(hud.rects == 1);
+    assert(!hud.find("keyuu") && hud.rects == 0);  // The challenge is a numbered menu.
     modes.event(duel_event(duel("countdown")), "bhop_eazy", false, 7000);
     hud = draw_duel(modes, 7500);
     assert(hud.rects == 0 && hud.find("Race vs keyuu") && hud.find("3") && hud.find("3")->color[0] == 1);

@@ -28,6 +28,7 @@
 #include "toasts.hpp"
 #include "room_styles.hpp"
 #include "scoreboard_view.hpp"
+#include "menu_view.hpp"
 
 namespace native {
 class NativeHud {
@@ -402,6 +403,7 @@ public:
     native::HudResult result;
     native::Toasts toasts;
     native::MovementHud movement;
+    native::MenuView menu;
     native::HudExtras extras;
     native::JhudReadout jhud;
 
@@ -504,10 +506,10 @@ public:
                 native::json_text(message, "text", 191),
                 now,
                 message.value("ms", 3000.) / 1000,
-                tone == "error"     ? native::ToastTone::error
-                : tone == "unlock"  ? native::ToastTone::unlock
-                : tone == "whisper" ? native::ToastTone::whisper
-                                    : native::ToastTone::notice,
+                tone == "error" || tone == "bad" ? native::ToastTone::error
+                : tone == "unlock"               ? native::ToastTone::unlock
+                : tone == "whisper"              ? native::ToastTone::whisper
+                                                 : native::ToastTone::notice,
                 native::json_text(message, "title", 79)
         );
     }
@@ -1076,7 +1078,6 @@ public:
          const Layout *layout = nullptr,
          float hud_percent = 100,
          const native::Practice *practice = nullptr,
-         bool keep_velocity = false,
          const std::string &gauntlet_line = "",
          const std::string &gauntlet_delta = "",
          bool gauntlet_good = false,
@@ -1143,8 +1144,6 @@ public:
             element_visible = true;
             element_scale = 1;
             clear_element_style();
-            if (visible && practice && practice->menu_open)
-                native::draw_checkpoint_menu(*this, frame_width_, frame_height_, *practice, keep_velocity);
             if (visible) draw_gauntlet(gauntlet_line, gauntlet_delta, gauntlet_good);
             if (visible && playback) {
                 const auto [x, y] = place("replay", frame_width_ / 2, replay_banner_top);

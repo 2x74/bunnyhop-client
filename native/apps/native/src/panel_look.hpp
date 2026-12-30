@@ -1,4 +1,5 @@
 #pragma once
+#include "hud_text.hpp"
 #include "hud_theme.hpp"
 #include "ui_types.hpp"
 #include <string_view>
@@ -34,6 +35,33 @@ inline UiColor faded(UiColor color, float alpha) {
     color[3] *= alpha;
     return color;
 }
+
+// A line that has only so much room: cut at the last letter that fits, with dots after it. It is measured again when
+// the text or the room changes.
+class FittedLine {
+    HudLabel<192> whole_;
+    HudLabel<192> shown_;
+    float room_ = -1;
+    float size_ = 0;
+
+public:
+    template <class Hud>
+    std::string_view fit(Hud &hud, std::string_view text, const UiLabel &label, float room) {
+        constexpr std::string_view dots = "\u2026";
+        if (text == whole_.view() && room == room_ && label.size == size_) return shown_.view();
+        whole_.assign(text);
+        room_ = room;
+        size_ = label.size;
+        shown_.assign(text);
+        size_t bytes = shown_.view().size();
+        while (bytes > 0 && hud.overlay_label_width(shown_.view(), label) > room) {
+            bytes = utf8_prefix(text, bytes - 1).size();
+            shown_.assign(text.substr(0, bytes));
+            shown_.append(dots);
+        }
+        return shown_.view();
+    }
+};
 
 // A rank in its colour, in a thin frame, before a name (net.css .chat-tag).
 struct RankTag {
