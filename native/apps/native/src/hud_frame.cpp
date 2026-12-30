@@ -243,12 +243,10 @@ void HudFrame::draw_notifications() const {
         const float race_bottom = room_race ? native::room_race_result_bottom(standings, geometry.height, epoch)
                                             : native::race_result_bottom(duel, geometry.height, epoch);
         native::draw_result(hud, width, height, percent, hud.result, seconds, race_bottom);
-        native::draw_toasts(hud, width, height, percent, hud.toasts, seconds, race_bottom);
+        const float card_bottom = native::result_bottom(geometry, hud.result, seconds, race_bottom);
+        hud.notices.draw(hud, {width, height, percent, seconds, race_bottom, card_bottom}, hud.toasts);
         const native::RoomRaceStack stack{
-                reduced_motion,
-                room.changing_map.empty(),
-                native::result_bottom(geometry, hud.result, seconds, race_bottom),
-                native::room_race_colors(hud)
+                reduced_motion, room.changing_map.empty(), card_bottom, native::room_race_colors(hud)
         };
         const auto opponent = native::race_opponent_live<BhRunState>(room, duel, steady_seconds, epoch);
         native::draw_race(hud, width, height, percent, duel, epoch, stack, opponent.view());

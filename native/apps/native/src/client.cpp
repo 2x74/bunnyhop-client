@@ -991,11 +991,15 @@ int run(const native::Options &opt) {
             if (!deleted)
                 toast("No checkpoint yet. Press C to save one.");
             else if (action == "clear")
-                toast(deleted == 1 ? "Checkpoint deleted" : "All " + std::to_string(deleted) + " checkpoints deleted");
+                hud.echo(
+                        deleted == 1 ? "Checkpoint deleted" : "All " + std::to_string(deleted) + " checkpoints deleted"
+                );
             else
-                toast("Checkpoint " + std::to_string(number) + " deleted"
-                      + (practice.checkpoints.empty() ? std::string()
-                                                      : ", " + std::to_string(practice.checkpoints.size()) + " left"));
+                hud.echo(
+                        "Checkpoint " + std::to_string(number) + " deleted"
+                        + (practice.checkpoints.empty() ? std::string()
+                                                        : ", " + std::to_string(practice.checkpoints.size()) + " left")
+                );
             return;
         }
         if (action == "save") {
@@ -1015,7 +1019,7 @@ int run(const native::Options &opt) {
             practice.save(core.get(), input, selected_style, active_style, active_track, tainted);
             if (prefs.practice_keep_checkpoints) kept_checkpoints.persist(practice, map_id);
             kept_checkpoints.flush(json_writer);
-            toast("Checkpoint " + std::to_string(practice.number()) + " saved");
+            hud.echo("Checkpoint " + std::to_string(practice.number()) + " saved");
             return;
         }
         if (action == "stage") {
@@ -1074,8 +1078,10 @@ int run(const native::Options &opt) {
                 if (!placed)
                     toast("You're stuck in a wall. Noclip, or teleport to another checkpoint.", 4000);
                 else
-                    toast("Checkpoint " + std::to_string(practice.number()) + " of "
-                          + std::to_string(practice.checkpoints.size()));
+                    hud.echo(
+                            "Checkpoint " + std::to_string(practice.number()) + " of "
+                            + std::to_string(practice.checkpoints.size())
+                    );
             } else {
                 // A Normal teleport keeping the checkpoint's speed follows its path (practice_segmented.hpp).
                 const bool may_follow = native::teleport_may_follow(
@@ -1108,8 +1114,10 @@ int run(const native::Options &opt) {
                 input.set_angles(
                         restored.view.pitch, restored.view.yaw, load ? native::yaw_set_teleport : native::yaw_set_spawn
                 );
-                toast("Checkpoint " + std::to_string(practice.number()) + " of "
-                      + std::to_string(practice.checkpoints.size()));
+                hud.echo(
+                        "Checkpoint " + std::to_string(practice.number()) + " of "
+                        + std::to_string(practice.checkpoints.size())
+                );
             }
         } else
             throw std::runtime_error("Unknown practice action");
@@ -1645,7 +1653,7 @@ int run(const native::Options &opt) {
                         return;
                     }
                     input.jump_toggle = !input.jump_toggle;
-                    toast(input.jump_toggle ? "Hold jump on" : "Hold jump off");
+                    hud.echo(input.jump_toggle ? "Hold jump on" : "Hold jump off");
                     return;
                 }
                 if (action == "chat" || action == "commandChat") {
@@ -1715,7 +1723,7 @@ int run(const native::Options &opt) {
                         toast(native::third_person_line(key, counted), 4000);
                     } else {
                         if (timing.status == 0 && practice.tool == "camera" && !practice.mode) reset();
-                        toast("First person");
+                        hud.echo("First person");
                     }
                     return;
                 }
@@ -1750,8 +1758,10 @@ int run(const native::Options &opt) {
                     menu_state.settings_changed();
                     json_writer.write(cache / "settings.json", preferences);
                     apply_preferences();
-                    toast(std::string(action == "showTriggers" ? "Triggers" : "Player clips")
-                          + (on ? " shown" : " hidden"));
+                    hud.echo(
+                            std::string(action == "showTriggers" ? "Triggers" : "Player clips")
+                            + (on ? " shown" : " hidden")
+                    );
                     return;
                 }
                 if (action == "keysOverlay") {
@@ -1952,6 +1962,8 @@ int run(const native::Options &opt) {
                                 open_chat(std::string(action) == "commandChat");
                                 return;
                             }
+                if (const auto digit = native::menu_key(code, input_timeline.binds()); digit && down && !repeat)
+                    hud.menu.press(unsigned(*digit));
                 if (const auto pick = numbered_menus.copy_start.key(code, down, repeat); pick.handled) {
                     if (pick.chosen && menu && menu_ready)
                         menu->evaluate_js(
@@ -1962,8 +1974,6 @@ int run(const native::Options &opt) {
                 }
                 if (numbered_menus.closes_guns(code, down, repeat, input_timeline.binds())) return;
                 if (const auto action = trigger_menu.key(code, down, repeat)) {
-                if (const auto digit = native::menu_key(code, input_timeline.binds()); digit && down && !repeat)
-                    hud.menu.press(unsigned(*digit));
                     if (!action->empty()) act(std::string(*action));
                     return;
                 }
@@ -2943,8 +2953,10 @@ int run(const native::Options &opt) {
                             menu_state.settings_changed();
                             json_writer.write(cache / "settings.json", preferences);
                             apply_preferences();
-                            toast(std::string(action == "showTriggers" ? "Triggers" : "Player clips")
-                                  + (on ? " shown" : " hidden"));
+                            hud.echo(
+                                    std::string(action == "showTriggers" ? "Triggers" : "Player clips")
+                                    + (on ? " shown" : " hidden")
+                            );
                         } else if (action == "openRoom") {
                             show_menu(true);
                             menu->evaluate_js("window.bunnyhopNativeMenu?.open?.('room')");

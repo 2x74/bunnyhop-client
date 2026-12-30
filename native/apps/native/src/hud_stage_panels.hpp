@@ -27,7 +27,8 @@ class StagePanels {
     }
 
 public:
-    void event(NativeHud &hud, const Json &event) {
+    void event(NativeHud &hud, const Json &event, double now) {
+        if (event.contains("toast")) hud.receive_toast(event["toast"], now);
         if (event.contains("vote")) {
             room_->vote = event["vote"];
             room_->refresh_vote();
@@ -43,6 +44,7 @@ public:
     void draw(NativeHud &hud, int width, int height, float percent, double now, double epoch_ms) {
         const bool open = fill_menu(hud.menu.draft(), epoch_ms);
         hud.menu.draw(hud, {width, height, percent, now, std::nullopt}, open ? &hud.menu.draft() : nullptr);
+        hud.notices.draw(hud, {width, height, percent, now}, hud.toasts);
     }
 };
 

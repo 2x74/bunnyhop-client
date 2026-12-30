@@ -1,26 +1,40 @@
 #pragma once
 #include "hud_text.hpp"
-#include "hud_geometry.hpp"
-#include "name_tags.hpp"
+#include <algorithm>
 #include <array>
+#include <cstdint>
+#include <string_view>
 
+// What the game says at the top of the screen (web notify/index.ts): notices on a plate, to read, and whispers, one
+// short line that echoes what you just did.
 namespace native {
 enum class ToastTone { notice, error, unlock, whisper };
 
 struct Toast {
+    uint64_t id = 0;
     HudLabel<192> text;
     HudLabel<80> title;
     ToastTone tone = ToastTone::notice;
     double started = 0;
     double expires = 0;
+    // How often it was said while it was up, and when it was said last.
+    unsigned times = 1;
+    double stamped = 0;
+
+    bool shown(double now) const { return id && now < expires; }
 };
 
 class Toasts {
 public:
     std::array<Toast, 5> items;
     size_t count = 0;
+    // The one whisper on screen.
+    Toast whisper;
 
-    void clear() { count = 0; }
+    void clear() {
+        count = 0;
+        whisper = {};
+    }
 
     void
     push(std::string_view text,
@@ -29,44 +43,62 @@ public:
          ToastTone tone = ToastTone::notice,
          std::string_view title = {}) {
         if (text.empty()) return;
-        if (count && items[count - 1].text.view() == text && items[count - 1].expires > now) {
-            items[count - 1].expires = now + lifetime;
+        if (tone == ToastTone::whisper) {
+            say(whisper, text, now);
             return;
         }
+        lifetime = std::clamp(lifetime, 1., 60.);
+        if (count && items[count - 1].text.view() == text && items[count - 1].shown(now)) {
+            auto &same = items[count - 1];
+            same.expires = now + lifetime;
+            same.stamped = now;
+            ++same.times;
+            return;
+        }
+        make_way(now);
         if (count == items.size()) {
             std::move(items.begin() + 1, items.end(), items.begin());
             --count;
         }
-        auto &toast = items[count++];
-        toast.text.assign(text);
-        toast.title.assign(title);
-        toast.started = now;
-        toast.expires = now + std::clamp(lifetime, 1., 60.);
-        toast.tone = tone;
+        items[count++] = {
+                .id = ++newest_,
+                .text = label<192>(text),
+                .title = label<80>(title),
+                .tone = tone,
+                .started = now,
+                .expires = now + lifetime,
+                .stamped = now
+        };
+    }
+
+private:
+    uint64_t newest_ = 0;
+
+    template <size_t Capacity>
+    static HudLabel<Capacity> label(std::string_view text) {
+        HudLabel<Capacity> out;
+        out.assign(text);
+        return out;
+    }
+
+    // A whisper takes the place of the one that is up, stamped in anew.
+    void say(Toast &up, std::string_view text, double now) {
+        constexpr double shortest = 1.3, longest = 2, per_letter = .025;
+        if (!up.shown(now)) {
+            up = {.id = ++newest_, .tone = ToastTone::whisper, .started = now};
+        }
+        up.text.assign(text);
+        up.stamped = now;
+        up.expires = now + std::min(longest, shortest + per_letter * double(text.size()));
+    }
+
+    // Plain notices don't pile up over a run: a newer one sends the last one off once it was up long enough to see.
+    // Errors and unlocks stay their time.
+    void make_way(double now) {
+        constexpr double long_enough = 1;
+        for (size_t i = 0; i < count; ++i)
+            if (items[i].tone == ToastTone::notice)
+                items[i].expires = std::min(items[i].expires, std::max(now, items[i].started + long_enough));
     }
 };
-
-template <class Hud>
-// `below`: a race result's bottom edge (HUD units); the notices go under it while it's up.
-void draw_toasts(Hud &hud, int width, int height, float percent, const Toasts &toasts, double now, float below = 0) {
-    const HudGeometry geometry(width, height, percent);
-    hud.overlay_begin(width, height, percent);
-    float y = std::max(geometry.height * .12f, below > 0 ? below + 12 : 0.f);
-    for (size_t i = toasts.count; i > 0; --i) {
-        const auto &toast = toasts.items[i - 1];
-        if (now >= toast.expires) continue;
-        const float alpha = float(std::min({1., (now - toast.started) / .15, toast.expires - now}));
-        const float x = geometry.width / 2 - 260;
-        const NameColor tone = toast.tone == ToastTone::error     ? NameColor{1, .40f, .35f, alpha}
-                               : toast.tone == ToastTone::whisper ? NameColor{.8f, .7f, 1, alpha}
-                                                                  : NameColor{1, .71f, .24f, alpha};
-        const float height = toast.title.empty() ? 42 : 67;
-        hud.overlay_rect(x, y, 520, height, {.025f, .027f, .04f, alpha * .94f});
-        hud.overlay_rect(x, y, 3, height, tone);
-        if (!toast.title.empty()) hud.overlay_text(x + 15, y + 8, toast.title.view(), 14, tone);
-        hud.overlay_text(x + 15, y + (toast.title.empty() ? 10 : 35), toast.text.view(), 13, {.94f, .91f, .86f, alpha});
-        y += height + 6;
-    }
-    hud.overlay_end(width, height);
-}
 }  // namespace native

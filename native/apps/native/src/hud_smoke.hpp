@@ -616,7 +616,7 @@ void hud_parity_smoke(Gl &gl, NativeHud &hud, int width, int height, Save save) 
     toasts.push("New hat unlocked", 1, 5, ToastTone::unlock, "Level 12");
     toasts.push("Bunny: ready for another race?", 1, 5, ToastTone::whisper);
     clear();
-    draw_toasts(hud, width, height, 100, toasts, 2);
+    hud.notices.show_still(hud, {width, height, 100, 2}, toasts);
     hud.overlay_begin(width, height);
     float top = 270;
     for (std::string_view preset : {"beginner", "standard", "strict"}) {

@@ -1060,9 +1060,6 @@ void test_results_toasts_and_room_widgets() {
     for (unsigned i = 0; i < 8; ++i)
         toasts.push(std::to_string(i), 1);
     assert(toasts.count == 5 && toasts.items[0].text.view() == "3");
-    DrawProbe toast_probe;
-    native::draw_toasts(toast_probe, 1280, 720, 100, toasts, 2);
-    assert(toast_probe.texts == 5);
     const auto room_owner = std::make_unique<native::RoomState>();
     auto &room = *room_owner;
     room.vote = {

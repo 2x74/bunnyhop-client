@@ -26,9 +26,10 @@
 #include "hud_result.hpp"
 #include "hud_readouts.hpp"
 #include "toasts.hpp"
+#include "toasts_view.hpp"
 #include "room_styles.hpp"
-#include "scoreboard_view.hpp"
 #include "menu_view.hpp"
+#include "scoreboard_view.hpp"
 
 namespace native {
 class NativeHud {
@@ -402,8 +403,9 @@ public:
 
     native::HudResult result;
     native::Toasts toasts;
-    native::MovementHud movement;
+    native::ToastsView notices;
     native::MenuView menu;
+    native::MovementHud movement;
     native::HudExtras extras;
     native::JhudReadout jhud;
 
@@ -498,6 +500,11 @@ public:
             || message.value("style", std::string()) != style || message.value("track", ~0u) != track)
             return;
         extras.contract(message);
+    }
+
+    // One short line that says what the player just did, with no box around it.
+    void echo(std::string_view text) {
+        toasts.push(text, double(SDL_GetTicksNS()) / 1e9, 0, native::ToastTone::whisper);
     }
 
     void receive_toast(const native::Json &message, double now) {

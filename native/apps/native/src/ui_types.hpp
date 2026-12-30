@@ -51,6 +51,9 @@ struct UiPose {
     float pivot_x = 0;
     float pivot_y = 0;
     float scale = 1;
+    // On top of the scale: a thing that lands goes wide and low for a moment.
+    float wide = 1;
+    float tall = 1;
     float x = 0;
     float y = 0;
     float opacity = 1;

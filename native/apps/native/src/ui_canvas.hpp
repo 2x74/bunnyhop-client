@@ -259,9 +259,12 @@ public:
     void push_pose(const UiPose &pose) {
         poses_.push_back(placed_);
         Placement next;
+        const float across = pose.scale * pose.wide, down = pose.scale * pose.tall;
         next.scale = placed_.scale * pose.scale;
-        next.x = placed_.x + placed_.scale * (pose.pivot_x * (1 - pose.scale) + pose.x);
-        next.y = placed_.y + placed_.scale * (pose.pivot_y * (1 - pose.scale) + pose.y);
+        next.across = placed_.across * across;
+        next.down = placed_.down * down;
+        next.x = placed_.x + placed_.across * (pose.pivot_x * (1 - across) + pose.x);
+        next.y = placed_.y + placed_.down * (pose.pivot_y * (1 - down) + pose.y);
         next.opacity = placed_.opacity * std::clamp(pose.opacity, 0.f, 1.f);
         placed_ = next;
     }
@@ -391,12 +394,12 @@ public:
 
     // A whole line in one colour.
     void letters(std::span<const UiPlacedLetter> line, float x, float y, uint32_t ink) {
-        const float left = x * placed_.scale + placed_.x, scale = placed_.scale;
+        const float left = x * placed_.across + placed_.x, across = placed_.across, down = placed_.down;
         for (const auto &letter : line) {
             const UiCell &cell = sheet_.cell(letter.cell);
-            const float from_x = left + (letter.x + float(cell.left)) * scale;
-            const float from_y = (y + float(cell.top)) * scale + placed_.y;
-            const UiRect box{from_x, from_y, float(cell.width) * scale, float(cell.height) * scale};
+            const float from_x = left + (letter.x + float(cell.left)) * across;
+            const float from_y = (y + float(cell.top)) * down + placed_.y;
+            const UiRect box{from_x, from_y, float(cell.width) * across, float(cell.height) * down};
             if (!cell.width || outside_clip(box)) continue;
             auto *instance = add(ui_detail::Kind::letter);
             if (!instance) return;
@@ -471,7 +474,10 @@ private:
 
     // Where drawing lands: scaled, then shifted.
     struct Placement {
+        // For lengths that have no direction, such as a radius.
         float scale = 1;
+        float across = 1;
+        float down = 1;
         float x = 0;
         float y = 0;
         float opacity = 1;
@@ -531,7 +537,8 @@ private:
 
     // In a pose that keeps whole pixels whole, a plain box needs no soft edges.
     bool on_pixels() const {
-        return placed_.scale == 1 && placed_.x == std::floor(placed_.x) && placed_.y == std::floor(placed_.y);
+        return placed_.across == 1 && placed_.down == 1 && placed_.x == std::floor(placed_.x)
+               && placed_.y == std::floor(placed_.y);
     }
 
     ui_detail::Instance *add(ui_detail::Kind kind, ui_detail::Part part = ui_detail::Part::whole) {
@@ -545,14 +552,14 @@ private:
     }
 
     std::array<float, 2> moved(const std::array<float, 2> &point) const {
-        return {point[0] * placed_.scale + placed_.x, point[1] * placed_.scale + placed_.y};
+        return {point[0] * placed_.across + placed_.x, point[1] * placed_.down + placed_.y};
     }
 
     UiRect moved(const UiRect &box) const {
-        return {box.x * placed_.scale + placed_.x,
-                box.y * placed_.scale + placed_.y,
-                box.width * placed_.scale,
-                box.height * placed_.scale};
+        return {box.x * placed_.across + placed_.x,
+                box.y * placed_.down + placed_.y,
+                box.width * placed_.across,
+                box.height * placed_.down};
     }
 
     // On whole pixels, so hairlines stay one pixel wide; a pose then moves the shape as one with its text.
