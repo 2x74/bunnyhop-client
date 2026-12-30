@@ -503,7 +503,7 @@ if(BUNNYHOP_BUILD_CLIENT)
         target_sources(bunnyhop-native-gameplay-benchmark PRIVATE
             src/low_latency_windows.cpp src/anti_lag_windows.cpp src/play_priority_windows.cpp
             src/window_frame_windows.cpp)
-        target_link_libraries(bunnyhop-native-gameplay-benchmark PRIVATE d3d11 dxgi winmm avrt dwmapi)
+        target_link_libraries(bunnyhop-native-gameplay-benchmark PRIVATE d3d11 dxgi winmm avrt dwmapi psapi)
     endif()
     add_executable(bunnyhop-native-hud-stage EXCLUDE_FROM_ALL src/hud_stage.cpp)
     target_include_directories(bunnyhop-native-hud-stage PRIVATE vendor)

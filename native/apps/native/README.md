@@ -291,13 +291,32 @@ The spec is JSON, for example:
 ```
 
 Use a camera inside the supplied map; omit `eye` and `yaw` to use its spawn. Optional `contentRoot` supplies loose
-Source assets. The report includes p50/p99/max/mean milliseconds and reciprocal mean FPS for each phase, frame
+Source assets. The report includes p50/p99/p99.9/max/mean milliseconds and reciprocal mean FPS for each phase, frame
 samples, renderer counters, rasterizations, GPU/driver and SDL version. Warmup frames are excluded. Pump time
 includes synthetic input and per-report diagnostics; simulation includes recording; feedback includes SSJ and the
 trainer. The HUD, chat, 12-player scoreboard, three cached ghost fixtures, frame diagnostics, swap and GPU fence
-are active. Rendering uses Source look, simple water and no MSAA. `ordinarySleep: true` compares the old sleep
+are active. Omit `graphics` for the renderer defaults. `ordinarySleep: true` compares the old sleep
 method when capped. No menu, audio or network is created, and no replay is saved or submitted. Hidden-window swap
 measures throughput and pacing; a real display and mouse are needed for input latency and focus checks.
+
+Compare gameplay with the last saved run on the same machine. From `native/`, after building the client and assets,
+put `bhop_eazy.bsp`, `bhop_arcane_v1.bsp` and `bhop_thoughts_css.bsp` together in a directory and run
+
+```sh
+python3 tools/budget/gameplay.py /path/to/maps target/gameplay.json
+```
+
+Use `--binary` for a different benchmark executable. The command runs each map three times in alternating order,
+prints the median of each metric and replaces the saved JSON after all runs succeed. Keep a separate file for
+`--suite rates` (five mouse rates at four frame caps and uncapped) or `--suite full` (three maps, three looks,
+1080p and 1440p, solo, one ghost or fifteen simulated players). The room measures local rendering only.
+
+These scenes use `followMouse` to draw the input preview from a fixed point at spawn. They leave chat and scores
+closed with `panels: false` and use `graphics` for the client graphics settings. They skip renderer counters to
+keep the time between frames free of profiling work. The report column gives median time from a synthetic
+report to swap return. Load measures local map and renderer setup before HUD and first draw. Peak is process
+resident memory in MiB, or zero if unavailable. The JSON retains individual runs, including frame phases and
+the longest frame's breakdown.
 
 Check the recorder against the shared verifier with an offline fixture. It never posts to the live server:
 
