@@ -65,15 +65,28 @@ public:
 
     bool active() const { return active_; }
 
+    using PhaseTimes = std::array<double, kPhaseCount>;
+
+    uint64_t elapsed_ns(uint64_t now) const {
+        return started_ && now >= frame_start_ ? now - frame_start_ : 0;
+    }
+
+    PhaseTimes phase_times(uint64_t now) const {
+        auto result = current_;
+        if (now > mark_) result[kOther] += double(now - mark_) / 1e6;
+        return result;
+    }
+
     // At the top of each loop iteration: closes the previous frame and opens this one.
     void start_frame(uint64_t now, bool enabled) {
-        if (active_ && frame_start_) {
+        if (active_ && started_) {
             close_frame(now);
         }
         if (enabled && !active_) {
             clear_window(now);
             seed_counters_ = true;
         }
+        started_ = true;
         active_ = enabled;
         frame_start_ = now;
         mark_ = now;
@@ -82,7 +95,7 @@ public:
 
     // The time since the previous mark went to |phase|.
     void mark(Phase phase, uint64_t now) {
-        if (!active_ || now < mark_) {
+        if (now < mark_) {
             return;
         }
         current_[phase] += double(now - mark_) / 1e6;
@@ -109,11 +122,11 @@ public:
     }
 
 private:
-    bool active_ = false;
+    bool active_ = false, started_ = false;
     uint64_t window_start_ = 0;
     uint64_t frame_start_ = 0;
     uint64_t mark_ = 0;
-    std::array<double, kPhaseCount> current_{};
+    PhaseTimes current_{};
     std::array<std::vector<float>, kPhaseCount> phase_ms_;
     std::vector<float> frame_ms_;
     std::vector<float> scratch_;

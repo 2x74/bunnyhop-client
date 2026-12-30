@@ -68,6 +68,7 @@
 #include "map_preparation.hpp"
 #include "crash_note.hpp"
 #include "native_log.hpp"
+#include "frame_log.hpp"
 #include "native_log_sdl.hpp"
 #include "ssj.hpp"
 #include "strafe_trainer.hpp"
@@ -448,6 +449,7 @@ int run(const native::Options &opt) {
         input.held = input_timeline.binds().held(held_codes) | bits;
     };
     native::FrameDiagnostics frame_diagnostics;
+    native::FrameLog frame_log(native::log::write, !opt.budget_script.empty());
     native::TurnSettings configured_turns;
     native::RunRecorder recorder;
     native::MenuHandover menu_handover;
@@ -666,6 +668,7 @@ int run(const native::Options &opt) {
         restart_guard.cancel();
     };
     auto capture = [&](bool on) {
+        const bool was_captured = captured;
         input_backend.capture(false);
         if (chat.active) {
             chat.close();
@@ -684,11 +687,13 @@ int run(const native::Options &opt) {
             ++frame_diagnostics.relative_mode_failures;
         } else
             captured = on;
+        frame_log.changed.capture |= captured != was_captured;
         native::set_raw_keyboard(captured);
         input_clock.reset();
     };
     // from_focus_loss: the window mode change waits until focus returns.
     auto show_menu = [&](bool on, bool from_focus_loss = false) {
+        frame_log.changed.pause |= menu && menu->visible() != on;
         if (on) hud_editor.close();
         if (on) menu_state.reset();
         if (on) {
@@ -1096,6 +1101,7 @@ int run(const native::Options &opt) {
                 if (practice.segmented || restored.followed) {
                     recorder.resume_segment(core.get());
                     // A Segmented run is measured from its last load: its finish still reports an FPS.
+                    frame_log.start_run();
                     recorder.diagnostics.start(SDL_GetTicksNS(), input_timeline.queue(), input_timeline.timed());
                     run_event(heartbeat.invalidate());
                     if (practice.segmented) practice.segment_status(bh_segment_loads(core.get()));
@@ -1225,6 +1231,7 @@ int run(const native::Options &opt) {
                         const std::string &id,
                         const nlohmann::json &detail) {
         copy_starts.reset();
+        frame_log.changed.map_load = true;
         game.prepare_workers(path, content, detail);
         auto next = map_preparation.take(path, content, settings, detail);
         const auto &next_zones = next.zones;
@@ -1305,6 +1312,7 @@ int run(const native::Options &opt) {
         // stays until this map has loaded.
         if (backdrop) backdrop->cancel_loading();
         map_preparation.cancel();
+        frame_log.changed.map_load = true;
         map_download.start(id, cache, lock_cache);
     };
     // The scoreboard and vote are display only: a bad field there is logged and never stops a room event (a throw here
@@ -2054,7 +2062,10 @@ int run(const native::Options &opt) {
                     return;
                 }
                 if (!wheel) input.null_presses.edge(code, input_timeline.binds().of(code), down);
-                input_timeline.key(held_codes, code, down, wheel, stamp, SDL_GetTicksNS());
+                const auto received = SDL_GetTicksNS();
+                input_timeline.key(held_codes, code, down, wheel, stamp, received);
+                if (input_timeline.stamps().source(native::EventStamps::kKeys).trusted)
+                    frame_log.event(stamp, received);
                 input.held = 0;
                 uint32_t wheel_bits = 0, pressed_bits = 0;
                 const auto bindings = input_timeline.binds().snapshot();
@@ -2207,7 +2218,13 @@ int run(const native::Options &opt) {
     video_smoke.begin();
     while (running) {
         const auto frame_started = Clock::now();
-        frame_diagnostics.start_frame(SDL_GetTicksNS(), prefs.mouse_diagnostics);
+        const auto frame_ns = SDL_GetTicksNS();
+        frame_log.close_frame(frame_diagnostics, frame_ns, recorder.diagnostics.running());
+        frame_diagnostics.start_frame(frame_ns, prefs.mouse_diagnostics);
+        frame_log.changed.map_load = map_preparing || download.valid();
+        const auto presentation = low_latency.technique();
+        const bool vsync = prefs.vsync;
+        const auto latency_mode = native::low_latency_mode(prefs.low_latency_mode);
         recorder.diagnostics.frame(SDL_GetTicksNS(), input_timeline.queue());
         if (const auto failure = json_writer.take_error()) {
             std::cerr << "Could not save " << *failure << '\n';
@@ -2227,8 +2244,10 @@ int run(const native::Options &opt) {
         if (const auto failure = low_latency.take_failure()) toast("Low latency mode is off: " + *failure, 6000);
         play_priority.update(core && captured && focused && (!menu || !menu->visible()));
         // Reflex sleeps here, before input is read, and marks the input sample; InputTimeline reads it as before.
+        frame_diagnostics.mark(native::FrameDiagnostics::kOther, SDL_GetTicksNS());
         low_latency.frame_start();
         const uint64_t mouse_pump_start = SDL_GetTicksNS();
+        frame_diagnostics.mark(native::FrameDiagnostics::kGpuWait, mouse_pump_start);
         if (input_backend.begin(
                     prefs.input_backend,
                     captured && focused && !chat.active && !menu_cursor.held() && !viewer.active
@@ -2284,6 +2303,7 @@ int run(const native::Options &opt) {
                     }
                     break;
                 case SDL_EVENT_WINDOW_FOCUS_LOST:
+                    frame_log.changed.focus = true;
                     ++frame_diagnostics.focus_losses;
                     if (!menu || !menu->visible()) window_controller.focus_lost(preferences);
                     focused = false;
@@ -2291,6 +2311,7 @@ int run(const native::Options &opt) {
                     show_menu(true, true);
                     break;
                 case SDL_EVENT_WINDOW_FOCUS_GAINED:
+                    frame_log.changed.focus = true;
                     focused = true;
                     window_modes.resumed(preferences);
                     // Keyboard focus back to the open menu.
@@ -2309,11 +2330,13 @@ int run(const native::Options &opt) {
                 case SDL_EVENT_DISPLAY_CURRENT_MODE_CHANGED:
                 case SDL_EVENT_DISPLAY_ADDED:
                 case SDL_EVENT_DISPLAY_REMOVED:
+                    frame_log.changed.presentation = true;
                     window_modes.display_changed();
                     display_catalog.refresh(window.get());
                     break;
                 case SDL_EVENT_WINDOW_ENTER_FULLSCREEN:
                 case SDL_EVENT_WINDOW_LEAVE_FULLSCREEN:
+                    frame_log.changed.presentation = true;
                     display_catalog.refresh(window.get());
                     break;
                 case SDL_EVENT_KEY_DOWN:
@@ -2501,6 +2524,7 @@ int run(const native::Options &opt) {
                     if (captured && focused && !pointer_out && !viewer.active && !room.spectator_target
                         && !input_timeline.diverted()) {
                         recorder.diagnostics.motion(motion_stamp, received, event.motion.xrel, event.motion.yrel);
+                        if (trusted_stamp) frame_log.event(motion_stamp, received);
                     }
                     if (mouse_diagnostics.active && captured && focused && !pointer_out) {
                         mouse_diagnostics.motion(motion_stamp, received);
@@ -4116,6 +4140,7 @@ int run(const native::Options &opt) {
                 if ((timing.update_flags & 1) && !recorder.path.empty()) {
                     const uint64_t started = SDL_GetTicksNS();
                     run_history.start(double(started) / run_second_ns);
+                    frame_log.start_run();
                     recorder.diagnostics.start(started, input_timeline.queue(), input_timeline.timed());
                 }
             }
@@ -4524,6 +4549,8 @@ int run(const native::Options &opt) {
                 if (menu && menu_ready) menu->evaluate_js("window.bunnyhopNativeMenu?.onLaterTold?.()");
             }
         }
+        // Finish processing, including replay encoding, happens before the draw.
+        frame_diagnostics.mark(native::FrameDiagnostics::kOther, SDL_GetTicksNS());
         int width = 0, height = 0;
         SDL_GetWindowSizeInPixels(window.get(), &width, &height);
         const bool window_on_screen = native::window_on_screen(window.get(), focused);
@@ -5399,8 +5426,12 @@ int run(const native::Options &opt) {
                 SDL_DelayNS,
                 SDL_DelayPrecise
         );
+        frame_log.changed.presentation |= presentation != low_latency.technique() || vsync != prefs.vsync
+                                          || latency_mode != native::low_latency_mode(prefs.low_latency_mode);
         frame_diagnostics.mark(native::FrameDiagnostics::kSleep, SDL_GetTicksNS());
     }
+    frame_log.close_frame(frame_diagnostics, SDL_GetTicksNS(), recorder.diagnostics.running());
+    frame_log.finish();
     if (renderer) paint_store.flush(renderer->paint_marks(), json_writer);
     save_window();
     if (!opt.frames && opt.runtime_smoke.empty()) {

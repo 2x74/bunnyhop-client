@@ -346,6 +346,12 @@ The last two sessions sit beside it as `.1` and `.2`, and each file stops at 4 M
 stderr, map loads step by step, menu errors and a note if the game crashes. Tokens, cookies, passwords, emails,
 Discord codes, URL queries and your home folder are taken out before a line is written, so it can be posted in public.
 
+If a run stutters, finish or restart it and look for the latest `Longest frame (run)` line. Include that line in
+your report. It gives the time in milliseconds for each part of the frame. `phase` names the slowest part.
+`eventAgeMs` is the oldest trusted input timestamp at receipt, expressed as a delay in milliseconds, or `none`
+when there was no such input. The last five flags show whether capture, pause, focus or presentation changed
+or a map was loading. A value of 1 means yes. These details stay in the local log.
+
 ## Notices
 
 The movengine project was read as a reference for input and BSP rendering; none of its GPL-3.0 code is used. Keep

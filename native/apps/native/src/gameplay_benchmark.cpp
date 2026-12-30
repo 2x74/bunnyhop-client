@@ -6,9 +6,11 @@
 #include "run_session.hpp"
 #include "frame_pacing.hpp"
 #include "frame_diagnostics.hpp"
+#include "frame_log.hpp"
 #include "low_latency.hpp"
 #include "play_priority.hpp"
 #include <iomanip>
+#include <iostream>
 #if defined(_WIN32)
 #include <windows.h>
 #include <psapi.h>
@@ -217,7 +219,10 @@ public:
             const auto start = Clock::now();
             mark_ = start;
             current_.fill(0);
-            frame_diagnostics_.start_frame(SDL_GetTicksNS(), true);
+            const auto frame_ns = SDL_GetTicksNS();
+            frame_log_.close_frame(frame_diagnostics_, frame_ns, true);
+            if (frame == 0) frame_log_.start_run();
+            frame_diagnostics_.start_frame(frame_ns, true);
             presenter_.frame_start();
             const auto previous_report = report_at_;
             frame_input();
@@ -250,6 +255,7 @@ public:
                     renderer_samples_[key].push_back(profile.at(key).get<double>());
             }
         }
+        frame_log_.close_frame(frame_diagnostics_, SDL_GetTicksNS(), false);
         write(rasterized);
     }
 
@@ -265,6 +271,7 @@ private:
     native::InputScheduler scheduler_;
     native::RunDiagnostics diagnostics_;
     native::FrameDiagnostics frame_diagnostics_;
+    native::FrameLog frame_log_{[](std::string_view line) { std::clog << line << '\n'; }};
     native::MovementFeedback feedback_;
     native::FramePacer<native::Gl> pacer_;
     native::GraphicsMenuPacer limiter_;
@@ -419,6 +426,7 @@ private:
             const double counts = right ? step : -step;
             timeline_.motion(input_, report_at_, now, counts, 0);
             diagnostics_.motion(report_at_, now, counts, 0);
+            frame_log_.event(report_at_, now);
             ++reports_;
         }
         scheduler_.frame(now, true, tick_ns);
