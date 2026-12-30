@@ -1,16 +1,20 @@
 #pragma once
+#include "base64.hpp"
 #include "renderer.hpp"
 #include <array>
 #include <cstdio>
 #include <map>
 #include <optional>
 #include <deque>
+#include <type_traits>
 #include <utility>
 #include "settings.hpp"
 #include "strafe_trainer.hpp"
 #include "practice.hpp"
 #include "hud_geometry.hpp"
+#include "ui_avatars.hpp"
 #include "ui_motion.hpp"
+#include "ui_number.hpp"
 #include "ui_text.hpp"
 #include "hud_text.hpp"
 #include "native_chat.hpp"
@@ -22,6 +26,7 @@
 #include "hud_readouts.hpp"
 #include "toasts.hpp"
 #include "room_styles.hpp"
+#include "scoreboard_view.hpp"
 
 namespace native {
 class NativeHud {
@@ -31,8 +36,11 @@ class NativeHud {
     UiCanvas canvas_;
     // Measuring a line looks its letters up, which may draw them.
     mutable UiText text_;
+    UiAvatars avatars_;
+    uint64_t own_avatar_ = 0;
     GLuint marks_texture_ = 0;
     native::NameFontSheet name_fonts_;
+    ScoreboardView scoreboard_;
     // Between frame_begin() and frame_end() every overlay joins one draw.
     bool frame_open_ = false;
     UiClock clock_;
@@ -224,6 +232,20 @@ class NativeHud {
         box.height = box_bottom - box.y;
     }
 
+    UiRect in_pixels(const UiRect &box) const {
+        return {box.x * scale, box.y * scale, box.width * scale, box.height * scale};
+    }
+
+    UiTextStyle label_style(const UiLabel &label) const {
+        return {std::max(1, int(std::round(label.size * scale))), label.weight, label.tabular};
+    }
+
+    float aligned(float x, std::string_view value, const UiLabel &label) {
+        const float share = label.align == UiAlign::left ? 0 : label.align == UiAlign::center ? .5f : 1;
+        const float width = share > 0 ? text_.width(value, label_style(label)) : 0;
+        return std::round(x * scale - width * share);
+    }
+
     // HUD units to screen pixels at the current element's scale.
     float ratio() const { return scale * element_scale; }
 
@@ -281,6 +303,7 @@ class NativeHud {
     float text_width(std::string_view value, float size) const { return text_.width(value, hud_style(size)) / ratio(); }
 
     // Text starts on a whole pixel, so a value keeps its letters' shapes wherever its element sits.
+    // `ink` is one colour, or a function of the place along the line.
     template <class Ink>
     void inked_text(float x, float y, std::string_view value, float size, bool center, const Ink &ink) {
         if (!element_visible || value.empty()) return;
@@ -289,16 +312,19 @@ class NativeHud {
         if (center) left -= text_.width(value, style) / 2;
         left = std::round(left);
         const float top = element_y(y) * scale;
-        const float width = text_.draw_ink(
-                left, top + size * baseline_per_size * ratio(), value, style, faded_shadow()[3] * element_alpha, ink
-        );
+        const float baseline = top + size * baseline_per_size * ratio(), shadow = faded_shadow()[3] * element_alpha;
+        float width;
+        if constexpr (std::is_same_v<Ink, Color>)
+            width = text_.draw(left, baseline, value, style, ink, shadow);
+        else
+            width = text_.draw_ink(left, baseline, value, style, shadow, ink);
         note_drawn(left / scale, top / scale, width / scale, size * line_height_per_size * element_scale);
     }
 
     void text(float x, float y, std::string_view value, float size, Color color, bool center = false) {
         color = themed_text(color);
         color[3] *= element_alpha;
-        inked_text(x, y, value, size, center, [&](float) { return color; });
+        inked_text(x, y, value, size, center, color);
     }
 
     void prepare_glyph_atlas(const std::vector<native::SheetGlyph> &sheet) {
@@ -520,10 +546,11 @@ public:
             double now,
             double epoch_ms,
             const BhRunState &run,
-            std::string_view style
+            std::string_view style,
+            bool open = true
     ) {
         const native::ScoreLocal local{run.status, run.seconds, run.in_start != 0};
-        native::draw_scoreboard(*this, width, height, percent, board, now, epoch_ms, &local, style);
+        scoreboard_.draw(*this, {width, height, percent, open, now, epoch_ms, &local, style}, board);
     }
 
     void repeat_long_jump(native::Chat &chat, double now) const {
@@ -664,6 +691,8 @@ public:
     // Between these two, everything joins one draw. `seconds` is any steady clock; `reduced_motion` has things fade
     // where they would have moved.
     void frame_begin(int width, int height, double seconds, bool reduced_motion) {
+        avatars_.upload_next();
+        canvas_.set_picture(UiPicture::avatars, avatars_.texture());
         canvas_.begin(width, height);
         frame_open_ = true;
         frame_seconds_ = clock_.step(seconds);
@@ -739,12 +768,15 @@ public:
     // How wide overlay_text draws `value`.
     float overlay_text_width(std::string_view value, float size) { return text_width(value, size); }
 
-    void overlay_mark(float x, float y, native::NameMark mark, Color color) {
-        glyph(x, y, unsigned(mark) + 1, 18, 18, mark == native::NameMark::crown ? color : Color{1, 1, 1, color[3]});
+    static constexpr float mark_side = 18;
+
+    void overlay_mark(float x, float y, native::NameMark mark, Color color, float side = mark_side) {
+        glyph(x, y, unsigned(mark) + 1, side, side, mark == native::NameMark::crown ? color : Color{1, 1, 1, color[3]});
     }
 
-    void overlay_flag(float x, float y, std::string_view country) {
-        glyph(x, y, native::flag_glyph(country), 22, 18, {1, 1, 1, 1});
+    void overlay_flag(float x, float y, std::string_view country, float height = mark_side) {
+        constexpr float flag_shape = 22.f / 18;
+        glyph(x, y, native::flag_glyph(country), height * flag_shape, height, {1, 1, 1, 1});
     }
 
     void overlay_avatar(float x, float y, unsigned /*slot*/, Color color) {
@@ -757,27 +789,28 @@ public:
         rect(x + 14, y + 14, 2, 2, {0, 0, 0, 1});
     }
 
-    void overlay_badge(float x, float y, const native::NameBadge &badge, double seconds) {
+    void overlay_badge(float x, float y, const native::NameBadge &badge, double seconds, float side = mark_side) {
         const unsigned cell = badge.sheet ? badge.sheet : unsigned(badge.glyph) + 1;
-        glyph(x, y, cell, 18, 18, native::name_badge_color(badge, seconds));
+        glyph(x, y, cell, side, side, native::name_badge_color(badge, seconds));
     }
 
-    void overlay_badges(float x, float y, const native::NameAppearance &look, double seconds) {
+    void overlay_badges(float x, float y, const native::NameAppearance &look, double seconds, float side = mark_side) {
         if (look.badge_count) {
             for (size_t i = 0; i < look.badge_count; ++i) {
-                overlay_badge(x, y, look.badges[i], seconds);
-                x += 18;
+                overlay_badge(x, y, look.badges[i], seconds, side);
+                x += side;
             }
             return;
         }
         for (unsigned mark = 0; mark < native::hud_mark_text.size(); ++mark) {
             if (look.marks & (1u << mark)) {
-                overlay_mark(x, y, native::NameMark(mark), look.color);
-                x += 18;
+                overlay_mark(x, y, native::NameMark(mark), look.color, side);
+                x += side;
             }
         }
     }
 
+    // A name and the marks after it.
     void overlay_name(
             float x,
             float y,
@@ -787,29 +820,41 @@ public:
             double seconds,
             bool center = false
     ) {
+        const float width = overlay_name_width(value, size, look);
+        if (center) x -= width / 2;
+        overlay_bare_name(x, y, value, size, look, seconds);
+        overlay_badges(x + width + 3, y, look, seconds);
+    }
+
+    // The name alone, in its colours, effect and font.
+    void overlay_bare_name(
+            float x, float y, std::string_view value, float size, const native::NameAppearance &look, double seconds
+    ) {
         if (const auto face = overlay_face_name(value, size, look)) {
-            if (center) x -= face->fit.width / 2;
             draw_face_name(x, y + size * baseline_per_size, value, *face, look, seconds, true);
-            overlay_badges(x + face->fit.width + 3, y, look, seconds);
             return;
         }
-        const float name_width = text_width(value, size);
-        if (center) x -= name_width / 2;
         if (look.effect == native::NameEffect::glow) {
             auto halo = look.color;
             halo[3] *= glow_alpha * element_alpha;
             const float shadow = std::exchange(text_fade_, 0.f);
             for (const auto &[dx, dy] : glow_offsets)
-                inked_text(x + dx, y + dy, value, size, false, [&](float) { return halo; });
+                inked_text(x + dx, y + dy, value, size, false, halo);
             text_fade_ = shadow;
         }
-        inked_text(x, y, value, size, false, [&](float along) {
-            auto ink = themed_text(native::name_ink(look, along, seconds));
-            ink[3] *= element_alpha;
-            return ink;
-        });
-        overlay_badges(x + name_width + 3, y, look, seconds);
+        const auto ink = [&](float along) {
+            auto color = themed_text(native::name_ink(look, along, seconds));
+            color[3] *= element_alpha;
+            return color;
+        };
+        if (look.effect == native::NameEffect::plain || look.effect == native::NameEffect::glow)
+            inked_text(x, y, value, size, false, ink(0));
+        else
+            inked_text(x, y, value, size, false, ink);
     }
+
+    // Where a line of this size has its baseline, from its top.
+    float overlay_baseline(float size) const { return size * baseline_per_size; }
 
     // How wide overlay_name draws a name, without its marks.
     float overlay_name_width(std::string_view value, float size, const native::NameAppearance &look) {
@@ -818,6 +863,90 @@ public:
     }
 
     void overlay_end(int /*width*/, int /*height*/) { flush(); }
+
+    // Panels on the interface kit. Everything is in HUD units; text stands on its baseline and has no shadow of its
+    // own unless the label asks for one.
+
+    // Everything until the matching overlay_pop() is drawn in this pose.
+    void overlay_push(UiPose pose) {
+        pose.pivot_x *= scale;
+        pose.pivot_y *= scale;
+        pose.x *= scale;
+        pose.y *= scale;
+        canvas_.push_pose(pose);
+    }
+
+    void overlay_pop() { canvas_.pop_pose(); }
+
+    // Nothing shows outside `box` until overlay_unclip(); it fades in over `fade_top` and out over `fade_bottom`.
+    void overlay_clip(const UiRect &box, float fade_top = 0, float fade_bottom = 0) {
+        canvas_.push_clip(in_pixels(box), fade_top * scale, fade_bottom * scale);
+    }
+
+    void overlay_unclip() { canvas_.pop_clip(); }
+
+    void overlay_shape(UiShape shape) {
+        shape.box = in_pixels(shape.box);
+        shape.radius *= scale;
+        shape.border *= scale;
+        canvas_.shape(shape);
+    }
+
+    // Colours for the corners from the top left, clockwise.
+    void overlay_gradient(const UiRect &box, const std::array<Color, 4> &colors, float radius = 0) {
+        canvas_.gradient(in_pixels(box), colors, radius * scale);
+    }
+
+    void overlay_shadow(const UiRect &box, float radius, UiShadow shadow) {
+        shadow.inset *= scale;
+        shadow.drop *= scale;
+        shadow.blur *= scale;
+        canvas_.shadow(in_pixels(box), radius * scale, shadow);
+    }
+
+    // Returns how far the line goes from `x`.
+    float overlay_label(float x, float baseline, std::string_view value, const UiLabel &label, const Color &color) {
+        const auto style = label_style(label);
+        return text_.draw(aligned(x, value, label), baseline * scale, value, style, color, label.shadow) / scale;
+    }
+
+    float overlay_label_width(std::string_view value, const UiLabel &label) {
+        return text_.width(value, label_style(label)) / scale;
+    }
+
+    float
+    overlay_number(float x, float baseline, const UiRollingNumber &number, const UiLabel &label, const Color &color) {
+        const float left = aligned(x, number.value(), label);
+        return number.draw(canvas_, text_, left, baseline * scale, label_style(label), color, label.shadow) / scale;
+    }
+
+    // How tall a capital letter is: text of this size is centred with half of it above the middle.
+    float overlay_cap(float size) const { return text_.cap_height(label_style({size}).pixels) / scale; }
+
+    // A player's picture, round, once it has arrived (the menu page sends it); false while there is none.
+    bool overlay_picture(const UiRect &box, uint64_t key, float opacity) {
+        const auto uv = avatars_.find(key);
+        if (!uv) return false;
+        const auto placed = in_pixels(box);
+        canvas_.picture(UiPicture::avatars, placed, *uv, {1, 1, 1, opacity}, placed.width / 2);
+        return true;
+    }
+
+    UiAvatars &avatars() { return avatars_; }
+
+    // A picture from the menu page (ui/avatar-feed.ts). One that is broken is left out: the stand-in stays.
+    void receive_avatar(const native::Json &message) {
+        const auto key = native::avatar_key(native::json_text(message, "name", native::avatar_name_max_bytes));
+        const auto encoded = message.find("pixels");
+        if (!key || encoded == message.end() || !encoded->is_string()) return;
+        const auto pixels = native::base64_decode(encoded->get_ref<const std::string &>());
+        if (!pixels) return;
+        avatars_.add(key, {reinterpret_cast<const uint8_t *>(pixels->data()), pixels->size()});
+        if (native::json_flag(message, "you")) own_avatar_ = key;
+    }
+
+    // Your own picture, for a board the menu page doesn't fill in.
+    uint64_t own_avatar() const { return own_avatar_; }
 
     void draw_overlay(
             int width,
@@ -1268,7 +1397,8 @@ public:
     NativeHud(Gl &g, const std::filesystem::path &assets)
         : gl(g)
         , canvas_(g)
-        , text_(canvas_, UiFont::load(assets / "ui-font.bin")) {
+        , text_(canvas_, UiFont::load(assets / "ui-font.bin"))
+        , avatars_(g) {
         if (!text_.has_font()) throw std::runtime_error("Native HUD font is absent; build presentation assets");
         caret_cache.reserve(512);
         range_cache.reserve(1024);

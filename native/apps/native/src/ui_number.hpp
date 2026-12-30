@@ -1,6 +1,6 @@
 #pragma once
 #include "ui_motion.hpp"
-#include "ui_text.hpp"
+#include "ui_types.hpp"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -14,18 +14,17 @@ class UiRollingNumber {
 public:
     static constexpr size_t longest = 16;
 
-    // Sets the number, its last digit staying the last one. `rising`: the wheels turn upwards.
+    // Sets the number. `rising`: the wheels turn upwards. One with more or fewer digits is simply there: 9 to 10
+    // would pass through 19.
     void show(std::string_view text, bool rising, const UiMotionPreference &motion = {}) {
         text = text.substr(0, longest);
         if (text == value()) return;
-        const bool rolls = length_ > 0 && !motion.reduced;
+        const bool rolls = length_ == text.size() && !motion.reduced;
         std::array<Wheel, longest> next{};
-        for (size_t from_end = 0; from_end < text.size(); ++from_end) {
-            Wheel &wheel = next[text.size() - 1 - from_end];
-            wheel.character = text[text.size() - 1 - from_end];
-            if (!is_digit(wheel.character)) continue;
-            const Wheel *before = from_end < length_ ? &wheels_[length_ - 1 - from_end] : nullptr;
-            turn(wheel, rolls && before && is_digit(before->character) ? before : nullptr, rising);
+        for (size_t i = 0; i < text.size(); ++i) {
+            next[i].character = text[i];
+            if (!is_digit(text[i])) continue;
+            turn(next[i], rolls && is_digit(wheels_[i].character) ? &wheels_[i] : nullptr, rising);
         }
         wheels_ = next;
         length_ = text.size();
@@ -37,6 +36,12 @@ public:
     void jump(std::string_view text) {
         length_ = 0;
         show(text, true);
+    }
+
+    // Stops every wheel at its digit.
+    void settle() {
+        for (size_t i = 0; i < length_; ++i)
+            wheels_[i].turn.jump(wheels_[i].turn.target());
     }
 
     void step(float seconds) {
@@ -53,9 +58,10 @@ public:
     }
 
     // Digits stand where a plain line with tabular digits puts them, so nothing shifts when the wheels stop.
+    template <class Canvas, class Text>
     float
-    draw(UiCanvas &canvas,
-         UiText &text,
+    draw(Canvas &canvas,
+         Text &text,
          float x,
          float baseline,
          UiTextStyle style,
@@ -105,9 +111,10 @@ private:
         wheel.turn.aim(rising ? heading + steps : heading - steps, ui_springs::glide);
     }
 
+    template <class Canvas, class Text>
     static void draw_wheel(
-            UiCanvas &canvas,
-            UiText &text,
+            Canvas &canvas,
+            Text &text,
             float x,
             float baseline,
             float width,
@@ -129,9 +136,9 @@ private:
         }
         const float below = std::floor(turn.value());
         const float along = turn.value() - below;
-        const float line = std::round(float(style.pixels) * 1.15f);
+        const float line = std::round(float(style.pixels) * 1.05f);
         const float cap = text.cap_height(style.pixels);
-        const float edge = std::round(float(style.pixels) * .2f);
+        const float edge = std::round(float(style.pixels) * .28f);
         canvas.push_clip({x, baseline - cap - edge, width, cap + 2 * edge}, edge, edge);
         one(below, baseline - along * line);
         one(below + 1, baseline + (1 - along) * line);

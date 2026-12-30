@@ -178,6 +178,7 @@ Json board_row(size_t index, double epoch_ms) {
             {"rank", {{"name", rank_names[index % 4]}, {"color", ranks[index % 4]}}},
             {"country", countries[index % 5]},
             {"you", index == 4},
+            {"avatar", index % 5 == 2 ? "" : "picture-" + std::to_string(index % 8)},
             {"host", index == 1}
     };
     if (index % 6 == 5) {
@@ -284,8 +285,8 @@ public:
         );
     }
 
-    void scoreboard(double seconds, double epoch_ms) {
-        hud_.scoreboard(width_, height_, hud_percent, board, seconds, epoch_ms, run_, "autohop");
+    void scoreboard(double seconds, double epoch_ms, bool open, float percent = hud_percent) {
+        hud_.scoreboard(width_, height_, percent, board, seconds, epoch_ms, run_, "autohop", open);
     }
 
 private:
@@ -324,10 +325,14 @@ void bench(native::NativeHud &hud, Backdrop &backdrop, int width, int height) {
     scenes.push_back({"running", [&](double at) { stage.play(at, true); }, {}});
     scenes.push_back({"chat", [&](double at) { stage.play(at, true), stage.chat(false); }, {}});
     scenes.push_back({"typing", [&](double at) { stage.play(at, true), stage.chat(true); }, {}});
-    scenes.push_back(
-            {"board64", [&](double at) { stage.play(at, true), stage.scoreboard(at, epoch_ms + at * 1000); }, {}}
-    );
-    stage.board.contract(board_message(64, epoch_ms));
+    for (const size_t players : {16, 64}) {
+        const auto board = [&, message = board_message(players, epoch_ms)](double at) {
+            if (stage.board.count != message.at("rows").size()) stage.board.contract(message);
+            stage.play(at, true);
+            stage.scoreboard(at, epoch_ms + at * 1000, true);
+        };
+        scenes.push_back({players == 16 ? "board16" : "board64", board, {}});
+    }
     double seconds = 1;
     for (int round = 0; round < rounds; ++round) {
         for (auto &scene : scenes) {
@@ -336,7 +341,9 @@ void bench(native::NativeHud &hud, Backdrop &backdrop, int width, int height) {
                 backdrop.draw();
                 timer.begin();
                 const auto start = Clock::now();
+                hud.frame_begin(width, height, seconds, false);
                 scene.draw(seconds);
+                hud.frame_end();
                 const double processor = std::chrono::duration<double, std::milli>(Clock::now() - start).count();
                 const double graphics = timer.end_ms();
                 if (frame < 0) continue;
@@ -374,12 +381,23 @@ void pictures(native::Gl &gl, native::NativeHud &hud, int width, int height, con
     });
 }
 
+// Pictures for the players: raw RGBA squares as the menu page sends them, one after the other in one file.
+void add_avatars(native::NativeHud &hud, const std::string &file) {
+    if (file.empty()) return;
+    std::ifstream input(file, std::ios::binary);
+    std::vector<uint8_t> pixels(native::UiAvatars::picture_bytes);
+    for (size_t index = 0; input.read(reinterpret_cast<char *>(pixels.data()), std::streamsize(pixels.size())); ++index)
+        hud.avatars().add(native::avatar_key("picture-" + std::to_string(index)), pixels);
+}
+
 void clip(native::Gl &gl, native::NativeHud &hud, Backdrop &backdrop, int width, int height, const Json &spec) {
     constexpr double frames_per_second = 60, epoch_ms = 1e12;
     Stage stage(hud, width, height);
     const double length = spec.value("seconds", 2.);
     const double open_at = spec.value("open", .25), close_at = spec.value("close", 1.6);
+    const float percent = spec.value("percent", hud_percent);
     size_t next = 0;
+    add_avatars(hud, spec.value("avatars", std::string()));
     const Json changes = spec.value("changes", Json::array());
     Json message = board_message(spec.value("players", size_t(12)), epoch_ms);
     stage.board.contract(message);
@@ -393,9 +411,11 @@ void clip(native::Gl &gl, native::NativeHud &hud, Backdrop &backdrop, int width,
             stage.board.contract(message);
         }
         backdrop.draw();
+        hud.frame_begin(width, height, 20 + at, spec.value("reducedMotion", false));
         stage.play(20 + at, true);
         stage.chat(false);
-        if (at >= open_at && at < close_at) stage.scoreboard(20 + at, epoch_ms + at * 1000);
+        stage.scoreboard(20 + at, epoch_ms + at * 1000, at >= open_at && at < close_at, percent);
+        hud.frame_end();
         const auto pixels = read_picture(gl, width, height);
         output.write(pixels.data(), std::streamsize(pixels.size()));
     }

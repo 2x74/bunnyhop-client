@@ -194,11 +194,21 @@ void HudFrame::draw_chat() const {
 }
 
 void HudFrame::draw_panels() const {
-    if (scoreboard && !chat.active) {
-        hud.scoreboard(
-                width, height, prefs.hud_scale, room.display(), steady_seconds, epoch_ms(), run_state, active_style
-        );
-    } else if (gun_menu.open && !chat.active) {
+    const bool board_open = scoreboard && !chat.active;
+    // Closed too: the board leaves the screen by itself and notices who finishes meanwhile.
+    hud.scoreboard(
+            width,
+            height,
+            prefs.hud_scale,
+            room.display(),
+            steady_seconds,
+            epoch_ms(),
+            run_state,
+            active_style,
+            board_open
+    );
+    if (board_open) return;
+    if (gun_menu.open && !chat.active) {
         gun_menu.draw(hud, width, height, prefs.hud_scale, weapon_menu_context);
     } else if (trigger_menu.open && !chat.active) {
         trigger_menu.draw(

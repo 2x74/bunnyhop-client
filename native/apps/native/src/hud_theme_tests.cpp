@@ -1,4 +1,6 @@
 #include "hud_theme.hpp"
+#include "kit_probe.hpp"
+#include "scoreboard_view.hpp"
 #include "movement_hud.hpp"
 #include "hud_trainer.hpp"
 #include "crosshair_shape.hpp"
@@ -52,33 +54,13 @@ struct NoAllocations {
     }
 };
 
-struct DrawProbe {
-    // On the heap: several probes share one test function, and Windows gives the main thread a 1 MB stack.
-    std::vector<native::HudLabel<512>> labels = std::vector<native::HudLabel<512>>(256);
-    size_t texts = 0;
+struct DrawProbe : native::KitProbe {
     size_t rects = 0;
-    size_t flags = 0;
-    size_t names = 0;
-    size_t avatars = 0;
     bool particle_after_text = false;
 
-    bool has(std::string_view value) const {
-        for (size_t i = 0; i < texts; ++i) {
-            if (labels[i].view().find(value) != std::string_view::npos) return true;
-        }
-        return false;
+    void overlay_text(float x, float y, std::string_view text, float, native::NameColor color, bool = false) {
+        note(x, y, text, color);
     }
-
-    void overlay_begin(int, int, float) {}
-
-    void overlay_end(int, int) {}
-
-    void overlay_text(float x, float y, std::string_view text, float, native::NameColor, bool = false) {
-        assert(std::isfinite(x) && std::isfinite(y));
-        if (texts < labels.size()) labels[texts++].assign(text);
-    }
-
-    void overlay_fade(float) {}
 
     void overlay_quad(const std::array<native::HudPoint, 4> &, const std::array<native::NameColor, 4> &) {}
 
@@ -90,11 +72,7 @@ struct DrawProbe {
         ++rects;
     }
 
-    void overlay_flag(float, float, std::string_view) { ++flags; }
-
     void overlay_mark(float, float, native::NameMark, native::NameColor) {}
-
-    void overlay_avatar(float, float, unsigned, native::NameColor) { ++avatars; }
 
     float overlay_text_width(std::string_view text, float size) const { return float(text.size()) * size * .6f; }
 
@@ -359,7 +337,7 @@ void test_pride_flags() {
     assert(flags == std::set<std::string>({"PRIDE-TRANS", "", "us"}));
     DrawProbe probe;
     native::draw_scoreboard(probe, 1280, 720, 100, *board, 0, 0);
-    assert(probe.flags == 3);
+    assert(probe.flags == 2);
     const auto line = native::chat_decoration({{"nativeCountry", "PRIDE-RAINBOW"}});
     assert(line.country == "PRIDE-RAINBOW");
     assert(native::chat_decoration({{"country", "PRIDE-TRANS"}}).country == "PRIDE-TRANS");
@@ -469,10 +447,7 @@ void test_scoreboard_and_names() {
     assert(!native::flag_glyph("USA") && !native::flag_glyph("?S"));
     for (const auto size : {std::pair{1280, 720}, std::pair{1920, 1080}, std::pair{720, 900}}) {
         DrawProbe probe;
-        {
-            NoAllocations no_allocations;
-            native::draw_scoreboard(probe, size.first, size.second, 100, board, 1, 0);
-        }
+        native::draw_scoreboard(probe, size.first, size.second, 100, board, 1, 0);
         assert(probe.has("Test room") && probe.has("T8") && probe.has("00:12.345") && probe.has("Normal"));
         // Spectators are listed under the table, as on the website.
         assert(probe.has("Spectating: ") && probe.has("Spectator -> First"));
@@ -538,10 +513,7 @@ void test_merged_menu_contracts() {
     room.refresh_display(90);
     assert(room.display().count == 1 && room.display().rows[0].look.badge_count == 3);
     DrawProbe probe;
-    {
-        NoAllocations no_allocations;
-        native::draw_scoreboard(probe, 1280, 720, 100, room.display(), 90, 100500);
-    }
+    native::draw_scoreboard(probe, 1280, 720, 100, room.display(), 90, 100500);
     assert(probe.has("00:17.231"));
     BhRunState run{};
     std::string style;

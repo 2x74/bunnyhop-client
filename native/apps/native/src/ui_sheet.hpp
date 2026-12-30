@@ -82,6 +82,8 @@ public:
 
     int height() const { return height_; }
 
+    float texel_height() const { return texel_height_; }
+
     const UiCell &cell(uint32_t index) const { return cells_[index]; }
 
     size_t cell_count() const { return cells_.size(); }
@@ -124,6 +126,7 @@ public:
     // Starts the sheet over, twice as tall until it reaches its limit. Every cell index is void afterwards.
     void grow() {
         height_ = std::min(height_ * 2, largest_height_px);
+        texel_height_ = 1.f / float(height_);
         clear();
     }
 
@@ -131,6 +134,7 @@ private:
     Gl &gl_;
     GLuint texture_ = 0;
     int height_ = first_height_px;
+    float texel_height_ = 1.f / float(first_height_px);
     UiShelves shelves_;
     std::vector<UiCell> cells_;
     std::vector<uint8_t> pixels_;

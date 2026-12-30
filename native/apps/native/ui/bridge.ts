@@ -212,6 +212,7 @@ export type MenuMessage =
   | NativeChatMessage
   /** The Tab board for the host to draw (host-decoration.ts). */
   | import("./host-decoration").HostScoreboard
+  | import("./avatar-feed").HostAvatar
   | { type: "worldRecord"; map: string; style: string; track: number; generation: number; seconds: number | null }
   /** The player's own board place for the HUD's place line (hud-leaderboard.ts). */
   | import("./hud-leaderboard").HudLeaderboardMessage

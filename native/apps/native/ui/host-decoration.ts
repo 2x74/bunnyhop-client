@@ -74,6 +74,8 @@ export interface HostScoreRow {
   host: boolean;
   /** Idle past the room's limit (the roster's `afk`): shown as AFK in the Time column. */
   afk: boolean;
+  /** Their picture as the host has it (avatar-feed.ts), or null: a bunny in their colour stands in. */
+  avatar: string | null;
 }
 
 const MAX_BADGES = 16;
@@ -152,7 +154,13 @@ export function hostFlag(code: unknown): string | null {
 }
 
 /** `seconds`: the run time while it runs; `at`: when that was (Unix ms). */
-export function hostScoreRow(row: ScoreRow, seconds: number | null, at: number, afk = false): HostScoreRow {
+export function hostScoreRow(
+  row: ScoreRow,
+  seconds: number | null,
+  at: number,
+  afk = false,
+  avatar: string | null = null,
+): HostScoreRow {
   return {
     slot: row.slot,
     you: row.you,
@@ -169,6 +177,7 @@ export function hostScoreRow(row: ScoreRow, seconds: number | null, at: number, 
     ping: row.ping,
     host: !!row.host,
     afk,
+    avatar,
   };
 }
 
@@ -181,18 +190,27 @@ export interface HostScoreboard {
 
 /**
  * The Tab board for the room you're in (room-scoreboard.ts, the menu's own room screen), or an empty one outside a
- * room. `clockNow` / `serverNow`: the room service's clocks; `at`: Unix ms for the running times.
+ * room. `clockNow` / `serverNow`: the room service's clocks; `at`: Unix ms for the running times. `avatarOf`: the
+ * host's name for a player's picture, by account id.
  */
 export function hostScoreboard(
   view: RoomView | null,
   clock: { now: number; server: number; ping: number | null; at: number },
   chatKey: string | null = null,
+  avatarOf: (id: string) => string | null = () => null,
 ): HostScoreboard {
   if (!view?.id) return { type: "scoreboard", head: null, rows: [] };
   const board = roomScoreboard(view, clock.now, clock.server, clock.ping);
   const idle = new Set(view.players.filter((player) => player.afk === true).map((player) => player.slot));
+  const ids = new Map(view.players.map((player) => [player.slot, player.id] as const));
   const rows = board.rows.map((row) =>
-    hostScoreRow(row, runningSeconds(view, row.slot, clock.now), clock.at, idle.has(row.slot)),
+    hostScoreRow(
+      row,
+      runningSeconds(view, row.slot, clock.now),
+      clock.at,
+      idle.has(row.slot),
+      avatarOf(ids.get(row.slot) ?? ""),
+    ),
   );
   return { type: "scoreboard", head: { ...board.head, chatKey }, rows };
 }

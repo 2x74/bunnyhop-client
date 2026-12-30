@@ -2834,6 +2834,8 @@ int run(const native::Options &opt) {
                         );
                     } else if (type == "roomScoreboard" || type == "scoreboard")
                         room.display_contract(message);
+                    else if (type == "avatarPicture")
+                        hud.receive_avatar(message);
                     else if (type == "mapTier")
                         room.map_tier(message.at("map").get<std::string>(), message.value("tier", 0));
                     else if (type == "hudData")

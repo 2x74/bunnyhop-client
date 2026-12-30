@@ -26,7 +26,7 @@ import { lastKnownMe } from "../../web/src/api";
 import { NativeRunEarned } from "./run-earned";
 import { finishOf, NativeNextMap } from "./next-map";
 import { TUTORIAL_MAP } from "./tutorial-entry";
-import { localName } from "../../web/src/ui/account";
+import { localName, me } from "../../web/src/ui/account";
 import { h } from "../../web/src/ui/dom";
 import { fetchMapIndex, mapBrowser, closeMapPanel, mapTier, onlineMaps } from "../../web/src/ui/maps";
 import { MapZoneWarning } from "./map-zone-warning";
@@ -60,6 +60,7 @@ import { applyReplayHostState, applyReplayTimeline } from "./replay-host";
 import { applyVideoQueueState } from "./video-queue";
 import { practiceFromReplay } from "./replay-practice";
 import { applyChatFeatures } from "./chat-features";
+import { AvatarFeed, decodeAvatar, listServers } from "./avatar-feed";
 import { hostScoreboard, ScoreboardFeed } from "./host-decoration";
 import { legalLinks } from "../../web/src/ui/legal";
 import { installMuteButton } from "./mute-button";
@@ -1051,15 +1052,37 @@ roomService.subscribe(() => {
 });
 // The Tab board the host draws in game: the room screen's rows (host-decoration.ts).
 const scoreboardFeed = new ScoreboardFeed((board) => send(board));
-roomService.subscribe(() => {
+const avatarFeed = new AvatarFeed(
+  { listing: listServers, decode: decodeAvatar, post: (picture) => send(picture), now: () => performance.now() },
+  sendScoreboard,
+);
+function sendScoreboard(): void {
   const clock = {
     now: roomService.clockNow(),
     server: roomService.serverNow(),
     ping: roomService.ping(),
     at: Date.now(),
   };
-  scoreboardFeed.update(hostScoreboard(roomService.view, clock, chatKeyLabel()));
+  scoreboardFeed.update(hostScoreboard(roomService.view, clock, chatKeyLabel(), (id) => avatarFeed.nameOf(id)));
+}
+roomService.subscribe(() => {
+  const view = roomService.view;
+  if (view.id) {
+    avatarFeed.update(
+      view.players.map((player) => player.id),
+      !view.room?.private,
+    );
+  }
+  sendScoreboard();
 });
+function sendOwnAvatar(): void {
+  void me().then(
+    (user) => avatarFeed.yours(user),
+    () => undefined,
+  );
+}
+window.addEventListener("bunnyhop:account", sendOwnAvatar);
+sendOwnAvatar();
 onBeforeSend((message) => {
   // Replay playback and !spec keep the room transport alive. The native viewer overlays the current screen;
   // detaching the room here made every replay opened from a room look like an explicit leave.

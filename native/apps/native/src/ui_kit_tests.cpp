@@ -176,6 +176,16 @@ void check_text(Gl &gl, const std::filesystem::path &file) {
     assert(text.letters_drawn() == letters && calls.uploads == uploads && calls.textures == textures);
     // One draw a frame: the panel, nine letters and their shadows.
     assert(calls.instances == 19);
+    // A line that stays is laid out once and drawn the same way again.
+    canvas.begin(1920, 1080);
+    const UiTextStyle steady{18, UiWeight::body, false};
+    const float once = text.draw(40.25f, 300, "A line that stays", steady, {1, 1, 1, 1});
+    const size_t line_letters = canvas.instance_count();
+    const auto settled = allocations;
+    assert(text.draw(40.25f, 300, "A line that stays", steady, {1, 1, 1, 1}) == once);
+    assert(canvas.instance_count() == 2 * line_letters && allocations == settled);
+    assert(near(text.draw(40.75f, 300, "A line that stays", steady, {1, 1, 1, 1}), once, .001f));
+    assert(text.width("A line that stayt", steady) != once);
     // Kerning pulls a pair together in running text and never moves a number's digits.
     const UiTextStyle words{40, UiWeight::strong, false};
     assert(text.width("AV", words) < text.width("A", words) + text.width("V", words));
@@ -202,7 +212,7 @@ void check_text(Gl &gl, const std::filesystem::path &file) {
         text.draw(
                 0, 500, "The quick brown fox jumps over 0123456789", {pixels, UiWeight::display, false}, {1, 1, 1, 1}
         );
-    assert(canvas.letters().height() == UiSheet::largest_height_px);
+    assert(canvas.sheet().height() == UiSheet::largest_height_px);
     assert(canvas.instance_count() > 0 && drawn > 0);
     canvas.begin(1920, 1080);
     text.draw(0, 500, "still here", words, {1, 1, 1, 1});
@@ -240,6 +250,14 @@ void check_canvas(Gl &gl) {
     canvas.rect({121, 101, 2, 2}, {1, 1, 1, 1});
     assert(canvas.instance_count() == 3);
     canvas.pop_clip();
+    // A panel that fills the screen is a rim and a plain middle; its shadow has no middle.
+    canvas.begin(800, 600);
+    canvas.shape({{100, 100, 500, 400}, {0, 0, 0, .9f}, 8, 1, {1, 1, 1, .1f}});
+    assert(canvas.instance_count() == 5);
+    canvas.shadow({100, 100, 500, 400}, 8, {.drop = 10, .blur = 20, .color = {0, 0, 0, .5f}});
+    assert(canvas.instance_count() == 9);
+    canvas.shape({{100, 100, 200, 30}, {0, 0, 0, .9f}, 8});
+    assert(canvas.instance_count() == 10);
     const auto draws = calls.draws;
     canvas.flush();
     canvas.flush();
@@ -371,13 +389,12 @@ void check_rolling_number(Gl &gl, const std::filesystem::path &file) {
         most = std::max(most, drawn(number));
     }
     assert(most == 9 && !number.moving() && drawn(number) == 7);
-    // A longer number keeps its last digits.
-    number.jump("99");
-    number.show("100", true);
-    number.step(.02f);
-    assert(number.moving() && number.value() == "100");
-    number.show("7", false, {true});
-    assert(!number.moving() && number.value() == "7");
+    // From 9 to 10 there is nothing to roll through, and reduced motion never rolls.
+    number.jump("9");
+    number.show("10", true);
+    assert(!number.moving() && number.value() == "10");
+    number.show("12", true, {true});
+    assert(!number.moving() && number.value() == "12");
 }
 }  // namespace
 

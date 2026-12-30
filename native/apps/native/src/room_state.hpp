@@ -358,6 +358,7 @@ public:
         display_.head.tier = solo_tier_map_ == map ? solo_tier_ : 0;
         display_.head.max = 1;
         display_.count = 1;
+        ++display_.revision;
         auto &row = display_.rows[0];
         row = {};
         row.name = name;
@@ -403,7 +404,7 @@ public:
                 }
             }
         }
-        display_.sort();
+        display_.sort_with_names();
     }
 
     uint64_t generation = 0;

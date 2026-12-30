@@ -4,13 +4,18 @@
 #include "text_raster.hpp"
 #include "ui_canvas.hpp"
 #include "ui_font.hpp"
+#include "ui_types.hpp"
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cmath>
+#include <cstring>
 #include <map>
+#include <span>
 #include <string>
 #include <string_view>
 #include <tuple>
+#include <utility>
 #include <vector>
 
 // Lines of text on the canvas: the website's font for the scripts it covers, the system's font for the rest (other
@@ -18,17 +23,11 @@
 // that changes every frame costs no font work.
 namespace native {
 
-struct UiTextStyle {
-    int pixels = 16;
-    UiWeight weight = UiWeight::strong;
-    // Digits as wide as each other, on whole pixels: a running clock doesn't wobble.
-    bool tabular = true;
-};
-
 class UiText {
 public:
     UiText(UiCanvas &canvas, UiFont font) : canvas_(canvas), font_(std::move(font)) {
         line_.reserve(512);
+        kept_letters_.reserve(most_kept_letters);
         sizes_.reserve(64);
         name_sizes_.reserve(32);
     }
@@ -53,7 +52,11 @@ public:
          const UiTextStyle &style,
          const UiColor &color,
          float shadow = 0) {
-        return draw_ink(x, baseline, value, style, shadow, [&](float) { return color; });
+        const float start = std::floor(x), top = std::round(baseline);
+        const float width = layout(value, style, x - start);
+        place_shadow(start, top, style.pixels, shadow);
+        canvas_.letters(letters_, start, top, canvas_.ink(color));
+        return width;
     }
 
     // As draw(), each point of the line in `ink(0 to 1 along it)`.
@@ -94,6 +97,7 @@ public:
             return true;
         };
         with_room(lay);
+        letters_ = line_;
         place_line(start, top, int(std::round(scale * name_em)), width - (x - start), shadow, ink);
     }
 
@@ -123,16 +127,10 @@ public:
 
 private:
     static constexpr int phases = 4;
+    // The font's tabular digits stand a little far apart for a clock.
+    static constexpr float digit_spacing = .955f;
     static constexpr uint32_t unknown_cell = ~0u;
     static constexpr float name_em = 40;
-
-    struct Placed {
-        uint32_t cell;
-        float x;
-        // Where the letter starts on the line and how far it goes, for colours that run along it.
-        float along;
-        float advance;
-    };
 
     struct Pen {
         float whole;
@@ -155,7 +153,7 @@ private:
 
     // A run in the system's font, cut into pieces when it is wider than one cell may be.
     struct SystemRun {
-        std::vector<Placed> pieces;
+        std::vector<UiPlacedLetter> pieces;
         float advance = 0;
         float origin = 0;
     };
@@ -189,9 +187,27 @@ private:
         }
     };
 
+    // Most lines are the same from frame to frame. They keep their letters' places, found again by what the line says,
+    // its style and where in a pixel it starts.
+    struct KeptLine {
+        uint64_t key = 0;
+        uint32_t first = 0;
+        uint32_t count = 0;
+        float width = 0;
+    };
+
+    static constexpr size_t kept_lines = 2048;
+    static constexpr size_t most_kept_letters = 48 * 1024;
+
     UiCanvas &canvas_;
     UiFont font_;
-    std::vector<Placed> line_;
+    // The letters of the line at hand, in line_ or among the kept ones.
+    std::span<const UiPlacedLetter> letters_;
+    std::vector<UiPlacedLetter> line_;
+    std::vector<KeptLine> kept_ = std::vector<KeptLine>(kept_lines);
+    // Lines laid out once so far: a clock that never says the same thing twice doesn't push the steady ones out.
+    std::vector<uint64_t> seen_ = std::vector<uint64_t>(kept_lines);
+    std::vector<UiPlacedLetter> kept_letters_;
     std::vector<Size> sizes_;
     std::vector<NameSize> name_sizes_;
     std::map<RunKey, SystemRun, RunKeyLess> runs_;
@@ -215,27 +231,58 @@ private:
         for (int attempt = 0; attempt < attempts; ++attempt) {
             if (lay()) return;
             canvas_.flush();
-            canvas_.letters().grow();
+            canvas_.sheet().grow();
             sizes_.clear();
             name_sizes_.clear();
             runs_.clear();
             last_size_ = 0;
+            forget_lines();
         }
         line_.clear();
     }
 
+    void forget_lines() {
+        std::fill(kept_.begin(), kept_.end(), KeptLine{});
+        kept_letters_.clear();
+    }
+
+    static uint64_t line_key(std::string_view value, const UiTextStyle &style, float start) {
+        const auto mixed = [](uint64_t key) {
+            constexpr uint64_t factor = 0x9e3779b97f4a7c15;
+            key *= factor;
+            return key ^ key >> 32;
+        };
+        uint64_t key =
+                mixed(uint64_t(std::bit_cast<uint32_t>(start)) << 32 | uint64_t(style.pixels) << 8
+                      | uint64_t(style.tabular) << 7 | uint64_t(style.weight));
+        key = mixed(key ^ value.size());
+        for (uint64_t word = 0; !value.empty(); word = 0) {
+            const size_t bytes = std::min(value.size(), sizeof(word));
+            std::memcpy(&word, value.data(), bytes);
+            value.remove_prefix(bytes);
+            key = mixed(key ^ word);
+        }
+        // Zero marks an empty place.
+        return key | 1;
+    }
+
+    void place_shadow(float x, float baseline, int pixels, float shadow) {
+        if (shadow <= 0) return;
+        const auto &sheet = canvas_.sheet();
+        const float drop = std::max(1.f, std::round(float(pixels) * .06f));
+        const uint32_t ink = canvas_.ink({0, 0, 0, shadow});
+        for (const auto &letter : letters_)
+            canvas_.letter_shadow(sheet.cell(letter.cell), x + letter.x, baseline + drop, ink);
+    }
+
     template <class Ink>
     void place_line(float x, float baseline, int pixels, float width, float shadow, const Ink &ink) {
-        const auto &sheet = canvas_.letters();
-        if (shadow > 0) {
-            const float drop = std::max(1.f, std::round(float(pixels) * .06f));
-            for (const auto &letter : line_)
-                canvas_.letter_shadow(sheet.cell(letter.cell), x + letter.x, baseline + drop, {0, 0, 0, shadow});
-        }
+        place_shadow(x, baseline, pixels, shadow);
+        const auto &sheet = canvas_.sheet();
         const float length = std::max(width, 1.f);
-        for (const auto &letter : line_) {
-            const UiColor left = ink(letter.along / length);
-            const UiColor right = ink(std::min(1.f, (letter.along + letter.advance) / length));
+        for (const auto &letter : letters_) {
+            const uint32_t left = canvas_.ink(ink(letter.along / length));
+            const uint32_t right = canvas_.ink(ink(std::min(1.f, (letter.along + letter.advance) / length)));
             canvas_.letter(sheet.cell(letter.cell), x + letter.x, baseline, left, right);
         }
     }
@@ -254,7 +301,7 @@ private:
         sizes_.push_back(
                 {style.weight,
                  style.pixels,
-                 std::round(digit * float(style.pixels)),
+                 std::round(digit * float(style.pixels) * digit_spacing),
                  std::vector<std::array<uint32_t, phases>>(font_.glyph_count(), unknown)}
         );
         return sizes_.back();
@@ -269,7 +316,7 @@ private:
             known = 0;
             return known;
         }
-        const auto added = canvas_.letters().add(
+        const auto added = canvas_.sheet().add(
                 bitmap.width,
                 bitmap.height,
                 bitmap.left,
@@ -283,14 +330,30 @@ private:
         return added;
     }
 
-    // Lays `value` out into line_ from a pen `start` pixels in, and returns its width.
+    // Lays `value` out from a pen `start` pixels in, points letters_ at it and returns its width.
     float layout(std::string_view value, const UiTextStyle &style, float start) {
+        const uint64_t key = line_key(value, style, start);
+        const size_t slot = key / 2 % kept_lines;
+        KeptLine &kept = kept_[slot];
+        if (kept.key != key) {
+            const float width = lay_out(value, style, start);
+            if (std::exchange(seen_[slot], key) != key) return width;
+            if (kept_letters_.size() + line_.size() > most_kept_letters) forget_lines();
+            kept = {key, uint32_t(kept_letters_.size()), uint32_t(line_.size()), width};
+            kept_letters_.insert(kept_letters_.end(), line_.begin(), line_.end());
+        }
+        letters_ = std::span(kept_letters_).subspan(kept.first, kept.count);
+        return kept.width;
+    }
+
+    float lay_out(std::string_view value, const UiTextStyle &style, float start) {
         float width = 0;
         with_room([&] {
             const auto laid = try_layout(value, style, start);
             width = laid.value_or(0);
             return laid.has_value();
         });
+        letters_ = line_;
         return width;
     }
 
@@ -328,7 +391,9 @@ private:
             before = digit ? 0 : point.code;
             const float advance =
                     digit ? font_size.digit_advance : font_.advance(style.weight, glyph) * float(style.pixels);
-            const Pen place = quarter(pen);
+            // A digit keeps the middle of its narrower place.
+            const float own = font_.advance(style.weight, glyph) * float(style.pixels);
+            const Pen place = quarter(digit ? pen + (advance - own) / 2 : pen);
             const auto drawn = cell(font_size, glyph, place.phase);
             if (!drawn) return std::nullopt;
             if (*drawn) line_.push_back({*drawn, place.whole, pen - start, advance});
@@ -459,7 +524,7 @@ private:
             run.advance = std::round(bitmap.advance > 0 ? bitmap.advance : float(bitmap.width));
             for (int left = 0; left < bitmap.width; left += piece_width) {
                 const int width = std::min(piece_width, bitmap.width - left);
-                const auto added = canvas_.letters().add(
+                const auto added = canvas_.sheet().add(
                         width,
                         bitmap.height,
                         0,
@@ -508,7 +573,7 @@ private:
         if (known != unknown_cell) return known;
         ++letters_drawn_;
         const auto bitmap = resized(face, glyph, scale, float(phase) / phases);
-        const auto added = canvas_.letters().add(
+        const auto added = canvas_.sheet().add(
                 bitmap.width,
                 bitmap.height,
                 bitmap.left,

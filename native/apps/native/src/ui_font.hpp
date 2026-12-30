@@ -1,4 +1,5 @@
 #pragma once
+#include "ui_types.hpp"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -13,7 +14,6 @@
 // writes the file.
 namespace native {
 
-enum class UiWeight : uint8_t { body, strong, display };  // 500, 650 and 800
 constexpr size_t ui_weight_count = 3;
 
 // A letter's coverage; `left` and `top` run from the pen on the baseline to the bitmap's corner, y down.

@@ -267,7 +267,7 @@ void racer_visuals() {
     assert(place->y < 450 && place->color[1] == 1 && place->color[0] < .5f);
     const auto under_card = draw(modes, 12500, stack(false, true, 500));
     const auto *under = under_card.last("1st");
-    assert(under->y + under->size * (1.3f * 42 / 52 - .73f) >= 516 - .01f);
+    assert(under->y + under->size * (native::room_race_look::baseline - native::room_race_look::cap) >= 516 - .01f);
     // Gone after 2.4 s and its fade.
     hud = draw(modes, 12000 + 2400 + 401);
     assert(std::count_if(hud.drawn.begin(), hud.drawn.end(), [](const Drawn &d) { return d.text == "1st"; }) == 1);

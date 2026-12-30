@@ -1,56 +1,26 @@
 #pragma once
 #include "renderer.hpp"
 #include "ui_sheet.hpp"
+#include "ui_types.hpp"
 #include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <span>
 #include <vector>
 
 // Everything the game draws over the world, in screen pixels: rounded shapes, hairline borders, gradients, soft
 // shadows, rings, pictures and text are one shader and one instanced draw, in the order they were added.
 namespace native {
 
-using UiColor = std::array<float, 4>;
-
-struct UiRect {
-    float x = 0;
-    float y = 0;
-    float width = 0;
-    float height = 0;
-
-    float right() const { return x + width; }
-
-    float bottom() const { return y + height; }
-
-    UiRect inset(float by) const { return {x + by, y + by, width - 2 * by, height - 2 * by}; }
-};
-
-struct UiShape {
-    UiRect box;
-    UiColor fill{};
-    float radius = 0;
-    // A line just inside the edge.
-    float border = 0;
-    UiColor border_color{};
-};
-
-// Where drawing is allowed, and how far it fades in from the top and bottom edges (a list that scrolls on).
-struct UiClip {
-    UiRect box{-1e5f, -1e5f, 2e5f, 2e5f};
-    float fade_top = 0;
-    float fade_bottom = 0;
-};
-
-// How a panel, or a part of one, stands while it moves: scaled about a point, shifted and faded.
-struct UiPose {
-    float pivot_x = 0;
-    float pivot_y = 0;
-    float scale = 1;
-    float x = 0;
-    float y = 0;
-    float opacity = 1;
+// A letter of a line that has been laid out.
+struct UiPlacedLetter {
+    uint32_t cell;
+    float x;
+    // Where the letter starts on the line and how far it goes, for colours that run along it.
+    float along;
+    float advance;
 };
 
 enum class UiPicture : uint8_t { marks, avatars };
@@ -69,6 +39,12 @@ struct Instance {
 };
 
 static_assert(sizeof(Instance) == 80);
+
+// A large shape is drawn in parts: its rim with rounded corners, line and soft edges, its middle as a plain box. A
+// shadow leaves its middle out. On a panel that fills the screen the shader's work is then along the edges only.
+enum class Part : uint8_t { whole, top, right, bottom, left };
+
+inline constexpr std::array rim_parts = {Part::top, Part::right, Part::bottom, Part::left};
 
 inline uint32_t pack(const UiColor &color, float opacity = 1) {
     const auto byte = [](float value) {
@@ -97,6 +73,16 @@ flat out vec3 part_kind;
 out vec4 ink;
 out vec2 at;
 out vec2 uv;
+// The rim between two boxes: the whole width at the top and bottom, what is left at the sides.
+vec4 rim(vec4 outer, vec4 inner, int part) {
+    if (part == 1) return vec4(outer.xyz, inner.y);
+    if (part == 2) return vec4(inner.z, inner.y, outer.z, inner.w);
+    if (part == 3) return vec4(outer.x, inner.w, outer.zw);
+    return vec4(outer.x, inner.y, inner.x, inner.w);
+}
+vec4 grown(vec4 area, float by) {
+    return area + vec4(-by, -by, by, by);
+}
 void main() {
     // The two triangles share the first and third corner.
     int corner = int[4](1, 0, 2, 3)[gl_VertexID];
@@ -106,8 +92,19 @@ void main() {
         at = corner == 0 ? box.xy : corner == 1 ? box.zw : corner == 2 ? extra.xy : extra.zw;
         uv = vec2(0);
     } else {
-        vec2 reach = shape == 1 || shape == 7 ? vec2(1) : shape == 2 ? vec2(extra.y * 3.) : vec2(0);
-        at = mix(box.xy - reach, box.zw + reach, side);
+        vec4 area = box;
+        int part = int(kind.y + .5);
+        if (shape == 1) {
+            area = grown(box, 1.);
+            if (part > 0) area = rim(area, grown(box, -extra.z), part);
+        } else if (shape == 2) {
+            vec4 hole = grown(box, -extra.w);
+            area = grown(box, extra.y * 2.5 - extra.x) + vec4(0, extra.z, 0, extra.z);
+            area = rim(vec4(min(area.xy, hole.xy), max(area.zw, hole.zw)), hole, part);
+        } else if (shape == 7) {
+            area = grown(box, 1.);
+        }
+        at = mix(area.xy, area.zw, side);
         uv = mix(extra.xy, extra.zw, side);
     }
     ink = corner == 0 ? ink0 : corner == 1 ? ink1 : corner == 2 ? ink2 : ink3;
@@ -177,10 +174,15 @@ void main() {
         color.rgb += noise() / 255. * color.a;
     } else if (shape == 2) {
         // A blurred box, exact apart from its corner radius, which the blur hides.
-        vec2 low = normal_sum((at - part_box.xy) / (part_extra.y * 1.41421356));
-        vec2 high = normal_sum((at - part_box.zw) / (part_extra.y * 1.41421356));
+        float inset = part_extra.x, drop = part_extra.z;
+        vec4 blurred = part_box + vec4(inset, inset + drop, -inset, drop - inset);
+        vec2 low = normal_sum((at - blurred.xy) / (part_extra.y * 1.41421356));
+        vec2 high = normal_sum((at - blurred.zw) / (part_extra.y * 1.41421356));
         vec2 sum = (low - high) * .5;
-        float alpha = ink.a * sum.x * sum.y * cover + noise() / 255.;
+        vec2 half_size = (part_box.zw - part_box.xy) * .5;
+        float edge = rounded(at - part_box.xy - half_size, half_size, part_edge.r * 255.);
+        cover *= clamp(.5 + edge, 0., 1.);
+        float alpha = (ink.a * sum.x * sum.y + noise() / 255.) * cover;
         color = vec4(ink.rgb, 1.) * max(alpha, 0.);
     } else if (shape == 5) {
         vec4 picture = textureLod(marks, uv, 0.) * ink;
@@ -248,7 +250,7 @@ public:
         height_ = height;
         instances_.clear();
         clips_.clear();
-        clip_ = {};
+        set_clip({});
         poses_.clear();
         placed_ = {};
     }
@@ -277,28 +279,18 @@ public:
         const float left = std::max(placed.x, clip_.box.x), top = std::max(placed.y, clip_.box.y);
         const float right = std::min(placed.right(), clip_.box.right());
         const float bottom = std::min(placed.bottom(), clip_.box.bottom());
-        clip_ = {{left, top, std::max(0.f, right - left), std::max(0.f, bottom - top)}, fade_top, fade_bottom};
+        set_clip({{left, top, std::max(0.f, right - left), std::max(0.f, bottom - top)}, fade_top, fade_bottom});
     }
 
     void pop_clip() {
         if (clips_.empty()) return;
-        clip_ = clips_.back();
+        set_clip(clips_.back());
         clips_.pop_back();
     }
 
     // Four corners in order round the shape, each with its colour. Its edges fall on whole pixels.
     void solid(const std::array<std::array<float, 2>, 4> &points, const std::array<UiColor, 4> &colors) {
-        auto *instance = add(ui_detail::Kind::solid);
-        if (!instance) return;
-        for (size_t i = 0; i < 2; ++i) {
-            const auto first = moved(points[i]), second = moved(points[i + 2]);
-            instance->box[i * 2] = first[0];
-            instance->box[i * 2 + 1] = first[1];
-            instance->extra[i * 2] = second[0];
-            instance->extra[i * 2 + 1] = second[1];
-        }
-        for (size_t i = 0; i < colors.size(); ++i)
-            instance->ink[i] = ui_detail::pack(colors[i], placed_.opacity);
+        add_solid({moved(points[0]), moved(points[1]), moved(points[2]), moved(points[3])}, colors);
     }
 
     void rect(const UiRect &box, const UiColor &color) {
@@ -320,25 +312,42 @@ public:
 
     void shape(const UiShape &shape) {
         if (hidden(shape.box) || (shape.fill[3] <= 0 && (shape.border <= 0 || shape.border_color[3] <= 0))) return;
-        auto *instance = add(ui_detail::Kind::shape);
-        if (!instance) return;
         const UiRect box = snapped(shape.box);
-        set_box(*instance, box);
         const float radius = std::min({shape.radius * placed_.scale, box.width / 2, box.height / 2});
         const float border = shape.border > 0 ? std::max(1.f, std::round(shape.border)) : 0;
-        instance->extra = {radius, border, 0, 0};
-        instance->ink.fill(ui_detail::pack(shape.fill, placed_.opacity));
-        instance->edge = ui_detail::pack(shape.border_color, placed_.opacity);
+        if (radius <= 0 && border <= 0 && on_pixels()) {
+            add_box(box, shape.fill);
+            return;
+        }
+        const float rim = std::ceil(std::max(radius, border)) + 1;
+        const UiRect middle = box.inset(rim);
+        if (std::min(middle.width, middle.height) <= 0 || middle.width * middle.height < smallest_middle_pixels) {
+            add_shape(shape, box, radius, border, rim, ui_detail::Part::whole);
+            return;
+        }
+        for (const auto part : ui_detail::rim_parts)
+            add_shape(shape, box, radius, border, rim, part);
+        if (shape.fill[3] > 0) add_box(middle, shape.fill);
     }
 
-    // The soft shadow of a box; `blur` is its standard deviation, half of CSS's blur radius.
-    void shadow(const UiRect &box, float blur, const UiColor &color) {
-        if (color[3] <= 0 || box.width <= 0 || box.height <= 0) return;
-        auto *instance = add(ui_detail::Kind::shadow);
-        if (!instance) return;
-        set_box(*instance, moved(box));
-        instance->extra = {0, std::max(blur, .5f), 0, 0};
-        instance->ink.fill(ui_detail::pack(color, placed_.opacity));
+    // The shadow of a box with rounded corners.
+    void shadow(const UiRect &box, float radius, const UiShadow &shadow) {
+        if (shadow.color[3] <= 0 || box.width <= 0 || box.height <= 0) return;
+        // How far a rounded corner stands in from the box's corner, as a part of its radius.
+        constexpr float corner_depth = .3f;
+        const UiRect placed = snapped(box);
+        const float round = std::min({radius * placed_.scale, placed.width / 2, placed.height / 2});
+        const float blur = std::max(shadow.blur * placed_.scale, .5f);
+        for (const auto part : ui_detail::rim_parts) {
+            auto *instance = add(ui_detail::Kind::shadow, part);
+            if (!instance) return;
+            set_box(*instance, placed);
+            instance->extra = {
+                    shadow.inset * placed_.scale, blur, shadow.drop * placed_.scale, std::ceil(round * corner_depth) + 1
+            };
+            instance->ink.fill(ui_detail::pack(shadow.color, placed_.opacity));
+            instance->edge = uint32_t(std::clamp(round, 0.f, 255.f) + .5f);
+        }
     }
 
     // An arc from the top, clockwise; `from` and `to` in turns.
@@ -365,35 +374,55 @@ public:
         instance->edge = uint32_t(std::clamp(radius * placed_.scale, 0.f, 255.f) + .5f);
     }
 
+    // A colour as letters take it, in the pose of the moment.
+    uint32_t ink(const UiColor &color) const { return ui_detail::pack(color, placed_.opacity); }
+
     // A letter whose cell sits at a whole pixel, its colour running from `left` to `right`.
-    void letter(const UiCell &cell, float x, float y, const UiColor &left, const UiColor &right) {
-        const UiRect box{x + float(cell.left), y + float(cell.top), float(cell.width), float(cell.height)};
-        if (!cell.width || hidden(box)) return;
+    void letter(const UiCell &cell, float x, float y, uint32_t left, uint32_t right) {
+        if (!cell.width) return;
+        const UiRect box = moved({x + float(cell.left), y + float(cell.top), float(cell.width), float(cell.height)});
+        if (outside_clip(box)) return;
         auto *instance = add(ui_detail::Kind::letter);
         if (!instance) return;
-        set_box(*instance, moved(box));
+        set_box(*instance, box);
         instance->extra = texels(cell.x, cell.y, cell.width, cell.height);
-        const uint32_t start = ui_detail::pack(left, placed_.opacity), end = ui_detail::pack(right, placed_.opacity);
-        instance->ink = {start, end, end, start};
+        instance->ink = {left, right, right, left};
     }
 
-    void letter_shadow(const UiCell &cell, float x, float y, const UiColor &color) {
+    // A whole line in one colour.
+    void letters(std::span<const UiPlacedLetter> line, float x, float y, uint32_t ink) {
+        const float left = x * placed_.scale + placed_.x, scale = placed_.scale;
+        for (const auto &letter : line) {
+            const UiCell &cell = sheet_.cell(letter.cell);
+            const float from_x = left + (letter.x + float(cell.left)) * scale;
+            const float from_y = (y + float(cell.top)) * scale + placed_.y;
+            const UiRect box{from_x, from_y, float(cell.width) * scale, float(cell.height) * scale};
+            if (!cell.width || outside_clip(box)) continue;
+            auto *instance = add(ui_detail::Kind::letter);
+            if (!instance) return;
+            set_box(*instance, box);
+            instance->extra = texels(cell.x, cell.y, cell.width, cell.height);
+            instance->ink = {ink, ink, ink, ink};
+        }
+    }
+
+    void letter_shadow(const UiCell &cell, float x, float y, uint32_t ink) {
         constexpr int margin = ui_sheet_margin;
-        const UiRect box{
-                x + float(cell.left - margin),
-                y + float(cell.top - margin),
-                float(cell.width + 2 * margin),
-                float(cell.height + 2 * margin)
-        };
-        if (!cell.width || hidden(box)) return;
+        if (!cell.width) return;
+        const UiRect box =
+                moved({x + float(cell.left - margin),
+                       y + float(cell.top - margin),
+                       float(cell.width + 2 * margin),
+                       float(cell.height + 2 * margin)});
+        if (outside_clip(box)) return;
         auto *instance = add(ui_detail::Kind::letter_shadow);
         if (!instance) return;
-        set_box(*instance, moved(box));
+        set_box(*instance, box);
         instance->extra = texels(cell.x - margin, cell.y - margin, cell.width + 2 * margin, cell.height + 2 * margin);
-        instance->ink.fill(ui_detail::pack(color, placed_.opacity));
+        instance->ink.fill(ink);
     }
 
-    UiSheet &letters() { return sheet_; }
+    UiSheet &sheet() { return sheet_; }
 
     void set_picture(UiPicture sheet, GLuint texture) { pictures_[size_t(sheet)] = texture; }
 
@@ -438,6 +467,7 @@ private:
     std::vector<ui_detail::Instance> instances_;
     std::vector<UiClip> clips_;
     UiClip clip_;
+    std::array<float, 4> clip_edges_{};
 
     // Where drawing lands: scaled, then shifted.
     struct Placement {
@@ -452,6 +482,11 @@ private:
     int width_ = 0;
     int height_ = 0;
 
+    void set_clip(const UiClip &clip) {
+        clip_ = clip;
+        clip_edges_ = {clip.box.x, clip.box.y, clip.box.right(), clip.box.bottom()};
+    }
+
     void attribute(GLuint location, GLint count, GLenum type, GLboolean normalized, size_t offset) {
         gl_.EnableVertexAttribArray(location);
         gl_.VertexAttribPointer(
@@ -465,12 +500,46 @@ private:
         gl_.VertexAttribDivisor(location, 1);
     }
 
-    ui_detail::Instance *add(ui_detail::Kind kind) {
+    // A middle with fewer pixels isn't worth drawing by itself.
+    static constexpr float smallest_middle_pixels = 128 * 128;
+
+    void
+    add_shape(const UiShape &shape, const UiRect &box, float radius, float border, float rim, ui_detail::Part part) {
+        auto *instance = add(ui_detail::Kind::shape, part);
+        if (!instance) return;
+        set_box(*instance, box);
+        instance->extra = {radius, border, rim, 0};
+        instance->ink.fill(ui_detail::pack(shape.fill, placed_.opacity));
+        instance->edge = ui_detail::pack(shape.border_color, placed_.opacity);
+    }
+
+    void add_solid(const std::array<std::array<float, 2>, 4> &placed, const std::array<UiColor, 4> &colors) {
+        auto *instance = add(ui_detail::Kind::solid);
+        if (!instance) return;
+        instance->box = {placed[0][0], placed[0][1], placed[1][0], placed[1][1]};
+        instance->extra = {placed[2][0], placed[2][1], placed[3][0], placed[3][1]};
+        for (size_t i = 0; i < colors.size(); ++i)
+            instance->ink[i] = ui_detail::pack(colors[i], placed_.opacity);
+    }
+
+    void add_box(const UiRect &box, const UiColor &color) {
+        add_solid(
+                {{{box.x, box.y}, {box.right(), box.y}, {box.right(), box.bottom()}, {box.x, box.bottom()}}},
+                {color, color, color, color}
+        );
+    }
+
+    // In a pose that keeps whole pixels whole, a plain box needs no soft edges.
+    bool on_pixels() const {
+        return placed_.scale == 1 && placed_.x == std::floor(placed_.x) && placed_.y == std::floor(placed_.y);
+    }
+
+    ui_detail::Instance *add(ui_detail::Kind kind, ui_detail::Part part = ui_detail::Part::whole) {
         if (placed_.opacity <= 0) return nullptr;
         auto &instance = instances_.emplace_back();
         instance.edge = 0;
-        instance.kind = uint32_t(kind);
-        instance.clip = {clip_.box.x, clip_.box.y, clip_.box.right(), clip_.box.bottom()};
+        instance.kind = uint32_t(kind) | uint32_t(part) << 8;
+        instance.clip = clip_edges_;
         instance.fade = {clip_.fade_top, clip_.fade_bottom};
         return &instance;
     }
@@ -498,10 +567,11 @@ private:
     }
 
     // Wholly outside the clip: a long list only sends the rows that show.
-    bool hidden(const UiRect &box) const {
-        const UiRect placed = moved(box);
-        return placed.right() <= clip_.box.x || placed.x >= clip_.box.right() || placed.bottom() <= clip_.box.y
-               || placed.y >= clip_.box.bottom();
+    bool hidden(const UiRect &box) const { return outside_clip(moved(box)); }
+
+    bool outside_clip(const UiRect &placed) const {
+        return placed.right() <= clip_edges_[0] || placed.x >= clip_edges_[2] || placed.bottom() <= clip_edges_[1]
+               || placed.y >= clip_edges_[3];
     }
 
     static void set_box(ui_detail::Instance &instance, const UiRect &box) {
@@ -509,7 +579,8 @@ private:
     }
 
     std::array<float, 4> texels(int x, int y, int width, int height) const {
-        const float across = 1.f / float(UiSheet::width_px), down = 1.f / float(sheet_.height());
+        constexpr float across = 1.f / float(UiSheet::width_px);
+        const float down = sheet_.texel_height();
         return {float(x) * across, float(y) * down, float(x + width) * across, float(y + height) * down};
     }
 };

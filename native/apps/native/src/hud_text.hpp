@@ -130,6 +130,16 @@ struct HudLabel {
         std::snprintf(bytes.data(), bytes.size(), pattern, args...);
     }
 
+    // A whole number with leading zeros up to `digits`; without printf, for lines that change every frame.
+    void append_number(uint64_t value, size_t digits = 1) {
+        std::array<char, 20> reversed;
+        size_t count = 0;
+        for (; value || count < digits; value /= 10)
+            reversed[count++] = char('0' + value % 10);
+        std::reverse(reversed.begin(), reversed.begin() + count);
+        append({reversed.data(), count});
+    }
+
     std::string_view view() const { return bytes.data(); }
 
     bool empty() const { return bytes[0] == '\0'; }

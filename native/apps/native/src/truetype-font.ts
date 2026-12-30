@@ -203,7 +203,7 @@ function fillUntouched(outline: Outline, dx: number[], dy: number[], touched: bo
     for (let point = first; point <= last && moved.length; point++) {
       if (touched[point]) continue;
       const after = moved.find((candidate) => candidate > point) ?? moved[0];
-      const before = moved.findLast((candidate) => candidate < point) ?? moved[moved.length - 1];
+      const before = moved.filter((candidate) => candidate < point).at(-1) ?? moved[moved.length - 1];
       const at = outline.points;
       dx[point] = interpolatedDelta(at[point].x, at[before].x, at[after].x, dx[before], dx[after]);
       dy[point] = interpolatedDelta(at[point].y, at[before].y, at[after].y, dy[before], dy[after]);
