@@ -7,6 +7,7 @@ import {
 } from "./chat-input";
 import { dispatchNativeChat } from "./chat-routing";
 import { NativeCopyStart } from "./copy-start";
+import { openRoom, roomFromLink } from "./lobby-links";
 import { keyLabel, prefs } from "../../web/src/ui/settings";
 import { api } from "../../web/src/api";
 import {
@@ -267,6 +268,12 @@ export class NativeChatService {
     if (typeof value !== "string") return;
     const text = protocolChatText(value.trim());
     if (!text) return;
+    // A friend's lobby link, playing alone: joined, with the menu open (a long run is asked about first there).
+    const linked = this.room.view.id ? null : roomFromLink(text);
+    if (linked) {
+      void openRoom(linked, (said) => this.reply(said), this.openRoom);
+      return;
+    }
     if (!this.room.view.id && /^[!/]report(?:\s|$)/i.test(normalizeChatLine(text))) this.openRoom();
     const epoch = this.accountEpoch,
       reply = (text: string, opts?: ReplyOpts) => {

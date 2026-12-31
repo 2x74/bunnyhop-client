@@ -77,6 +77,8 @@ import { keyLabel, prefs } from "../../web/src/ui/settings";
 import { setLookMapNow } from "../../web/src/map-look";
 import { roomPanel } from "./rooms-panel";
 import { safeNativeChatUrl } from "./chat-links";
+import { installLobbyPaste, openRoom } from "./lobby-links";
+import { lobbyIdFromParam } from "../../web/src/net/lobby";
 import { NativeChatService, type ChatAction } from "./chat-service";
 import { RoomAccountBoundary } from "./room-account";
 import { installNativeUiAudio } from "./audio";
@@ -1411,6 +1413,7 @@ document.addEventListener("keydown", (event) => {
   else if (state.map && !state.loading) send({ type: "resume" });
 });
 watchForAntipiracy();
+installLobbyPaste(notice);
 window.addEventListener("bunnyhop:tutorial", () => show("tutorial"));
 window.addEventListener("bunnyhop:navigate", (event) => {
   let url: URL;
@@ -1428,7 +1431,13 @@ window.addEventListener("bunnyhop:navigate", (event) => {
     openAuth(url.href);
     return;
   }
-  const room = url.searchParams.get("server") ?? url.searchParams.get("lobby");
+  const room = url.searchParams.get("server");
+  // An invite (/?lobby=<code>, from chat or a message): asked for first, then it comes back here as its room.
+  const lobby = room ? null : lobbyIdFromParam(url.searchParams.get("lobby"));
+  if (lobby) {
+    void openRoom(lobby, notice);
+    return;
+  }
   if (room) {
     void runGuard.menu("menuLeave", () => {
       show("room");
