@@ -584,9 +584,10 @@ export class WireShell {
   /**
    * Shows the parts `on` of `g` as lines and returns what is left of it to draw as usual (`g` itself with none). A part
    * whose lines are still being made (prepared.ts) stays as it is; dress again when they are there. `away`: a bunny's
-   * knife while a gun is out (folded to nothing: neither lines nor faces to draw).
+   * knife while a gun is out (folded to nothing: neither lines nor faces to draw). `body`: `g` with an RGB or Cubes blade
+   * (tp-blade.ts), to take the solid part from.
    */
-  dress(g: THREE.BufferGeometry, on: WireParts, away = false): THREE.BufferGeometry {
+  dress(g: THREE.BufferGeometry, on: WireParts, away = false, body = g): THREE.BufferGeometry {
     const now: WireParts = {};
     if (this.body) {
       const worn = PARTS.filter((p) => on[p]);
@@ -594,7 +595,7 @@ export class WireShell {
       const show = worn.filter((p) => now[p] && !(away && (p === "item" || p === "handle")));
       if (worn.length) this.show("all", show.length ? joined(g, this.of, show) : noLines()).visible = show.length > 0 || worn.some((p) => !now[p]);
       else if (this.meshes.all) this.meshes.all.visible = false;
-      return worn.some((p) => now[p]) ? bodyWithout(g, this.of, now) : g;
+      return worn.some((p) => now[p]) ? bodyWithout(body, this.of, now) : body;
     }
     for (const p of PARTS) {
       const m = this.meshes[p];

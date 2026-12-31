@@ -11,8 +11,8 @@
 
 import type * as THREE from "three";
 
-/** RGB's `edgeDist`; Cubes' blocks, and the spheres they give way to; Wireframe's lines for one part of a model or all of it. */
-export type ChasePart = "edges" | "blocks" | "hands" | `lines:${"item" | "handle" | "gloves" | "sleeves" | "all"}`;
+/** RGB's `edgeDist`; Cubes' blocks, and the spheres they give way to; a bunny's blade in either (tp-blade.ts); Wireframe's lines for one part of a model or all of it. */
+export type ChasePart = "edges" | "blocks" | "hands" | `blade:${"rgb" | "relief"}` | `lines:${"item" | "handle" | "gloves" | "sleeves" | "all"}`;
 
 /** An instanced geometry's own data, without the shape every instance shares. */
 export interface Instances {

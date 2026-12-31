@@ -18,6 +18,7 @@ import { fpGunBlocks, knifeBlocks, modelBlocks } from "./blocks";
 import { handBalls } from "./clearance";
 import { ensureBladeEdges, ensureGunEdges } from "./edges";
 import { instancesOf, type ChasePart, type Prepared } from "./prepared";
+import { bladeFaces, type BladeDesign } from "./tp-blade";
 import { lineGeometry } from "./wire";
 
 export function makePart(model: string, part: ChasePart): Prepared {
@@ -25,6 +26,7 @@ export function makePart(model: string, part: ChasePart): Prepared {
   if (kind === "bunny") {
     const g = bunnyGeometryOf(rest, knifeById(id) ?? null);
     ensureBunnyLayout(g);
+    if (part.startsWith("blade:")) return bladeFaces(g, part.slice(6) as BladeDesign, knifeById(id)!);
     return instancesOf(lineGeometry(g, "bunny", part.slice(6) as "item"));
   }
   if (kind === "tpgun") {

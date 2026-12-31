@@ -628,7 +628,7 @@ function coverGun(g: THREE.BufferGeometry, o: GunBlocks): THREE.InstancedBufferG
 }
 
 /** A block standing still: a box on the surface at `o`, `u` along it, `n` out of it, across n x u. */
-export type Still = Pick<Block, "o" | "u" | "n" | "hu" | "hv" | "h" | "down" | "bone" | "tone">;
+export type Still = Pick<Block, "o" | "u" | "n" | "hu" | "hv" | "h" | "down" | "lat" | "bone" | "tone">;
 /**
  * The bunny's gun (third person, chase/tp.ts): cells twice as large, heights to match, at rest. `toGun`: from the mesh's
  * space to the gun's own.
@@ -657,8 +657,17 @@ function coverKnife(g: THREE.BufferGeometry, alone: boolean): THREE.InstancedBuf
   const arms = new Set((["Root34", "Root36"] as const).flatMap((n) => r.subtree(r.bone(n))));
   const FU = g.getAttribute("finishUV"), SI = g.getAttribute("skinIndex");
   const local = (p: V3, w = 1): V3 => [0, 4, 8].map((c) => I[k + c] * p[0] + I[k + c + 1] * p[1] + I[k + c + 2] * p[2] + I[k + c + 3] * w) as V3;
-  const F: number[] = [];
-  const s = surfaceOf(g, (v) => !arms.has(SI.getX(v)) || Math.round(FU.getZ(v)) === 1, (v) => Math.round(FU.getZ(v)) === 1, local, (v) => F.push(FU.getX(v), FU.getY(v), FU.getZ(v), FU.getW(v)));
+  const blocks = coverBlades(g, (v) => !arms.has(SI.getX(v)) || Math.round(FU.getZ(v)) === 1, local);
+  // The light as the hand holds a knife: along the blade from its tip, and onto its broad side.
+  return toGeometry(blocks, norm([0.62, 0.45, 0.64]), [1, 0, 0], (p, w) => [0, 4, 8].map((c) => B[k + c] * p[0] + B[k + c + 1] * p[1] + B[k + c + 2] * p[2] + B[k + c + 3] * w) as V3);
+}
+
+/** The bunny's knife (third person, chase/tp-blade.ts) by itself, at rest. `toKnife`: from the mesh's space to the knife's own. */
+export const stillBladeBlocks = (g: THREE.BufferGeometry, toKnife: (p: V3, w?: number) => V3): readonly Still[] => coverBlades(g, () => true, toKnife).all;
+
+function coverBlades(g: THREE.BufferGeometry, item: (v: number) => boolean, local: (p: V3, w?: number) => V3): Blocks {
+  const F: number[] = [], FU = g.getAttribute("finishUV");
+  const s = surfaceOf(g, item, (v) => Math.round(FU.getZ(v)) === 1, local, (v) => F.push(FU.getX(v), FU.getY(v), FU.getZ(v), FU.getW(v)));
   const blocks = new Blocks(), by = new Map<number, number[]>(), uv = Float32Array.from(F);
   for (let t = 0; t < s.bone.length; t++) if (s.coat[t]) by.get(s.bone[t])?.push(t) ?? by.set(s.bone[t], [t]);
   for (const [bone, tris] of by) {
@@ -673,8 +682,7 @@ function coverKnife(g: THREE.BufferGeometry, alone: boolean): THREE.InstancedBuf
     }
   }
   blocks.raise();
-  // The light as the hand holds a knife: along the blade from its tip, and onto its broad side.
-  return toGeometry(blocks, norm([0.62, 0.45, 0.64]), [1, 0, 0], (p, w) => [0, 4, 8].map((c) => B[k + c] * p[0] + B[k + c + 1] * p[1] + B[k + c + 2] * p[2] + B[k + c + 3] * w) as V3);
+  return blocks;
 }
 
 function surfaceOf(g: THREE.BufferGeometry, item: (v: number) => boolean, coat: (v: number) => boolean, place: (p: V3, w?: number) => V3, each?: (v: number) => void): Surface {

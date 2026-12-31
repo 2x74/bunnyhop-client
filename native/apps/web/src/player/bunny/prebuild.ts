@@ -34,6 +34,7 @@ import type { KnifeDef } from "../../viewmodel/knives/types";
 import { hasKnifeCloud, seedKnifeCloud } from "../../viewmodel/knives/hold";
 import { finishStyle, gloveStyle, hiltSkin, type GloveStyleId } from "../../loadout";
 import { camoStyle } from "../../camo";
+import { bladePart } from "../../viewmodel/chase/tp-blade";
 import { wireNeeds } from "../../viewmodel/chase/wire";
 import { keep, prepareModels, setChaseMaker, type ChaseJob, type ChasePart, type Prepared } from "../../viewmodel/chase/prepared";
 
@@ -161,12 +162,13 @@ const crownOf = new Map<number, 1 | 2 | 3>();
 /** A build slower than this (a stuck worker) is waited for no longer: the model then builds on the main thread. */
 const PREBUILD_TIMEOUT_MS = 5000;
 
-/** Builds this look's geometry off the main thread unless it's cached already, and Wireframe's lines of it. Never rejects. */
+/** Builds this look's geometry off the main thread unless it's cached already, and what a chase design makes of it. Never rejects. */
 export function prebuildBunny(outfit: string | null | undefined, loadout: CosmeticLoadout, glow = false): Promise<void> {
-  const body = prebuildBody(outfit, loadout, glow), item = finishStyle(loadout.finish).kind === "wire", gloves = !!gloveStyle(loadout.glove).wire;
-  if (!item && !gloves) return body;
+  const body = prebuildBody(outfit, loadout, glow), finish = finishStyle(loadout.finish).kind, item = finish === "wire", gloves = !!gloveStyle(loadout.glove).wire;
+  const parts = [...wireNeeds({ item, handle: item && !hiltSkin(loadout.hilt), gloves }), ...(finish === "rgb" || finish === "relief" ? [bladePart(finish)] : [])];
+  if (!parts.length) return body;
   try {
-    const lines = prepareModels([{ model: `bunny:${bunnyParts(outfit, loadout).key}`, parts: wireNeeds({ item, handle: item && !hiltSkin(loadout.hilt), gloves }) }]);
+    const lines = prepareModels([{ model: `bunny:${bunnyParts(outfit, loadout).key}`, parts }]);
     return lines ? Promise.all([body, lines]).then(() => {}) : body;
   } catch {
     return body;

@@ -1,6 +1,7 @@
 import { dressedGunGeometry, dressedGunKey, flatGunGeometry, hasDressedGun } from "../../viewmodel/guns/meshes";
 import { camoStyle } from "../../camo";
 import { atOnce, prepare } from "../../viewmodel/chase/prepared";
+import { bladePart, dressedBody, type BladeDesign } from "../../viewmodel/chase/tp-blade";
 import { WireShell, wireNeeds, type WireParts } from "../../viewmodel/chase/wire";
 import { prebuildGun } from "./prebuild";
 import { PlayerGlowShell } from "../glow";
@@ -49,6 +50,7 @@ import { concat, EAR, EAR_DOWN, invert34, KNIFE_BONE, KNIFE_PART_BONES, knifePar
 import { PartPoser } from "../../viewmodel/knives/tp-parts";
 import { TpInspect, type TpBones } from "../../viewmodel/inspects/third";
 import { TP_CARROT } from "../../viewmodel/knives/ctx";
+import { carrot } from "../../viewmodel/knives/carrot";
 import { gloveStyle, hiltSkin, HAIR_DEFAULT, HAIR_LENGTH, type CosmeticLoadout } from "../../loadout";
 import { applyLoadoutUniforms, cosmeticsStill, FINISH_CODE, NO_LOOK, sameLook, type MaterialLook } from "../../viewmodel/finishes/shader";
 import { advanceCapybara, advancePonytail, capybaraMotion, advancePropeller, ponytailMotion } from "../hat-fx";
@@ -770,9 +772,10 @@ export class BunnyModel implements PlayerModelImpl {
   }
 
   /**
-   * Wireframe in the world: a solid bunny's knife, gloves and gun as lines (viewmodel/chase/wire.ts), never the bunny or
-   * its clothes, and hidden behind walls like the rest of it. Ghosts, silhouettes and plain bodies have none. At most
-   * two draws for it, one on each skeleton, less the solid gun's.
+   * The chase designs in the world, on solid bunnies only (ghosts, silhouettes and plain bodies have none). RGB and Cubes:
+   * the blade is part of the body (viewmodel/chase/tp-blade.ts; the gun's: tp.ts). Wireframe: knife, gloves and gun as
+   * lines (viewmodel/chase/wire.ts), never the bunny or its clothes, and hidden behind walls like the rest of it: at most
+   * two draws more, one on each skeleton, less the solid gun's.
    */
   private dressWire(): void {
     this.wiring = null;
@@ -780,11 +783,14 @@ export class BunnyModel implements PlayerModelImpl {
     const knife = solid && this.look.finish === FINISH_CODE.wire;
     const on: WireParts = { item: knife, handle: knife && !hiltSkin(l?.hilt), gloves: solid && !!gloveStyle(l?.glove).wire };
     const gun = solid && !!this.gun && camoStyle(l?.camo)?.kind === "wire", waits: (Promise<void> | null)[] = [];
+    const design: BladeDesign | null = !solid ? null : this.look.finish === FINISH_CODE.rgb ? "rgb" : this.look.finish === FINISH_CODE.relief ? "relief" : null;
+    if (design) waits.push(prepare(this.whole, [bladePart(design)]));
+    const body = design ? dressedBody(this.whole, design, this.knife ?? carrot) : this.whole;
     if (on.item || on.gloves) {
       this.wire ??= new WireShell(this.yawG, this.skeleton, "bunny", this.uniforms);
       waits.push(prepare(this.whole, wireNeeds(on)));
     }
-    this.mesh.geometry = this.wire?.dress(this.whole, on, !!this.gun) ?? this.whole;
+    this.mesh.geometry = this.wire?.dress(this.whole, on, !!this.gun, body) ?? body;
     if (gun && !this.gunWire) {
       const silencer = new THREE.Group();
       this.yawG.add(silencer);

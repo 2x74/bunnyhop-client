@@ -94,8 +94,9 @@ export const FINISH_LOD = typeof g.matchMedia === "function" && g.matchMedia("(p
 
 export function lookDefines(l: MaterialLook): Record<string, number> {
   const d: Record<string, number> = {};
-  // (Wireframe is lines, chase/wire.ts: no program of its own. A blade without its lines yet is the plain knife.)
-  if (l.finish > 0 && l.finish !== FINISH_CODE.wire) d.FINISH = l.finish;
+  // (Wireframe is lines, chase/wire.ts, and on a bunny RGB and Cubes are geometry, chase/tp-blade.ts: no program of
+  // their own. While those are being made the blade is the plain knife's.)
+  if (l.finish > 0 && l.finish !== FINISH_CODE.wire && (l.detail || l.finish < FINISH_CODE.rgb)) d.FINISH = l.finish;
   if (l.glove || l.detail) d.GLOVE = 1;
   if (l.detail) d.VM_DETAIL = 1;
   if (l.hilt) d.HILT = 1;
@@ -271,9 +272,11 @@ const FIN_HALF: Record<string, readonly [number, number]> = {
   "knife-brush": [4.2, 4.2],
 };
 
+/** Those of a broad blade, by the knife's cosmetic id. */
+export const finHalf = (knife: string | null | undefined): readonly [number, number] | null => (knife && FIN_HALF[knife]) || null;
 /** Which knife the finish lies on (its cosmetic id). */
 export function setFinishShape(u: PlayerUniforms, knife: string | null | undefined): void {
-  const h = (knife && FIN_HALF[knife]) || null;
+  const h = finHalf(knife);
   u.uFinHalf.value.set(h ? h[0] : 0, h ? h[1] : 0);
 }
 
@@ -1064,12 +1067,7 @@ uniform mat3 uChBlade;
 #if FINISH == 38
 vec4 chEdge, chEdgePx;
 void chWidths() {
-#ifdef VM_DETAIL
   chEdge = vEdge;
-#else
-  // Third person: the bunny's mesh carries no edgeDist. The blade's outline, from the finish's own coordinates.
-  chEdge = vec4((1.0 - abs(clamp(vFin.y, -1.0, 1.0))) * finRad(clamp(vFin.x, 0.0, 1.0)) + 0.02, 50.0, 50.0, 50.0);
-#endif
   chEdgePx = chPerPx(chEdge);
 }
 #elif defined(CHASE_FLOOR)
@@ -1080,17 +1078,9 @@ void chWidths() {}
 highp vec3 chQ, chQN;
 highp float chQPx;
 void chWidths() {
-#ifdef VM_DETAIL
   chQ = uChBlade * vChP;
   highp vec3 a = dFdx(chQ), b = dFdy(chQ);
   chQN = cross(a, b);
-#else
-  // Third person: a few pixels wide, so the finish's coordinates do, looking straight in.
-  float u = clamp(vFin.x, 0.0, 1.0);
-  chQ = vec3(2.3 + u * 8.9, clamp(vFin.y, -1.0, 1.0) * finRad(u), 0.0);
-  highp vec3 a = dFdx(chQ), b = dFdy(chQ);
-  chQN = vec3(0.0, 0.0, 1.0);
-#endif
   chQPx = length(abs(a) + abs(b)) * 0.7;
 }
 #endif
@@ -1111,13 +1101,9 @@ vec3 chaseBlade(float u, float v, vec2 P, vec3 n, vec3 V, vec3 L, vec3 ambient, 
   vec3 steel = mix(vec3(0.06, 0.066, 0.08), vec3(0.40, 0.45, 0.53), smoothstep(-0.35, 0.65, R.y + 0.25 * R.x));
   return mix(${REL_C[0]} * 1.6, steel, bare) * lightOn + vec3(0.9, 0.95, 1.0) * (pow(rl, 20.0) * mix(0.10, 0.5, bare) * key + pow(1.0 - nv, 4.0) * mix(0.08, 0.2, bare));
 #else
-  // The flat version: phones and Potato, and every blade seen from outside.
-#ifdef VM_DETAIL
+  // The flat version: phones and Potato. (On a bunny the blade is geometry, chase/tp-blade.ts.)
   vec3 V3 = uChBlade * -normalize(vChV), Lb = uChBlade * vChL;
   vec3 N3 = chQN * (dot(chQN, V3) > 0.0 ? -1.0 : 1.0);
-#else
-  vec3 N3 = chQN, V3 = vec3(0.0, 0.0, -1.0), Lb = vec3(0.4, 0.5, 0.75);
-#endif
   vec3 an = abs(N3), sg = sign(N3);
   vec3 rl3 = an.z >= an.x && an.z >= an.y ? chRelief(chQ.xy, vec3(V3.xy, V3.z * sg.z), vec3(Lb.xy, Lb.z * sg.z), chQPx, ${REL_S})
            : an.y >= an.x ? chRelief(chQ.xz, vec3(V3.xz, V3.y * sg.y), vec3(Lb.xz, Lb.y * sg.y), chQPx, ${REL_S})
