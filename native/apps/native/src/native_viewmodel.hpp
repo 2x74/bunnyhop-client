@@ -235,7 +235,10 @@ class NativeViewmodel {
     }
 
     std::array<std::array<float, 3>, 2> previewTrail{{{1, .761f, .239f}, {1, .761f, .239f}}};
-    bool previewTrailVisible = true;
+    bool previewTrailVisible = true, previewDust = false;
+    native_render::TrailShapes previewShapes;
+    std::string dustTrailId;
+    native_render::TrailDust dust;
     std::vector<std::string> actorNames;
     std::vector<int> actorParents;
     std::vector<float> actorBind;
@@ -1537,13 +1540,15 @@ public:
     )
         : gl(g)
         , modelData(native_vm::ModelData::load(assetRoot))
-        , metadata(modelData->metadata) {
+        , metadata(modelData->metadata)
+        , dust(metadata.at("designs").at("diamond").at("dust")) {
         const auto &designs = metadata.at("designs");
         designClock = {designs.at("still").get<double>(), designs.at("period").get<double>()};
         rgbCamo = designs.at("rgb").at("camo");
         rgbFinish = designs.at("rgb").at("finish");
         cubesCamo = designs.at("relief").at("camo");
         cubesFinish = designs.at("relief").at("finish");
+        dustTrailId = designs.at("diamond").at("dust").at("id");
         chainAway = designs.at("diamond").at("away");
         diamondCamo = designs.at("diamond").at("camo");
         diamondFinish = designs.at("diamond").at("finish");
@@ -1829,7 +1834,9 @@ public:
         }
     }
 
-    const nlohmann::json &dust_settings() const { return metadata.at("designs").at("diamond").at("dust"); }
+    std::optional<native_render::TrailDust> dust_settings(const std::string &id) const {
+        return id == dustTrailId ? std::optional(dust) : std::nullopt;
+    }
 
     std::array<std::array<float, 3>, 2> cosmetic_colors(const std::string &id) const {
         std::array<std::array<float, 3>, 2> out{{{1, .761f, .239f}, {1, .761f, .239f}}};
@@ -1861,6 +1868,7 @@ public:
 
     void trail_cosmetics(const std::string &id) {
         previewTrailVisible = id != "trail-none";
+        previewDust = id == dustTrailId;
         previewTrail = cosmetic_colors(id);
     }
 
@@ -2162,19 +2170,33 @@ public:
             gunFx->clear();
             constexpr unsigned segments = 64;
             constexpr float radius = 28;
+            constexpr unsigned trail_segments = 48;
+            std::array<native_render::Vec3, trail_segments + 1> path;
             for (unsigned segment = 0; segment < segments; ++segment) {
                 const float from = float(segment) * float(native::radians) * 360 / segments;
                 const float to = float(segment + 1) * float(native::radians) * 360 / segments;
                 const native_render::Vec3 a = {std::cos(from) * radius, std::sin(from) * radius, .5f};
                 const native_render::Vec3 b = {std::cos(to) * radius, std::sin(to) * radius, .5f};
                 gunFx->ribbon(a, b, .6f, {.55f, .6f, .7f, .3f}, eye);
-                if (kind == "ghost" && previewTrailVisible && segment < 48) {
-                    const float fraction = float(segment) / 48;
+                if (kind == "ghost" && previewTrailVisible && segment < trail_segments) {
+                    if (previewDust) {
+                        path[segment] = {a[0], a[1], 6};
+                        path[segment + 1] = {b[0], b[1], 6};
+                        continue;
+                    }
+                    const float fraction = float(segment) / trail_segments;
                     auto head = a, tail = b;
                     head[2] = tail[2] = 6;
                     const auto color = native_render::trail_color(previewTrail, fraction, .55f, 200);
                     gunFx->ribbon(head, tail, 2.5f * (.15f + .85f * fraction), color, eye);
                 }
+            }
+            if (kind == "ghost" && previewTrailVisible && previewDust) {
+                const auto emit = [this](const native_render::TrailQuad &quad) {
+                    gunFx->quad(quad.corners, {quad.color[0], quad.color[1], quad.color[2], 1}, 0, quad.alpha);
+                };
+                const native_render::TrailShapes::Colors colors{previewTrail[0], previewTrail[1]};
+                previewShapes.build(native_render::TrailShape::ribbon, path, eye, colors, .55f, 2.5f, 0, emit, &dust);
             }
             gunFx->draw(projection, eye);
         } else {

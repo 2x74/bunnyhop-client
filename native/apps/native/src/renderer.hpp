@@ -2219,9 +2219,7 @@ public:
         if (viewmodel) {
             viewmodel->ghost_cosmetics(ghostId);
             trailColors = viewmodel->cosmetic_colors(trailId);
-            const auto &dust = viewmodel->dust_settings();
-            if (dust.at("id") == trailId) trailDust.emplace(dust);
-            else trailDust.reset();
+            trailDust = viewmodel->dust_settings(trailId);
             ghostRouteColor = viewmodel->cosmetic_colors(ghostId)[0];
         }
     }
