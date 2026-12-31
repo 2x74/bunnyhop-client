@@ -116,6 +116,14 @@ void test_new_switches() {
     const auto before = chosen;
     native::migrate_new_switches(chosen);
     assert(chosen == before);
+    // One level used to cover the menus, the timer and medals: a player who turned that down keeps quiet menus.
+    assert(defaults["audioMoves"] == "old" && defaults["audioSounds"] == "new" && defaults["audioSplits"] == true);
+    native::Json quiet = {{"uiVolume", .2}, {"muteUi", true}};
+    native::migrate_menu_volume(quiet);
+    assert(quiet["audioMenus"].get<double>() < defaults["audioMenus"].get<double>() && quiet["audioMuteMenus"] == true);
+    const auto menus_once = quiet;
+    native::migrate_menu_volume(quiet);
+    assert(quiet == menus_once);
     for (const double seconds : {2., 61., 3.5})
         rejects([&] { native::patch_settings(defaults, {{"hudChatSecs", seconds}}); });
 }

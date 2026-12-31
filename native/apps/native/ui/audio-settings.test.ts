@@ -22,8 +22,9 @@ test("announcer and granular channel settings validate atomically", () => {
 test("the website's audio settings are the native buses, mutes and announcer", () => {
   const prefs = clone(DEFAULT_PREFS);
   Object.assign(prefs.audio, { sfx: 0.3, ambience: 0.4, classic: true, perfectTick: true, muteInBackground: false });
+  Object.assign(prefs.audio, { moves: "new", sounds: "old", menus: 0.15, splits: false });
   prefs.audio.map = 0.25;
-  prefs.audio.mute = { sfx: true, ui: true, ambience: true, music: true, map: true };
+  prefs.audio.mute = { sfx: true, ui: true, menus: true, ambience: true, music: true, map: true };
   prefs.audio.announcer = { ...prefs.audio.announcer, enabled: true, highSpeedThreshold: 3200 };
   const native = nativeView(prefs, hostSettings());
   expect(native).toMatchObject({
@@ -35,6 +36,11 @@ test("the website's audio settings are the native buses, mutes and announcer", (
     perfectTick: true,
     muteSfx: true,
     muteUi: true,
+    audioMoves: "new",
+    audioSounds: "old",
+    audioMenus: 0.15,
+    audioMuteMenus: true,
+    audioSplits: false,
     muteAmbience: true,
     muteMusic: true,
     muteInBackground: false,

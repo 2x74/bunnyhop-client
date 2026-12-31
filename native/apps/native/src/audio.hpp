@@ -155,7 +155,7 @@ class Audio {
     std::array<Voice, 48> voices{};
     SDL_AudioStream *stream = nullptr;
     MapAudioMixer *map_mixer = nullptr;
-    float volume = .65f, sfx_volume = 1, ui_volume = 1, music_volume = 1, ambience_volume = 1;
+    float volume = .65f, sfx_volume = 1, ui_volume = 1, menus_volume = 1, music_volume = 1, ambience_volume = 1;
 
     // Key sounds and the perfect jump sound (key_sounds.hpp): their own levels under the master volume.
     struct KeySoundPrefs {
@@ -172,7 +172,7 @@ class Audio {
 
     PerfectStreak perfect_streak;
     SpeedNotes speed_notes;
-    bool speed_notes_enabled = false;
+    bool speed_notes_enabled = false, split_sounds_enabled = true;
     bool footsteps_enabled = true, weapon_sounds_enabled = true, wind_enabled = true, others_enabled = true,
          ghosts_enabled = true;
     std::array<float, 3> listener_position{};
@@ -228,9 +228,13 @@ class Audio {
     bool away_muted() const { return (hidden && mute_background) || (!focused && mute_unfocused); }
 
     float bus_volume(int bus) const {
-        if (bus == 1) return ui_volume;
-        if (bus == 2) return ambience_volume;
-        if (bus == 3) return 1;
+        switch (AudioBus(bus)) {
+            case AudioBus::ui: return ui_volume;
+            case AudioBus::menus: return menus_volume;
+            case AudioBus::ambience: return ambience_volume;
+            case AudioBus::feedback: return 1;
+            case AudioBus::sfx: break;
+        }
         return sfx_volume;
     }
 
@@ -255,7 +259,7 @@ class Audio {
             const auto found = classic_bank.find(id);
             if (found != classic_bank.end() && !found->second.empty()) return &found->second;
         }
-        if (!sound_sets.old()) {
+        if (!sound_sets.old(id)) {
             const auto found = new_sounds.find(id);
             if (found != new_sounds.end()) return &found->second;
         }
@@ -674,6 +678,7 @@ public:
             volume = away_muted() ? 0 : master_volume;
             sfx_volume = p.value("muteSfx", false) ? 0 : p.value("sfxVolume", 1.f);
             ui_volume = p.value("muteUi", false) ? 0 : p.value("uiVolume", 1.f);
+            menus_volume = p.value("audioMuteMenus", false) ? 0 : p.value("audioMenus", 1.f);
             ambience_volume = p.value("muteAmbience", false) ? 0 : p.value("ambienceVolume", 1.f);
             music_volume = p.value("muteMusic", false) ? 0 : p.value("musicVolume", 1.f);
             footsteps_enabled = p.value("footsteps", true);
@@ -694,7 +699,10 @@ public:
                     p.value("audioPerfectSoundStreak", true),
                     p.value("audioPerfectSoundLength", std::string("long")) != "short"
             };
-            sound_sets.use_old(p.value("audioSounds", std::string("new")) == "old");
+            sound_sets.use_old(SoundPart::moves, p.value("audioMoves", std::string("old")) != "new");
+            sound_sets.use_old(SoundPart::rest, p.value("audioSounds", std::string("new")) == "old");
+            movement.light = !sound_sets.old(SoundPart::moves);
+            split_sounds_enabled = p.value("audioSplits", true);
             speed_notes_enabled = p.value("audioSpeedNotes", false);
             announcer_prefs = p.value("announcer", default_announcer());
             movement.footsteps = footsteps_enabled;
@@ -838,7 +846,7 @@ public:
         if (!enabled_ || level <= 0 || !std::isfinite(rate)) return;
         const auto *found = bank_for(id);
         if (!found || found->empty()) return;
-        constexpr int feedback_bus = 3;
+        constexpr int feedback_bus = int(AudioBus::feedback);
         const float cue_gain = cue_mix.find(id).gain;
         Lock lock(stream);
         Voice &voice = voice_for(id, layered_voices);
@@ -907,6 +915,7 @@ public:
         static const char *surfaces[] = {"concrete", "metal", "wood", "grass", "tile", "water"};
         s.movement.footsteps = footsteps_enabled;
         s.movement.classic = movement.classic;
+        s.movement.light = movement.light;
         s.movement.tick(
                 p,
                 std::clamp(dt, 0., .1),
@@ -1028,7 +1037,7 @@ public:
             );
         }
         if (run.update_flags & 1) play("start_beep");
-        if (run.update_flags & 16) play(split_cue(split_delta));
+        if ((run.update_flags & 16) && split_sounds_enabled) play(split_cue(split_delta));
         if (run.update_flags & 2) {
             duck_music(.3f, 1.2);
             if (!card_plays_finish) play("finish");

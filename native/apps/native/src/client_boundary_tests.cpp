@@ -100,6 +100,20 @@ void chained_hops_sound_as_one() {
     // A landing that stays has its footstep once no jump can follow, and the next jump is an ordinary one.
     const Heard stays = {"land_soft 0.649", "step_wood 0.250", "jump 0.800"};
     assert(fly({falling, landed, standing, standing, standing, jumped}, tick_seconds) == stays);
+    // The Old sounds never lighten a hop: the landing with its footstep and the jump, each at full level.
+    movement.light = false;
+    const Heard old_hop = {"land_soft 0.649", "step_wood 0.250", "jump 0.800"};
+    assert(fly({falling, landed, jumped}, tick_seconds) == old_hop);
+    assert(fly({falling, landed, standing, jumped}, tick_seconds) == old_hop);
+    assert(fly({falling, landed, standing, standing, standing, jumped}, tick_seconds) == old_hop);
+    // Both in one update: 0.7 of the landing, no footstep, and a jump at 0.55.
+    BhState both = jumped;
+    both.events = 6;
+    const Heard one_update = {"land_soft 0.454", "jump 0.550"};
+    assert(fly({falling, both}, tick_seconds) == one_update);
+    movement.light = true;
+    const Heard new_one_update = {"land_soft 0.454", "jump 0.700"};
+    assert(fly({falling, both}, tick_seconds) == new_one_update);
 }
 
 int main() {

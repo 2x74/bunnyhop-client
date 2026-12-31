@@ -15,6 +15,8 @@ class MovementAudio {
     static constexpr double chain_jump_gain = .7;
     static constexpr double chain_land_gain = .7;
     static constexpr double landed_step_gain = .25;
+    // The jump of a hop whose landing came in the same update, with the Old sounds.
+    static constexpr double old_landed_jump_gain = .55;
 
     BhState previous{};
     bool first = true, in_water = false;
@@ -26,6 +28,9 @@ class MovementAudio {
 
 public:
     bool classic = false, footsteps = true;
+    // Whether a chained hop plays lighter (the New sounds). The Old ones play it as they did before 0.1.0: the landing,
+    // its footstep and the jump, each at full level.
+    bool light = true;
 
     void reset() {
         first = true;
@@ -82,8 +87,11 @@ public:
             } else {
                 // The landing starts now, whatever comes next: a jump on this update or the next ones turns it down.
                 play("land_soft", std::clamp(.22 + fall / 700, .2, .75) * (jumped ? chain_land_gain : 1), 1.);
-                since_land = 0;
-                held_step = jumped ? std::string() : step;
+                if (light) {
+                    since_land = 0;
+                    held_step = jumped ? std::string() : step;
+                } else if (!jumped)
+                    play(step, landed_step_gain, 1.);
             }
             step_timer = .28;
         }
@@ -91,11 +99,12 @@ public:
             if (classic) {
                 if (!landed) play("step_" + surface, .3, 1.);
             } else {
-                if (chained) {
+                if (chained && light) {
                     soften("land_soft", chain_land_gain);
                     held_step.clear();
                 }
-                play("jump", landed || chained ? chain_jump_gain : .8, 1.);
+                const double chained_gain = light ? chain_jump_gain : old_landed_jump_gain;
+                play("jump", landed || (chained && light) ? chained_gain : .8, 1.);
             }
         }
         // No chained jump can come any more: the landing's footstep.

@@ -155,8 +155,13 @@ inline Json default_settings() {
             {"muteInBackground", true},
             {"audioMuteUnfocused", false},
             {"classicSounds", false},
-            // Which game sounds play: "new" or "old" (sound_sets.hpp).
+            // Which game sounds play, "new" or "old" (sound_sets.hpp): menus and runs, and jumps and landings.
             {"audioSounds", "new"},
+            {"audioMoves", "old"},
+            // The menus' own sounds, and the sound at a stage or checkpoint.
+            {"audioMenus", .4},
+            {"audioMuteMenus", false},
+            {"audioSplits", true},
             {"audioSpeedNotes", false},
             {"perfectTick", false},
             {"showHopFx", true},
@@ -461,6 +466,10 @@ inline Json hud_capabilities() {
              "audioPerfectSoundStreak",
              "audioPerfectSoundLength",
              "audioSounds",
+             "audioMoves",
+             "audioMenus",
+             "audioMuteMenus",
+             "audioSplits",
              "audioMuteUnfocused",
              "practiceShowKeys",
              "hudNetGraph",
@@ -649,9 +658,9 @@ inline Json patch_settings(const Json &current, const Json &patch, bool switch_l
             if (!v.is_string() || (v != "tricks" && v != "quiet"))
                 throw std::runtime_error("Inspect style must be tricks or quiet");
         } else if (key == "audioKeySoundsSet" || key == "audioKeySoundsKeys" || key == "audioPerfectSoundSet"
-                   || key == "audioPerfectSoundLength" || key == "audioSounds") {
+                   || key == "audioPerfectSoundLength" || key == "audioSounds" || key == "audioMoves") {
             const auto choices = key == "audioKeySoundsSet"    ? std::set<std::string>{"thock", "click", "wood", "blip"}
-                                 : key == "audioSounds"        ? std::set<std::string>{"new", "old"}
+                                 : key == "audioSounds" || key == "audioMoves" ? std::set<std::string>{"new", "old"}
                                  : key == "audioKeySoundsKeys" ? std::set<std::string>{"strafe", "movement"}
                                  : key == "audioPerfectSoundSet"
                                          ? std::set<std::string>{"ping", "marimba", "chime", "pop"}
@@ -745,7 +754,7 @@ inline Json patch_settings(const Json &current, const Json &patch, bool switch_l
                 throw std::runtime_error("Crosshair dimensions must be 0–40");
             if (key == "crosshairThickness" && (n < .5 || n > 10))
                 throw std::runtime_error("Crosshair thickness must be .5–10");
-            if ((key == "volume" || key == "sfxVolume" || key == "musicVolume" || key == "uiVolume"
+            if ((key == "volume" || key == "sfxVolume" || key == "musicVolume" || key == "uiVolume" || key == "audioMenus"
                  || key == "ambienceVolume" || key == "mapVolume" || key == "voiceVolume" || key == "crosshairAlpha"
                  || key == "ghostOpacity" || key == "audioKeySoundsVolume" || key == "audioPerfectSoundVolume")
                 && (n < 0 || n > 1))
@@ -884,6 +893,18 @@ inline void migrate_new_switches(Json &saved) {
     if (!saved.contains("practiceShowKeys")) saved["practiceShowKeys"] = false;
 }
 
+// v0.9.12 gave the menus their own volume; they played at Interface before. A player who set that, muted it or picked the
+// Old sounds keeps their menus as loud as they were; everyone else gets the new, lower default (web migrateAudio).
+inline void migrate_menu_volume(Json &saved) {
+    if (saved.contains("audioMenus")) return;
+    constexpr double interface_default = .6;
+    const auto level = saved.find("uiVolume");
+    const bool old_sounds = saved.value("audioSounds", Json()) == "old";
+    if (level != saved.end() && level->is_number() && (level->get<double>() != interface_default || old_sounds))
+        saved["audioMenus"] = *level;
+    if (saved.value("muteUi", Json()) == true) saved["audioMuteMenus"] = true;
+}
+
 inline Json load_settings(const std::filesystem::path &file) {
     auto out = default_settings();
     if (!std::filesystem::exists(file)) return out;
@@ -921,6 +942,7 @@ inline Json load_settings(const std::filesystem::path &file) {
     keep_saved_display(saved);
     migrate_viewmodel(saved);
     migrate_new_switches(saved);
+    migrate_menu_volume(saved);
     bool backed_up = false;
     for (auto entry = saved.begin(); entry != saved.end(); ++entry) {
         if (entry.key() == "binds" && entry->is_object()) {
