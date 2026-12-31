@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
+import { playerMaterials } from "./export-player-materials";
 import { shellShaders } from "./export-shells";
 import { designMetadata, metalMarks, metals } from "./export-designs";
 import { GLOVE_STYLE_IDS } from "../../web/src/loadout";
@@ -18,6 +19,13 @@ test("the packaged designs match the website (run bun run models after a sync)",
     expect(models.meshes["fpgun:" + id].extras.edgeDist).toBeNumber();
     expect(models.meshes["tpgun:" + id + ":rgb"].indices).toBeGreaterThan(0);
     if (silencer) expect(models.meshes["tpsilencer:" + id + ":rgb"].indices).toBeGreaterThan(0);
+  }
+});
+
+test("all shipped player shaders match the current website export", async () => {
+  for (const [name, source] of await playerMaterials()) {
+    const packaged = readFileSync(resolve(assets, name), "utf8");
+    expect(packaged === source, "Run bun run models to refresh " + name).toBe(true);
   }
 });
 
