@@ -2,6 +2,7 @@
 #include "diagnostics_report.hpp"
 #include "display_defaults.hpp"
 #include "frame_diagnostics.hpp"
+#include "frame_log.hpp"
 #include "frame_pacing.hpp"
 #include "gl_error_check.hpp"
 #include "json_file_writer.hpp"
@@ -29,6 +30,67 @@ constexpr uint64_t ms = 1'000'000;
 
 bool close(double a, double b) {
     return std::abs(a - b) < 1e-6;
+}
+
+std::vector<std::string> log_lines;
+
+void collect_frame(std::string_view line) {
+    log_lines.emplace_back(line);
+}
+
+void test_longest_frame_keeps_matching_phases_and_events() {
+    native::FrameDiagnostics frames;
+    native::FrameLog log(collect_frame);
+    log_lines.clear();
+    log.close_frame(frames, 0, false);
+    frames.start_frame(0, false);
+    log.start_run();
+    log.changed = {true, true, false, true, false};
+    frames.mark(native::FrameDiagnostics::kPump, 2 * ms);
+    log.event(ms, 2 * ms);
+    log.event(ms, 7 * ms);
+    log.event(8 * ms, 9 * ms);
+    frames.mark(native::FrameDiagnostics::kRender, 52 * ms);
+    log.close_frame(frames, 54 * ms, true);
+    for (uint64_t start = 54; start < 1254; start += 30) {
+        frames.start_frame(start * ms, true);
+        log.changed.focus = true;
+        log.event(ms, 99 * ms);
+        frames.mark(native::FrameDiagnostics::kSwap, (start + 30) * ms);
+        log.close_frame(frames, (start + 30) * ms, start < 1224);
+    }
+    assert(log_lines.size() == 1);
+    const auto &line = log_lines.front();
+    assert(line.find("(run) #1 ms=54.000 phase=render eventAgeMs=6.000 pump=2.000") != std::string::npos);
+    assert(line.find("render=50.000 swap=0.000") != std::string::npos);
+    assert(line.find("other=2.000 captureChange=1 pauseChange=1 focusChange=0 mapLoad=1 presentationChange=0")
+           != std::string::npos);
+}
+
+void test_frame_log_restart_and_exit() {
+    native::FrameDiagnostics frames;
+    native::FrameLog log(collect_frame, true);
+    log_lines.clear();
+    frames.start_frame(ms, false);
+    log.close_frame(frames, 1001 * ms, false);
+    assert(log_lines.size() == 1 && log_lines[0].find("(budget)") != std::string::npos);
+    frames.start_frame(1001 * ms, false);
+    log.start_run();
+    log.changed.presentation = true;
+    log.close_frame(frames, 1021 * ms, true);
+    frames.start_frame(1021 * ms, false);
+    log.start_run();
+    log.event(0, ms);
+    log.event(2 * ms, ms);
+    log.close_frame(frames, 1023 * ms, true);
+    log.finish();
+    assert(log_lines.size() == 5);
+    assert(log_lines[1].find("(run) #2 ms=20.000") != std::string::npos);
+    assert(log_lines[1].find("presentationChange=1") != std::string::npos);
+    assert(log_lines[2].find("(run) #3 ms=2.000 phase=other eventAgeMs=none") != std::string::npos);
+    assert(log_lines[2].find("presentationChange=0") != std::string::npos);
+    assert(log_lines[3].find("(outside-run) #1") != std::string::npos);
+    assert(log_lines[4].find("(budget) #2") != std::string::npos);
 }
 
 // 100 frames of 10 ms (pump 1, simulation 2, render 3, swap 4) and one 80 ms stall in render.
@@ -170,18 +232,22 @@ void test_an_idle_window_keeps_its_picture() {
         return redraw.due(view, now += 10 * ms);
     };
     assert(due() && due());
-    // A menu over all of it: nothing to see, except once a second and when something reads the frame.
+    // An opaque menu only needs the picture when something reads it or the window changes size.
     view.covered = true;
     assert(!due() && !due());
     view.wanted = true;
     assert(due());
     view.wanted = false;
     assert(!due());
-    now += second;
+    now += 60 * second;
+    assert(!due());
+    view.height = 600;
     assert(due() && !due());
     // Uncovered, the next frame is drawn even if nothing moves.
     view.covered = false;
     view.moving = false;
+    assert(due() && !due());
+    now += second;
     assert(due() && !due());
     redraw.exposed();
     assert(due() && !due());
@@ -190,7 +256,14 @@ void test_an_idle_window_keeps_its_picture() {
     view.moving = true;
     assert(due() && due());
     view.on_screen = false;
+    now += 60 * second;
     assert(!due());
+    view.wanted = true;
+    assert(due());
+    view.wanted = false;
+    assert(!due());
+    view.on_screen = true;
+    assert(due());
 }
 
 void test_gl_errors_are_checked_once_per_interval() {
@@ -427,6 +500,8 @@ void test_settings_replace_has_no_missing_destination() {
 
 int main() {
     test_frame_phases_and_stalls();
+    test_longest_frame_keeps_matching_phases_and_events();
+    test_frame_log_restart_and_exit();
     test_game_cap_uses_precise_sleep_only_while_playing();
     test_the_loop_slows_down_behind_the_menu_and_in_the_background();
     test_an_idle_window_keeps_its_picture();

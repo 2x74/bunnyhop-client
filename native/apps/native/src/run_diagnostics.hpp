@@ -98,6 +98,8 @@ public:
         platform_ = std::move(platform);
     }
 
+    bool running() const { return running_; }
+
     void reset() { running_ = false; }
 
     void start(uint64_t now, const TimedInput &queue, bool timed) {

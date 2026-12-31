@@ -24,12 +24,12 @@ public:
     void exposed() { stale_ = true; }
 
     bool due(const View &view, uint64_t now_ns) {
-        // Settings changed behind the menu show up, and nothing that expects a frame now and then waits for ever.
+        // Refresh a visible still for settings changes. A hidden window redraws as soon as it comes back.
         constexpr uint64_t longest_pause_ns = 1'000'000'000;
         const bool resized = view.width != width_ || view.height != height_;
         const bool seen = view.on_screen && !view.covered;
         const bool draw =
-                view.wanted || resized || now_ns - drawn_ns_ >= longest_pause_ns || (seen && (view.moving || stale_));
+                view.wanted || resized || (seen && (view.moving || stale_ || now_ns - drawn_ns_ >= longest_pause_ns));
         if (draw) {
             width_ = view.width;
             height_ = view.height;
