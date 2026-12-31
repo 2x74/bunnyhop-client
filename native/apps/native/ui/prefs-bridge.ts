@@ -254,10 +254,17 @@ const nativeLayout: Mapping = {
   },
 };
 
-/** Once the host takes the website's layout model it gets the whole layout, places included. */
+/**
+ * Once the host takes the website's layout model it gets the whole layout, places included, of the elements it has: it
+ * refuses a layout with one it doesn't (the TAS tools), and the change with it.
+ */
 const webLayout: Mapping = {
   keys: ["hudLayoutWeb"],
-  toNative: (p) => ({ hudLayoutWeb: JSON.parse(JSON.stringify(p.hud.layout)) }),
+  toNative: (p, host) => {
+    const elements = (host.hudLayoutWeb ?? {}) as object;
+    const known = Object.entries(p.hud.layout).filter(([id]) => id in elements);
+    return { hudLayoutWeb: JSON.parse(JSON.stringify(Object.fromEntries(known))) };
+  },
   toPrefs: (p, host) => {
     const layout = host.hudLayoutWeb;
     if (!layout || typeof layout !== "object") return;

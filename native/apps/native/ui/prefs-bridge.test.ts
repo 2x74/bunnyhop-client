@@ -141,6 +141,19 @@ test("keys the native client can't read never reach the host", () => {
   });
 });
 
+test("a layout change goes without the elements the game doesn't have, which would have it refused", () => {
+  const before = clone(DEFAULT_PREFS);
+  const after = clone(DEFAULT_PREFS);
+  after.hud.layout.timer.y = -0.3;
+  const { items, timer } = DEFAULT_PREFS.hud.layout;
+  const game = host({ hudLayoutWeb: { items, timer } });
+  state.settingsKeys = [...Object.keys(state.settings), "hudLayoutWeb"];
+  expect(before.hud.layout.tas).toBeDefined();
+  expect(patchBetween(nativeView(before, game), nativeView(after, game))).toEqual({
+    hudLayoutWeb: { items, timer: { ...timer, y: -0.3 } },
+  });
+});
+
 test("a host without a website key gets no patch for it, and its rows wait", () => {
   const after: Prefs = clone(DEFAULT_PREFS);
   after.hud.keys.opacity = 0.5;
