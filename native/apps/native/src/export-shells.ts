@@ -178,12 +178,23 @@ export function shellShaders() {
   lineProgram.vertex = lineProgram.vertex.replace(skin, "if (w.x == 1.0) q = getBoneMatrix(b.x) * q; else " + skin);
   const gun = blockMaterial("gun"),
     knife = blockMaterial("knife");
+  // A uniform-dependent loop exit made the Radeon driver stall the first time the fingers moved.
+  // Keep the site's bound and mask each contact instead. With zero contacts room stays at H.
+  const blockProgram = shader(gun, boxes);
+  for (const [before, after] of [
+    ["if (uBkHands > 0) {", "{"],
+    ["if (i >= uBkHands) break;", ""],
+    ["if (r2 > 0.0", "if (i < uBkHands && r2 > 0.0"],
+  ]) {
+    if (!blockProgram.vertex.includes(before)) throw new Error("Missing block clearance expression " + before);
+    blockProgram.vertex = blockProgram.vertex.replace(before, after);
+  }
   return {
     stone: shader(stones.material, ["gem", ...cells]),
     glint: shader(glints.material, cells),
     wire: lineProgram,
     blocks: {
-      ...shader(gun, boxes),
+      ...blockProgram,
       gun: axes(gun),
       knife: axes(knife),
       limit: YIELD_MAX,
