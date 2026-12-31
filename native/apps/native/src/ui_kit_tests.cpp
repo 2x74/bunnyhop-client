@@ -79,7 +79,7 @@ Gl silent_gl() {
     return gl;
 }
 
-bool near(float a, float b, float slack) {
+bool close_to(float a, float b, float slack) {
     return std::abs(a - b) <= slack;
 }
 
@@ -110,7 +110,7 @@ void check_coverage() {
     float area = 0;
     for (const uint8_t value : slope.coverage())
         area += float(value) / 255;
-    assert(near(area, 32, .3f));
+    assert(close_to(area, 32, .3f));
 }
 
 void check_font(const UiFont &font) {
@@ -120,7 +120,7 @@ void check_font(const UiFont &font) {
     for (const auto weight : {UiWeight::body, UiWeight::strong, UiWeight::display}) {
         const float digit = font.advance(weight, font.glyph(UiFont::tabular_zero));
         for (char32_t offset = 1; offset < 10; ++offset)
-            assert(near(font.advance(weight, font.glyph(UiFont::tabular_zero + offset)), digit, .002f));
+            assert(close_to(font.advance(weight, font.glyph(UiFont::tabular_zero + offset)), digit, .002f));
     }
     assert(font.kerning(U'A', U'V') < 0 && font.kerning(U'H', U'H') == 0);
     // Heavier weights put more ink on the page.
@@ -184,7 +184,7 @@ void check_text(Gl &gl, const std::filesystem::path &file) {
     const auto settled = allocations;
     assert(text.draw(40.25f, 300, "A line that stays", steady, {1, 1, 1, 1}) == once);
     assert(canvas.instance_count() == 2 * line_letters && allocations == settled);
-    assert(near(text.draw(40.75f, 300, "A line that stays", steady, {1, 1, 1, 1}), once, .001f));
+    assert(close_to(text.draw(40.75f, 300, "A line that stays", steady, {1, 1, 1, 1}), once, .001f));
     assert(text.width("A line that stayt", steady) != once);
     // Kerning pulls a pair together in running text and never moves a number's digits.
     const UiTextStyle words{40, UiWeight::strong, false};
@@ -202,10 +202,10 @@ void check_text(Gl &gl, const std::filesystem::path &file) {
     const std::string line = "h\u00e9llo";
     const auto stops = text.carets(line, words);
     assert(stops.size() == 6 && stops.front().x == 0 && stops[1].byte == 1 && stops[2].byte == 3);
-    assert(near(stops.back().x, text.width(line, words), .01f));
+    assert(close_to(stops.back().x, text.width(line, words), .01f));
     const auto boxes = text.ranges(line, words, 1, 3);
-    assert(boxes.size() == 1 && near(boxes[0].x, stops[1].x, .01f)
-           && near(boxes[0].width, stops[2].x - stops[1].x, .01f));
+    assert(boxes.size() == 1 && close_to(boxes[0].x, stops[1].x, .01f)
+           && close_to(boxes[0].width, stops[2].x - stops[1].x, .01f));
     // More letters than the sheet holds: it starts over and the text is still there.
     const size_t drawn = canvas.instance_count();
     for (int pixels = 12; pixels < 150; ++pixels)
@@ -315,10 +315,10 @@ void check_springs() {
         for (const float seconds : {.05f, .1f, .2f, .35f}) {
             const float slow = settle(spring, 60, seconds, slow_rest);
             const float fast = settle(spring, 3000, seconds, fast_rest);
-            assert(near(slow, fast, .003f));
+            assert(close_to(slow, fast, .003f));
         }
         assert(settle(spring, 60, 1.5f, slow_rest) == 1 && settle(spring, 3000, 1.5f, fast_rest) == 1);
-        assert(slow_rest > 0 && slow_rest < 1 && near(slow_rest, fast_rest, .04f));
+        assert(slow_rest > 0 && slow_rest < 1 && close_to(slow_rest, fast_rest, .04f));
     }
     // Turning round mid-way keeps the speed: the value goes on a little before it comes back.
     UiMotion motion(0);
@@ -337,7 +337,7 @@ void check_springs() {
 
 void check_curves() {
     assert(ui_curves::ease_out.at(0) == 0 && ui_curves::ease_out.at(1) == 1);
-    assert(near(ui_curves::linear.at(.3f), .3f, .001f));
+    assert(close_to(ui_curves::linear.at(.3f), .3f, .001f));
     assert(ui_curves::ease_out.at(.3f) > .8f && ui_curves::ease_in.at(.3f) < .2f);
     float most = 0;
     for (int step = 0; step <= 100; ++step)
@@ -345,22 +345,22 @@ void check_curves() {
     assert(most > 1.02f && most < 1.2f);
     // A move in parts; past its end it goes on as far as the spring that drives it.
     constexpr std::array drop = {UiKey{0, 3}, UiKey{.5f, 2}, UiKey{1, 1}};
-    assert(along(drop, -1) == 3 && near(along(drop, .25f), 2.5f, .001f) && near(along(drop, 1.1f), .8f, .001f));
+    assert(along(drop, -1) == 3 && close_to(along(drop, .25f), 2.5f, .001f) && close_to(along(drop, 1.1f), .8f, .001f));
     assert(spring_progress(ui_springs::pop, 0) == 0 && spring_progress(ui_springs::pop, 1) == 1);
-    assert(near(spring_progress(ui_springs::pop, .2f), settle(ui_springs::pop, 60, .2f, most), .003f));
+    assert(close_to(spring_progress(ui_springs::pop, .2f), settle(ui_springs::pop, 60, .2f, most), .003f));
     UiFade fade;
     fade.set(true);
     for (int frame = 0; frame < 6; ++frame)
         fade.step(.01f, .12f, .2f);
-    assert(near(fade.progress(), .5f, .001f));
+    assert(close_to(fade.progress(), .5f, .001f));
     fade.set(false);
     fade.step(.05f, .12f, .2f);
-    assert(near(fade.progress(), .25f, .001f) && !fade.idle());
+    assert(close_to(fade.progress(), .25f, .001f) && !fade.idle());
     fade.step(1, .12f, .2f);
     assert(fade.progress() == 0 && fade.idle());
     // A long pause between frames counts as a short one.
     UiClock clock;
-    assert(clock.step(10) == 0 && near(clock.step(10.25), .1f, 1e-5f) && near(clock.step(10.26), .01f, 1e-5f));
+    assert(clock.step(10) == 0 && close_to(clock.step(10.25), .1f, 1e-5f) && close_to(clock.step(10.26), .01f, 1e-5f));
 }
 
 using Names = UiList<std::string>;
@@ -385,7 +385,7 @@ void check_list() {
     // Two trade places: both glide, and the one that stayed doesn't move.
     list_frame(list, {"ben", "anna", "cleo"}, .03f);
     assert(item('a')->place.value() > 0 && item('a')->place.value() < 1);
-    assert(near(item('a')->place.value() + item('b')->place.value(), 1, .001f) && !item('c')->place.moving());
+    assert(close_to(item('a')->place.value() + item('b')->place.value(), 1, .001f) && !item('c')->place.moving());
     // One leaves with its last contents where it stood, the next moves up, a new one fades in at its place.
     list_frame(list, {"ben", "anna", "dora"}, .03f);
     assert(item('c') != list.items().end() && item('c')->value == "cleo" && item('c')->place.value() == 2);
@@ -407,7 +407,7 @@ void check_rolling_number(Gl &gl, const std::filesystem::path &file) {
     const auto drawn = [&](const UiRollingNumber &number) {
         canvas.begin(1920, 1080);
         const float width = number.draw(canvas, text, 40, 100, style, {1, 1, 1, 1});
-        assert(near(width, text.width(number.value(), style), .01f));
+        assert(close_to(width, text.width(number.value(), style), .01f));
         return canvas.instance_count();
     };
     UiRollingNumber number;

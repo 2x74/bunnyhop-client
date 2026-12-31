@@ -1244,10 +1244,7 @@ public:
                 draw_strafe_trainer(*strafe, strafe_hints);
             if (prefs_.keys_overlay || editing_) draw_keys();
             draw_health(s.health, weapon);
-            if (!notice.empty()) {
-                const auto [x, y] = place("notice", frame_width_ / 2, notice_top);
-                text(x, y, std::string_view(notice).substr(0, max_notice_bytes), 15, amber, true);
-            }
+            if (!notice.empty()) draw_notice(notice);
             if (!lesson_) draw_splits();
             draw_board_place();
             draw_speed_graph();
@@ -1391,7 +1388,9 @@ private:
     static constexpr float replay_banner_top = 22;
     static constexpr float gauntlet_from_bottom = 32;
     static constexpr float gauntlet_delta_from_bottom = 15;
-    static constexpr size_t max_notice_bytes = 100;
+    static constexpr float notice_size = 15;
+    static constexpr float notice_line = 20;
+    static constexpr float notice_room = 620;
     static constexpr float timer_size = 34;
 
     float frame_width_ = 0;
@@ -1585,6 +1584,25 @@ private:
         const auto [status_x, status_y] = place("status", x, y);
         if (run.status != 2) text(status_x, status_y, run.in_start ? "IN START" : "READY", 13, amber, true);
         if (run.status == 2) text(status_x, status_y, "FINISHED", 15, amber, true);
+    }
+
+    // Breaks a long notice at its spaces. The last line keeps the notice's place, so it never reaches the finish card.
+    void draw_notice(std::string_view notice) {
+        const auto [x, y] = place("notice", frame_width_ / 2, notice_top);
+        std::array<std::string_view, 3> lines;
+        size_t count = 0;
+        while (!notice.empty() && count < lines.size()) {
+            size_t length = notice.size();
+            while (count + 1 < lines.size() && text_width(notice.substr(0, length), notice_size) > notice_room) {
+                const size_t space = notice.rfind(' ', length - 1);
+                if (space == std::string_view::npos || space == 0) break;
+                length = space;
+            }
+            lines[count++] = notice.substr(0, length);
+            notice.remove_prefix(std::min(notice.size(), length + 1));
+        }
+        for (size_t i = 0; i < count; ++i)
+            text(x, y - notice_line * float(count - 1 - i), lines[i], notice_size, amber, true);
     }
 
     void draw_tas() {

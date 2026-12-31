@@ -14,10 +14,10 @@ struct HudAnchoredPlace {
 
     bool is(const nlohmann::json &place) const {
         constexpr double tolerance = 1e-6;
-        const auto near = [&](const char *field, double value) {
+        const auto matches = [&](const char *field, double value) {
             return std::abs(place.value(field, 0.) - value) < tolerance;
         };
-        return near("a", anchor) && near("x", x) && near("y", y) && near("s", scale);
+        return matches("a", anchor) && matches("x", x) && matches("y", y) && matches("s", scale);
     }
 
     nlohmann::json shown() const { return {{"on", true}, {"a", anchor}, {"x", x}, {"y", y}, {"s", scale}}; }

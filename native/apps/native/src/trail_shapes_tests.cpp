@@ -61,18 +61,18 @@ void test_dust(const char *path) {
     for (float distance : {600.f, 1200.f}) {
         const float eye[3] = {400, -distance, 200};
         native_render::TrailShapes shapes;
-        const bool near = distance == 600;
+        const bool close = distance == 600;
         size_t count = 0;
         auto emit = [&](const native_render::TrailQuad &quad) {
             if (count++ != 39) return;
             const auto &point = quad.corners[0];
-            assert(std::abs(point[0] - (near ? 741.609375f : 747.759644f)) < .001f);
-            assert(std::abs(point[1] - (near ? .851443f : .494964f)) < .001f);
-            assert(std::abs(point[2] - (near ? 3.169639f : 3.322255f)) < .001f);
-            assert(std::abs(quad.alpha[0] - (near ? .727314f : 1.f)) < .0001f);
+            assert(std::abs(point[0] - (close ? 741.609375f : 747.759644f)) < .001f);
+            assert(std::abs(point[1] - (close ? .851443f : .494964f)) < .001f);
+            assert(std::abs(point[2] - (close ? 3.169639f : 3.322255f)) < .001f);
+            assert(std::abs(quad.alpha[0] - (close ? .727314f : 1.f)) < .0001f);
         };
         shapes.build(TrailShape::ribbon, points, eye, {{1, 1, 1}, {1, 1, 1}}, 1, 2.5f, 0, emit, &dust);
-        assert(count == (near ? 222 : 84));
+        assert(count == (close ? 222 : 84));
     }
 }
 }  // namespace
