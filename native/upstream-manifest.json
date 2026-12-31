@@ -16,7 +16,7 @@
     "apps/web/src/assets/audio/sfx/announcer_perfect-1.webm"
   ],
   "patches": {
-    "native-core.patch": "a4ef6c7668cd0eb4df0e1da091620f417f3ec00819f4c4e9749f1b2c864e2047",
+    "native-core.patch": "39dffbd01949f8738d1bb6e9c57a9672513c50456efeb9efb583929b6c3f0908",
     "native-web.patch": "7b2a8bfcbee43227a7fb4a9a15299a54b82ab60549263a565f6f324c2c4e5430"
   },
   "sourceTreeSha256": "e9660b2aed53c1f41d410aa08501736dc89fea09947a6cef6170cece1c46f483",
@@ -3659,7 +3659,7 @@
     "crates/core/src/game/weapons.rs": "be3433a7cf9bd3f8a7df688cafee963a87cc27e7b18f614309cdd6e701791680",
     "crates/core/src/lib.rs": "3a81dc10e223e4df4922621d29671866d76b7c8412822f73ebf87b8a3687669a",
     "crates/core/src/lighting.rs": "6af67c27a0e710c22e63c1e93043350876ed95378893e997df9d64ad3bac6ac5",
-    "crates/core/src/lightmap.rs": "75b8762fdc4cb9eaf35f3ea53173c3db995c4eb3040dec91476f592c5d68e58a",
+    "crates/core/src/lightmap.rs": "cd8f452451625e12eebf4284d8ae1e7a22ca6951e7198860ec8ab57aa1ae549f",
     "crates/core/src/materials.rs": "773d881642270064ef5c4b2286574f5843a1a2f454f1cb671dfb99633e0ebe50",
     "crates/core/src/mesh.rs": "6cfd8b34c4a91faeb5cfa76be6d7193660e86c7b23207501e3e3e26d6b041d0f",
     "crates/core/src/physics.rs": "d608e99b846141288f4e21a0e7171ea262f7a661542c2dffcd313e0622fcf97f",

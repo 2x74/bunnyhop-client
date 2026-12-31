@@ -464,6 +464,7 @@ class Renderer {
            planesTexture = 0;
     std::vector<GLuint> ownedTextures;
     native::LightmapTextures<Gl> lightmapTextures{gl};
+    bool stageLightmap = false, lightmapPending = false;
     std::unordered_map<uint64_t, GLuint> textures;
     std::unordered_map<int32_t, std::pair<uint32_t, uint32_t>> textureSizes;
     std::unordered_map<int32_t, std::array<float, 3>> textureAverages;
@@ -2806,7 +2807,14 @@ public:
         // The atlas is sRGB-encoded linear light times its scale (bunnyhop_core::lightmap): decode, then divide.
         BhImage image{};
         lightmap = bh_lightmap(core, &image) ? upload(image, false, false, true) : white;
-        lightmapTextures.reset(lightmap);
+        // Make the spare while loading, so the first flash only uploads changed blocks. This costs a second
+        // texture up front, so keep lazy creation for large atlases or maps without a switch cache.
+        constexpr size_t warm_spare_bytes = 16 * 1024 * 1024;
+        const bool warm =
+                lightmap != white && image.byte_count <= warm_spare_bytes && bh_lightmap_has_switch_cache(core);
+        lightmapTextures.reset(lightmap, warm ? upload(image, false, false, true) : 0);
+        stageLightmap = warm;
+        lightmapPending = false;
         if (lightmap == white || !bh_lightmap_info(core, &lightmapInfo)) lightmapInfo = {1, 0};
     }
 
@@ -4038,15 +4046,29 @@ public:
         BhImage changedLightmap{};
         const uint32_t *changedRects = nullptr;
         size_t changedRectCount = 0;
-        const int lightmapChanged = bh_lightmap_update_rects(core, &changedLightmap, &changedRects, &changedRectCount);
+        const int lightmapChanged =
+                stageLightmap ? int(lightmapPending)
+                              : bh_lightmap_update_rects(core, &changedLightmap, &changedRects, &changedRectCount);
         profile_elapsed(frameProfile.lightmapRefresh, phaseStart);
         phaseStart = profile_now();
         if (lightmapChanged > 0) {
             // Models and animated props take the switched lights too (core light_cube styles).
             if (viewmodel) viewmodel->relight_models();
             propCubes.relight();
-            const auto uploaded = upload_lightmap_rects(changedLightmap, changedRects, changedRectCount);
-            if (profiling) frameProfile.atlasUpdateBytes = uploaded;
+            // Read the prepared state after the model queries. Retry a failed borrow on the next draw.
+            if (!stageLightmap
+                || bh_lightmap_last_rects(core, &changedLightmap, &changedRects, &changedRectCount) == 1) {
+                const auto uploaded = upload_lightmap_rects(changedLightmap, changedRects, changedRectCount);
+                if (profiling) frameProfile.atlasUpdateBytes = uploaded;
+                lightmapPending = false;
+            }
+        } else if (stageLightmap && lightmapChanged == 0 && lightmapTextures.repair_due()) {
+            // Refresh from this draw's atlas, without retaining a borrowed pointer between frames.
+            BhImage atlas{};
+            if (bh_lightmap_last_rects(core, &atlas, nullptr, nullptr) == 1) {
+                const auto uploaded = lightmapTextures.repair(atlas);
+                if (profiling) frameProfile.atlasUpdateBytes = uploaded;
+            }
         }
         profile_elapsed(frameProfile.lightmapUpload, phaseStart);
         const double dt = lastSeconds < 0 ? 0 : std::max(0., seconds - lastSeconds);
@@ -4196,6 +4218,14 @@ public:
         gl.Disable(GL_POLYGON_OFFSET_FILL);
         if (graphics.target_needed()) {
             graphicsTarget->finish(GLuint(outputTarget), outputWidth, outputHeight, graphicsView, graphics);
+        }
+        // Prepare after all passes have drawn. Textures and models use this state together on the next draw.
+        // Even consecutive changes keep their own frame, and no borrowed pointer survives a bridge call.
+        if (stageLightmap && !lightmapPending) {
+            const auto start = profile_now();
+            BhImage next{};
+            lightmapPending = bh_lightmap_update(core, &next) == 1;
+            profile_elapsed(frameProfile.lightmapRefresh, start);
         }
     }
 

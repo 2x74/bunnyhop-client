@@ -300,6 +300,10 @@ int bh_lightmap_update(BhContext *ctx, BhImage *out);
  * An update can have none (a switched style that lights only models). */
 int bh_lightmap_update_rects(BhContext *ctx, BhImage *out, const uint32_t **rects, size_t *rect_count);
 int bh_lightmap_info(BhContext *ctx, BhLightmapInfo *out);
+/* After bh_lightmap, whether the map precomputed the blocks for its switches. */
+int bh_lightmap_has_switch_cache(BhContext *ctx);
+/* Borrow the previous update until the next call without advancing the light styles. */
+int bh_lightmap_last_rects(BhContext *ctx, BhImage *out, const uint32_t **rects, size_t *rect_count);
 int bh_texture(BhContext *ctx, uint32_t index, BhImage *out);
 int bh_model_transform(BhContext *ctx, uint32_t model, BhTransform *out);
 int bh_spawn(BhContext *ctx, float origin[3], float angles[3]);
