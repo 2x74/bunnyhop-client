@@ -37,7 +37,7 @@ import { setViewmodelOutfit, setViewmodelSleeve } from "./outfit";
 import { getHeldLoadout, getOutfit, getPlayerGlow, onHeldLoadout, onOutfit } from "../player/cosmetics";
 import { PlayerGlowShell } from "../player/glow";
 import { DEFAULT_LOADOUT, gloveStyle, type CosmeticLoadout } from "../loadout";
-import { applyLoadoutUniforms, FINISH_CODE, finishNeedsEdges, lookDefines, NO_LOOK, realBlocks, sameLook, setFinishShape, type FinishSpec, type MaterialLook, lookOf, specOf } from "./finishes/shader";
+import { applyLoadoutUniforms, FINISH_CODE, finishIsMetal, finishNeedsEdges, lookDefines, NO_LOOK, realBlocks, sameLook, setFinishShape, type FinishSpec, type MaterialLook, lookOf, specOf } from "./finishes/shader";
 import { compileModel, prebuildViewmodels } from "../player/bunny/prebuild";
 import type { GloveStyleId } from "../loadout";
 import { wantsReflection } from "./finishes/detail";
@@ -45,6 +45,7 @@ import { ensureViewmodelLayout } from "./finishes/layout";
 import { ensureBladeEdges } from "./chase/edges";
 import { WireShell, skinnedLines, wireNeeds, wireParts, type WireParts } from "./chase/wire";
 import { BlockShell, foldedTall, knifeBlocks, noBlocks } from "./chase/blocks";
+import { knifeStones, noStones, StoneShell } from "./chase/stones";
 import { isReady, prepare, prepareModels, type ChasePart } from "./chase/prepared";
 import { followLoadout } from "./equip";
 import { concat } from "../player/bunny/rig";
@@ -131,7 +132,7 @@ interface Playing {
 }
 
 /** What a look needs of a knife's mesh beyond the mesh itself (chase/prepared.ts). */
-const lookParts = (look: MaterialLook, on: WireParts): ChasePart[] => [...(finishNeedsEdges(look) ? ["edges" as const] : []), ...wireNeeds(on), ...(look.blocks ? ["blocks" as const] : [])];
+const lookParts = (look: MaterialLook, on: WireParts): ChasePart[] => [...(finishNeedsEdges(look) ? ["edges" as const] : []), ...wireNeeds(on), ...(look.blocks ? [look.finish === FINISH_CODE.diamond ? ("stones" as const) : ("blocks" as const)] : [])];
 
 /** Has what hands and knife in this loadout draw made ahead; null when nothing is missing. */
 export function prepareHeld(k: KnifeDef | null, l: CosmeticLoadout, now = false): Promise<void> | null {
@@ -229,6 +230,8 @@ export class Viewmodel {
   private wire!: WireShell;
   /** The 3D finish's blocks (chase/blocks.ts). */
   readonly blocks!: BlockShell;
+  /** Diamond's stones (chase/stones.ts). */
+  private stones!: StoneShell;
 
   /** No sounds or weapon events from this viewmodel or its inspects (the replay viewer's arms; exports mix their own sound). */
   readonly silent: boolean;
@@ -258,6 +261,7 @@ export class Viewmodel {
     this.robe = new RobeSleeves(this.root, this.skeleton, this.uniforms);
     this.wire = new WireShell(this.root, this.skeleton, "knife");
     this.blocks = new BlockShell(this.root, this.skeleton, this.uniforms, "knife");
+    this.stones = new StoneShell(this.root, this.skeleton, this.uniforms);
     this.charm = new KnifeCharm(this.scene);
     this.live = new LiveHilt(this.root, this.skeleton, this.uniforms);
     this.root.matrixAutoUpdate = false;
@@ -343,7 +347,7 @@ export class Viewmodel {
     const look = applyLoadoutUniforms(this.uniforms, this.loadout, this.finishOverride, true);
     this.dress(g, look);
     setFinishShape(this.uniforms, this.knifeDef?.cosmeticId);
-    this.uniforms.uCosEnv.want = wantsReflection(g) || (look.finish > 0 && look.finish < 22);
+    this.uniforms.uCosEnv.want = wantsReflection(g) || (look.finish > 0 && look.finish < 22) || finishIsMetal(look);
     if (sameLook(look, this.look)) return;
     this.look = look;
     const old = this.mesh.material as THREE.ShaderMaterial;
@@ -352,8 +356,8 @@ export class Viewmodel {
   }
 
   /**
-   * The mesh to draw, less what Wireframe draws as lines (chase/wire.ts), and Cubes' blocks. What RGB, Wireframe and
-   * Cubes need of the knife is made once, in the prebuild worker (chase/prepared.ts), only while they are worn; until it
+   * The mesh to draw, less what Wireframe draws as lines (chase/wire.ts), Cubes' blocks and Diamond's stones. What RGB,
+   * Wireframe, Cubes and Diamond need of the knife is made once, in the prebuild worker (chase/prepared.ts), only while they are worn; until it
    * is there the knife shows without.
    */
   private dress(g: THREE.BufferGeometry, look: MaterialLook): void {
@@ -366,7 +370,11 @@ export class Viewmodel {
     }
     if (edges && isReady(g, "edges")) ensureBladeEdges(g);
     this.mesh.geometry = this.wire.dress(g, on);
-    this.blocks.dress(!look.blocks ? null : isReady(g, "blocks") ? knifeBlocks(g) : noBlocks());
+    const gems = look.blocks && look.finish === FINISH_CODE.diamond, set = gems && isReady(g, "stones");
+    this.blocks.dress(!look.blocks || gems ? null : isReady(g, "blocks") ? knifeBlocks(g) : noBlocks());
+    // (Diamond: cut from one crystal until its stones are there.)
+    this.stones.dress(set ? knifeStones(g) : gems ? noStones() : null);
+    this.uniforms.uGemWait.value = set ? 0 : 1;
   }
   /** What the knife in hand still waits for (null: nothing, or nobody waits any more). */
   private dressing: { again: () => void } | null = null;
@@ -687,6 +695,7 @@ export class Viewmodel {
     this.restW = resting ? Math.min(1, this.restW + dt / 0.25) : Math.max(0, this.restW - dt / REST_OUT);
     if (!resting && this.restW === 0) this.restT = 0;
     this.pose(dt);
+    this.stones.tick(dt, s.landed);
     this.feel(dt, s);
     this.live.update(dt, this.now, s, this.inspects.active, prefs.get().viewmodel.hand === "left");
     if (this.robe.worn) this.robe.update(dt, s, Math.min(1.5, prefs.get().viewmodel.sway) * motionScale(), prefs.get().viewmodel.hand === "left");
@@ -820,7 +829,7 @@ export class Viewmodel {
     const lowering = this.lowering;
     if (!this.visible && !lowering) return;
     // (Potato switched on or off: Cubes changes between its real blocks and its flat version.)
-    if (this.look.finish === FINISH_CODE.relief && !!this.look.blocks !== realBlocks()) this.refreshLook();
+    if ((this.look.finish === FINISH_CODE.relief || this.look.finish === FINISH_CODE.diamond) && !!this.look.blocks !== realBlocks()) this.refreshLook();
     const vp = prefs.get().viewmodel;
     const cam = this.camera;
     world.updateMatrixWorld();

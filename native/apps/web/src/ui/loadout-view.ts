@@ -40,6 +40,7 @@ import { earnedHint } from "./unlock-text";
 import { navigate } from "./nav";
 import { sfx } from "../audio";
 import { uiSound } from "../audio/ui";
+import { trailDust } from "../medal-items";
 
 export type LoadoutSlot = LoadoutCategory;
 /** The Cape's settings (progression.ts CAPE_LENGTH, capeHexOf); null / absent = the defaults. */
@@ -906,7 +907,7 @@ export function loadoutView(m: LoadoutModel, o: LoadoutViewOpts = {}): HTMLEleme
       return { key: `k|${l.knife}|${l.finish}|${l.hilt ?? ""}|${outfit}`, kind: "knife", knife: l.knife, loadout: l };
     }
     const tc = cosmetic(choice().trail);
-    const spec = previewOf({ cosmetic: c }, { outfit, body: choice().body, trail: tc?.color ? { color: tc.color, color2: tc.color2 } : null, shape: choice().shape });
+    const spec = previewOf({ cosmetic: c }, { outfit, body: choice().body, trail: tc?.color ? { color: tc.color, color2: tc.color2, dust: trailDust(tc.id) } : null, shape: choice().shape });
     // The Cape's tile shows yours: its length and colours.
     if (spec && c.id === CAPE_ITEM && m.owns(c)) {
       const ch = choice();

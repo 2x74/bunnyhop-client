@@ -8,7 +8,7 @@
 // Built on first use of the tab only (the knife stage never pays for it).
 
 import * as THREE from "three";
-import { CAMO_STYLE, camoStyle } from "../camo";
+import { CAMO_STYLE, camoIsMetal, camoStyle } from "../camo";
 import type { CosmeticLoadout } from "../loadout";
 import { GUNS } from "../viewmodel/guns/index";
 import { GunAlone, prepareAlone } from "../viewmodel/guns/alone";
@@ -123,12 +123,12 @@ export class CamoStage {
   }
 
   /**
-   * What the chase designs add to the gun shown (viewmodel/chase/), made ahead in the worker once the tab is open: a
+   * What the chase designs and the metals add to the gun shown (viewmodel/chase/, metals/), made ahead in the worker once the tab is open: a
    * hovered tile then shows its gun whole at once.
    */
   prepare(l: CosmeticLoadout): void {
     for (const [id, s] of Object.entries(CAMO_STYLE))
-      if (["rgb", "wire", "relief"].includes(s.kind)) {
+      if (["rgb", "wire", "relief"].includes(s.kind) || camoIsMetal(s)) {
         void prepareAlone(this.gun, id);
         this.vm.prepare(this.gun, { ...l, camo: id });
       }

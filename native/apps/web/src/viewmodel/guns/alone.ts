@@ -4,13 +4,14 @@
 // (chase/prepared.ts); until they are there the gun shows without.
 
 import * as THREE from "three";
-import { camoNeedsEdges, camoStyle } from "../../camo";
+import { camoIsMetal, camoNeedsEdges, camoStyle } from "../../camo";
 import { playerUniforms } from "../../player/materials";
 import { BlockShell, modelBlocks, noBlocks } from "../chase/blocks";
 import { ensureGunEdges } from "../chase/edges";
 import { isReady, prepare, prepareModels, type ChasePart } from "../chase/prepared";
 import { allLines, wireMesh } from "../chase/wire";
 import { NO_LOOK, realBlocks } from "../finishes/shader";
+import { setMetalMarks } from "../metals/glsl";
 import { gunMaterial, type GunMaterialOptions } from "./material";
 import { gunModelGeometry } from "./meshes";
 import type { GunDef } from "./types";
@@ -20,6 +21,7 @@ export function camoParts(camo: string | null | undefined, blocks: boolean, inHa
   const s = camoStyle(camo);
   if (camoNeedsEdges(s)) return ["edges"];
   if (s?.kind === "wire") return [inHands ? "lines:item" : "lines:all"];
+  if (s?.kind === "diamond") return blocks && inHands ? ["stones"] : [];
   return s?.kind === "relief" && blocks ? (inHands ? ["blocks", "hands"] : ["blocks"]) : [];
 }
 
@@ -68,6 +70,7 @@ export class GunAlone {
     const wire = s?.kind === "wire", key = `${this.camo}|${boxes}`;
     let m = this.mats.get(key);
     if (!m) this.mats.set(key, (m = gunMaterial(playerUniforms(), NO_LOOK, { ...this.o, camo: s, blocks: boxes })));
+    if (camoIsMetal(s)) setMetalMarks(m.uniforms, this.def.id);
     this.mesh.geometry = g;
     this.mesh.material = m;
     if (wire && !this.lines) this.root.add((this.lines = wireMesh(g)));

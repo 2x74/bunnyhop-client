@@ -21,7 +21,7 @@ export function likedRow(l: LikedRun, o: { when: string; close: () => void }): H
   const board = [l.run.track ? trackName(l.run.track) : "", l.run.style === DEFAULT_STYLE ? "" : styleLabel(l.run.style)].filter(Boolean).join(", ");
   const all = h("p.rcm-all", { hidden: true });
   const others = l.likes - 1;
-  const more = h("button.link-btn.rcm-others", { type: "button", "aria-expanded": "false", onclick: () => void open() }, `${others} others`);
+  const more = h("button.link-btn.rcm-others", { type: "button", "aria-expanded": "false", onclick: () => void open() }, `${others.toLocaleString("en-US")} others`);
   let asked = false;
   async function open(): Promise<void> {
     all.hidden = !all.hidden;
@@ -48,7 +48,7 @@ export function likedRow(l: LikedRun, o: { when: string; close: () => void }): H
     h(
       "div.rcm-main",
       null,
-      h("p.rcm-line", null, h("span", null, ...who, " liked your ", h("b.rcm-time", null, medalMark(l.run.medal), formatTime(l.run.time)), " on ", h("b.rcm-map", null, l.run.map)), h("span.rcm-when", null, o.when), l.unread ? h("span.ib-dot", { role: "img", "aria-label": "Unread" }) : null),
+      h("p.rcm-line", null, h("span", null, ...who, " liked your ", h("b.rcm-time", null, medalMark(l.run.medal), formatTime(l.run.time)), " ", h("span.rcm-on", null, "on ", h("b.rcm-map", null, l.run.map))), h("span.rcm-when", null, o.when), l.unread ? h("span.ib-dot", { role: "img", "aria-label": "Unread" }) : null),
       board ? h("p.rcm-run", null, h("small", null, board)) : null,
       all,
     ),

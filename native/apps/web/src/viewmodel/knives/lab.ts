@@ -6,7 +6,7 @@
 //   ?mode=turn&knife=bunnyfly&cells=0,45,90,135,180,0/30,90:180:180                     yaw[/pitch][:joint angles]
 //          (&at=<z> looks at that knife-local z instead of the middle, &dist=<units>)
 //   ?mode=tp&knife=karrotbit&cells=full,hand,ghost,back                                  third-person shots
-//   &fin=nebula (a finish design or item id) · &hilt=oak (a hilt skin, "oak" or "hilt-oak"; turn mode) · &cols=3 · &zoom=1.5&cx=0.6&cy=0.6 (fp) · &labels=0 · &dist=14 (turn)
+//   &fin=nebula (a finish design or item id) · &hilt=oak (a hilt skin, "oak" or "hilt-oak"; turn mode) · &cols=3 · &zoom=1.5&cx=0.6&cy=0.6 (fp) · &labels=0 · &dist=14 · &swing=45 (turn: it rocks)
 
 import * as THREE from "three";
 import { Builder } from "../../player/bunny/builder";
@@ -32,7 +32,8 @@ const q = new URLSearchParams(location.search);
 const canvas = document.getElementById("c") as HTMLCanvasElement;
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true, preserveDrawingBuffer: true });
 renderer.setPixelRatio(Math.min(2, devicePixelRatio));
-renderer.setClearColor(0x000000, 0);
+// (&bg=232833: a solid ground, for recordings.)
+renderer.setClearColor(Number(`0x${q.get("bg") ?? "0"}`), q.get("bg") ? 1 : 0);
 const labels = document.getElementById("labels")!;
 const info = document.getElementById("info")!;
 const mode = q.get("mode") ?? "fp";
@@ -277,7 +278,7 @@ function turntable(): void {
           bm[qq + 8] = S[2], bm[qq + 9] = S[6], bm[qq + 10] = S[10], bm[qq + 11] = 0;
           bm[qq + 12] = S[3], bm[qq + 13] = S[7], bm[qq + 14] = S[11], bm[qq + 15] = 1;
         }
-        const a = (Number(yaw) * Math.PI) / 180, p = (Number(pitch) * Math.PI) / 180;
+        const a = ((Number(yaw) + Number(q.get("swing") ?? 0) * Math.sin((performance.now() / 5000) * 2 * Math.PI)) * Math.PI) / 180, p = (Number(pitch) * Math.PI) / 180;
         cam.aspect = w / h;
         cam.updateProjectionMatrix();
         cam.position.set(target.x + Math.cos(a) * Math.cos(p) * dist, target.y + Math.sin(p) * dist, target.z + Math.sin(a) * Math.cos(p) * dist);

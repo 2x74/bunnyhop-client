@@ -161,7 +161,7 @@ export class ResultCard {
       h("span", null, h("b", null, String(r.jumps)), ` ${countWord(r.jumps, "jump")}`),
       r.toolStrafed ? null : h("span", null, h("b", null, String(r.strafes)), ` ${countWord(r.strafes, "strafe")}`),
       r.toolStrafed ? null : h("span", null, h("b", null, `${r.sync.toFixed(1)}%`), " sync"),
-      onMap?.attempts ? h("span", null, h("b", null, String(onMap.attempts)), onMap.attempts === 1 ? " attempt" : " attempts") : null,
+      onMap?.attempts ? h("span", null, h("b", null, onMap.attempts.toLocaleString("en-US")), onMap.attempts === 1 ? " attempt" : " attempts") : null,
       onMap && onMap.seconds >= 60 ? h("span", null, h("b", null, playedText(onMap.seconds)), " played") : null,
     );
     if (TOUCH_PLAY) haptic(pb ? "pb" : "finish");

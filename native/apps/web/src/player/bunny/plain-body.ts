@@ -24,6 +24,9 @@ export function plainColour(u: PlayerUniforms, accent: number, part: readonly [n
   return out;
 }
 
+/** Cut from diamond (materials.ts vGlow -1): by the item worn, or a gun's own paint code. */
+const cutStone = (u: PlayerUniforms, accent: number, part: number): boolean => accent < -13.5 || (accent > 15.5 && u.uGem.value.y > 0.5) || (Math.abs(part - 1) < 0.5 && u.uGem.value.x > 0.5);
+
 const attr = (g: THREE.BufferGeometry, name: string) => g.getAttribute(name) as THREE.BufferAttribute | undefined;
 const _c = new THREE.Color();
 const _eye = new THREE.Vector3();
@@ -99,13 +102,19 @@ class PlainPart {
   paint(u: PlayerUniforms, style: PlainStyle, key: string): void {
     if (key === this.coloured) return;
     this.coloured = key;
-    const g = this.source, part = attr(g, "partColor"), acc = attr(g, "accent"), nor = attr(g, "normal")!, back = attr(g, "backfx");
+    const g = this.source, part = attr(g, "partColor"), acc = attr(g, "accent"), nor = attr(g, "normal")!, back = attr(g, "backfx"), fin = attr(g, "finishUV");
     const ghost = u.uGhost.value, rgb: [number, number, number] = [1, 1, 1];
     for (let i = 0; i < nor.count; i++) {
       const accent = acc ? acc.getX(i) : 0, up = nor.getZ(i) * 0.5 + 0.5;
       if (part) (rgb[0] = part.getX(i)), (rgb[1] = part.getY(i)), (rgb[2] = part.getZ(i));
       plainColour(u, accent, rgb, back ? back.getW(i) : 0, _c);
-      const glows = (accent > 1.5 && accent < 2.5) || accent < -12.5;
+      const glows = (accent > 1.5 && accent < 2.5) || (accent < -12.5 && accent > -13.5);
+      // Diamond: facets by the way out, light and deep blue side by side.
+      const F = fin ? fin.getZ(i) : 0, cloth = F - 8;
+      if (cutStone(u, accent, F) || (u.uGarmPat.value.x > 6.5 && cloth > -0.5 && (cloth < 1.5 || (cloth > 2.5 && cloth < 4.5)))) {
+        const h = Math.sin(Math.round(nor.getX(i) * 2.2) * 12.99 + Math.round(nor.getY(i) * 2.2) * 78.23 + Math.round(nor.getZ(i) * 2.2) * 37.72) * 43758.55, t = h - Math.floor(h);
+        _c.setRGB(0.24 + 0.72 * t, 0.42 + 0.56 * t, 0.68 + 0.32 * t);
+      }
       if (style === "silhouette") _c.setScalar(0.012 + 0.012 * up);
       else if (style === "ghost") {
         const lum = Math.sqrt(0.2126 * _c.r + 0.7152 * _c.g + 0.0722 * _c.b);
@@ -202,6 +211,8 @@ export class PlainBody {
     colour(u.uAccent.value), colour(u.uGhost.value), colour(u.uHairColor.value);
     const h = u.uHairHi.value;
     put(h.x), put(h.y), put(h.z), put(h.w);
+    const d = u.uGem.value;
+    put(d.x), put(d.y), put(u.uGarmPat.value.x);
     return same && this.changes ? this.changes : ++this.changes;
   }
 

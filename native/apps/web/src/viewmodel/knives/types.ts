@@ -41,6 +41,8 @@ export const KMAT = {
   grip: 4,
   /** Vegetable skin (carrot, daikon, leaves): a waxy sheen and fine growth lines. */
   veg: 5,
+  /** 24 Carrot's gold (viewmodel/metals/glsl.ts): polished, and deep orange in its shade, never brown. */
+  gold: 6,
 } as const;
 export type KMat = (typeof KMAT)[keyof typeof KMAT];
 

@@ -211,7 +211,9 @@ export type FinishKind = "none" | "sunset" | "ember" | "tigerlily" | "nebula" | 
   // v0.1.0 (item-set.ts).
   | "egg" | "claydip" | "gingham" | "birch" | "sticker" | "missing"
   // v0.1.2: the chase designs (viewmodel/chase/), each with a gun camo of the same name.
-  | "rgb" | "wire" | "relief";
+  | "rgb" | "wire" | "relief" | "diamond"
+  // ... and the cast metals (viewmodel/metals/), the same way.
+  | "bronze" | "silver" | "bullion";
 
 export interface FinishStyle {
   kind: FinishKind;
@@ -268,6 +270,11 @@ export const FINISH_STYLE: Record<string, FinishStyle> = {
   "fin-rgb": { kind: "rgb" },
   "fin-wireframe": { kind: "wire" },
   "fin-relief": { kind: "relief" },
+  "fin-diamond": { kind: "diamond" },
+  // ... and the cast metals (viewmodel/metals/), for medals.
+  "fin-bronze": { kind: "bronze" },
+  "fin-silver": { kind: "silver" },
+  "fin-24c": { kind: "bullion" },
 };
 
 /** Render data of a finish id (retired ids resolve to their replacement; unknown -> the plain carrot). */
@@ -296,6 +303,8 @@ export interface GloveStyle {
   detail: number;
   /** Drawn as lines and nothing else (viewmodel/chase/wire.ts): `style` is only the shape the lines follow. */
   wire?: true;
+  /** Diamond: the whole hand is cut stone (viewmodel/chase/diamond.ts). */
+  gem?: boolean;
 }
 
 const G = (style: GloveStyleId, base: number, fingers: number, tips: number, strap: number, detail: number): GloveStyle => ({ style, base, fingers, tips, strap, detail });
@@ -383,6 +392,7 @@ export const GLOVE_STYLE: Record<string, GloveStyle> = {
   // Draftsman (Contributor): blueprint-blue dress gloves, white points and cuff, a pale blue button.
   "glove-dress-draftsman": G("dress", 0x1d4f91, 0x1d4f91, 0xffffff, 0xf4f8ff, 0xbfe0ff),
   // v0.1.2: Wireframe (item-set.ts), the everyday glove's shape in lines.
+  "glove-diamond": { ...G("dress", 0xdfeeff, 0xdfeeff, 0xdfeeff, 0xaeb4c0, 0xffffff), gem: true },
   "glove-wireframe": { ...G("knit", 0x00ffff, 0x00ffff, 0x00ffff, 0x00ffff, 0x00ffff), wire: true },
 };
 

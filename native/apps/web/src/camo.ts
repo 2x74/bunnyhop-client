@@ -11,9 +11,9 @@
 // own character pieces (the Furrow's carrot magazine, the Seed Drill's pea pod, the Cottontail's tail, the hare's ears,
 // the Thumper's rabbit's foot) stay as they are, so a gun in camo still reads as that gun.
 
-export type CamoKind = "solid" | "blobs" | "digital" | "stripes" | "splat" | "stamps" | "veins" | "carbon" | "check" | "grid" | "ribbons" | "facets" | "argyle" | "rgb" | "wire" | "relief";
+export type CamoKind = "solid" | "blobs" | "digital" | "stripes" | "splat" | "stamps" | "veins" | "carbon" | "check" | "grid" | "ribbons" | "facets" | "argyle" | "rgb" | "wire" | "relief" | "diamond" | "bronze" | "silver" | "bullion";
 /** Shader code of each kind (viewmodel/guns/camo.ts GUN_CAMO). Append only. */
-export const CAMO_KIND_CODE: Readonly<Record<CamoKind, number>> = { solid: 0, blobs: 1, digital: 2, stripes: 3, splat: 4, stamps: 5, veins: 6, carbon: 7, check: 8, grid: 9, ribbons: 10, facets: 11, argyle: 12, rgb: 13, wire: 14, relief: 15 };
+export const CAMO_KIND_CODE: Readonly<Record<CamoKind, number>> = { solid: 0, blobs: 1, digital: 2, stripes: 3, splat: 4, stamps: 5, veins: 6, carbon: 7, check: 8, grid: 9, ribbons: 10, facets: 11, argyle: 12, rgb: 13, wire: 14, relief: 15, diamond: 16, bronze: 17, silver: 18, bullion: 19 };
 
 export type CamoStamp = "carrot" | "paw" | "daisy" | "sprinkle" | "leaf" | "tracks" | "firefly";
 /** Shader code of each stamp (viewmodel/guns/camo.ts CAMO_STAMP). Append only. */
@@ -123,10 +123,20 @@ export const CAMO_STYLE: Readonly<Record<string, CamoStyle>> = {
   "camo-wireframe": S("wire", [0x00ffff, 0x00ffff, 0x00ffff, 0x00ffff], 1, "coat"),
   // relief: the dark between the blocks, then their three tones (the second is the rare one).
   "camo-relief": S("relief", [0x0c0d11, 0x8f99ab, 0xff8a2a, 0x59627a], 0.42, "coat"),
+  // diamond: the white gold the stones are set in, their light, their dark, their glint (viewmodel/chase/stones.ts).
+  "camo-diamond": S("diamond", [0xd6dce6, 0xcfe4f8, 0x24324a, 0xffffff], 0.33, "metal"),
+
+  // --- Cast metals (viewmodel/metals/), for medals: each a camo for every gun and the finish of the same name for every
+  // knife. The colours are what it shows from far away (third person, cards); the metal itself is in the shader.
+  "camo-bronze": S("bronze", [0x8a5a33, 0x4f8a72, 0xd99a5b, 0x4a2c17], 0.92, "metal"),
+  "camo-silver": S("silver", [0xc9c8c4, 0x55504a, 0xf4f2ec, 0x2a2623], 0.84, "metal"),
+  "camo-24c": S("bullion", [0xf0b52e, 0xb8741a, 0xffe08a, 0x8a4a0c], 1, "metal"),
 };
 
 /** Render data of a camo id, or null (none, unknown). */
 export const camoStyle = (id: string | null | undefined): CamoStyle | null => (id && CAMO_STYLE[id]) || null;
 
 /** Whether a camo is drawn along the gun's own edges: its geometry then needs edgeDist (viewmodel/chase/edges.ts). */
-export const camoNeedsEdges = (s: CamoStyle | null): boolean => s?.kind === "rgb";
+export const camoNeedsEdges = (s: CamoStyle | null): boolean => s?.kind === "rgb" || camoIsMetal(s);
+/** The cast metals (viewmodel/metals/glsl.ts). */
+export const camoIsMetal = (s: CamoStyle | null): boolean => s?.kind === "bronze" || s?.kind === "silver" || s?.kind === "bullion";

@@ -11,6 +11,7 @@
 import * as THREE from "three";
 import { cleanLoadout, DEFAULT_LOADOUT, gloveStyle, hiltSkin, loadoutFor } from "../loadout";
 import { MEDAL_ITEM, achievement } from "../progression";
+import { BG_ART } from "../card-art";
 import { colourway, paletteOf } from "../player/bunny/palettes";
 import { hatGeometry, headwearKey } from "../player/bunny/hats";
 import { backFit, backGeometry, backRigOf } from "../player/bunny/backs";
@@ -325,6 +326,7 @@ function trailScene(spec: PreviewSpec): ItemScene {
   const color = spec.color ?? "#ffc23d";
   const shape = trailShapeOf(spec.shape);
   const trail = new Trail(color, N + 2, spec.color2 ?? null, shape);
+  trail.setDust(!!spec.dust);
   scene.add(trail.mesh);
   const head = new THREE.Mesh(new THREE.SphereGeometry(8, 16, 10), new THREE.MeshBasicMaterial({ color }));
   pivot.add(head);
@@ -648,7 +650,7 @@ async function medalScene(spec: PreviewSpec): Promise<ItemScene> {
 }
 
 /** A little player card (avatar, name and badges as shapes) on a background colour. */
-function miniCard(bg: string, W: number, H: number): HTMLCanvasElement {
+function miniCard(bg: string, W: number, H: number, art: HTMLImageElement | null = null): HTMLCanvasElement {
   const [c, ctx] = canvas2d(Math.round(W * 220), Math.round(H * 220));
   const w = c.width, h = c.height;
   const g = ctx.createLinearGradient(0, 0, w, h);
@@ -656,6 +658,8 @@ function miniCard(bg: string, W: number, H: number): HTMLCanvasElement {
   g.addColorStop(1, mix(bg, "#000000", 0.25));
   ctx.fillStyle = g;
   ctx.fillRect(0, 0, w, h);
+  // The drawing as wide as the card, from its top edge.
+  if (art) ctx.drawImage(art, 0, 0, w, Math.max(h, (w * art.height) / art.width));
   const r = h * 0.2;
   ctx.fillStyle = "rgba(255, 255, 255, 0.16)";
   ctx.beginPath();
@@ -678,11 +682,20 @@ function miniCard(bg: string, W: number, H: number): HTMLCanvasElement {
   return c;
 }
 
-function cardScene(spec: PreviewSpec, framed: boolean): ItemScene {
+/** A medal card's drawing (card-art.ts), or null: the plain colour then. */
+async function cardPicture(id: string | undefined): Promise<HTMLImageElement | null> {
+  const art = id ? BG_ART[id] : undefined;
+  if (!art) return null;
+  const img = new Image();
+  img.src = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(art())}`;
+  return img.decode().then(() => img, () => null);
+}
+
+async function cardScene(spec: PreviewSpec, framed: boolean): Promise<ItemScene> {
   const { scene, pivot } = base();
   const W = 2.5, H = 1.6, R = 0.16;
   const bg = framed ? "#283044" : (spec.color ?? "#151a26");
-  const tex = canvasTexture(miniCard(bg, W, H));
+  const tex = canvasTexture(miniCard(bg, W, H, await cardPicture(spec.art)));
   if (framed) {
     // The frame: a ring in its colour (metal) around a recessed card.
     const B = 0.17;

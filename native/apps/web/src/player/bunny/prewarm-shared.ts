@@ -7,21 +7,26 @@ import { warmModelPrograms, prebuildBunny, prebuildGun, stageModelTextures } fro
 
 const prepared = new WeakMap<THREE.WebGLRenderer, Promise<void>>();
 
-/** Only no-KHR room clients: pay for the shared body/glow/tag programs behind the existing map loading screen. */
+/**
+ * Rooms: the shared body and tag programs behind the map's loading screen. Until v0.1.2 only without
+ * KHR_parallel_shader_compile; with it the first player to join still held the page once, 0.23 s on D3D11 with nothing
+ * cached. Every look that has no program of its own (Diamond) joins without one from then on. The glow's programs too
+ * without KHR; with it they link off the page when somebody wears one.
+ */
 export function prewarmSharedPlayers(renderer: THREE.WebGLRenderer, scene: THREE.Scene): Promise<void> {
-  if (renderer.extensions.has("KHR_parallel_shader_compile")) return Promise.resolve();
   const previous = prepared.get(renderer);
   if (previous) return previous;
+  const glow = !renderer.extensions.has("KHR_parallel_shader_compile");
   const work = (async () => {
     // Include headwear so both body and headwear vertex layouts of the shared glow programs are ready.
     const loadout = { ...DEFAULT_LOADOUT, crown: 1 as const };
     await Promise.all([
-      prebuildBunny(DEFAULT_COSMETICS.outfit, loadout, true),
+      prebuildBunny(DEFAULT_COSMETICS.outfit, loadout, glow),
       prebuildGun("p90"),
     ]);
     const model = new PlayerModel({
-      style: "solid", outfit: DEFAULT_COSMETICS.outfit!, loadout, previewGlow: true,
-      playerGlow: { enabled: true, aura: true, color: "violet", intensity: 0.7 },
+      style: "solid", outfit: DEFAULT_COSMETICS.outfit!, loadout, previewGlow: glow,
+      playerGlow: glow ? { enabled: true, aura: true, color: "violet", intensity: 0.7 } : null,
     });
     const tag = new NameTag("#4fa8ff");
     const root = new THREE.Group();

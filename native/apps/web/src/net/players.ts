@@ -86,6 +86,8 @@ const POSE_RADIUS = 90;
 /** Extra angle past the edge of the view before a player counts as behind (radians, ~10 degrees). */
 const POSE_MARGIN = 0.18;
 const D2R = Math.PI / 180;
+/** Away (PlayerModel.setAway): units off times the tangent of half the view's height, a bunny under about 80 pixels at 1080p. */
+const AWAY = 450;
 /** Tracer length when nothing is hit (the rifles' range, research/WEAPONS.md). */
 const SHOT_RANGE = 8192;
 
@@ -288,6 +290,7 @@ export class RemotePlayers {
     // The view's half-angle in yaw (a perspective camera; anything else poses everyone).
     const persp = camera instanceof THREE.PerspectiveCamera ? camera : null;
     const halfYaw = persp ? Math.atan(Math.tan(THREE.MathUtils.degToRad(persp.fov) / 2) * persp.aspect) : Math.PI;
+    const tanHalf = persp ? Math.tan(THREE.MathUtils.degToRad(persp.fov) / 2) : 0; // (a sniper's zoom brings them nearer)
     camera.getWorldDirection(camDir);
     const fwdLen = Math.hypot(camDir.x, camDir.z);
     const me = this.you();
@@ -350,6 +353,7 @@ export class RemotePlayers {
       if (s.weaponChanged && s.weapon >= 2 && hear && !s.snapped) gunSound(gunForWeapon(s.weapon) ?? null, "draw", { at: s.pos, gain: 0.7 });
       if (s.inspect) emitWeaponEvent({ type: "inspect", source: "remote", slot: p.slot, position: [s.pos[0], s.pos[1], s.pos[2]], trick: s.inspect === 1 ? 0 : undefined });
       m.update(dt);
+      m.setAway(!p.info.playerGlow?.enabled && Math.hypot(s.pos[0] - camPos.x, s.pos[2] - camPos.y, -s.pos[1] - camPos.z) * tanHalf > AWAY);
       const eye = this.inEye === p.slot;
       // Spectating in-eye: the listener sits at their eye, so their sounds play centred, like your own.
       if (hear) (p.sound ??= new SpatialMover()).update(dt, s.pos, s.vel, s.grounded, s.crouched, s.jumped, s.snapped);

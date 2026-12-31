@@ -5,10 +5,12 @@
 //   noteStall("ghost-show")        cheap hooks where something new may first be drawn or built (a Map write)
 //   stalls.frame(now, dur, locked)  every frame (input.ts); a frame over STALL_MS records an entry
 //   stalls.longTask(start, ms)      long tasks (input-debug.ts): a stall with no long task was the GPU's, not the page's
+//   stalls.holder(start, ms, who)   long animation frames (input-debug.ts): what held the page
 //   stalls.summary()                {n, recent} for the run diagnostics (selfcheck.ts) and feedback game info
 //
 // An entry: `t` seconds since the map was Ready, `ms` the frame, `lt` the longest long task inside it (Chromium only),
-// `p` shader programs made since the frame before (WebGLRenderer.info.programs), `tags` the hooks noted from
+// `by` what held the page the longest in it (frameHolder; Chromium 123+), `p` shader programs made since the frame before
+// (WebGLRenderer.info.programs), `tags` the hooks noted from
 // STALL_LOOKBACK_MS before the frame began to its end. DOM-free (apps/api imports STALL_TAGS to sanitise).
 
 /** A frame longer than this (ms) is a stall. */
@@ -43,6 +45,44 @@ export const STALL_TAGS = [
 ] as const;
 export type StallTag = (typeof STALL_TAGS)[number];
 
+/** What a stall's `by` may look like (frameHolder writes it, apps/api src/diagnostics.ts checks it). */
+export const STALL_BY = /^(?:layout|browser|other|[\w.-]{1,24}:[\w$.]{0,24}@\d{1,8}) \d{1,6}$/;
+
+/** A `long-animation-frame` entry's parts used here (not in lib.dom yet). */
+export interface LongFrame {
+  startTime: number;
+  duration: number;
+  styleAndLayoutStart?: number;
+  blockingDuration?: number;
+  scripts?: { duration: number; sourceURL?: string; sourceFunctionName?: string; sourceCharPosition?: number }[];
+}
+
+/**
+ * What held the page the longest in a long frame, with its ms: the callback of ours the browser ran, as
+ * "file:function@place" (the frame loop, a timer, a promise's then, a message: a source map of the build says which
+ * line), "layout" for style and layout at the frame's end, "other" for a script from anywhere else, whose address stays
+ * on the player's machine, "browser" for its own work outside all of those (layout for a mouse event's target, a garbage
+ * collection between two tasks). Undefined when nothing held it for long: the frame waited for something else.
+ */
+export function frameHolder(f: LongFrame, origin: string): string | undefined {
+  let ms = f.styleAndLayoutStart ? f.startTime + f.duration - f.styleAndLayoutStart : 0;
+  let who = "layout";
+  // (Not the frame's length less the scripts: a frame that waited for the graphics process is long and blocked nothing.)
+  let own = (f.blockingDuration ?? 0) - ms;
+  for (const s of f.scripts ?? []) {
+    own -= s.duration;
+    if (!(s.duration > ms)) continue;
+    ms = s.duration;
+    const url = s.sourceURL ?? "";
+    // "/assets/main-B1x2.js?v=1" -> "main": the run says which build it was.
+    const file = url.startsWith(`${origin}/`) ? url.replace(/[?#].*$/, "").replace(/^.*\//, "").replace(/(-[\w-]{8})?\.\w+$/, "") : "";
+    const by = `${file.replace(/[^\w.-]/g, "").slice(0, 24)}:${(s.sourceFunctionName ?? "").replace(/[^\w$.]/g, "").slice(-24)}@${Math.max(0, s.sourceCharPosition ?? 0)}`;
+    who = file && STALL_BY.test(`${by} 1`) ? by : "other";
+  }
+  if (own > ms) (ms = own), (who = "browser");
+  return ms >= 50 ? `${who} ${Math.min(999_999, Math.round(ms))}` : undefined;
+}
+
 export interface Stall {
   /** Seconds since Ready (one decimal). */
   t: number;
@@ -50,6 +90,8 @@ export interface Stall {
   ms: number;
   /** Longest long task inside the frame (ms), once the browser reported one. */
   lt?: number;
+  /** What held the page the longest in it, and for how long (frameHolder), once the browser reported it. */
+  by?: string;
   /** Shader programs made since the previous frame. */
   p?: number;
   tags: StallTag[];
@@ -64,6 +106,14 @@ export interface StallSummary {
 
 const now = () => (typeof performance !== "undefined" ? performance.now() : Date.now());
 
+const heldMs = (by: string | undefined) => (by ? Number(by.slice(by.lastIndexOf(" ") + 1)) : 0);
+/** Puts `by` on the stall that ended at `end` if they overlap, unless something held it longer. True: they overlap. */
+function heldIn(s: Stall, end: number, start: number, ms: number, by: string): boolean {
+  if (start >= end || start + ms <= end - s.ms) return false;
+  if (heldMs(by) > heldMs(s.by)) s.by = by;
+  return true;
+}
+
 export class StallLog {
   /** performance.now() at Ready: `t`'s origin (0: the page's start). */
   origin = 0;
@@ -77,6 +127,8 @@ export class StallLog {
   private lastPrograms = -1;
   /** The last few long tasks [start, ms]: one can be reported before the frame it slowed. */
   private readonly tasks: [number, number][] = [];
+  /** The last few long animation frames [start, ms, what held it]. */
+  private readonly held: [number, number, string][] = [];
 
   note(tag: StallTag, at = now()): void {
     this.noted.set(tag, at);
@@ -106,6 +158,7 @@ export class StallLog {
     const s: Stall = { t: Math.round((at - this.origin) / 100) / 10, ms: Math.round(dur), tags };
     if (made > 0) s.p = made;
     for (const [start, ms] of this.tasks) if (start < at && start + ms > at - dur) s.lt = Math.max(s.lt ?? 0, Math.round(ms));
+    for (const [start, ms, by] of this.held) heldIn(s, at, start, ms, by);
     this.n++;
     this.recent.push(s);
     this.ends.push(at);
@@ -128,6 +181,14 @@ export class StallLog {
     }
   }
 
+  /** A long animation frame (PerformanceObserver; before or after its stall is known): what held it (frameHolder). */
+  holder(start: number, ms: number, by: string | undefined): void {
+    if (!by) return;
+    this.held.push([start, ms, by]);
+    if (this.held.length > 4) this.held.shift();
+    for (let i = this.recent.length - 1; i >= 0; i--) if (heldIn(this.recent[i], this.ends[i], start, ms, by)) return;
+  }
+
   /** Null before the first stall. */
   summary(): StallSummary | null {
     return this.n ? { n: this.n, recent: this.recent.map((s) => ({ ...s, tags: [...s.tags] })) } : null;
@@ -148,6 +209,7 @@ export function stallText(s: StallSummary): string {
     const parts = [`${e.ms} ms at ${e.t} s`];
     if (e.tags.length) parts.push(`after ${e.tags.join(", ")}`);
     if (e.lt !== undefined) parts.push(`long task ${e.lt} ms`);
+    if (e.by) parts.push(`mostly ${e.by} ms`);
     if (e.p) parts.push(`${e.p} new shader${e.p === 1 ? "" : "s"}`);
     return parts.join(", ");
   });

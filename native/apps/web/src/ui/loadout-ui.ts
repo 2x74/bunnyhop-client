@@ -131,6 +131,16 @@ export function finishBackground(id: string | null | undefined): string {
       return "linear-gradient(90deg, #00ffff 1px, transparent 1px) 0 0 / 11px 100%, linear-gradient(68deg, transparent 47%, #00ffff 48% 52%, transparent 53%) 0 0 / 11px 100%, linear-gradient(#00ffff, #00ffff) 0 0 / 100% 1px no-repeat, linear-gradient(#00ffff, #00ffff) 0 100% / 100% 1px no-repeat";
     case "relief":
       return "linear-gradient(#ff8a2a, #ff8a2a) 33px 1px / 7px 7px no-repeat, linear-gradient(135deg, #8f99ab 0 62%, #3c4252 62% 80%, #0c0d11 80%) 0 0 / 8px 8px, #0c0d11";
+    case "diamond":
+      // A row of set stones: each cut into light, clear blue and deep blue wedges.
+      return "radial-gradient(circle, rgba(255, 255, 255, 0.9) 0 1px, transparent 2px) 0 0 / 11px 11px, repeating-conic-gradient(#f4faff 0 9%, #8fb6e6 9% 17%, #dcedff 17% 27%, #4f7cb8 27% 34%, #b9d6f7 34% 50%) 0 0 / 11px 11px";
+    // v0.1.2, the medal metals (viewmodel/metals/): brown bronze with green in its hollows, a silver spoon's rim lines, a gold bar.
+    case "bronze":
+      return "radial-gradient(ellipse 16% 40% at 22% 88%, rgba(78, 164, 138, 0.8), transparent), radial-gradient(ellipse 20% 36% at 64% 10%, rgba(78, 164, 138, 0.65), transparent), linear-gradient(180deg, #4a2b13 0%, #a4652c 32%, #f0bd78 42%, #4e2d14 49%, #7d4a20 72%, #a8692e 100%)";
+    case "silver":
+      return "linear-gradient(180deg, transparent 12%, rgba(38, 42, 48, 0.6) 12% 15%, transparent 15% 85%, rgba(38, 42, 48, 0.6) 85% 88%, transparent 88%), linear-gradient(180deg, #aab0b9 0%, #eceff2 34%, #ffffff 43%, #6d737c 49%, #bfc5cc 72%, #f1f3f5 100%)";
+    case "bullion":
+      return "linear-gradient(180deg, #b9781a 0%, #f0b52e 32%, #fff3c4 43%, #8a4a0c 49%, #d28f1e 72%, #ffd766 100%)";
     default:
       return "repeating-linear-gradient(90deg, #ff7a1a 0 9px, #d95a0c 9px 11px)";
   }

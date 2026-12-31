@@ -9,7 +9,7 @@ import { inboxUnread, onInboxUnread, openInbox } from "../inbox/state";
 import { getPB, onPBChange, placeOf, verifiedPBs } from "../pb";
 import { formatTime } from "../timer";
 import { onFriends, openBell, openFriends, unreadMessages, unreadNotes } from "../social/state";
-import { myMedal } from "../map-medals";
+import { myMedal, myRecord } from "../map-medals";
 import { PHONE_STYLE } from "../touch/mode";
 import { medalMark } from "../ui/medal";
 import { TUTORIAL_MAP, tutorialEnabled } from "../tutorial/entry";
@@ -111,7 +111,7 @@ function times(host: PhoneHost): HTMLElement {
             h(
               "div.ph-run",
               null,
-              h("button.ph-row", { type: "button", onclick: () => host.setTab("maps", r.map) }, h("b", null, r.map), h("span.ph-row-sub", null, r.place), h("span.ph-time", null, medalMark(myMedal(r.map, PHONE_STYLE)), formatTime(r.time))),
+              h("button.ph-row", { type: "button", onclick: () => host.setTab("maps", r.map) }, h("b", null, r.map), h("span.ph-row-sub", null, r.place), h("span.ph-time", null, medalMark(myMedal(r.map, PHONE_STYLE), { crown: myRecord(r.map, PHONE_STYLE) }), formatTime(r.time))),
               watchButton("your", r.runId ? { runId: r.runId, name: `Your best on ${r.map}` } : { pb: { map: r.map, style: PHONE_STYLE, track: 0 } }, r.map),
             ),
           )

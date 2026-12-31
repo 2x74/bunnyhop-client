@@ -52,7 +52,7 @@ import { TpInspect, type TpBones } from "../../viewmodel/inspects/third";
 import { TP_CARROT } from "../../viewmodel/knives/ctx";
 import { carrot } from "../../viewmodel/knives/carrot";
 import { gloveStyle, hiltSkin, HAIR_DEFAULT, HAIR_LENGTH, type CosmeticLoadout } from "../../loadout";
-import { applyLoadoutUniforms, cosmeticsStill, FINISH_CODE, NO_LOOK, sameLook, type MaterialLook } from "../../viewmodel/finishes/shader";
+import { applyBodyLook, cosmeticsStill, FINISH_CODE, NO_LOOK, sameLook, type MaterialLook } from "../../viewmodel/finishes/shader";
 import { advanceCapybara, advancePonytail, capybaraMotion, advancePropeller, ponytailMotion } from "../hat-fx";
 import { advanceHair, hairMotion, hairRests, lengthFactor, SPRUNG_HATS } from "../hair-fx";
 import { ensureBunnyLayout } from "../../viewmodel/finishes/layout";
@@ -909,6 +909,11 @@ export class BunnyModel implements PlayerModelImpl {
     this.hang(this.wear);
   }
 
+  /** Seen from so far off that a stone of the Diamond chain is a pixel: the chain is left out (net/players.ts, a full room). */
+  setAway(on: boolean): void {
+    if (this.wear) this.wear.visible = !(on && this.loadout?.worn === "wear-chain");
+  }
+
   private applyLook(): void {
     // Geometry per knife + glove style + look + build + hood (mesh.ts bunnyGeometry, cached). A wig lowers the hood,
     // and the ears move with it (their springs restart from rest).
@@ -917,7 +922,7 @@ export class BunnyModel implements PlayerModelImpl {
     const g = bunnyGeometry(this.knife, gloveStyle(this.loadout?.glove).style, this.bodyLook, this.loadout?.body === "body-b" ? "feminine" : "classic", hood, printOf(this.bodyLook, hood, this.loadout));
     this.whole = this.depthMesh.geometry = g;
     ensureBunnyLayout(g);
-    const look = applyLoadoutUniforms(this.uniforms, this.loadout), same = sameLook(look, this.look);
+    const look = applyBodyLook(this.uniforms, this.loadout), same = sameLook(look, this.look);
     this.look = look;
     this.dressWire();
     if (same) return;

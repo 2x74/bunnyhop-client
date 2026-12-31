@@ -860,7 +860,7 @@ export function mapBrowser(o: { current: string | null; focus?: string | null; s
     rows.get(TUTORIAL_MAP)?.classList.toggle("pinned", tut && !q);
     observeThumbs(list);
     qCount.textContent = q || tierFilter !== "all" || collection !== "all" ? `${shown.length} of ${maps.length}` : "";
-    search.placeholder = maps.length ? `Search ${maps.length} maps or authors` : "Search maps or authors";
+    search.placeholder = maps.length ? `Search ${maps.length.toLocaleString("en-US")} maps or authors` : "Search maps or authors";
     // (No favorites yet is said even under the pinned tutorial: the list would look like the filter did nothing.)
     const noFavorites = maps.length > 0 && collection === FAVORITES && !maps.some((m) => isFavorite(m.name));
     const emptyGroup = maps.length > 0 && !!group && !maps.some((m) => group.maps.has(m.name));
@@ -985,6 +985,7 @@ export function mapBrowser(o: { current: string | null; focus?: string | null; s
     if (!old || matchMedia("(prefers-reduced-motion: reduce)").matches || document.body.classList.contains("potato")) return;
     const art = detail.querySelector<HTMLElement>(".mbd-inner > .mbd-art");
     if (!art) return;
+    old.style.height = `${art.offsetHeight}px`; // (the new one may have given room to its board)
     old.classList.add("mbd-art-old");
     art.after(old);
     old.addEventListener("animationend", () => old.remove(), { once: true });

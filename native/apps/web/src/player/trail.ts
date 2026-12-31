@@ -24,12 +24,16 @@ export function trailShapeOf(id: string | null | undefined): TrailShape {
   return TRAIL_SHAPES.find((x) => x === s) ?? "ribbon";
 }
 
+export { trailDust } from "../medal-items";
+
 /** The shapes made of marks (seeds, petals, clovers): sized by the trail's width like the rest, so a close-up view that
  * draws the ribbon wide (the Loadout's stage, the unlock card) passes these a narrower one. */
 export const laidShape = (s: TrailShape): boolean => s === "seeds" || s === "petals" || s === "clover";
 
 /** The most quads a shape draws per path point (twin: two rails; seeds: four; petals: two of two quads; clover: the stem, and four leaves of two quads every other point at most). */
 const QUADS_PER_POINT: Record<TrailShape, number> = { ribbon: 1, comet: 1, twin: 2, dashes: 1, seeds: 4, petals: 4, clover: 5 };
+/** Diamond Dust: the most quads its dust adds per path point (four specks, some of them two-quad stars). */
+const DUST_QUADS = 6;
 /** Per-point scratch: side (3), along (3), age fraction, alpha, colour (3). */
 const FRAME = 11;
 
@@ -62,6 +66,7 @@ export class Trail {
   /** Tail colour; null = one colour. */
   private color2: THREE.Color | null = null;
   private shape: TrailShape = "ribbon";
+  private dust = false;
   private geo = new THREE.BufferGeometry();
   /** Quads written this frame, and the room for them. */
   private n = 0;
@@ -91,9 +96,16 @@ export class Trail {
     this.color2 = c2 && !c2.equals(this.color) ? c2 : null;
   }
 
+  /** Diamond Dust: the shape goes thin and fine sparkling dust hangs along it. */
+  setDust(on: boolean): void {
+    if (on === this.dust) return;
+    this.dust = on;
+    this.setShape(this.shape);
+  }
+
   setShape(shape: TrailShape): void {
     this.shape = shape;
-    const room = this.max * QUADS_PER_POINT[shape];
+    const room = this.max * (QUADS_PER_POINT[shape] + (this.dust ? DUST_QUADS : 0));
     if (room <= this.room) return;
     // More room: new buffers (the old ones go with the geometry's next upload).
     this.room = room;
@@ -157,7 +169,7 @@ export class Trail {
       F[k + 6] = f;
       // Fades near the camera (a trail passing under / through the eye reads as a smear).
       const near = Math.min(1, Math.max(0, (dc - fade0) / fadeBy));
-      F[k + 7] = opacity * near * near;
+      F[k + 7] = opacity * near * near * (this.dust ? DUST_BASE : 1);
       let { r, g, b } = this.color;
       if (c2) {
         // Two-tone: the head keeps the main colour for its brightest stretch, then shifts to the tail colour (fully by
@@ -200,6 +212,8 @@ export class Trail {
         this.clovers(points, count, width, base);
         break;
     }
+
+    if (this.dust) this.specks(points, count, camera, width, base);
 
     const pa = this.geo.attributes.position as THREE.BufferAttribute;
     const ca = this.geo.attributes.color as THREE.BufferAttribute;
@@ -295,6 +309,31 @@ export class Trail {
     }
   }
 
+  /**
+   * Diamond Dust: specks hanging round the path, sinking a little, each a tiny flat stone with its own lie: it lights up
+   * while the eye is where it throws the light, so the dust glitters as the view passes and hangs quiet when nothing moves.
+   */
+  private specks(points: Float32Array, count: number, camera: THREE.Vector3, width: number, base: number): void {
+    const F = this.frame;
+    for (let i = count - 3; i >= 0; i--) {
+      const k = i * FRAME, o = i * 3, f = F[k + 6], age = 1 - f;
+      if (F[k + 7] < 0.01) continue;
+      const grow = Math.min(1, (count - 2 - i) / 2);
+      const vx = camera.x - points[o], vy = camera.y - points[o + 1], vz = camera.z - points[o + 2], d = Math.hypot(vx, vy, vz) || 1;
+      // (Far off a speck is a pixel: one a point is as good as four.)
+      const m = Math.min(this.marksOn(points, i, base + i, width * 1.7, 4), d > 900 ? 1 : 4);
+      for (let s = 0; s < m; s++) {
+        const j = (base + i) * 4 + s, h1 = hash(j, 31), h2 = hash(j, 32), h3 = hash(j, 33), h4 = hash(j, 34);
+        const lie = (vx * (h1 - 0.5) + vy * (h2 - 0.5) + vz * (h3 - 0.5)) / d, lit = (0.5 + 0.5 * Math.cos(lie * 26 + h4 * 6.283 + age * 3)) ** 5;
+        const star = h4 > 0.78, size = width * (star ? 1.5 + 2.9 * lit : 0.75 + 0.45 * h3 + 0.7 * lit) * grow * (0.6 + 0.4 * f);
+        const dx = (h1 * 2 - 1) * width * (0.7 + 2.6 * age), drop = width * ((h2 - 0.5) * (1.2 + 3.4 * age) + 2.2 * age * age);
+        const alpha = ((0.75 + 1.1 * lit) / DUST_BASE) * f ** 0.6;
+        this.mark(points, i, (s + h3) / m, dx, 0, drop, star ? 0.785 : h1 * 3.1, KITE, size, size * (star ? 0.1 : 0.45), 0.15 + 0.85 * lit, alpha);
+        if (star) this.mark(points, i, (s + h3) / m, dx, 0, drop, 2.356, KITE, size, size * 0.1, 0.15 + 0.85 * lit, alpha);
+      }
+    }
+  }
+
   /** Petals shed to one side or the other: they drift out, tumble and sink. */
   private petals(points: Float32Array, count: number, width: number, base: number): void {
     const F = this.frame;
@@ -339,6 +378,9 @@ export class Trail {
     (this.mesh.material as THREE.Material).dispose();
   }
 }
+
+/** How much of the shape itself is left under Diamond Dust. */
+const DUST_BASE = 0.55;
 
 // Mark outlines as (u, v) corners, u along the length (see Trail.mark).
 /** A seed: a slim diamond, half its length either way. */

@@ -198,6 +198,8 @@ body.attract-live .ph-front-art { opacity: 0; }
 .ph .ph-rows { --pr-row: 44px; font-size: 14px; }
 .ph .ph-rows tr:first-child td { border-top-color: transparent; }
 .ph .ph-rows .rb-av { width: 24px; height: 24px; }
+/* (boards.css's line is 1.5rem, 21 px here, and cut the avatar's foot off.) */
+.ph .ph-rows .rb-pwrap { height: 24px; }
 /* (The name's room after this size of avatar and flag: boards.css counts in rem, and a name a hair too wide wrapped out of sight.) */
 .ph .ph-rows .rb-name { max-width: calc(100% - 34px); }
 .ph .ph-rows .rb-pwrap:has(.country-flag) .rb-name { max-width: calc(100% - 64px); }
@@ -210,8 +212,8 @@ body.attract-live .ph-front-art { opacity: 0; }
 .ph .ph-rows .like-btn { position: absolute; inset: 0 0 0 auto; width: 48px; --lk: 15px; gap: 4px; font-size: 13px; color: var(--cream-3); }
 /* Upright a board is narrow: the gap and place columns give the names their room. */
 @media (orientation: portrait) { .ph .ph-rows .pr-gap { width: 4.1em; } .ph .ph-rows td.rb-rank { width: 2.2em; } .ph .ph-rows .pr-time { width: 6em; } }
-/* Room for the carrot before the time, so the times stay in line. */
-.ph .ph-rows:has(.pr-time > .medal-mark) .pr-time { width: 7.6em; }
+/* A board with medals: room for one beside the time, so a time without one ends where the others do. */
+.ph .ph-rows:has(.pr-time .medal-mark) .pr-time { width: 7em; padding-right: 0; }
 .ph-board-you { flex: none; display: flex; align-items: center; gap: 10px; min-height: 44px; margin-top: 4px; padding: 0 12px; border-radius: var(--r-2); background: var(--you-row); box-shadow: inset 3px 0 0 var(--amber); font-size: 14px; }
 .ph-board-you span:first-child { color: var(--cream-2); }
 .ph-board-you .ph-time { margin-left: auto; font-size: 15px; }

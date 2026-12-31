@@ -18,6 +18,7 @@ import { fpGunBlocks, knifeBlocks, modelBlocks } from "./blocks";
 import { handBalls } from "./clearance";
 import { ensureBladeEdges, ensureGunEdges } from "./edges";
 import { instancesOf, type ChasePart, type Prepared } from "./prepared";
+import { fpGunStones, knifeStones } from "./stones";
 import { bladeFaces, type BladeDesign } from "./tp-blade";
 import { lineGeometry } from "./wire";
 
@@ -45,6 +46,7 @@ export function makePart(model: string, part: ChasePart): Prepared {
     return g.getAttribute("edgeDist").array as Float32Array;
   }
   if (part === "hands") return handBalls(g);
+  if (part === "stones") return instancesOf(gun ? fpGunStones(gun, glove, g) : knifeStones(g));
   if (part === "blocks") return instancesOf(!gun ? knifeBlocks(g, kind === "knife") : kind === "gun" ? modelBlocks(g) : fpGunBlocks(gun, glove, g));
   return instancesOf(lineGeometry(g, gun ? "gun" : "knife", part.slice(6) as "all"));
 }

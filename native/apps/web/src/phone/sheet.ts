@@ -6,7 +6,7 @@ import type { MapSummary } from "../api";
 import { getPB } from "../pb";
 import { tierName } from "../tiers";
 import { formatTime } from "../timer";
-import { myMedal } from "../map-medals";
+import { myMedal, myRecord } from "../map-medals";
 import { PHONE_STYLE } from "../touch/mode";
 import { medalMark } from "../ui/medal";
 import { h } from "../ui/dom";
@@ -52,7 +52,7 @@ export function openSheet(o: SheetOptions): { close: () => void } {
         null,
         h("h2", null, name),
         h("p", null, tierWord(tier), tier ? h("span", null, tierName(tier)) : null, by ? h("span.ph-sheet-by", null, by) : null),
-        pb ? h("p.ph-sheet-best", null, "Your best ", h("b", null, medalMark(myMedal(name, PHONE_STYLE)), formatTime(pb.time))) : null,
+        pb ? h("p.ph-sheet-best", null, "Your best ", h("b", null, medalMark(myMedal(name, PHONE_STYLE), { crown: myRecord(name, PHONE_STYLE) }), formatTime(pb.time))) : null,
       ),
       play,
     ),

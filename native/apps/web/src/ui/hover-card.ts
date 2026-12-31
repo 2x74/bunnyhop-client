@@ -27,6 +27,7 @@ import { tierLabel } from "../tiers";
 import { formatTime } from "../timer";
 import { avatarEl } from "./card";
 import { cardLayers, frameLayers, watchCardFx } from "./card-fx";
+import { bgLayer, cardArt, frameOver } from "./card-metals";
 import { decorated } from "./avatar-deco";
 import { enterHoverFx, followPointer, tiltLight } from "./hover-fx";
 import { hoverFxOf } from "../supporter-looks";
@@ -135,6 +136,7 @@ export function hoverCardBody(p: Who, v: PlayerCardView): HTMLElement {
   // v0.0.43: a world record holder's map as the background (ui/card-mapbg.ts), the 480x270 render at this size.
   const mapBg = v.mapBg ?? null;
   const mapSrc = mapBgSrc(mapBg, true);
+  cardArt(`frame-${frame}`, `bg-${bg}`);
   const card = h(
     `div.hc.pc-frame-${frame}.pc-bg-${bg}${peak.cls}${mapSrc ? `.${MAP_BG_CLASS}` : ""}`,
     { style: [`--rank:${r.group.color}`, peak.style, sx].filter(Boolean).join(";"), "data-hfx": fx ?? undefined },
@@ -143,7 +145,7 @@ export function hoverCardBody(p: Who, v: PlayerCardView): HTMLElement {
     h(
       "div.hc-inner",
       null,
-      mapBg && mapSrc ? mapBgLayer(mapBg, mapSrc) : null,
+      mapBg && mapSrc ? mapBgLayer(mapBg, mapSrc) : bgLayer(`bg-${bg}`),
       ...peak.inner,
       h(
         "div.hc-id",
@@ -185,6 +187,7 @@ export function hoverCardBody(p: Who, v: PlayerCardView): HTMLElement {
       fx === "tilt" ? tiltLight() : null,
     ),
     h("div.pc-rim", { "aria-hidden": "true" }),
+    frameOver(`frame-${frame}`),
   );
   // Its moving layers (peak, supporter) pause off screen; let go when the card is replaced (ui/avatar-deco.ts).
   watchCardFx(card);

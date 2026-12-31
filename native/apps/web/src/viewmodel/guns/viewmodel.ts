@@ -22,10 +22,12 @@ import { GunFx } from "./fx";
 import { gunById } from "./index";
 import { gunMaterial } from "./material";
 import { camoParts } from "./alone";
-import { camoNeedsEdges, camoStyle } from "../../camo";
+import { camoIsMetal, camoNeedsEdges, camoStyle } from "../../camo";
+import { setMetalMarks } from "../metals/glsl";
 import { ensureGunEdges } from "../chase/edges";
 import { WireShell, wireNeeds, wireParts } from "../chase/wire";
 import { BlockShell, fpGunBlocks, noBlocks } from "../chase/blocks";
+import { fpGunStones, noStones, StoneShell } from "../chase/stones";
 import { Yield } from "../chase/clearance";
 import { isReady, prepare, prepareModels, type ChasePart } from "../chase/prepared";
 import { concat } from "../../player/bunny/rig";
@@ -75,6 +77,8 @@ export class GunViewmodel {
   private wire!: WireShell;
   /** The 3D camo's blocks (../chase/blocks.ts). */
   readonly blocks!: BlockShell;
+  /** Diamond's stones (../chase/stones.ts). */
+  private stones!: StoneShell;
   /** ... and what they give way to: a hand on the slide, a magazine coming out (chase/clearance.ts). */
   private give = new Yield(this.poser);
   private rig = gunRig();
@@ -136,6 +140,7 @@ export class GunViewmodel {
     this.robe = new RobeSleeves(this.root, this.skeleton, this.uniforms);
     this.wire = new WireShell(this.root, this.skeleton, "gun");
     this.blocks = new BlockShell(this.root, this.skeleton, this.uniforms, "gun", this.give);
+    this.stones = new StoneShell(this.root, this.skeleton, this.uniforms);
     this.root.matrixAutoUpdate = false;
     this.scene.add(this.root);
     // Source viewmodel space (x forward, y left, z up) -> three camera space (-z forward, x right, y up).
@@ -185,7 +190,7 @@ export class GunViewmodel {
   /**
    * The mesh to draw: hands and gun, less what Wireframe draws as lines (chase/wire.ts). What RGB, Wireframe and Cubes
    * need of the gun is made once, in the prebuild worker (chase/prepared.ts), only while they are worn; until it is
-   * there the gun shows without: dark, plain, flat.
+   * there the gun shows without: dark, plain, flat, one crystal.
    */
   private dress(): void {
     this.dressing = null;
@@ -197,9 +202,17 @@ export class GunViewmodel {
       void wait.then(() => this.dressing === now && this.dress());
     }
     if (camoNeedsEdges(s) && isReady(g, "edges")) ensureGunEdges(g);
+    // (A cast metal reflects the scene on the composer looks, like the knives' hardware.)
+    this.uniforms.uCosEnv.want = camoIsMetal(s);
+    if (camoIsMetal(s)) setMetalMarks(this.uniforms, this.def.id);
     this.mesh.geometry = this.wire.dress(g, on);
-    const stand = this.boxes && isReady(g, "blocks") && isReady(g, "hands");
-    this.blocks.dress(stand ? fpGunBlocks(this.def, this.glove, g) : this.boxes ? noBlocks() : null);
+    const gems = this.boxes && s?.kind === "diamond", boxes = this.boxes && !gems;
+    const stand = boxes && isReady(g, "blocks") && isReady(g, "hands");
+    this.blocks.dress(stand ? fpGunBlocks(this.def, this.glove, g) : boxes ? noBlocks() : null);
+    // (Diamond: cut from one crystal until its stones are there.)
+    const set = gems && isReady(g, "stones");
+    this.stones.dress(set ? fpGunStones(this.def, this.glove, g) : gems ? noStones() : null);
+    this.uniforms.uGemWait.value = set ? 0 : 1;
     if (stand) this.give.set(this.def, this.glove, g);
   }
   /** The parts still being made that the gun in hand waits for (null: none, or nobody waits any more). */
@@ -238,7 +251,7 @@ export class GunViewmodel {
     // The first-person detail shading (finishes/detail.ts) on the gloves, as on the knife viewmodel.
     const look = applyLoadoutUniforms(this.uniforms, { ...this.loadout, finish: "fin-garden", hilt: undefined }, undefined, true);
     const camo = camoStyle(this.loadout.camo) ? this.loadout.camo! : null;
-    const boxes = camoStyle(camo)?.kind === "relief" && !this.cheap && realBlocks();
+    const boxes = ["relief", "diamond"].includes(camoStyle(camo)?.kind ?? "") && !this.cheap && realBlocks();
     const same = sameLook(look, this.look) && camo === this.camo && boxes === this.boxes;
     this.look = look;
     this.camo = camo;
@@ -389,6 +402,7 @@ export class GunViewmodel {
     if (this.fxImpl) this.fxImpl.grounded = input ? input.grounded : true;
     concat(this.Vf, 0, this.motion.M, 0, this.V, 0);
     this.skin();
+    this.stones.tick(dt, input?.landed);
     if (this.boxes) this.give.update();
     this.fxImpl?.update(dt);
     const pump = this.anim.pose.pump;

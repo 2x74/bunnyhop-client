@@ -102,6 +102,8 @@ export interface PlayerModelImpl {
   snap(): void;
   update(dt: number): void;
   dispose(): void;
+  /** Seen from far off: leave out what would be a pixel wide. */
+  setAway?(on: boolean): void;
 }
 
 export class PlayerModel {
@@ -246,6 +248,11 @@ export class PlayerModel {
   setGunSilencer(on: boolean): void {
     this.gunSilencer = on;
     this.impl.setGunSilencer(on);
+  }
+
+  /** Seen from far off (net/players.ts): what would be a pixel wide on them is left out. */
+  setAway(on: boolean): void {
+    this.impl.setAway?.(on);
   }
 
   /** The ground under the bunny's feet (Source z at x, y; null = none near) for planting on slopes; null: flat. */

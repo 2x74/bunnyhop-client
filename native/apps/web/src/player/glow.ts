@@ -1,7 +1,7 @@
 import * as THREE from "three";
 import { shellGeometry, haloGeometry } from "./glow-geometry";
 export { shellGeometry, haloGeometry, HALO_LAYERS, haloWidth, haloAlpha } from "./glow-geometry";
-import { playerVertex, type PlayerUniforms } from "./materials";
+import { CAM_REL_FRAGMENT, playerVertex, type PlayerUniforms } from "./materials";
 import {
   glowColorHex,
   normalizePlayerGlow,
@@ -24,7 +24,8 @@ uniform vec3 uAxisA,uAxisB;
 uniform vec2 uNearFade;
 varying float vGlowAlpha,vHalo;
 varying vec2 vAuraCoord;
-varying vec3 vNormalW,vWorldPos;
+varying vec3 vNormalW;
+${CAM_REL_FRAGMENT}
 ${auraNoise}
 void main() {
   float edge=1.0-abs(dot(normalize(vNormalW),normalize(cameraPosition-vWorldPos)));

@@ -9,8 +9,9 @@
 
 import type { Input } from "./input";
 import { EV_DISCARD, EV_OK, EV_SPIKE, InputStats } from "./mouse-filter";
-import { stalls } from "./stall-log";
+import { frameHolder, STALL_MS, stalls, type LongFrame } from "./stall-log";
 import { gpuLatency } from "./gpu-latency";
+import { drained } from "./gpu-queue";
 
 const W = 400;
 const H = 213;
@@ -38,6 +39,9 @@ export class InputDebug {
           stalls.longTask(e.startTime, e.duration);
         }
       }).observe({ type: "longtask" });
+      new PerformanceObserver((list) => {
+        for (const e of list.getEntries()) if (e.duration > STALL_MS / 2) stalls.holder(e.startTime, e.duration, frameHolder(e as unknown as LongFrame, location.origin));
+      }).observe({ type: "long-animation-frame" });
     } catch {
       /* unsupported */
     }
@@ -223,6 +227,9 @@ export function summary(input: Input) {
     ...frameNumbers(st),
     // How far behind the page the graphics card is (gpu-latency.ts); absent before the first sample.
     ...gpuLatency.summary(),
+    // Frames left out to clear a queue at the card (gpu-queue.ts), and whether the canvas is a low-latency one.
+    gpuDrained: drained.frames,
+    lowLatency: gpuLatency.lowLatency,
     ageP50: r1(InputStats.pct(Float32Array.from(ages, (a) => a + 1e-3), 0.5)),
     ageMax: r1(ages.length ? Math.max(...ages) : 0),
     // Wheel notches: how long after their timestamp they reached the page, and the share stamped before a command that

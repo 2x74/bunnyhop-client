@@ -129,16 +129,21 @@ export function mapBoard(o: MapBoardOptions): HTMLElement {
     },
   );
 
-  // Rows past the panel's height are hidden (your place always stays). Only when the panel bounds the board (desktop);
-  // on a phone the sheet scrolls and every row shows. The map list calls it again when its panel resizes.
+  // Rows past the panel's height are hidden (your place always stays, and the record's row: the picture and then the
+  // map's facts make room for it, maps.css). Only when the panel bounds the board (desktop); on a phone the sheet scrolls
+  // and every row shows. The map list calls it again when its panel resizes.
   function fit(): void {
     const list = [...rows.rows];
     for (const r of list) r.hidden = false;
     if (!body.isConnected || getComputedStyle(body).overflowY !== "hidden") return;
-    const avail = body.clientHeight - ((body.querySelector(".mbd-local") as HTMLElement | null)?.offsetHeight ?? 0);
+    const local = (body.querySelector(".mbd-local") as HTMLElement | null)?.offsetHeight ?? 0;
     const rh = list[0]?.getBoundingClientRect().height ?? 0;
     if (!rh) return;
-    const n = Math.max(1, Math.floor(avail / rh));
+    body.style.minHeight = `${Math.ceil(rh + local)}px`;
+    const panel = root.closest(".mbd-inner");
+    panel?.classList.remove("tight");
+    panel?.classList.toggle("tight", panel.scrollHeight > panel.clientHeight);
+    const n = Math.max(1, Math.floor((body.clientHeight - local) / rh));
     list.forEach((r, i) => (r.hidden = i >= n));
   }
   (root as FitBoard).fit = fit;

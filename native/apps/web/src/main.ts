@@ -796,10 +796,13 @@ try {
   // captures, the HDR scene target): started now, compiling in parallel while the run is set up (awaited before Ready).
   world.root.traverse((o) => void worldWarmed.add(o));
   worldPrograms = warmPrograms(renderer, world.root, camera, scene).catch(() => {});
-  if (params.get("server") && !renderer.extensions.has("KHR_parallel_shader_compile")) {
+  // (Not a phone that compiles off the page: its programs come one by one, what its own run shows first.)
+  const parallel = renderer.extensions.has("KHR_parallel_shader_compile");
+  if (params.get("server") && !(parallel && touch)) {
     sharedPlayerPrograms = import("./player/bunny/prewarm-shared")
       .then(pre => pre.prewarmSharedPlayers(renderer, scene))
       .catch(e => console.warn("shared player warm-up:", e));
+    if (parallel) sharedPlayerPrograms = Promise.race([sharedPlayerPrograms, new Promise<void>((r) => setTimeout(r, 5000))]);
   }
 } catch (e) {
   console.error(e);

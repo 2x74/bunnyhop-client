@@ -1,4 +1,4 @@
-// What the chase designs need beyond a model's own mesh (RGB's edge distances, Wireframe's lines, Cubes' blocks), made
+// What the chase designs need beyond a model's own mesh (RGB's edge distances, Wireframe's lines, Cubes' blocks, Diamond's stones), made
 // ahead in the prebuild worker (player/bunny/prebuild.ts prepareChase): 2 to 500 ms a gun, too long for the page.
 //
 //   prepare(g, parts)   null when every part is there or has to be made here; else it resolves once the worker has them
@@ -11,8 +11,8 @@
 
 import type * as THREE from "three";
 
-/** RGB's `edgeDist`; Cubes' blocks, and the spheres they give way to; a bunny's blade in either (tp-blade.ts); Wireframe's lines for one part of a model or all of it. */
-export type ChasePart = "edges" | "blocks" | "hands" | `blade:${"rgb" | "relief"}` | `lines:${"item" | "handle" | "gloves" | "sleeves" | "all"}`;
+/** RGB's `edgeDist`; Cubes' blocks, and the spheres they give way to; a bunny's blade in either (tp-blade.ts); Diamond's stones; Wireframe's lines for one part of a model or all of it. */
+export type ChasePart = "edges" | "blocks" | "stones" | "hands" | `blade:${"rgb" | "relief"}` | `lines:${"item" | "handle" | "gloves" | "sleeves" | "all"}`;
 
 /** An instanced geometry's own data, without the shape every instance shares. */
 export interface Instances {

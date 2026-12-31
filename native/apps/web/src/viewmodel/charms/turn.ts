@@ -27,7 +27,8 @@ const pal = paletteOf(c);
 u.uPalette.value.forEach((col, i) => col.set(pal[i]));
 u.uAccent.value.set(c.accent);
 const mat = solidMaterial(u, applyLoadoutUniforms(u, DEFAULT_LOADOUT, undefined, true));
-rig.set(loadoutFor({ charm: q.get("charm") ?? "charm-bun", charmSize: q.has("size") ? num("size", 100) : undefined, charmLength: q.has("length") ? num("length", 100) : undefined }));
+// (`charm` laid over the resolved loadout: a proposed charm has no catalogue entry.)
+rig.set({ ...loadoutFor({ charm: "charm-bun", charmSize: q.has("size") ? num("size", 100) : undefined, charmLength: q.has("length") ? num("length", 100) : undefined }), charm: q.get("charm") ?? "charm-bun" });
 // The wrap as on a knife to the right of the charm: two turns round a bar `wrap` units across (0: none).
 const wrap = num("wrap", 0.3);
 rig.setMount(wrap > 0 ? { kind: "wrap", loop: Array.from({ length: 14 }, (_, i) => [Math.sin((i / 14) * Math.PI * 2) * wrap, 0, wrap + 0.04 - Math.cos((i / 14) * Math.PI * 2) * wrap] as [number, number, number]), normal: [0, 1, 0] } : null);

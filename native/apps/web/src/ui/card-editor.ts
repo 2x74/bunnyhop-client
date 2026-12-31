@@ -18,6 +18,7 @@ import { colourway } from "../player/bunny/palettes";
 import { MEDAL_ITEM, achievement, ACHIEVEMENTS, COSMETICS, crownOf, DEFAULT_COSMETICS, secretCosmetic, supporterItem, type CosmeticDef, type CosmeticSlot } from "../progression";
 import { medalCountsOf } from "../creators";
 import { badgeToken } from "./badges";
+import { cardArt } from "./card-metals";
 import { arrowNav, h } from "./dom";
 import { isLoadoutSlot, listedCosmetic, loadoutSwatch, shownCosmetic } from "./loadout-ui";
 import { availableNow } from "./community";
@@ -255,6 +256,7 @@ const CHECK_SVG = `<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 8.5
 
 /** The cosmetic's look at tile size. */
 export function cosmeticSwatch(c: CosmeticDef | null, slot: CosmeticSlot, label?: string): HTMLElement {
+  cardArt(c?.id);
   switch (slot) {
     case "background":
       return h(`span.pf-sw.pf-sw-card.pc-bg-${(c?.id ?? "bg-night").replace(/^bg-/, "")}`, { "aria-hidden": "true" });

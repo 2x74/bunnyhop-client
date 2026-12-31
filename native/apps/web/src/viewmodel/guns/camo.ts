@@ -14,8 +14,11 @@
 // per zone there instead (camoTpGeometry): its main colours, read from far away.
 
 import * as THREE from "three";
-import { CAMO_KIND_CODE, CAMO_STAMP_CODE, type CamoStyle } from "../../camo";
+import { CAMO_KIND_CODE, CAMO_STAMP_CODE, camoIsMetal, type CamoStyle } from "../../camo";
 import { CHASE_FRAGMENT_PARS, CHASE_VERTEX_MAIN, CHASE_VERTEX_PARS } from "../chase/glsl";
+import { GEM_CUT } from "../chase/diamond";
+import { HAT_MAT } from "../../player/hat-detail";
+import { METAL_CODE, METAL_FRAGMENT_PARS, METAL_VERTEX_MAIN, METAL_VERTEX_PARS, metalUniforms, type MetalKind, MT_BACK } from "../metals/glsl";
 
 const SHEEN_CODE = { coat: 0, metal: 1, gloss: 2 } as const;
 
@@ -152,9 +155,9 @@ vec3 camoCells(vec2 uv) {
   return vec3(sqrt(d1), sqrt(d2), id);
 }
 #endif
-#if GUN_CAMO >= 13
+#if GUN_CAMO >= 13 && GUN_CAMO <= 16
 // How much of the gun's own light is left on the body: RGB needs it dark in any map.
-#if GUN_CAMO == 15
+#if GUN_CAMO >= 15
 #define CHASE_BODY 1.0
 #else
 #define CHASE_BODY 0.28
@@ -169,6 +172,10 @@ vec4 chEdgePx;
 #if GUN_CAMO == 15 && !defined(CHASE_FLOOR)
 float px;
 #endif
+#if GUN_CAMO == 16
+uniform float uGemWait;
+${GEM_CUT}
+#endif
 // The camo's colour here (linear), before the gun's baked light.
 vec3 gunCamoColor() {
   vec3 P = vCamoP / uCamoScale;
@@ -181,6 +188,9 @@ vec3 gunCamoColor() {
   vec3 hue = chHue(vCamoP.x * uCamoP.z + vCamoP.z * uCamoP.z * 0.4 - uChT * uCamoP.y);
   camoGlow = hue * (on + st.y * (1.0 - on)) + on * 0.05;
   return (z < 1.5 ? c0 : z < 2.5 ? c1 : c2) * (1.0 - on);
+#elif GUN_CAMO == 16
+  // Diamond: the white gold the real stones are set in (chase/stones.ts).
+  return c0;
 #elif GUN_CAMO == 15 && defined(CHASE_FLOOR)
   // First person: the dark the real blocks stand on (chase/blocks.ts).
   return c0 * 1.4;
@@ -192,6 +202,9 @@ vec3 gunCamoColor() {
           : chRelief(vCamoP.yz, vec3(V3.yz, V3.x * sg.x), vec3(vChL.yz, vChL.x * sg.x), px, uCamoScale);
   vec3 tone = rl.x > 1.5 ? c2 : mix(c1, c3, fract(rl.x * 7.0));
   return mix(tone * rl.y, rl.z > 0.0 ? tone * 1.6 + 0.06 : c0 * 0.4, abs(rl.z) * 0.8);
+#elif defined(METAL)
+  // A cast metal: the shader below lights it (gunMetal); this is what a muzzle flash falls on.
+  return c0;
 #elif GUN_CAMO == 0
   // Solid: upper, lower, magazine.
   float z = floor(vCamo.x + 0.5);
@@ -350,6 +363,35 @@ vec3 gunCamoAlbedo() {
   c = c + (1.0 - c) * edge * 0.35 + c * edge * 0.25;
   return c * vCamo.z;
 }
+#ifdef METAL
+// A cast metal on the gun (metals/glsl.ts): its relief on the face's flat plane, so it runs along the gun on the flanks,
+// the top and the ends alike. Where nothing branches.
+void gunMetal(vec3 n) {
+  float edge = clamp(vCamo.x - floor(vCamo.x + 0.5), 0.0, 0.5);
+  vec3 a = abs(vCamoN);
+  float flank = a.y >= a.x && a.y >= a.z ? 1.0 : 0.0;
+  highp vec2 q = camoFlat(vCamoP, vCamoN) / uCamoScale;
+#if METAL == 3
+  // The hallmark is on the flanks, or on the faces that look back at you, reading up them: each lies in its own place.
+  if (a.x > a.y && a.x > a.z) { q = vec2(q.y, q.x + ${MT_BACK.toFixed(1)}); }
+  else if (flank < 0.5) q.y += 40.0;
+#else
+  // The flanks' row runs down their middle; the top has one of its own; up the back it climbs. (Narrow: a smaller one.)
+  if (flank > 0.5) q.y -= (uMtRow.x + uMtRow.z * min(vCamoP.x - uMtRow.y, 0.0)) / uCamoScale;
+  else q = (a.x > a.z ? q.yx : q) * (METAL == 2 ? 1.5 : 1.25);
+#if METAL != 3
+  // One row on the stock, and nothing above it anywhere; the grip below carries on.
+  if (flank > 0.5 && (vCamoP.x < uMtRow.y || q.y > 0.0)) mtRows = 0.0;
+#endif
+#if METAL == 1
+  // Plain along the top, where you look over it so flat that leaves would only smear.
+  if (a.z > a.y && a.z > a.x) mtRows = -1.0;
+#endif
+#endif
+  // (Far below zero is no distance but the way from a line's loose end, for RGB: chase/edges.ts LOOSE.)
+  mtPrep(q, n, edge, mix(vMtE, vec4(50.0), vec4(lessThan(vMtE, vec4(-8.0)))) / uCamoScale, 1.0, vCamo.x > 0.5);
+}
+#endif
 #endif
 `;
 
@@ -370,7 +412,23 @@ export function camoUniforms(u: Record<string, THREE.IUniform>, style: CamoStyle
   const p = style.p ?? [0, 0, 0, 0];
   (u.uCamoP.value as THREE.Vector4).set(p[0], p[1], p[2], p[3]);
   u.uCamoScale.value = style.scale;
+  if (camoIsMetal(style)) {
+    const mt = metalUniforms();
+    u.uMtMark ??= mt.uMtMark;
+    u.uMtRow ??= mt.uMtRow;
+  }
 }
+
+/** Diamond without its real stones (phones, Potato, third person, cards, and until they are made): the coated parts cut from one crystal. */
+const CUT_BODY = /* glsl */ `
+#ifdef CHASE_FLOOR
+  if (uGemWait > 0.5)
+#endif
+  {
+  vec3 cut = gemCut(vCamoP, dFdx(vCamoP), dFdy(vCamoP), dFdx(vCamRel), dFdy(vCamRel), n, V, 0.8);
+  if (vCamo.x > 0.5) gl_FragColor.rgb = cut * mix(0.55, 1.0, vCamo.z) * (vec3(1.0) + uMapLight);
+  }
+`;
 
 let warned = false;
 
@@ -380,13 +438,15 @@ let warned = false;
  */
 export function patchCamo(m: THREE.ShaderMaterial, style: CamoStyle): boolean {
   let vs: string | null = m.vertexShader;
-  const chase = CAMO_KIND_CODE[style.kind] >= CAMO_KIND_CODE.rgb;
-  vs = insert(vs, "#include <common>", chase ? CHASE_KIND + CHASE_VERTEX_PARS + VERT_PARS : VERT_PARS, true);
-  vs = vs && insert(vs, "vNormalW = normalize(mat3(modelMatrix) * objectNormal);", chase ? CHASE_VERTEX_MAIN + VERT_MAIN : VERT_MAIN);
+  const metal = camoIsMetal(style), chase = !metal && CAMO_KIND_CODE[style.kind] >= CAMO_KIND_CODE.rgb;
+  vs = insert(vs, "#include <common>", (chase ? CHASE_KIND + CHASE_VERTEX_PARS : metal ? METAL_VERTEX_PARS : "") + VERT_PARS, true);
+  vs = vs && insert(vs, "vNormalW = normalize(mat3(modelMatrix) * objectNormal);", (chase ? CHASE_VERTEX_MAIN : metal ? METAL_VERTEX_MAIN : "") + VERT_MAIN);
   let fs: string | null = m.fragmentShader;
-  fs = insert(fs, "void main() {", chase ? CHASE_KIND + CHASE_FRAGMENT_PARS + FRAG_PARS : FRAG_PARS, true);
-  if (chase) fs = fs && insert(fs, "  #include <tonemapping_fragment>", "  if (vCamo.x > 0.5) gl_FragColor.rgb = gl_FragColor.rgb * CHASE_BODY + camoGlow;\n", true);
-  fs = fs && insert(fs, "  vec3 albedo = vColor;", "\n  vec3 camoAlb = gunCamoAlbedo();\n  if (vCamo.x > 0.5) albedo = camoAlb;");
+  fs = insert(fs, "void main() {", (chase ? CHASE_KIND + CHASE_FRAGMENT_PARS : metal ? METAL_FRAGMENT_PARS : "") + FRAG_PARS, true);
+  if (chase) fs = fs && insert(fs, "  #include <tonemapping_fragment>", (style.kind === "diamond" ? CUT_BODY : "") + "  if (vCamo.x > 0.5) gl_FragColor.rgb = gl_FragColor.rgb * CHASE_BODY + camoGlow;\n", true);
+  // (guns/material.ts adds its own shading after this line, and leaves a cast metal alone.)
+  if (metal) fs = fs && insert(fs, "  gl_FragColor = vec4(col, 1.0);", "  if (vCamo.x > 0.5) col = mix(col, mtShade(V, L, ambient, vCamo.z * (0.55 + 0.45 * vCamo.y)), back);\n", true);
+  fs = fs && insert(fs, "  vec3 albedo = vColor;", `\n  vec3 camoAlb = gunCamoAlbedo();\n  if (vCamo.x > 0.5) albedo = camoAlb;${metal ? "\n  gunMetal(n);" : ""}`);
   if (!vs || !fs) {
     if (!warned) console.warn("gun camo: shader anchors not found, no camo");
     warned = true;
@@ -394,7 +454,7 @@ export function patchCamo(m: THREE.ShaderMaterial, style: CamoStyle): boolean {
   }
   m.vertexShader = vs;
   m.fragmentShader = fs;
-  m.defines = { ...m.defines, GUN_CAMO: CAMO_KIND_CODE[style.kind], CAMO_STAMP: CAMO_STAMP_CODE[style.stamp ?? "carrot"], CAMO_SHEEN: SHEEN_CODE[style.sheen] };
+  m.defines = { ...m.defines, GUN_CAMO: CAMO_KIND_CODE[style.kind], CAMO_STAMP: CAMO_STAMP_CODE[style.stamp ?? "carrot"], CAMO_SHEEN: SHEEN_CODE[style.sheen], ...(metal ? { METAL: METAL_CODE[style.kind as MetalKind] } : {}) };
   (m.defaultAttributeValues as Record<string, number[]>).gunCamo = [0, 1, 1];
   return true;
 }
@@ -415,6 +475,8 @@ export function camoZoneColor(style: CamoStyle, zone: number): number {
   return zone === 2 ? mix(c[0], c[1], 0.35) : c[0];
 }
 
+/** The paint code of a surface cut from diamond (player/materials.ts playerVertex). */
+export const CUT_STONE = -14;
 const tpCache = new WeakMap<THREE.BufferGeometry, Map<string, THREE.BufferGeometry>>();
 
 /**
@@ -432,6 +494,11 @@ export function camoTpGeometry(g: THREE.BufferGeometry, id: string | null | unde
   out = g.clone();
   const C = out.getAttribute("partColor") as THREE.BufferAttribute;
   const col = new THREE.Color();
+  // (A cast metal: polished, by the bunny's own program, which has it for hats: metals/glsl.ts. backfx 1: a still part
+  // that is no headwear, player/bunny/wear.ts.)
+  const metal = camoIsMetal(style), hw = new Float32Array(metal ? Z.count : 0), fx = new Float32Array(metal ? Z.count * 4 : 0);
+  // (Diamond: a paint code the bunny's own program cuts from stone, player/materials.ts.)
+  const A = style.kind === "diamond" ? (out.getAttribute("accent") as THREE.BufferAttribute) : null;
   for (let i = 0; i < Z.count; i++) {
     const x = Z.getX(i);
     const zone = Math.floor(x + 0.5);
@@ -439,9 +506,16 @@ export function camoTpGeometry(g: THREE.BufferGeometry, id: string | null | unde
     const edge = Math.min(0.5, Math.max(0, x - zone));
     col.setHex(camoZoneColor(style, zone));
     const sh = Z.getY(i) * Z.getZ(i);
+    if (A) {
+      A.setX(i, CUT_STONE);
+      C.setXYZ(i, ...([1, 1, 1].map(() => 0.55 + 0.45 * Math.min(1, sh)) as [number, number, number]));
+      continue;
+    }
     const ch = (v: number) => Math.min(1, (v + (1 - v) * edge * 0.35 + v * edge * 0.25) * sh);
     C.setXYZ(i, ch(col.r), ch(col.g), ch(col.b));
+    if (metal) hw[i] = 1 + HAT_MAT.metal / 8, fx[i * 4] = 1;
   }
+  if (metal) out.setAttribute("headwear", new THREE.BufferAttribute(hw, 1)), out.setAttribute("backfx", new THREE.BufferAttribute(fx, 4));
   C.needsUpdate = true;
   byId.set(id, out);
   return out;

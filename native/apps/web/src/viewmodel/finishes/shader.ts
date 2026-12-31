@@ -30,10 +30,12 @@ import type { PlayerUniforms } from "../../player/materials";
 import { finishStyle, gloveStyle, hiltSkin, type CosmeticLoadout, type FinishKind, type GloveStyle, type HiltSkin } from "../../loadout";
 import { vmRig } from "../rig";
 import { NOISE_GLSL } from "./glsl";
-import { CAMO_STYLE } from "../../camo";
+import { CAMO_STYLE, camoStyle } from "../../camo";
 import { chaseAtOnce } from "../chase/prepared";
 import { CHASE_FRAGMENT_PARS, CHASE_VERTEX_MAIN, CHASE_VERTEX_PARS } from "../chase/glsl";
+import { GEM_CUT } from "../chase/diamond";
 import { FIN_ENV_LODS, FIN_ENV_UNIFORMS } from "./environment";
+import { METAL_FRAGMENT_PARS, METAL_VERTEX_MAIN, METAL_VERTEX_PARS, metalUniforms, setBladeMarks, type MetalUniforms } from "../metals/glsl";
 import { GLOVE_FRAGMENT_PARS, GLOVE_VERTEX_MAIN, GLOVE_VERTEX_PARS } from "../gloves/glsl";
 import { COS_ENV_ON, COS_TIER, cosEnvUniform, DETAIL_PARS, KNIFE_PARS, type CosEnvUniform } from "./detail";
 import { HILT_FRAGMENT_PARS, HILT_KIND_CODE, HILT_VERTEX_MAIN, HILT_VERTEX_PARS } from "../hilts/glsl";
@@ -42,9 +44,11 @@ export { GLOVE_FRAGMENT_ALBEDO, GLOVE_FRAGMENT_LIGHT } from "../gloves/glsl";
 
 /** Whether a finish is drawn along the blade's own edges: the first-person geometry then needs edgeDist (chase/edges.ts). */
 export const finishNeedsEdges = (l: MaterialLook): boolean => l.finish === FINISH_CODE.rgb;
+/** The cast metals (metals/glsl.ts): they reflect the scene on the composer looks. */
+export const finishIsMetal = (l: MaterialLook): boolean => l.finish >= FINISH_CODE.bronze && l.finish <= FINISH_CODE.bullion;
 
 /** `#define FINISH n` per design (0 = no finish code at all). */
-export const FINISH_CODE: Record<FinishKind, number> = { none: 0, sunset: 1, ember: 2, tigerlily: 3, nebula: 4, dewweb: 5, frost: 6, heartbeet: 7, fourleaf: 8, founder: 9, geode: 10, rift: 11, spectrum: 12, goldleaf: 13, aurora: 14, contour: 15, meteor: 16, hourglass: 17, lantern: 18, wildflower: 19, tally: 20, devgrid: 21, emerald: 22, ruby: 23, sapphire: 24, pearl: 25, chromatic: 26, chrome: 27, ruler: 28, linework: 29, sunray: 30, packice: 31, egg: 32, claydip: 33, gingham: 34, birch: 35, sticker: 36, missing: 37, rgb: 38, wire: 39, relief: 40 };
+export const FINISH_CODE: Record<FinishKind, number> = { none: 0, sunset: 1, ember: 2, tigerlily: 3, nebula: 4, dewweb: 5, frost: 6, heartbeet: 7, fourleaf: 8, founder: 9, geode: 10, rift: 11, spectrum: 12, goldleaf: 13, aurora: 14, contour: 15, meteor: 16, hourglass: 17, lantern: 18, wildflower: 19, tally: 20, devgrid: 21, emerald: 22, ruby: 23, sapphire: 24, pearl: 25, chromatic: 26, chrome: 27, ruler: 28, linework: 29, sunray: 30, packice: 31, egg: 32, claydip: 33, gingham: 34, birch: 35, sticker: 36, missing: 37, rgb: 38, wire: 39, relief: 40, diamond: 41, bronze: 42, silver: 43, bullion: 44 };
 
 /** One finished item, as the shader sees it: which design. */
 export interface FinishSpec {
@@ -75,7 +79,7 @@ export const NO_LOOK: MaterialLook = Object.freeze({ finish: 0, glove: false });
 export const lookOf = (spec: FinishSpec | null, glove: GloveStyle | null, detail = false, hilt: HiltSkin | null = null): MaterialLook => {
   const l: MaterialLook = { finish: spec ? FINISH_CODE[spec.kind] : 0, glove: !!glove && glove.style !== "knit", detail };
   if (hilt) l.hilt = true;
-  if (detail && spec?.kind === "relief" && realBlocks()) l.blocks = true;
+  if (detail && (spec?.kind === "relief" || spec?.kind === "diamond") && realBlocks()) l.blocks = true;
   return l;
 };
 
@@ -117,6 +121,12 @@ export interface FinishUniforms {
   uFinHalf: THREE.IUniform<THREE.Vector2>;
   /** Glove colour slots (gloves/paint.ts SLOT_G: base, fingers, tips, strap, detail; linear colours). */
   uGlove: THREE.IUniform<THREE.Color[]>;
+  /** 1: the whole glove is one diamond (chase/diamond.ts). */
+  uGloveGem: THREE.IUniform<number>;
+  /** 1 while a first-person Diamond gun or knife waits for its stones (chase/stones.ts): it draws as one crystal. */
+  uGemWait: THREE.IUniform<number>;
+  /** The bunny's own program cuts these from diamond by itself (applyBodyLook): x the blade, y the gloves, z the gun. */
+  uGem: THREE.IUniform<THREE.Vector3>;
   /** The metal finishes' scene reflection on the composer looks (environment.ts; shared, read-only). */
   uFinEnv: THREE.IUniform<THREE.Texture | null>;
   uFinEnvOn: THREE.IUniform<number>;
@@ -130,6 +140,11 @@ export interface FinishUniforms {
   uHiltA: THREE.IUniform<THREE.Color[]>;
   uHiltB: THREE.IUniform<THREE.Color[]>;
   uHiltM: THREE.IUniform<THREE.Vector3>;
+  /** 24 Carrot's hallmarks on the item in hand (metals/glsl.ts). */
+  uMtMark: MetalUniforms["uMtMark"];
+  uMtRow: MetalUniforms["uMtRow"];
+  /** A bunny's blade in a cast metal (applyBodyLook): its colour; w: 1 on, 0 off. */
+  uCast: THREE.IUniform<THREE.Vector4>;
 }
 
 /**
@@ -238,6 +253,9 @@ export function finishUniforms(): FinishUniforms {
     uChBlade: CHASE_BLADE,
     uFinHalf: { value: new THREE.Vector2() },
     uGlove: { value: [new THREE.Color(), new THREE.Color(), new THREE.Color(), new THREE.Color(), new THREE.Color()] },
+    uGloveGem: { value: 0 },
+    uGemWait: { value: 0 },
+    uGem: { value: new THREE.Vector3() },
     ...FIN_ENV_UNIFORMS,
     uCosTier: COS_TIER,
     uCosEnv: cosEnvUniform(),
@@ -245,6 +263,8 @@ export function finishUniforms(): FinishUniforms {
     uHiltA: { value: [new THREE.Color(), new THREE.Color(), new THREE.Color()] },
     uHiltB: { value: [new THREE.Color(), new THREE.Color(), new THREE.Color()] },
     uHiltM: { value: new THREE.Vector3() },
+    ...metalUniforms(),
+    uCast: { value: new THREE.Vector4(0, 0, 0, 0) }, // (w: whether it is on; three.js starts a Vector4 at w = 1)
   };
 }
 
@@ -255,6 +275,7 @@ export function finishUniforms(): FinishUniforms {
 export function setFinishUniforms(_u: PlayerUniforms, _spec: FinishSpec | null): void {}
 
 export function setGloveUniforms(u: PlayerUniforms, g: GloveStyle | null): void {
+  u.uGloveGem.value = g?.gem ? 1 : 0;
   if (!g || g.style === "knit") return;
   const cs = [g.base, g.fingers, g.tips, g.strap, g.detail];
   u.uGlove.value.forEach((c, i) => c.setHex(cs[i]));
@@ -278,6 +299,7 @@ export const finHalf = (knife: string | null | undefined): readonly [number, num
 export function setFinishShape(u: PlayerUniforms, knife: string | null | undefined): void {
   const h = finHalf(knife);
   u.uFinHalf.value.set(h ? h[0] : 0, h ? h[1] : 0);
+  setBladeMarks(u, knife);
 }
 
 /** A hilt skin (loadout.ts HILT_SKIN) onto a uniform block; null leaves them (no HILT program reads them). */
@@ -306,6 +328,21 @@ export function applyLoadoutUniforms(u: PlayerUniforms, l: CosmeticLoadout | nul
   return lookOf(spec && spec.kind !== "none" ? spec : null, glove, detail, hilt);
 }
 
+const col = new THREE.Color();
+/**
+ * The same for a whole bunny, where Diamond and the cast metals are no program of their own: the one every bunny is drawn
+ * with cuts the stone (player/materials.ts) and has a metal (metals/glsl.ts CAST_VERTEX_MAIN), so a player in the full set
+ * joins, dresses up or turns up in a replay without a shader to wait for.
+ */
+export function applyBodyLook(u: PlayerUniforms, l: CosmeticLoadout | null): MaterialLook {
+  const look = applyLoadoutUniforms(u, l), blade = look.finish === FINISH_CODE.diamond, hands = u.uGloveGem.value > 0.5;
+  u.uGem.value.set(blade ? 1 : 0, hands ? 1 : 0, camoStyle(l?.camo)?.kind === "diamond" ? 1 : 0);
+  const cast = finishIsMetal(look) && camoStyle(l!.finish.replace(/^fin-/, "camo-"));
+  if (cast) col.setHex(cast.colors[0]), u.uCast.value.set(col.r, col.g, col.b, 1);
+  else u.uCast.value.w = 0;
+  return blade || hands || cast ? { ...look, finish: blade || cast ? 0 : look.finish, glove: look.glove && !hands } : look;
+}
+
 // ---------------------------------------------------------------------------------------------
 // GLSL
 
@@ -314,7 +351,7 @@ const CHASE_FINISH = /* glsl */ `
 #ifdef FINISH
 #if FINISH == 38
 #define CHASE_RGB 1
-#elif FINISH == 40
+#elif FINISH == 40 || FINISH == 41
 #define CHASE_RELIEF 1
 #endif
 #ifdef FINISH_LOD
@@ -322,8 +359,18 @@ const CHASE_FINISH = /* glsl */ `
 #endif
 #endif
 `;
+/** The cast metals (viewmodel/metals/glsl.ts) by finish code. */
+const METAL_FINISH = /* glsl */ `
+#ifdef FINISH
+#if FINISH >= 42 && FINISH <= 44
+#define METAL (FINISH - 41)
+#ifdef FINISH_LOD
+#define METAL_LOD 1
+#endif
+#endif
+#endif
+`;
 /** A camo's colours as GLSL constants (linear): a chase finish is its camo's design, colour for colour. */
-const col = new THREE.Color();
 const camoGlsl = (id: string): string[] => CAMO_STYLE[id].colors.map((c) => (col.setHex(c), `vec3(${col.r.toFixed(5)}, ${col.g.toFixed(5)}, ${col.b.toFixed(5)})`));
 
 const RGB_C = camoGlsl("camo-rgb"), REL_C = camoGlsl("camo-relief"), REL_S = CAMO_STYLE["camo-relief"].scale.toFixed(3);
@@ -340,6 +387,10 @@ ${CHASE_FINISH}
 #if defined(FINISH) && FINISH >= 38
 ${CHASE_VERTEX_PARS}
 #endif
+${METAL_FINISH}
+#ifdef FINISH
+${METAL_VERTEX_PARS}
+#endif
 ${GLOVE_VERTEX_PARS}
 ${HILT_VERTEX_PARS}`;
 
@@ -350,6 +401,7 @@ export const VERTEX_MAIN = /* glsl */ `
 #if FINISH >= 38
 ${CHASE_VERTEX_MAIN}
 #endif
+${METAL_VERTEX_MAIN}
 #endif
 ${GLOVE_VERTEX_MAIN}
 ${HILT_VERTEX_MAIN}`;
@@ -1056,7 +1108,48 @@ vec3 finishAlbedo(float u, float v, vec2 P, out float metal, out float sparkle, 
 #endif
 }
 
-#if FINISH >= 38
+${METAL_FINISH}
+${METAL_FRAGMENT_PARS}
+#ifdef METAL
+// The blade's part of a cast metal, before anything branches: its relief lies in the finish's own coordinates, so a leaf
+// or a scroll follows a bent blade; its threads run at a true distance from both edges.
+void metalBlade(vec3 n) {
+  float u = clamp(vFin.x, 0.0, 1.0), v = clamp(vFin.y, -1.0, 1.0);
+  highp vec2 q = vec2(2.3 + u * 8.9, v * finRad(u));
+  // How far a step across is, in units: the slope of v over the surface.
+  highp vec3 dpx = dFdx(vCamRel), dpy = dFdy(vCamRel);
+  highp vec3 r1 = cross(dpy, n), r2 = cross(n, dpx);
+  highp float det = max(abs(dot(dpx, r1)), 1e-12);
+  highp float slope = length(dFdx(v) * r1 + dFdy(v) * r2) / det;
+  float w = 1.0 / max(slope, 1e-3);
+  highp vec4 e = vec4((1.0 - v) * w, (1.0 + v) * w, 50.0, 50.0);
+#if METAL != 3
+  // One frond, one row of scrolls down the blade, whole: smaller on a narrow blade, larger on a broad one.
+  float k = uFinHalf.x > 0.0 ? 0.95 / finRad(0.3) : METAL == 1 ? 1.28 : 1.0;
+  q *= k;
+#if METAL == 1
+  e *= k;
+#else
+  // (The scrolls stay round, and the threads leave them room, on a blade of any width.)
+  q.x *= uMtRow.x;
+  e *= uMtRow.y;
+#endif
+#else
+  mtAcross = 1.0 / finRad(u);
+#endif
+  float keep = smoothstep(0.0, 0.05, min(e.x, e.y));
+#if METAL == 1
+  // (Of the next rows a broad blade would only show the leaves' tips along its edges.)
+  mtRows = 0.0;
+#endif
+#if METAL == 2
+  // (Plain at the heel: a broad blade's corners are cut there, and the lines would splay.)
+  keep *= smoothstep(0.055, 0.105, u);
+#endif
+  mtPrep(q, n, 0.0, e, keep, abs(vFin.z - 1.0) < 0.5);
+}
+#endif
+#if FINISH >= 38 && FINISH <= 41
 ${CHASE_FINISH}
 ${CHASE_FRAGMENT_PARS}
 uniform float uChT;
@@ -1070,8 +1163,19 @@ void chWidths() {
   chEdge = vEdge;
   chEdgePx = chPerPx(chEdge);
 }
-#elif defined(CHASE_FLOOR)
+#elif FINISH == 40 && defined(CHASE_FLOOR)
 void chWidths() {}
+#elif FINISH == 41
+// Diamond without its real stones (phones, Potato, third person, cards, and until they are made): a blade cut from one crystal.
+uniform float uGemWait;
+${GEM_CUT}
+vec3 chGem = vec3(0.0);
+void chWidths() {
+#ifdef CHASE_FLOOR
+  if (uGemWait > 0.5)
+#endif
+  chGem = gemCut(vChP, dFdx(vChP), dFdy(vChP), dFdx(vCamRel), dFdy(vCamRel), normalize(vNormalW), normalize(cameraPosition - vWorldPos), 0.8);
+}
 #else
 // The blade's own straight space: x along it, y across, z out of its broad side. (The finish's coordinates bend with
 // the blade's outline, and blocks laid in them would too.)
@@ -1094,6 +1198,14 @@ vec3 chaseBlade(float u, float v, vec2 P, vec3 n, vec3 V, vec3 L, vec3 ambient, 
   vec3 hue = chHue(P.x * 0.075 - uChT * 0.09);
   vec3 body = ${RGB_C[0]} * (1.0 - st.x) * lightOn + vec3(0.9, 0.95, 1.0) * (pow(rl, 14.0) * 0.05 + pow(1.0 - nv, 4.0) * 0.05 + 0.025 * smoothstep(-0.3, 0.9, R.y + 0.4 * R.x) * (1.0 - st.x));
   return body + hue * (st.x + st.y * (1.0 - st.x)) + st.x * 0.05;
+#elif FINISH == 41 && defined(CHASE_FLOOR)
+  // Diamond: the white gold the real stones are set in (chase/stones.ts), polished along its cutting edge.
+  if (uGemWait > 0.5) return chGem;
+  float ry = (viewMatrix * vec4(R, 0.0)).y, edge = smoothstep(0.35, 0.95, vFin.w);
+  float l = mix(0.42 + 0.55 * smoothstep(-0.4, 0.8, ry), 0.10 + 1.1 * smoothstep(-0.05, 0.05, ry) * (1.0 - 0.6 * smoothstep(0.1, 0.7, ry)), 0.35 + 0.5 * edge);
+  return vec3(0.80, 0.83, 0.88) * l + pow(rl, 60.0) * 0.8 * key;
+#elif FINISH == 41
+  return chGem;
 #elif defined(CHASE_FLOOR)
   // First person: the dark steel the real blocks stand on (chase/blocks.ts). What they leave bare, the cutting edge and a
   // point's own narrow end, is polished: it mirrors the sky over a dark ground, so it shows from every side.
@@ -1288,6 +1400,11 @@ vec3 finishShade(vec3 n, vec3 V, vec3 L, vec3 ambient, float key) {
   vec2 P = vec2(2.3 + u * 8.9, v * finRad(u));
 #if FINISH >= 22 && FINISH <= 27
   return polishedShade(u, v, P, n, V, L, ambient, key);
+#elif defined(METAL)
+  vec3 c = mtShade(V, L, ambient, 1.0);
+  // The honed edge, a thin bright line on every metal.
+  float tip = smoothstep(0.85, 1.0, u);
+  return c + vec3(1.0, 0.94, 0.84) * smoothstep(0.9, 0.985, vFin.w) * step(tip + 0.02, vFin.w) * (0.25 + 0.4 * key);
 #elif FINISH >= 38
   return chaseBlade(u, v, P, n, V, L, ambient, key);
 #else

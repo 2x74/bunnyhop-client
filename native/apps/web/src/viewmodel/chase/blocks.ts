@@ -64,18 +64,18 @@ const NONE = -9;
  * top wall is brightest, its face bright and the wall toward the player dark. */
 const LIGHT: V3 = norm([-0.13, 0.6, 0.78]);
 
-function norm(a: V3): V3 {
+export function norm(a: V3): V3 {
   const l = Math.hypot(a[0], a[1], a[2]) || 1;
   return [a[0] / l, a[1] / l, a[2] / l];
 }
-const dot = (a: V3, b: V3) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
-const cross = (a: V3, b: V3): V3 => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
-const add = (a: V3, b: V3, k = 1): V3 => [a[0] + b[0] * k, a[1] + b[1] * k, a[2] + b[2] * k];
+export const dot = (a: V3, b: V3) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+export const cross = (a: V3, b: V3): V3 => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+export const add = (a: V3, b: V3, k = 1): V3 => [a[0] + b[0] * k, a[1] + b[1] * k, a[2] + b[2] * k];
 
 // ---------------------------------------------------------------------------------------------
 // The item's surface
 
-interface Surface {
+export interface Surface {
   /** Corners, three a triangle, in the item's space (a gun's: x forward, y left, z up; a knife's: z along the blade). */
   pos: Float32Array;
   /** Outward normal per triangle. */
@@ -86,7 +86,7 @@ interface Surface {
 }
 
 /** What is seen of the surface from one side: per texel the outermost triangle and how far out it lies. */
-class DepthMap {
+export class DepthMap {
   readonly tri: Int32Array;
   readonly out: Float32Array;
   private readonly w: number;
@@ -157,7 +157,7 @@ function components(s: Surface): Int32Array {
 // ---------------------------------------------------------------------------------------------
 // Blocks
 
-interface Block {
+export interface Block {
   /** Its middle on the surface, the way along (u) and out (n); across is n x u. */
   o: V3;
   u: V3;
@@ -182,7 +182,11 @@ interface Block {
   /** A low tile of a quarter cell, in the cells of grid `of` that no block covers: always this high. */
   flat?: number;
   of?: number;
+  /** The surface under it: its mean way out, and how far its middle lies under `o` (stones.ts sets stones along it). */
+  lie?: { n: V3; back: number };
 }
+/** Other cells than Cubes' own, whole ones only (stones.ts): their size, and how much of one has to lie on the item. */
+export interface Fine { cell: number; fill: number }
 type Near = (b: Block, di: number, dj: number) => Block | undefined;
 
 const hash = (a: number, b: number, c: number, d = 0): number => {
@@ -190,7 +194,7 @@ const hash = (a: number, b: number, c: number, d = 0): number => {
   return s - Math.floor(s);
 };
 
-class Blocks {
+export class Blocks {
   readonly all: Block[] = [];
   private readonly cells = new Map<string, Block>();
   /** Blocks round per row, on rings (0: a plain grid). */
@@ -276,8 +280,8 @@ class Blocks {
 }
 
 /** Boxes over the coated parts, one grid a part and side. `axis`: the item's side axis (the grids lean only about it). */
-function coverParts(s: Surface, out: Blocks, o: { side: V3; fwd: V3; sides: ("+s" | "-s" | "+c" | "-c" | "-f" | "+f")[]; cap: (dir: string, p: V3) => number; skip: (t: number, bone: number) => boolean; scale: number; cell?: number }): void {
-  const cell = o.cell ?? CELL;
+export function coverParts(s: Surface, out: Blocks, o: { side: V3; fwd: V3; sides: ("+s" | "-s" | "+c" | "-c" | "-f" | "+f")[]; cap: (dir: string, p: V3) => number; skip: (t: number, bone: number) => boolean; scale: number; cell?: number; fill?: number }): void {
+  const cell = o.cell ?? CELL, fill = o.fill ?? 0.52;
   const comp = components(s), nt = s.bone.length;
   const list = new Map<number, number[]>();
   for (let t = 0; t < nt; t++) if (comp[t] >= 0) list.get(comp[t])?.push(t) ?? list.set(comp[t], [t]);
@@ -326,7 +330,8 @@ function coverParts(s: Surface, out: Blocks, o: { side: V3; fwd: V3; sides: ("+s
         for (let j = 0; j < nv; j++) {
           const cu = mu + (i - (nu - 1) / 2) * pu, cv = mv * sv + (j - (nv - 1) / 2) * pv;
           const mid = add([u[0] * cu, u[1] * cu, u[2] * cu], v, cv);
-          let own = 0, bare = 0, hi = -1e9, lo = 1e9;
+          let own = 0, bare = 0, hi = -1e9, lo = 1e9, sum = 0;
+          const m: V3 = [0, 0, 0];
           const N = 7;
           for (let a = 0; a < N; a++)
             for (let b = 0; b < N; b++) {
@@ -334,17 +339,18 @@ function coverParts(s: Surface, out: Blocks, o: { side: V3; fwd: V3; sides: ("+s
               const t = k < 0 ? -1 : map.tri[k];
               if (t < 0) continue;
               if (!s.coat[t]) bare++;
-              else if (comp[t] === p.id || (small.has(comp[t]) && s.bone[t] === p.bone)) own++, (hi = Math.max(hi, map.out[k])), (lo = Math.min(lo, map.out[k]));
+              else if (comp[t] === p.id || (small.has(comp[t]) && s.bone[t] === p.bone)) own++, (hi = Math.max(hi, map.out[k])), (lo = Math.min(lo, map.out[k])), (sum += map.out[k]), (m[0] += s.nrm[t * 3]), (m[1] += s.nrm[t * 3 + 1]), (m[2] += s.nrm[t * 3 + 2]);
             }
-          if (own < N * N * 0.52 || bare > N * N * 0.1) continue;
+          if (own < N * N * fill || bare > N * N * 0.1) continue;
           const o3 = add(mid, n, hi);
-          out.add({ o: o3, u, n, hu: (pu - GAP) / 2, hv: (pv - GAP) / 2, bone: p.bone, cap: o.cap(d, o3), down: Math.min(0.5, hi - lo + 0.16), lat: 0, scale: o.scale, grid, i, j });
+          out.add({ o: o3, u, n, hu: (pu - GAP) / 2, hv: (pv - GAP) / 2, bone: p.bone, cap: o.cap(d, o3), down: Math.min(0.5, hi - lo + 0.16), lat: 0, scale: o.scale, grid, i, j, lie: { n: norm(m), back: hi - sum / own } });
         }
     }
 }
 
 /** Rows along a flat blade's spine, on both faces. Knife space: z along, y across, x through. */
-function coverFlat(s: Surface, F: Float32Array, tris: number[], out: Blocks, bone: number, scale: number): void {
+export function coverFlat(s: Surface, F: Float32Array, tris: number[], out: Blocks, bone: number, scale: number, fine?: Fine): void {
+  const unit = fine?.cell ?? CELL, fill = fine?.fill ?? 0.72;
   const map = [1, -1].map((sg) => new DepthMap(s, [sg, 0, 0], [0, 0, 1], [0, 1, 0], (t) => s.bone[t] !== bone, 0.03));
   // The spine is the side with no edge (the finish's own coordinates: along 0..1, across -1..1, the edge's weight).
   const edge = [0, 0];
@@ -383,6 +389,7 @@ function coverFlat(s: Surface, F: Float32Array, tris: number[], out: Blocks, bon
   }
   const third = (k: number) => top.slice(Math.floor((top.length * k) / 3), Math.floor((top.length * (k + 1)) / 3)).map((p) => p[1]).sort((a, b) => a - b), mid = (v: number[]) => v[v.length >> 1];
   const all = line(top), curved = Math.abs(all.lean) > 0.07 && Math.abs(mid(third(1)) - (mid(third(0)) + mid(third(2))) / 2) > 0.08;
+  const hook = curved && !fine;
   let path: V3[];
   if (!curved) path = [[0, fit.at(z0), z0], [0, fit.at(z1), z1]];
   else {
@@ -399,7 +406,7 @@ function coverFlat(s: Surface, F: Float32Array, tris: number[], out: Blocks, bon
   const len = [0];
   for (let i = 1; i < path.length; i++) len.push(len[i - 1] + Math.hypot(...add(path[i], path[i - 1], -1)));
   // (A hook's blocks are larger, one row of them as wide as it is: small ones read as teeth.)
-  const total = len[len.length - 1] - 0.06, count = Math.max(1, Math.round(total / (curved ? HOOK.along : CELL))), pitch = total / count;
+  const total = len[len.length - 1] - 0.06, count = Math.max(1, Math.round(total / (hook ? HOOK.along : unit))), pitch = total / count;
   const at = (d: number): V3 => {
     let i = 1;
     while (i < path.length - 1 && len[i] < d) i++;
@@ -419,39 +426,40 @@ function coverFlat(s: Surface, F: Float32Array, tris: number[], out: Blocks, bon
     return { c, u, inn, width };
   });
   // The rows' width: near one cell, whichever covers the blade best.
-  let row = CELL, best = -1;
-  for (let w = CELL * 0.78; w <= CELL * 1.16; w += 0.01) {
-    const covers = stations.reduce((m, q) => m + Math.max(0, Math.floor((q.width - clear * (both ? 2 : 1)) / w)) * w, 0) * (1 - Math.abs(w - CELL) * 0.7);
+  let row = unit, best = -1;
+  for (let w = unit * 0.78; w <= unit * 1.16; w += 0.01) {
+    const covers = stations.reduce((m, q) => m + Math.max(0, Math.floor((q.width - clear * (both ? 2 : 1)) / w)) * w, 0) * (1 - Math.abs(w - unit) * 0.7);
     if (covers > best) (best = covers), (row = w);
   }
-  if (curved) scale = HOOK.scale;
+  if (hook) scale = HOOK.scale;
   const grid = out.grid() * 2 + 5000, low = out.grid() * 2 + 5000, cell = row;
   const starts = stations.map(({ width }) => (both ? (width - Math.floor((width - 2 * clear) / cell) * cell) / 2 : 0));
   stations.forEach(({ c, u, inn, width }, i) => {
-    const first = starts[i], rows = Math.max(1, Math.floor((width - clear) / HOOK.wide)), row = curved ? Math.min(HOOK.wide, (width - clear) / rows) : cell;
-    if (row < CELL * 0.6) return;
-    for (let j = 0; j < (curved ? rows : 16) && first + (j + 1) * row < width - clear + 0.03; j++) {
+    const first = starts[i], rows = Math.max(1, Math.floor((width - clear) / HOOK.wide)), row = hook ? Math.min(HOOK.wide, (width - clear) / rows) : cell;
+    if (row < unit * 0.6) return;
+    for (let j = 0; j < (hook ? rows : 16) && first + (j + 1) * row < width - clear + 0.03; j++) {
       const o2 = add(c, inn, first + (j + 0.5) * row);
-      let own = 0, bare = 0, thick = 0;
+      let own = 0, bare = 0, thick = 0, sum = 0;
+      const m: V3 = [0, 0, 0];
       for (let x = 0; x < 7; x++)
         for (let y = 0; y < 7; y++) {
           const k = map[0].at(add(add(o2, u, ((x + 0.5) / 7 - 0.5) * pitch), inn, ((y + 0.5) / 7 - 0.5) * row)), t: number = k < 0 ? -1 : map[0].tri[k];
           if (t < 0) continue;
           if (!s.coat[t]) bare++;
-          else own++, (thick = Math.max(thick, map[0].out[k]));
+          else own++, (thick = Math.max(thick, map[0].out[k])), (sum += map[0].out[k]), (m[0] += s.nrm[t * 3]), (m[1] += s.nrm[t * 3 + 1]), (m[2] += s.nrm[t * 3 + 2]);
         }
-      if (own < 49 * 0.72 || bare > 3) continue;
+      if (own < 49 * fill || bare > 3) continue;
       // The outer row sticks out past the spine, both faces alike, so it stays one solid block through the blade.
-      const r = hash(grid, i, j, 3), lat = j || both ? 0 : r < 0.4 ? 0 : curved ? HOOK.tab * (r < 0.75 ? 0.5 : 1) : r < 0.75 ? 0.09 : 0.2;
+      const r = hash(grid, i, j, 3), lat = j || both ? 0 : r < 0.4 ? 0 : hook ? HOOK.tab * (r < 0.75 ? 0.5 : 1) : r < 0.75 ? 0.09 : 0.2;
       for (const [f, sg] of [[0, 1], [1, -1]] as const) {
         const n: V3 = [sg, 0, 0], back = map[f].at(o2), surf = f ? (back < 0 ? thick : Math.max(thick, map[f].out[back])) : thick;
         // (Across is n x u: the box is turned so that points out past the spine.)
         const flip = dot(cross(n, u), inn) > 0;
-        out.add({ o: add(o2, n, surf), u: flip ? [-u[0], -u[1], -u[2]] : u, n, hu: (pitch - GAP) / 2, hv: (row - GAP) / 2, bone, cap: 0.5, down: surf + 0.01, lat, scale, grid: grid + f, i: flip ? -i : i, j: -j });
+        out.add({ o: add(o2, n, surf), u: flip ? [-u[0], -u[1], -u[2]] : u, n, hu: (pitch - GAP) / 2, hv: (row - GAP) / 2, bone, cap: 0.5, down: surf + 0.01, lat, scale, grid: grid + f, i: flip ? -i : i, j: -j, lie: { n: norm([Math.abs(m[0]) * sg, m[1], m[2]]), back: surf - sum / own } });
       }
     }
   });
-  if (curved) return;
+  if (curved || fine) return;
   // What no block covers on a broad blade (round the cleaver's clover, its heel): low tiles of a quarter cell, only
   // where one lies on the blade whole, and never on the cutting edge. (On a narrow one they'd be crumbs.)
   out.whole();
@@ -487,10 +495,10 @@ function coverFlat(s: Surface, F: Float32Array, tris: number[], out: Blocks, bon
 }
 
 /** Rings of blocks round a round blade (a carrot). Knife space. */
-function coverRound(s: Surface, tris: number[], out: Blocks, bone: number, scale: number): void {
+export function coverRound(s: Surface, tris: number[], out: Blocks, bone: number, scale: number, unit = CELL): void {
   let z0 = 1e9, z1 = -1e9;
   for (const t of tris) for (let c = 0; c < 3; c++) (z0 = Math.min(z0, s.pos[t * 9 + c * 3 + 2])), (z1 = Math.max(z1, s.pos[t * 9 + c * 3 + 2]));
-  const n = Math.round((z1 - z0) / CELL), pitch = (z1 - z0) / n, grid = out.grid();
+  const n = Math.round((z1 - z0) / unit), pitch = (z1 - z0) / n, grid = out.grid();
   // Its two radii where a ring sits: the surface's widest there.
   const radii = (z: number): [number, number] => {
     let rx = 0, ry = 0;
@@ -507,7 +515,7 @@ function coverRound(s: Surface, tris: number[], out: Blocks, bone: number, scale
   for (let i = 0; i < n; i++) {
     const z = z0 + (i + 0.5) * pitch, [rx, ry] = radii(z), r = (rx + ry) / 2;
     if (r < 0.15) continue;
-    const count = Math.max(4, Math.round((2 * Math.PI * r) / CELL)), size = Math.min(CELL * 1.1, (2 * Math.PI * r) / count + 0.02);
+    const count = Math.max(4, Math.round((2 * Math.PI * r) / unit)), size = Math.min(unit * 1.1, (2 * Math.PI * r) / count + 0.02);
     out.ring(grid, i, count);
     for (let j = 0; j < count; j++) {
       // (Counting against the angle: that way is n x u.)
@@ -685,7 +693,7 @@ function coverBlades(g: THREE.BufferGeometry, item: (v: number) => boolean, loca
   return blocks;
 }
 
-function surfaceOf(g: THREE.BufferGeometry, item: (v: number) => boolean, coat: (v: number) => boolean, place: (p: V3, w?: number) => V3, each?: (v: number) => void): Surface {
+export function surfaceOf(g: THREE.BufferGeometry, item: (v: number) => boolean, coat: (v: number) => boolean, place: (p: V3, w?: number) => V3, each?: (v: number) => void): Surface {
   const P = g.getAttribute("position"), N = g.getAttribute("normal"), SI = g.getAttribute("skinIndex");
   const pos: number[] = [], nrm: number[] = [], bone: number[] = [], on: number[] = [];
   for (let v = 0; v < P.count; v += 3) {
@@ -709,7 +717,7 @@ const LANE = 0.18;
  * Room for the sights: along the middle of the gun's top nothing stands up into the line over them (at the most a flat
  * tile), and right beside a sight, on the top or a flank, the blocks stay low, so its post stands free.
  */
-function sightLine(blocks: Blocks, s: Surface, sight: number, loose: readonly number[]): void {
+export function sightLine(blocks: Blocks, s: Surface, sight: number, loose: readonly number[]): void {
   const posts: V3[] = [];
   for (let t = 0; t < s.bone.length; t++) {
     if (s.coat[t] || loose.includes(s.bone[t])) continue;
@@ -754,7 +762,7 @@ function keepClear(blocks: Blocks, hands: Float32Array): void {
 }
 
 /** Lowers every block in the way of a part that travels (a slide's rear, a bolt's handle): `points` are where it goes. */
-function keepOut(blocks: Blocks, bone: number, points: Float32Array): void {
+export function keepOut(blocks: Blocks, bone: number, points: Float32Array): void {
   const lo = new Map<Block, number>(), hi = new Map<Block, number>();
   over(blocks.all.filter((b) => b.bone === bone), points, 0.02, (b, h) => {
     if (h < 0) return;

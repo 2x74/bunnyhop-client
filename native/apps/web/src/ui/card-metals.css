@@ -1,0 +1,40 @@
+/* The medal cards (card-art.ts draws them, ui/card-metals.ts hangs them here): what the drawings themselves can't say. */
+/* The panels darken and the quiet text brightens on them, like the other bright backgrounds (profile.css). */
+.pc-bg-cellar .pc-stats > div, .pc-bg-vault .pc-stats > div, .pc-bg-diamond .pc-stats > div,
+.pc-bg-cellar .pc-feat-tile, .pc-bg-vault .pc-feat-tile, .pc-bg-diamond .pc-feat-tile { background: rgba(0, 0, 0, 0.56); }
+.pc-bg-diamond .pc-stats > div, .pc-bg-diamond .pc-feat-tile { background: rgba(3, 12, 34, 0.62); }
+.pc-bg-cellar .pc-band, .pc-bg-vault .pc-band { background: rgba(0, 0, 0, 0.62); }
+.pc-bg-diamond .pc-band { background: rgba(3, 12, 34, 0.68); }
+.pc-bg-cellar { --dim: #dccfbd; --faint: #bfae98; }
+.pc-bg-vault { --dim: #d3dae4; --faint: #aeb8c6; }
+.pc-bg-diamond { --dim: #d4e6f7; --faint: #a9c3dd; }
+.pc-bg-cellar .pc-who, .pc-bg-vault .pc-who, .pc-bg-diamond .pc-who, .pc-bg-cellar .pc-level, .pc-bg-vault .pc-level, .pc-bg-diamond .pc-level { text-shadow: 0 1px 2px rgba(0, 0, 0, 0.75), 0 0 10px rgba(0, 0, 0, 0.55); }
+.pc-bg-diamond .pc-who, .pc-bg-diamond .pc-level { text-shadow: 0 1px 2px rgba(2, 10, 34, 0.9), 0 0 4px rgba(2, 12, 40, 0.7); }
+.hc.pc-bg-cellar .hc-inner, .hc.pc-bg-vault .hc-inner, .hc.pc-bg-diamond .hc-inner { text-shadow: 0 1px 2px rgba(0, 0, 0, 0.8), 0 0 8px rgba(0, 0, 0, 0.6); }
+/* The hover card has no panels: the picture itself goes quiet under its rows. */
+.hc.pc-bg-cellar .hc-inner::before, .hc.pc-bg-vault .hc-inner::before, .hc.pc-bg-diamond .hc-inner::before { content: ""; position: absolute; inset: 0; background: linear-gradient(180deg, rgba(4, 7, 14, 0.12) 0%, rgba(4, 7, 14, 0.6) 40%, rgba(4, 7, 14, 0.74) 100%); }
+
+/* (No faint mark across a picture.) */
+.pc-bg-cellar .pc-art, .pc-bg-vault .pc-art, .pc-bg-diamond .pc-art { display: none; }
+
+/* Diamond: six groups of facets, each facing its own way; the nearer the card is turned to it, the brighter (opacity
+   alone). At rest, on a phone, with reduced motion and on Potato the pointer's place is the middle: some lit, some not. */
+.pc-facets, .hc-inner > .pc-facets.pc-facets { position: absolute; inset: 0; pointer-events: none; isolation: isolate; }
+.pc-facets > i { position: absolute; inset: 0; background: 70% 0 / cover no-repeat;
+  opacity: clamp(0, calc(0.24 + (var(--mx, 0.5) - 0.62) * var(--ax) * 1.5 + (var(--my, 0.5) - 0.7) * var(--ay) * 1.5), 1); }
+.is-live .pc-facets > i { will-change: opacity; }
+/* (A blue shade over the facets where the name and the level stand. Not a wide text shadow: the name's box would cut it.) */
+.pc .pc-facets::before { content: ""; position: absolute; z-index: 1; left: 2%; top: 9%; width: 66%; height: 33%; background: radial-gradient(closest-side, rgba(3, 15, 46, 0.62), rgba(3, 15, 46, 0.42) 50%, rgba(3, 15, 46, 0)); }
+.pc .pc-facets::after { content: ""; position: absolute; right: 0; top: 0; width: 34%; height: 26%; background: radial-gradient(closest-side at 64% 40%, rgba(4, 18, 52, 0.55), rgba(4, 18, 52, 0.3) 60%, rgba(4, 18, 52, 0)); }
+
+/* Frames. */
+.pc-frame-sterling { --band: calc(11 * var(--u)); --inlay-w: calc(1.4 * var(--u, 1px)); --inlay: #23262b; --rim-hi: 0.55; }
+.pc-frame-vault { --band: calc(12 * var(--u)); --rim-hi: 0.35; --inlay-w: calc(2 * var(--u, 1px)); --inlay: linear-gradient(135deg, #ffe08a 0%, #b97d1a 34%, #ffdf86 56%, #a8721a 80%, #ffe9a8 100%); }
+.hc.pc-frame-vault { --band: 5px; }
+.hc.pc-frame-sterling, .hc.pc-frame-diamond { --band: 5px; }
+.pc-frame-diamond { --band: calc(11 * var(--u)); --rim-hi: 0.9; --rim-lo: 0.2; }
+/* The vault's gussets: over the two square corners (the other two are cut), six bands long. */
+.pc-gussets { position: absolute; inset: 0; pointer-events: none; }
+.pc-gusset { position: absolute; width: calc(var(--band) * 5.4); height: calc(var(--band) * 5.4); background-size: 100% 100%; }
+.pc-gusset:first-child { right: 0; top: 0; transform: scaleX(-1); }
+.pc-gusset:last-child { left: 0; bottom: 0; transform: scaleY(-1); }

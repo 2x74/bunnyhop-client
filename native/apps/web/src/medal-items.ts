@@ -13,12 +13,6 @@ const ach = (id: string): Unlock => ({ kind: "achievement", id });
  * has the goal owns the item the moment its id leaves this list (test/medal-goals.test.ts says when it has to).
  */
 export const NOT_DRAWN: ReadonlySet<string> = new Set([
-  // Lane metals.
-  "charm-medal-bronze", "charm-medal-silver", "charm-medal-gold", "charm-medal-diamond",
-  "camo-bronze", "fin-bronze", "camo-silver", "fin-silver", "camo-24c", "fin-24c",
-  "bg-cellar", "frame-sterling", "bg-vault", "frame-vault", "bg-diamond", "frame-diamond",
-  // Lane diamond.
-  "camo-diamond", "fin-diamond", "glove-diamond", "outfit-diamond", "wear-chain", "trail-diamond",
 ]);
 
 export const ALL_MEDAL_ITEMS: readonly CosmeticDef[] = [
@@ -35,11 +29,11 @@ export const ALL_MEDAL_ITEMS: readonly CosmeticDef[] = [
   { id: "fin-24c", slot: "finish", name: "24 Carrot", desc: "Poured gold with a hallmark", unlock: ach("gold_24"), color: "#f2b628", rarity: 4 },
   { id: "camo-diamond", slot: "camo", name: "Diamond", desc: "Cut diamonds from end to end", unlock: ach("diamond_10"), color: "#a9e6ff", rarity: 5 },
   { id: "fin-diamond", slot: "finish", name: "Diamond", desc: "Cut diamonds from end to end", unlock: ach("diamond_10"), color: "#a9e6ff", rarity: 5 },
-  { id: "glove-diamond", slot: "glove", name: "Diamond Hands", desc: "Dark gloves set with diamonds", unlock: ach("diamond_10"), color: "#a9e6ff", rarity: 5 },
+  { id: "glove-diamond", slot: "glove", name: "Diamond Hands", desc: "Hands cut from diamond", unlock: ach("diamond_10"), color: "#a9e6ff", rarity: 5 },
 
   { id: "outfit-diamond", slot: "outfit", name: "Diamond", desc: "A bunny cut from diamond", unlock: ach("diamond_5"), color: "#a9e6ff", rarity: 4 },
   { id: "wear-chain", slot: "worn", name: "Iced Out", desc: "A chain with a diamond carrot on it", unlock: ach("diamond_20"), color: "#d6fbff", rarity: 5 },
-  { id: "trail-diamond", slot: "trail", name: "Diamond Dust", desc: "Fine dust that sparkles", unlock: ach("diamond_50"), color: "#d6fbff", rarity: 5 },
+  { id: "trail-diamond", slot: "trail", name: "Diamond Dust", desc: "Fine dust that sparkles", unlock: ach("diamond_50"), color: "#e6f5ff", color2: "#86b4ee", rarity: 5 },
 
   { id: "bg-cellar", slot: "background", name: "Root Cellar", desc: "Shelves of carrots under one lamp", unlock: ach("medal_250"), color: "#5a4028", rarity: 5 },
   { id: "frame-sterling", slot: "frame", name: "Sterling", desc: "Engraved silver", unlock: ach("silver_100"), color: "#c5ccd8", rarity: 4 },
@@ -50,3 +44,6 @@ export const ALL_MEDAL_ITEMS: readonly CosmeticDef[] = [
 ];
 
 export const MEDAL_ITEMS: readonly CosmeticDef[] = ALL_MEDAL_ITEMS.filter((c) => !NOT_DRAWN.has(c.id));
+
+/** The trail colour that comes with dust in it (Diamond Dust: player/trail.ts Trail.setDust). */
+export const trailDust = (id: string | null | undefined): boolean => id === "trail-diamond";

@@ -475,6 +475,8 @@ function sideModels(): void {
   cols = Number(q.get("cols") ?? guns.length);
   const yaw = (Number(q.get("yaw") ?? 18) * Math.PI) / 180;
   const pitch = (Number(q.get("pitch") ?? 12) * Math.PI) / 180;
+  // (&swing=45: it rocks that far to both sides, once in 5 s.)
+  const swing = () => (Number(q.get("swing") ?? 0) * Math.PI * Math.sin((performance.now() / 5000) * 2 * Math.PI)) / 180;
   const cam = new THREE.PerspectiveCamera(20, 1, 1, 2000);
   cells = camos.flatMap((camo) =>
     guns.map((def) => {
@@ -497,7 +499,8 @@ function sideModels(): void {
           cam.aspect = w / h;
           const t = Math.tan(THREE.MathUtils.degToRad(cam.fov / 2));
           const d = Math.max((len * 0.56) / (t * cam.aspect), ((b.max.z - b.min.z) * 0.75) / t);
-          cam.position.set(c.x - Math.sin(yaw) * d * Math.cos(pitch), c.y + Math.sin(pitch) * d, c.z - Math.cos(yaw) * d * Math.cos(pitch));
+          const y = yaw + swing();
+          cam.position.set(c.x - Math.sin(y) * d * Math.cos(pitch), c.y + Math.sin(pitch) * d, c.z - Math.cos(y) * d * Math.cos(pitch));
           cam.lookAt(c);
           cam.updateProjectionMatrix();
           renderer.render(scene, cam);

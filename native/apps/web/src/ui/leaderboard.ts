@@ -134,7 +134,7 @@ export function leaderboardPanel(map: string, style: string, opts: BoardOptions 
         "span",
         null,
         h("b", null, p.total.toLocaleString("en-US")),
-        ` ${p.total === 1 ? "runner" : "runners"} · ${label()}`,
+        ` ${p.total === 1 ? "player" : "players"} · ${label()}`,
       ),
     empty: () =>
       following

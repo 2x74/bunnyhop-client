@@ -13,9 +13,9 @@
 // 1,300 to 3,000 triangles each with the hardware.
 
 import * as THREE from "three";
-import { Builder } from "../../player/bunny/builder";
+import { Builder, type Paint } from "../../player/bunny/builder";
 import type { V3 } from "../../player/bunny/rig";
-import { BAIL_BOTTOM, bail, cord, link, mount, mountKey, type MountSpec } from "./hardware";
+import { BAIL_BOTTOM, EYE_TOP, bail, cord, link, mount, mountKey, type MountSpec } from "./hardware";
 import { CB, CHARM_BONES, CharmCtx } from "./kit";
 import { bell } from "./set/bell";
 import { bun } from "./set/bun";
@@ -28,6 +28,7 @@ import { frog } from "./set/frog";
 import { heart } from "./set/heart";
 import { lantern } from "./set/lantern";
 import { loaf } from "./set/loaf";
+import { medals } from "./set/medals";
 import { moon } from "./set/moon";
 import { seeds } from "./set/seeds";
 import { snail } from "./set/snail";
@@ -56,13 +57,15 @@ export interface CharmDef {
   /** The charm's top (charm-local z as built) where the bail's cap sits on it; default: measured (its highest point near x 0). */
   top?: number;
   life?: CharmLife;
+  /** It has an eye of its own for the ring: no brass cap on top, and the ring in this paint (its own metal). */
+  ring?: Paint;
   /** How many balls it rests on (charmMetrics), when its height over its width gives too few: square corners. */
   balls?: number;
   build(c: CharmCtx): void;
 }
 
 /** The set, in catalogue order (progression.ts, item-set.ts). */
-export const CHARMS: readonly CharmDef[] = [carrot, bun, snail, star, moon, heart, loaf, bell, lantern, duck, frog, toadstool, bune, clover, seeds, eggtimer];
+export const CHARMS: readonly CharmDef[] = [carrot, bun, snail, star, moon, heart, loaf, bell, lantern, duck, frog, toadstool, bune, clover, seeds, eggtimer, ...medals];
 const BY_ID = new Map(CHARMS.map((c) => [c.id, c]));
 export const charmDef = (id: string | null | undefined): CharmDef | null => (id ? (BY_ID.get(id) ?? null) : null);
 
@@ -157,9 +160,10 @@ export function charmGeometry(def: CharmDef, o: { mount?: MountSpec | null } = {
   mount(c, o.mount ?? null);
   link(c);
   cord(c);
-  bail(c);
-  c.o = [0, 0, BAIL_BOTTOM - top];
-  lifts.set(def.id, BAIL_BOTTOM - top);
+  bail(c, def.ring);
+  const up = (def.ring ? EYE_TOP : BAIL_BOTTOM) - top;
+  c.o = [0, 0, up];
+  lifts.set(def.id, up);
   const bodyStart = b.vertexCount;
   def.build(c);
   b.finish = null;
