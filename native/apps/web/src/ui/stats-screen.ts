@@ -187,6 +187,7 @@ export function playerStatsSection(id: string, o: { sync?: boolean } = {}): HTML
             ["Time played", hours(s.totals.playtimeSeconds)],
             ["Time on the clock", hours(s.totals.runTimeMs / 1000)],
             o.sync ? syncFigure(s.sync) : profileSyncFigure(s),
+            s.totals.likes ? ["Likes", number(s.totals.likes), "Likes on all their runs"] : null,
           ], ".sm"),
           o.sync && s.sync ? syncSwitch(s, s.sync) : null,
           s.activity.some((d) => d.runs > 0) ? block("Last 30 days", activityChart(s.activity)) : null,

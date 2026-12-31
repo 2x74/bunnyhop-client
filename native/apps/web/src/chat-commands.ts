@@ -32,7 +32,7 @@
 // the room. Unknown commands and !help are answered here; in rooms they also go to the room as "log" (the room's chat
 // log keeps them, nobody sees them, and !help gets the staff lines from the room).
 
-import { STYLE_DEFS, styleDef, type StyleId } from "./styles";
+import { isTouchStyle, OPEN_STYLES, playableStyles, styleDef, type StyleId } from "./styles";
 import { YAW_SPEED_RANGE } from "./turn-binds";
 import { chatUsage, commandHelp, commandKey, helpLines, noTopic, suggestCommand, topicHelp, unknownCommand, worksIn } from "./chat-help";
 
@@ -370,7 +370,11 @@ export const STYLE_COMMANDS: Record<StyleId, readonly string[]> = {
   segmented: ["seg", "segment", "segmented"],
   // Luna's CS:S plugin (2x74/infinite) and the native client: !inf.
   infinite: ["inf", "infinite"],
+  // bhoptimer "Slow Motion": "slowmo".
+  slowmo: ["slow", "slowmo", "slomo", "slowmotion"],
   autostrafe: ["auto", "as", "autostrafe"],
+  tas: ["tas"],
+  mobile: ["mobile", "mb", "phone"],
 };
 
 /** The style a name means: an id, a name ("W-Only", "half sideways") or a style command ("hsw"). */
@@ -378,7 +382,7 @@ export function styleByName(q: string): StyleId | null {
   const k = q.toLowerCase().replace(/[^a-z]/g, "");
   if (!k) return null;
   if (k === "legit") return "scroll"; // The legacy storage key now displays as EZ Scroll.
-  for (const d of STYLE_DEFS) {
+  for (const d of OPEN_STYLES) {
     const names = [d.id, d.name, d.short, d.brief, ...STYLE_COMMANDS[d.id]].map((n) => n.toLowerCase().replace(/[^a-z]/g, ""));
     if (names.includes(k)) return d.id;
   }
@@ -660,14 +664,15 @@ const BUILT_IN: ChatCommand[] = [
     run: (ctx, arg) => {
       if (!arg) {
         const now = ctx.game ? styleDef(ctx.game.style())?.name : null;
-        return ctx.reply(`${STYLE_DEFS.map((d) => `!${STYLE_COMMANDS[d.id][0]} ${d.name}`).join(" · ")}${now ? `. Now: ${now}.` : ""}`, { long: true });
+        // (Only the styles this device plays: Mobile on a phone, the rest on a computer.)
+        return ctx.reply(`${playableStyles(isTouchStyle(ctx.game?.style() ?? "")).map((d) => `!${STYLE_COMMANDS[d.id][0]} ${d.name}`).join(" · ")}${now ? `. Now: ${now}.` : ""}`, { long: true });
       }
       const id = styleByName(arg);
       if (!id) return ctx.reply(`No style "${arg}". Type !style for the list.`);
       switchStyle(ctx, id);
     },
   },
-  ...STYLE_DEFS.map(
+  ...OPEN_STYLES.map(
     (d): ChatCommand => ({
       name: STYLE_COMMANDS[d.id][0],
       aliases: STYLE_COMMANDS[d.id].slice(1),
@@ -675,6 +680,10 @@ const BUILT_IN: ChatCommand[] = [
       group: "style",
       where: "both",
       run: (ctx) => switchStyle(ctx, d.id),
+      // Not in the help lists: a computer can't play it, and a phone plays nothing else.
+      ...(d.touch ? { group: undefined } : {}),
+      // !help is a few short lines: the fun styles are in Esc → Help and !style.
+      ...(d.fun ? { panelOnly: true } : {}),
     }),
   ),
   // Records (the API's board for this map, track and style; your PB from this browser).

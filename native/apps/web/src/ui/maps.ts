@@ -18,17 +18,22 @@
 import { mapsUrlFollows } from "./maps-url";
 import { api, type MapSummary } from "../api";
 import { getPB, onPBChange, placeOf } from "../pb";
+import { anyMedals, medalTimes, myMedal, nextMedalGap } from "../map-medals";
+import { openMyTimes } from "./run-history";
 import { formatTime } from "../timer";
 import { fmtBytes, h } from "./dom";
 import { loadMapArt, mapArt, mapGallery, observeThumbs, registerMapImages } from "./thumbs";
 import { clampTier, tierLabel, tierName, tierNum, TIERS, type Tier } from "../tiers";
 import { CSGO_NOTE, isCsgo } from "../csgo";
 import { zoneWarningNote } from "../zone-warning";
-import { isStyleId, nextStyle, styleLabel, type StyleId } from "../styles";
+import { isStyleId, nextStyle, styleDeviceProblem, styleLabel, type StyleId } from "../styles";
+import { TOUCH_PLAY } from "../touch/mode";
 import { pickWord, selectedStyle, setSelectedStyle, stylePicker } from "./style-picker";
 import { trackName } from "../zones";
 import { keyLabel, prefs } from "./settings";
 import { landRows } from "./land";
+import { mapLikeButton } from "./like";
+import { likeState, mapHeart } from "../social/likes";
 import { mapUrl, shareButton } from "./share";
 import { navigate } from "./nav";
 import { openLeaderboardDialog } from "./leaderboard";
@@ -38,6 +43,8 @@ import { playedMaps } from "./stats";
 import { mapTile, pickNextMaps, tileMap, type NextMaps } from "./map-tile";
 import { placeText } from "./your-place";
 import { mapBoard, preloadMapBoard, refitBoard } from "./map-board";
+import { mapMedals } from "./map-medals";
+import { medalMark } from "./medal";
 import { openTutorial, tutorialEnabled, tutorialPrompt, tutorialSub, TUTORIAL_MAP } from "../tutorial/entry";
 import { matchesTutorial, tutorialArt, tutorialPanel } from "../tutorial/learn";
 import { tutorialProgress } from "../tutorial/flag";
@@ -119,13 +126,26 @@ export function fetchMapIndex(): Promise<MapEntry[]> {
   return indexCache;
 }
 
+/** When a list came in, and how old it may have been by then (apps/api src/boards.ts MAP_LIST_TTL_MS, plus the browser's minute). */
+const readAt = new WeakMap<Map<string, MapSummary>, number>();
+const LIST_AGE_MS = 4 * 60_000;
+/** A map's heart (ui/like.ts); null where there are none: offline, the tutorial. */
+export function mapHeartButton(name: string, online: Map<string, MapSummary> | null | undefined): HTMLElement | null {
+  const m = online?.get(name);
+  return m ? mapLikeButton(name, m.likes ?? 0, (readAt.get(online!) ?? 0) - LIST_AGE_MS) : null;
+}
+
 const onlineCache = new Map<string, Promise<Map<string, MapSummary> | null>>();
 /** api.maps(style) keyed by name (WR is per style); null when offline. Cached per style for the page lifetime. */
 export function onlineMaps(style = "autohop"): Promise<Map<string, MapSummary> | null> {
   let p = onlineCache.get(style);
   if (!p) {
     p = api.available()
-      ? api.maps(style).then((ms) => new Map(ms.map((m) => [m.name, m])), () => null)
+      ? api.maps(style).then((ms) => {
+          const by = new Map(ms.map((m) => [m.name, m]));
+          readAt.set(by, Date.now());
+          return by;
+        }, () => null)
       : Promise.resolve(null);
     onlineCache.set(style, p);
   }
@@ -167,15 +187,17 @@ export async function mapTier(name: string): Promise<number | null> {
 
 type TierFilter = "all" | `${Tier}` | "x";
 const TIER_FILTERS: TierFilter[] = ["all", ...TIERS.map((t) => String(t) as TierFilter), "x"];
-type Sort = "popular" | "tier" | "hardest" | "newest" | "name" | "unplayed" | "unfinished";
+type Sort = "popular" | "liked" | "tier" | "hardest" | "newest" | "name" | "unplayed" | "unfinished" | "medal";
 const SORTS: [Sort, string][] = [
   ["popular", "Popular"],
+  ["liked", "Most liked"],
   ["tier", "Easiest first"],
   ["hardest", "Hardest first"],
   ["newest", "Newest"],
   ["name", "Name"],
   ["unplayed", "Not played yet"],
   ["unfinished", "Unfinished"],
+  ["medal", "Next medal closest"],
 ];
 const LAST_FILTER = "bunnyhop:mapbrowser";
 /** "1": the player folded the For you row away. */
@@ -206,6 +228,8 @@ const SET_WORDS: [id: string, label: string][] = [["all", "All maps"], [TODO, "N
  * from the maps index the list already loads). Picking it sorts hardest first; its first finish is the world record.
  */
 const NOBODY = "nobody";
+/** The Collections menu's "No medal yet": maps with medals in the page's style and none of yours (map-medals.ts). */
+const NO_MEDAL = "no-medal";
 /** The value for one of the player's groups: this + the group's id. */
 const GROUP = "group:";
 const groupOf = (collection: string): MapGroupView | null => (collection.startsWith(GROUP) ? mapGroup(collection.slice(GROUP.length)) : null);
@@ -357,7 +381,7 @@ export function mapBrowser(o: { current: string | null; focus?: string | null; s
   let sort: Sort = SORTS.some(([s]) => s === saved.sort) ? (saved.sort as Sort) : "tier";
   let tierFilter: TierFilter = TIER_FILTERS.includes(saved.tier as TierFilter) ? (saved.tier as TierFilter) : "all";
   let collection =
-    SET_WORDS.some(([id]) => id === saved.collection) || saved.collection === NOBODY || COLLECTIONS.some(([id]) => id === saved.collection) || (saved.collection && groupOf(saved.collection)) ? saved.collection! : "all";
+    SET_WORDS.some(([id]) => id === saved.collection) || saved.collection === NOBODY || saved.collection === NO_MEDAL || COLLECTIONS.some(([id]) => id === saved.collection) || (saved.collection && groupOf(saved.collection)) ? saved.collection! : "all";
   let query = "";
   let style: StyleId = isStyleId(o.style) ? o.style : selectedStyle();
 
@@ -395,12 +419,14 @@ export function mapBrowser(o: { current: string | null; focus?: string | null; s
   // One line over the list while "Nobody's finished yet" is on show: what a first finish is.
   const note = h("p.mb-note", { hidden: true }, "The first finish on a map is its world record");
   const detail = h("aside.mb-detail", { "aria-live": "polite", "aria-label": "Selected map" });
+  // (Likes, while the list is sorted by them.)
+  const peopleHead = h("span.mb-c-players", null, "Players");
   const head = h(
     "div.mb-head",
     { "aria-hidden": "true" },
     h("span", null, "Map"),
     h("span.mb-c-tier", null, "Tier"),
-    h("span.mb-c-players", null, "Players"),
+    peopleHead,
     h("span.mb-c-wr", null, "Record"),
     h("span.mb-c-pb", null, "Your PB"),
     h("span.mb-c-place", null, "Place"),
@@ -430,6 +456,9 @@ export function mapBrowser(o: { current: string | null; focus?: string | null; s
     }
   };
   const tierKey = (m: MapEntry): TierFilter => String(tierOf(m, online?.get(m.name)) ?? "x") as TierFilter;
+  /** The page's style has medals, once its maps list says which maps have them. */
+  const medals = () => anyMedals(style);
+  const noMedal = (name: string) => !!medalTimes(name, style) && !myMedal(name, style);
   const ranked = (name: string): boolean | null => (online ? (online.get(name)?.ranked ?? false) : null);
 
   // ---- rows
@@ -460,21 +489,30 @@ export function mapBrowser(o: { current: string | null; focus?: string | null; s
     const wrMine = !!(myId && sum?.wr?.id === myId);
     const place = (pb && placeOf(name, style)?.rank) ?? (wrMine ? 1 : null);
     // (A tier, set or sort change draws a thousand rows whose cells say the same as before: those are left alone.)
-    const cells = [style, !!online, t, sum?.runners, sum?.ranked, sum?.wr?.time, sum?.wr?.player, wrMine, pb?.time, place, played.has(name)].join("|");
+    const medal = medalTimes(name, style) ? (myMedal(name, style) ?? "none") : null;
+    // Sorted by likes, the Players column is Likes.
+    const likes = sort === "liked" ? likesOf(name) : null;
+    const cells = [style, !!online, t, likes, sum?.runners, sum?.ranked, sum?.wr?.time, sum?.wr?.player, wrMine, pb?.time, place, played.has(name), medal].join("|");
     if (painted.get(r) === cells) return;
     painted.set(r, cells);
     tierCell.className = `mb-c-tier ${t ? `t${t}` : "tx"}`;
     tierCell.textContent = tierLabel(t);
     tierCell.title = t ? `Tier ${tierNum(t)}, ${tierName(t)}` : "Unrated: no rank points";
-    playersCell.textContent = sum?.runners ? COUNT.format(sum.runners) : "";
+    const people = likes ?? sum?.runners;
+    playersCell.textContent = people ? COUNT.format(people) : "";
+    if (likes !== null) playersCell.dataset.likesOf = mapHeart(name);
+    else delete playersCell.dataset.likesOf;
     // (Your record set on another device has no PB in this browser: the record is your time.)
     const time = pb?.time ?? (wrMine ? sum!.wr!.time : null);
+    const mark = medal && medalMark(medal === "none" ? null : medal, { crown: wrMine, empty: true });
     pbCell.replaceChildren(
+      mark ?? "",
       time !== null
-        ? h("b", { title: `Your ${styleLabel(style)} PB${wrMine ? ", the world record" : ""}` }, wrMine ? h("span.mb-wr-mark", null, "WR") : null, formatTime(time))
+        // (The crown on the carrot says it's the record.)
+        ? h("b", { title: `Your ${styleLabel(style)} PB${wrMine ? ", the world record" : ""}` }, wrMine && (!medal || medal === "none") ? h("span.mb-wr-mark", null, "WR") : null, formatTime(time))
         : played.has(name)
           ? h("small", { title: `Played, no ${styleLabel(style)} finish yet` }, "Played")
-          : "",
+          : mark ? h("small") : "",
     );
     placeCell.textContent = place && sum?.ranked !== false ? `#${place.toLocaleString("en-US")}` : "";
     if (!online) wrCell.replaceChildren();
@@ -593,7 +631,7 @@ export function mapBrowser(o: { current: string | null; focus?: string | null; s
   const isDone = (name: string) => !!getPB(name, style);
   const tiersDone = (list: MapEntry[]) => doneByTier(list.map((m) => m.name), (n) => tierKey(byName.get(n)!), isDone);
   const doneOf = (list: MapEntry[]) => `${list.filter((m) => isDone(m.name)).length} of ${list.length}`;
-  const setName = (id: string) => (id === NOBODY ? "Nobody's finished yet" : (groupOf(id)?.name ?? [...SET_WORDS, ...COLLECTIONS].find(([c]) => c === id)?.[1] ?? "All maps"));
+  const setName = (id: string) => (id === NOBODY ? "Nobody's finished yet" : id === NO_MEDAL ? "No medal yet" : (groupOf(id)?.name ?? [...SET_WORDS, ...COLLECTIONS].find(([c]) => c === id)?.[1] ?? "All maps"));
   function pickSet(id: string): void {
     collection = id;
     // "Nobody's finished yet" opens hardest first (the sort menu shows it, and still changes it).
@@ -603,6 +641,7 @@ export function mapBrowser(o: { current: string | null; focus?: string | null; s
   /** The Collections menu: the player's groups, then the collections, each with how many of its maps you've done. */
   function collectionItems(): MenuItem[] {
     const nobody = online ? maps.filter((m) => nobodyFinished(online!.get(m.name))) : [];
+    const bare = medals() ? maps.filter((m) => noMedal(m.name)).length : 0;
     const item = (id: string, label: string, list: MapEntry[], title?: string): MenuItem => ({ label, hint: list.length ? `${doneOf(list)} done` : undefined, title, checked: collection === id, run: () => pickSet(id) });
     return [
       ...mapGroups().map((g) => item(GROUP + g.id, g.name, maps.filter((m) => g.maps.has(m.name)), "Your group")),
@@ -611,6 +650,7 @@ export function mapBrowser(o: { current: string | null; focus?: string | null; s
       (nobody.length > 0 || collection === NOBODY) && {
         label: "Nobody's finished yet", hint: `${nobody.length} ${nobody.length === 1 ? "map" : "maps"}`, title: `Ranked maps with no ${styleLabel(style)} finish yet`, checked: collection === NOBODY, run: () => pickSet(NOBODY),
       },
+      (bare > 0 || collection === NO_MEDAL) && { label: "No medal yet", hint: `${bare} ${bare === 1 ? "map" : "maps"}`, checked: collection === NO_MEDAL, run: () => pickSet(NO_MEDAL) },
     ];
   }
   function renderSets(): void {
@@ -644,7 +684,7 @@ export function mapBrowser(o: { current: string | null; focus?: string | null; s
     const b = pickWord(
       SORTS.find(([id]) => id === sort)![1],
       // A new sort starts at the top (Newest is asked for to see the newest); the filters keep your map in view.
-      () => SORTS.map(([id, label]) => ({ label, checked: id === sort, run: () => ((sort = id), render(), void (list.scrollTop = 0)) })),
+      () => SORTS.filter(([id]) => (id !== "medal" || medals()) && (id !== "liked" || sort === "liked" || maps.some((m) => likesOf(m.name)))).map(([id, label]) => ({ label, checked: id === sort, run: () => ((sort = id), render(), void (list.scrollTop = 0)) })),
       { label: "Sort", align: "right" },
     );
     sortWord.replaceChildren(b);
@@ -652,6 +692,8 @@ export function mapBrowser(o: { current: string | null; focus?: string | null; s
   }
 
   const popularity = (m: MapEntry) => online?.get(m.name)?.runners ?? 0;
+  /** Hearts, with the one you just gave (the list is a saved one). */
+  const likesOf = (name: string) => likeState(mapHeart(name))?.likes ?? online?.get(name)?.likes ?? 0;
   const order = (m: MapEntry) => orderOf(m, online);
   const byTier = (a: MapEntry, b: MapEntry) => easiestFirst(order(a), order(b));
   const unfinished = (m: MapEntry) => played.has(m.name) && !getPB(m.name, style);
@@ -662,19 +704,23 @@ export function mapBrowser(o: { current: string | null; focus?: string | null; s
   function inSet(name: string): boolean {
     const group = groupOf(collection);
     if (collection === NOBODY) return nobodyFinished(online?.get(name));
+    if (collection === NO_MEDAL) return noMedal(name);
     if (collection === TODO) return !isDone(name);
     if (collection === BONUS) return bonusCount(byName.get(name)!) > 0;
     return collection === FAVORITES ? isFavorite(name) : group ? group.maps.has(name) : collection === "all" || !!byName.get(name)?.collections?.includes(collection);
   }
   /** Maps in the list's sort order (sorted in place). */
   function sorted(list: MapEntry[]): MapEntry[] {
+    const gap = new Map(sort === "medal" ? list.map((m) => [m.name, nextMedalGap(m.name, style)]) : []);
     return list.sort((a, b) => {
       if (sort === "popular") return popularity(b) - popularity(a) || byTier(a, b);
+      if (sort === "liked") return likesOf(b.name) - likesOf(a.name) || popularity(b) - popularity(a) || byTier(a, b);
       if (sort === "hardest") return hardestFirst(order(a), order(b));
       if (sort === "newest") return addedAt(b) - addedAt(a) || a.name.localeCompare(b.name);
       if (sort === "name") return a.name.localeCompare(b.name);
       if (sort === "unplayed") return Number(played.has(a.name)) - Number(played.has(b.name)) || byTier(a, b);
       if (sort === "unfinished") return Number(unfinished(b)) - Number(unfinished(a)) || byTier(a, b);
+      if (sort === "medal" && gap.get(a.name) !== gap.get(b.name)) return gap.get(a.name)! < gap.get(b.name)! ? -1 : 1;
       return byTier(a, b);
     });
   }
@@ -730,7 +776,7 @@ export function mapBrowser(o: { current: string | null; focus?: string | null; s
     );
     const place = lastMap ? placeOf(lastMap.name, style) : null;
     const tile = (m: ReturnType<typeof tileMap>, note: string | null) => {
-      const t = mapTile(m, { note, players: false, title: m.players ? `${m.name}, ${m.players.toLocaleString("en-US")} ${m.players === 1 ? "player" : "players"}` : m.name, onPick: () => pickTile(m.name) });
+      const t = mapTile(m, { note, players: false, style, outline: true, title: m.players ? `${m.name}, ${m.players.toLocaleString("en-US")} ${m.players === 1 ? "player" : "players"}` : m.name, onPick: () => pickTile(m.name) });
       t.addEventListener("dblclick", () => play(m.name));
       return t;
     };
@@ -775,6 +821,11 @@ export function mapBrowser(o: { current: string | null; focus?: string | null; s
     if (collection.startsWith(GROUP) && !groupOf(collection)) collection = "all";
     // Offline (no maps index from the server): nothing can say who has finished what.
     if (collection === NOBODY && maps.length && !online) collection = "all";
+    // Another style, or no medals to be had: the default list.
+    if (maps.length && !medals()) {
+      if (collection === NO_MEDAL) collection = "all";
+      if (sort === "medal") sort = "tier";
+    }
     const group = groupOf(collection);
     note.hidden = collection !== NOBODY;
     persist();
@@ -784,6 +835,7 @@ export function mapBrowser(o: { current: string | null; focus?: string | null; s
     else renderForYou();
     renderTiers();
     renderSets();
+    peopleHead.textContent = sort === "liked" ? "Likes" : "Players";
     const q = query.toLowerCase().trim();
     const shown = sorted(maps.filter((m) => listed(m, { q, tier: tierFilter, inSet, tierKey: (n) => tierKey(byName.get(n)!) })));
     // The tutorial: pinned first while it's on the list; hidden, a search still finds it (and so does its own link).
@@ -824,7 +876,9 @@ export function mapBrowser(o: { current: string | null; focus?: string | null; s
             ? `You've finished every map in ${styleLabel(style)}.`
           : allFinished
             ? `Every ranked map has a ${styleLabel(style)} finish.`
-            : "No maps match. Try another search, tier or set.";
+            : collection === NO_MEDAL && !q && tierFilter === "all"
+              ? "You have a medal on every map."
+              : "No maps match. Try another search, tier or set.";
     // (An empty group has no map panel to reach its Groups menu from, so its delete is here.)
     if (emptyGroup) empty.append(h("button.link-btn", { type: "button", onclick: () => deleteShown(group) }, "Delete group"));
     if (!selected || !visible.includes(selected)) select(visible.find((n) => n !== TUTORIAL_MAP) ?? visible[0] ?? null, { scroll: false });
@@ -943,6 +997,7 @@ export function mapBrowser(o: { current: string | null; focus?: string | null; s
       track: panelTrack,
       ranked: ranked(m.name),
       label: styleLabel(style),
+      onTimes: () => openMyTimes(m.name, style, panelTrack),
       onFull: () => boardDialog(m, style, panelTrack, o.current, o.onPick, (id) => applyStyle(id)),
     });
   /** Main / Bonus 1 / Bonus 2 over the board (a menu when there are more than three): which track it shows. */
@@ -953,6 +1008,7 @@ export function mapBrowser(o: { current: string | null; focus?: string | null; s
       panelTrack = t;
       draw();
       detail.querySelector(".mbd-board")?.replaceWith(board(m));
+      detail.querySelector(".mbd-medals")?.toggleAttribute("hidden", t > 0);
     };
     const word = (t: number) => h(`button.pick-word${t === panelTrack ? ".on" : ""}`, { type: "button", role: "radio", "aria-checked": String(t === panelTrack), onclick: () => pick(t) }, t ? trackName(t) : "Main");
     const all = Array.from({ length: bonus }, (_, i) => i + 1);
@@ -986,7 +1042,9 @@ export function mapBrowser(o: { current: string | null; focus?: string | null; s
       onMap.attempts ? h("span", null, attemptsText(onMap.attempts)) : null,
       onMap.seconds >= 60 ? h("span", null, `${playedText(onMap.seconds)} played`) : null,
     );
-    const playBtn = h("button.btn.primary.mbd-play", { type: "button", onclick: () => play(m.name) }, current ? "Resume" : "Play");
+    // Mobile's boards on a computer: Play starts the computer's own style, and says so.
+    const go = styleDeviceProblem(style, TOUCH_PLAY) ? `Play ${styleLabel(selectedStyle())}` : "Play";
+    const playBtn = h("button.btn.primary.mbd-play", { type: "button", onclick: () => play(m.name) }, current ? "Resume" : go);
     const star = h("button.btn.mbd-star", { type: "button", onclick: () => toggleFavorite(m.name) }, icon("star"));
     paintStar(star, m.name);
     const groups: HTMLButtonElement = h("button.btn.mbd-groups", { type: "button" }, "Groups");
@@ -999,8 +1057,9 @@ export function mapBrowser(o: { current: string | null; focus?: string | null; s
       h(
         "div.mbd-main",
         null,
-        h("header.mbd-title", null, h("h3", { title: m.name }, m.name), meta),
+        h("header.mbd-title", null, h("div.mbd-name", null, h("h3", { title: m.name }, m.name), mapHeartButton(m.name, online)), meta),
         bonus ? trackWords(m, bonus) : null,
+        !panelTrack ? mapMedals(m.name, style, { record: !!myId && sum?.wr?.id === myId }) : null,
         board(m),
         h("div.mbd-actions", null, playBtn, star, groups, share),
       ),

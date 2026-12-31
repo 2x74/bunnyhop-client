@@ -38,6 +38,7 @@ import { relationTo } from "../social/relation";
 import { runArt } from "./run-art";
 import { h } from "./dom";
 import { liveMark, nameAttrs, nameMarks } from "./marks";
+import { medalMark } from "./medal";
 import { liveOf } from "../live";
 import { pointerMoved, watchPointer } from "./pointer-moved";
 import { hideRunStats } from "./run-stats";
@@ -175,7 +176,7 @@ export function hoverCardBody(p: Who, v: PlayerCardView): HTMLElement {
                 null,
                 runArt(t.map),
                 h("span.hc-map", null, h("b", null, t.map), h("small", null, h("span.hc-tier", null, tierLabel(t.tier)), t.points ? `${fmtPoints(t.points)} pts` : "")),
-                h("span.hc-time", null, h("b", null, formatTime(t.time)), own ? h("small", null, `You ${formatTime(own)}`) : t.rank ? h("small", null, t.rank === 1 ? "WR" : `#${t.rank}`) : null),
+                h("span.hc-time", null, h("b", null, medalMark(t.medal, { crown: t.rank === 1 }), formatTime(t.time)), own ? h("small", null, `You ${formatTime(own)}`) : t.rank ? h("small", null, t.rank === 1 ? "WR" : `#${t.rank}`) : null),
               );
             }),
           )

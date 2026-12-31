@@ -3,11 +3,12 @@
 // the owner changes a tier or retires a map, confirmed, logged, with Undo), and Supporters and badges (who supports the
 // game, and badges or Supporter for many players at once by pasting their names).
 
-import { act, api, ask, idCell, badge, emptyLine, fmtTime, glyph, h, help, may, money, n, playerLink, plural, reroute, setKeys, specialIcon, stepRows, table, timeCell, toast, undoCall, type View, fill } from "./core";
+import { act, api, ask, idCell, badge, emptyLine, fmtTime, glyph, h, help, may, money, n, playerLink, plural, reroute, setKeys, specialIcon, table, timeCell, toast, undoCall, type View, fill } from "./core";
 import { recordsView } from "./records";
 import { mapArt, tierTag } from "./art";
 import { clampTier, MAX_TIER, TIERS, tierLabel } from "../tiers";
 import { SPECIAL_BADGES } from "../creators";
+import { windowed } from "./window";
 
 export const recordsView2: View = recordsView({ h, api, act, toast, badge, playerLink, timeCell, fmtTime });
 
@@ -39,6 +40,7 @@ export const mapsView: View = async (root, params) => {
   let filter = (params.get("show") as Filter) || "all";
   let tierF = params.get("tier") ?? "";
   const body = h("tbody");
+  const win = windowed<MapRow>({ body, key: (m) => m.name, row: (m) => row(m), height: 46, cols: 8, empty: "No maps match." });
   const count = h("span", { class: "sub" });
   const state = (m: MapRow) =>
     m.rescoring ? badge("re-scoring", "warn") : m.retired ? badge("retired", "") : !m.zoned ? h("span", { class: "faint" }, "no zones") : m.ranked ? h("span", { class: "faint" }, "ranked") : badge("unranked");
@@ -117,7 +119,7 @@ export const mapsView: View = async (root, params) => {
       "tr",
       { "data-map": m.name, class: m.retired ? "retired" : "" },
       // (The m- classes and data-th are the phone layout's hooks: admin.css, "The panel on a phone".)
-      h("td", { class: "m-name" }, h("span", { class: "map-line" }, mapArt(m.name), h("a", { class: "map-name", href: `/maps/${encodeURIComponent(m.name)}`, target: "_blank", rel: "noopener" }, m.name)), m.title && m.title !== m.name ? h("div", { class: "faint" }, m.title) : null),
+      h("td", { class: "m-name" }, h("span", { class: "map-line" }, mapArt(m.name), h("a", { class: "map-name", href: `/maps/${encodeURIComponent(m.name)}`, target: "_blank", rel: "noopener" }, m.name)), m.title && m.title !== m.name ? h("span", { class: "faint m-title" }, m.title) : null),
       h("td", { class: "m-tier" }, tierCell),
       h("td", { class: "m-state" }, state(m), m.cardArt === false ? [" ", badge("off cards", "")] : null),
       h("td", { class: "num m-fin", "data-th": "Finishers" }, m.finishers ? n(m.finishers) : h("span", { class: "faint" }, "0")),
@@ -140,7 +142,7 @@ export const mapsView: View = async (root, params) => {
   const tiers = h("div", { class: "seg tiers", role: "group", "aria-label": "Tier" });
   const paint = () => {
     const list = visible();
-    fill(body, ...(list.length ? list.map(row) : [h("tr", null, h("td", { colspan: "8", class: "empty" }, "No maps match."))]));
+    win.set(list);
     count.textContent = `${plural(list.length, "map")}${list.length !== r.maps.length ? ` of ${r.maps.length}` : ""}`;
     const counts: Record<Filter, number> = { all: r.maps.length, ranked: r.maps.filter((m) => m.ranked).length, unranked: r.maps.filter((m) => !m.ranked && !m.retired).length, retired: r.maps.filter((m) => m.retired).length, flags: r.maps.filter((m) => m.flags || m.feedback).length };
     fill(seg, 
@@ -165,8 +167,7 @@ export const mapsView: View = async (root, params) => {
     h("div", { class: "tablewrap" }, h("table", { class: "maps-table cards" }, h("thead", null, h("tr", null, ["Map", "Tier", "State", "Finishers", "World record", "Flags", "Feedback", ""].map((t) => h("th", { class: t === "Finishers" || t === "Flags" || t === "Feedback" ? "num" : undefined }, t)))), body)),
   );
   paint();
-  const rows = () => [...body.querySelectorAll<HTMLElement>("tr[data-map]")];
-  setKeys({ j: () => void stepRows(rows(), 1), k: () => void stepRows(rows(), -1), "/": () => q.focus() });
+  setKeys({ j: () => win.step(1), k: () => win.step(-1), "/": () => q.focus() }, [["j / k", "Next and previous map"], ["/", "Find a map"]]);
 };
 
 // --- Supporters and badges

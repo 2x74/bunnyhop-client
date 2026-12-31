@@ -127,6 +127,8 @@ export interface RunPlay {
   vsens?: number;
   /** Mouse Y inverted (m_pitch < 0). */
   invertY?: boolean;
+  /** Played with touch controls (touch/mode.ts). What the page says about itself: anyone can open it with ?touch=1. */
+  touch?: true;
   /** The graphics the run was played with (v0.0.45; apps/api src/diagnostics.ts PlayGraphics). */
   gfx?: RunGraphics;
 }

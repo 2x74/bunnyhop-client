@@ -7,3 +7,7 @@
 .pick-word.on::before { transform: none; }
 .pick-word:focus-visible { outline: none; box-shadow: var(--ring); }
 .pick-word[aria-haspopup]::after { content: ""; display: inline-block; margin-left: 0.4em; vertical-align: 0.16em; border: 0.27em solid transparent; border-top-color: currentColor; border-bottom: 0; }
+/* Your place and time beside a style in that menu, in two columns; gold where it's the record. */
+.style-yours { display: inline-flex; gap: 0.6rem; }
+.style-yours b { min-width: 2.2rem; text-align: right; font-weight: 650; color: var(--cream-2); }
+.style-yours.wr, .style-yours.wr b { color: var(--wr); }

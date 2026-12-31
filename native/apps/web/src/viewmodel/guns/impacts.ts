@@ -15,6 +15,7 @@
 import * as THREE from "three";
 import type { BrushTransform } from "../../core";
 import { VmRandom } from "../rand";
+import { smallPrograms } from "../../graphics/small-programs";
 import type { ImpactSurface } from "../../audio/impacts";
 
 const DECALS = 64;
@@ -249,6 +250,7 @@ export class GunImpacts {
   private sparkCol = new THREE.Color(0xffc46b);
   private transforms: Map<number, BrushTransform> | undefined;
   private live = false;
+  private shown = true;
   /** Decal spin and size (seeded; clear() reseeds). */
   private rng = new VmRandom(0x7f4a7c15);
 
@@ -346,6 +348,10 @@ export class GunImpacts {
   /** Per rendered frame. */
   update(dt: number, transforms?: Map<number, BrushTransform>): void {
     if (transforms) this.transforms = transforms;
+    // Nothing to show is five empty draws a frame. A phone leaves them out; a computer keeps them, so that its driver has
+    // everything ready at the first shot (D3D11 and Metal finish a program at its first draw).
+    if (smallPrograms.on && this.shown !== this.live) for (const o of this.root.children) o.visible = this.live;
+    this.shown = this.live;
     if (!this.live) return;
     let busy = false;
     // Decals: ride their model, hold, then shrink away.

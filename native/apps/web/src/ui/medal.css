@@ -1,0 +1,76 @@
+/* Map medals (ui/medal.ts). The carrot is as tall as the line it stands in, right before the time. */
+.medal-mark { display: inline-block; flex: none; width: 1.25em; height: 1.25em; margin-right: 0.3em; vertical-align: -0.28em; object-fit: contain; user-select: none; }
+.medal-mark > svg { display: block; width: 100%; height: 100%; }
+.medal-mark[data-medal="none"] { color: var(--dim); }
+
+/* Most medals (ui/medal-board.ts): each kind in a column under its carrot, then all of them. The ranked one stands out. */
+.sb-medals { display: inline-grid; grid-template-columns: repeat(5, 3.4rem); justify-items: end; font-variant-numeric: tabular-nums; }
+.sb-medals .medal-mark { margin-right: 0; }
+.sb-medals > span { color: var(--dim); font-weight: 500; }
+.sb-medals > span.none { color: var(--faint); }
+.sb-medals > span.on { color: var(--text); font-weight: 750; }
+.sb-medal-filter { margin: 0 0 var(--sp-3); }
+.sb-medal-filter[hidden] { display: none; }
+.sb-medal-filter .medal-mark { margin-right: 0.3em; }
+/* In the leaderboard dialog: the tabs over it, the search beside it. */
+.rb-dialog :is(.rb-controls:has(> .sb-nav), .sb-nav) { display: contents; }
+.rb-dialog .sb-nav .sb-tabs { flex: 1 0 100%; }
+.rb-dialog .sb-medal-filter { margin: 0; }
+/* Narrow: only the ranked column. */
+@media (max-width: 40rem) {
+  .sb-medals { display: inline; }
+  .sb-medals > span:not(.on) { display: none; }
+  .sb-nav .seg.sb-medal-filter button { padding-inline: 0.4rem; }
+}
+
+/* The profile's medals (ui/profile-medals.ts): four counts, then a bar per tier filled with what you have there. */
+.pf-medal-counts { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--sp-3); margin: 0.2rem 0 1.1rem; padding: 0; list-style: none; }
+.pf-medal-counts li { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; column-gap: 0.6rem; }
+.pf-medal-counts .medal-mark { grid-row: 1 / 3; width: 2.4rem; height: 2.4rem; margin: 0; }
+.pf-medal-counts b { font-size: var(--fs-xl); font-weight: 750; line-height: 1.15; font-variant-numeric: tabular-nums; }
+.pf-medal-counts span { font-size: var(--fs-sm); color: var(--cream-2); }
+.pf-medal-tiers { display: flex; flex-direction: column; gap: 0.5rem; }
+.pf-medal-tier { display: grid; grid-template-columns: 1.9rem minmax(0, 1fr) 6rem; align-items: center; column-gap: 0.7rem; font-size: var(--fs-sm); font-variant-numeric: tabular-nums; }
+.pf-medal-tier > i { display: flex; gap: 1px; height: 0.45rem; background: var(--ink-3); }
+.pf-medal-tier > i > i { flex: none; min-width: 2px; }
+.pf-medal-tier > span:last-child { color: var(--cream-2); text-align: right; }
+
+.pf-medal-styles { display: flex; flex-direction: column; gap: 0.4rem; margin: 0.9rem 0 0; padding: 0; list-style: none; }
+.pf-medal-styles li { display: grid; grid-template-columns: minmax(0, 1fr) repeat(3, 4.2rem) 3rem; align-items: center; font-size: var(--fs-sm); font-variant-numeric: tabular-nums; }
+.pf-medal-styles b { font-weight: 650; }
+
+/* Your own: the medal goal you're closest to, a click opens it. */
+.pf-medal-goal { display: block; margin: 0.9rem 0 0; padding: 0; border: 0; background: none; font: inherit; font-size: var(--fs-sm); line-height: 1.4; color: var(--cream-2); text-align: left; text-wrap: pretty; cursor: pointer; }
+.pf-medal-goal:hover { color: var(--cream); text-decoration: underline; text-underline-offset: 0.2em; }
+.pf-medal-goal:focus-visible { outline: none; box-shadow: var(--ring); }
+
+/* The maps screen: the carrot in a place of its own before the time, so the times stay under each other. */
+.mb-c-pb > .medal-mark { margin-right: 0.35em; }
+.mb-c-pb > :is(b, small) { display: inline-block; min-width: calc(5.05 * var(--fs-sm)); text-align: right; }
+.map-tile-sub .medal-mark { margin-right: 0.35em; }
+
+/* A map's panel (ui/map-medals.ts): the four times in a line, and what the next one takes. */
+.mbd-medals { flex: none; font-size: var(--fs-sm); font-variant-numeric: tabular-nums; }
+.mbd-medals[hidden] { display: none; }
+.mbd-medals ul { display: grid; grid-template-columns: repeat(4, auto); justify-content: space-between; gap: 0.2rem 0.6rem; margin: 0; padding: 0; list-style: none; }
+.mbd-medals li { display: flex; align-items: center; white-space: nowrap; color: var(--dim); }
+.mbd-medals li .medal-mark { font-size: 1.15em; }
+.mbd-medals li .medal-mark[data-medal="none"] { color: var(--mc); }
+.mbd-medals li .medal-none g { stroke-opacity: 0.85; }
+.mbd-medals li.mine { color: var(--text); font-weight: 700; }
+.mbd-medals p { margin: 0.35rem 0 0; color: var(--dim); }
+
+/* A featured run's carrot (ui/card.ts featTile): the time and the points give it its room. */
+.pc-feat-tile:has(.medal-mark) .pc-feat-row { gap: calc(5 * var(--u)); }
+.pc-feat-tile:has(.medal-mark) .pc-feat-time { font-size: calc(23.5 * var(--u)); }
+.pc-feat-tile:has(.medal-mark) .pc-feat-pts { font-size: calc(15 * var(--u)); }
+.pc-feat-tile:has(.medal-mark) .pc-feat-pts small { font-size: calc(12 * var(--u)); }
+.pc-feat-time .medal-mark { width: 1.1em; height: 1.1em; margin-right: 0.18em; vertical-align: -0.2em; }
+
+@container (max-width: 34rem) {
+  .pf-medal-counts { gap: var(--sp-2); }
+  .pf-medal-counts li { column-gap: 0.35rem; }
+  .pf-medal-counts .medal-mark { width: 1.8rem; height: 1.8rem; }
+  .pf-medal-tier { grid-template-columns: 1.7rem minmax(0, 1fr) 5.2rem; column-gap: 0.4rem; }
+  .pf-medal-styles li { grid-template-columns: minmax(0, 1fr) repeat(3, 3.4rem) 2.7rem; }
+}

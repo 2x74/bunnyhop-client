@@ -31,7 +31,9 @@ import { FINAL_TRACK, lessonIsPractice, needsFinalRestart } from "./flow";
 import { touching } from "../zones";
 import { LessonGoals, StrafeMeter } from "./goals";
 import { StrafeGuide, type GuideMode } from "./guide";
-import { EXIT_OPEN, LESSONS, NUDGES } from "./lessons";
+import { EXIT_OPEN, LESSONS, lessonSteps, nudgeLine, touchPoint, type TouchPoint, type TouchWays } from "./lessons";
+import { TOUCH_PLAY } from "../touch/mode";
+import { touchSettings } from "../touch/settings";
 import { TutorialMarks } from "./marks";
 import { drawWhileHidden, warmPrograms } from "../graphics/warm-programs";
 import { noteStall } from "../stall-log";
@@ -49,6 +51,8 @@ export interface TutorialHost {
   /** Compiles and draws the demo ghosts before they show (absent: they link in their first frame). */
   renderer?: THREE.WebGLRenderer;
   camera?: THREE.Camera;
+  /** A phone's controls (touch/controls.ts): the tutorial's Skip sits with their buttons. */
+  touch?: { addButton(el: HTMLElement): void } | null;
   /** main.ts restart(track, at). */
   restart: (track?: number, at?: RestartPoint | null) => void;
 }
@@ -68,6 +72,8 @@ const GUIDE_PREF = "bunnyhop:tutorial-guide";
  * the prompt's next-step line. How long the title holds the screen alone (ms).
  */
 const TITLE_MS = 2600;
+/** A phone: the swipe cue comes back this long (ms) after the last swipe the right way. */
+const SWIPE_REST_MS = 900;
 
 export async function startTutorialMode(host: TutorialHost): Promise<TutorialMode | null> {
   let data: TutorialData;
@@ -127,6 +133,14 @@ export class TutorialMode {
   private vel: readonly number[] = [0, 0, 0];
   private grounded = true;
   private legit: boolean;
+  /** A phone (touch/mode.ts): thumbs' copy and nudges, the controls themselves pointed at, Skip as a button. */
+  private touch = TOUCH_PLAY;
+  private skip: HTMLButtonElement | null = null;
+  private cue: HTMLElement | null = null;
+  private pointed: TouchPoint | null = null;
+  private swipedAt = -Infinity;
+  /** This lesson wasn't done before this visit (flag.ts tutorialProgress). */
+  private fresh = true;
 
   constructor(
     private host: TutorialHost,
@@ -134,14 +148,15 @@ export class TutorialMode {
   ) {
     this.legit = !host.session.settings.autohop;
     this.meter = new StrafeMeter(this.legit ? 5 : 2);
-    this.coach = new Coach(this.legit);
+    this.coach = new Coach(this.legit, this.touch);
     this.guide = new StrafeGuide();
     this.guide.el.id = "tut-guide";
     this.guidePref = localStorage.getItem(GUIDE_PREF) === "details" ? "details" : "on";
     this.marks = new TutorialMarks(
       data,
       data.lessons.map((l) => LESSONS[l.id].title),
-      { left: bind("left", "KeyA"), right: bind("right", "KeyD") },
+      // (A phone has no keys: the bends say which way to swipe.)
+      this.touch ? { left: "←", right: "→" } : { left: bind("left", "KeyA"), right: bind("right", "KeyD") },
     );
     host.scene.add(this.marks.root);
     this.pTitle = h("div.tp-title");
@@ -150,6 +165,7 @@ export class TutorialMode {
     this.prompt = h("div#tut-prompt", { role: "status", "aria-live": "polite" }, this.pTitle, this.pLine, this.pHint);
     document.getElementById("hud")!.append(this.prompt, this.guide.el);
     document.body.classList.add("tutorial-mode");
+    if (this.touch) this.phoneParts();
     document.addEventListener("pointerlockchange", this.onLock);
     // A verified final-course run moves you on the board: draw it again with your new row.
     host.session.onSubmission = (st) => {
@@ -186,11 +202,53 @@ export class TutorialMode {
 
   /** The instruction for the step being worked on. */
   private instruction(): string {
-    const copy = LESSONS[this.lesson.id];
-    const steps = (this.legit && copy.legit) || copy.steps;
+    const steps = lessonSteps(this.lesson.id, { legit: this.legit, touch: this.ways() });
     const g = this.goalsFor(this.lesson);
     const k = g.current ? g.goals.indexOf(g.current) : 0;
     return withKeys(steps[Math.min(k, steps.length - 1)]);
+  }
+
+  // ------------------------------------------------------------------------------------------- a phone
+
+  private ways(): TouchWays | null {
+    return this.touch ? { jumpToggle: touchSettings.get().jumpToggle } : null;
+  }
+
+  /** Skip, with the controls' own buttons, and the swipe cue over the turning side (tutorial.css). */
+  private phoneParts(): void {
+    // (on pointerup, as the bar's own: with a thumb held on the game, a second finger's tap makes no click)
+    this.skip = h("button.tc-btn.tut-skip", { type: "button", onpointerup: () => this.skipOn() }, "Skip") as HTMLButtonElement;
+    this.host.touch?.addButton(this.skip);
+    this.cue = h("div.tut-swipe", { "aria-hidden": "true", hidden: true }, h("i"));
+    document.getElementById("touch")?.append(this.cue);
+  }
+
+  /** Skip: the next lesson; from the final course, out to a map (the one the result's own button would offer). */
+  private skipOn(): void {
+    if (this.current < this.data.lessons.length - 1) return this.goTo(this.current + 1);
+    void import("../phone/leave").then((m) => m.leaveTo(m.easyMap()));
+  }
+
+  /** Lights the control the lesson is about (lessons.ts touchPoint); the cue rests while the swipe is being done. */
+  private point(now: number): void {
+    const g = this.goalsFor(this.lesson);
+    const hopping = !this.grounded || this.meter.chain > 0;
+    // Only in a lesson not done before, and until its goal is met: someone who has played needs no pointing.
+    let p = this.finale || !this.started || !this.fresh || g.done ? null : touchPoint(this.lesson.id, g.current?.id ?? null, { hopping, moving: this.meter.speed > 100 });
+    if (p?.startsWith("swipe") && now - this.swipedAt < SWIPE_REST_MS) p = null;
+    if (this.skip) {
+      const label = g.done && this.lesson.id !== "final" ? "Next" : "Skip";
+      if (this.skip.textContent !== label) this.skip.textContent = label;
+      this.skip.hidden = !!this.finale;
+    }
+    if (p === this.pointed) return;
+    this.pointed = p;
+    const root = document.getElementById("touch");
+    if (root) root.dataset.point = p === "jump" || p === "stick" ? p : "";
+    if (this.cue) {
+      this.cue.hidden = !p?.startsWith("swipe");
+      this.cue.className = `tut-swipe ${p === "swipe-left" ? "l" : p === "swipe-right" ? "r" : "lr"}`;
+    }
   }
 
   // ------------------------------------------------------------------------------------------- flow
@@ -224,6 +282,7 @@ export class TutorialMode {
     this.showUntil = now + INSTRUCTION_MS;
     this.hintUntil = now + INSTRUCTION_MS;
     this.marks.setExit(i, g.done);
+    this.fresh = !tutorialProgress().lessons[l.id];
     // Lessons 1-3 are untimed practice: no run timer (it would sit at 00:00.000), no split, stats or stage line
     // (tutorial.css) and no PB / WR ghost, so the lesson's one line is all there is to read. The final course shows them.
     document.body.classList.toggle("tutorial-practice", i !== FINAL);
@@ -257,13 +316,14 @@ export class TutorialMode {
     // The first finish is a graduation: after the title beat the bunny cheers on a celebration card (its sound with
     // it; the badge is said there, not on the line). Later finishes: a chime.
     const cel: CelebrationSpec | null = first
-      ? { kicker: "Tutorial complete", title: "You can bhop", detail: `Graduate badge earned${gold.done ? " · gold time, too" : ""}`, mood: "cheer", confetti: 80, sound: "achievement", priority: PRIORITY.level, key: "tutorial-graduate" }
+      ? { kicker: "Tutorial complete", title: "You can bhop", detail: this.touch ? (gold.done ? "Gold time, too" : "") : `Graduate badge earned${gold.done ? " · gold time, too" : ""}`, mood: "cheer", confetti: 80, sound: "achievement", priority: PRIORITY.level, key: "tutorial-graduate" }
       : null;
     this.finale = { line: gold.done ? "Gold time, too." : `Gold is under ${gold.target} s.`, titleUntil: performance.now() + TITLE_MS, cel };
     // The end card waits out the title beat (tutorial.css), then drops in.
     document.body.classList.add("tutorial-title");
     // The final course's board on the end-of-run card (bonus 1 finishes; the card goes with the next attempt).
-    if (timed && this.board.available) {
+    // (Not on a phone: the board is the computers', and a phone's finish here stays on the phone, session.ts.)
+    if (timed && this.board.available && !this.touch) {
       this.host.session.hud.setCardExtra(this.board.el);
       void this.showBoard();
     }
@@ -341,6 +401,8 @@ export class TutorialMode {
       this.step = step;
     }
     this.coach.update(this.lesson.id, info, this.meter, breaks, g.done);
+    // A phone's swipe the way the step asks (either way where it asks for both), in the air: the cue rests.
+    if (this.touch && this.meter.airborne && Math.abs(this.meter.turnRate) > 25 && (step === "left" ? this.meter.turnRate > 0 : step === "right" ? this.meter.turnRate < 0 : true)) this.swipedAt = now;
     if (!was && g.done && this.lesson.id !== "final") this.complete();
     const t = this.host.session.timer;
     if (this.lesson.id === "final" && t.status === "finished" && !this.finale) this.finishFinal(t.track, t.time());
@@ -363,6 +425,7 @@ export class TutorialMode {
       if (this.demo.ended) this.stopDemo();
     }
     this.paintPrompt(now);
+    if (this.touch) this.point(now);
   }
 
   // ------------------------------------------------------------------------------------------- input
@@ -491,10 +554,11 @@ export class TutorialMode {
       title = "You can bhop.";
       line = this.finale.line;
     } else if (this.finale) {
-      line = this.finale.line;
+      // (A phone: the result's two buttons stand here, phone/finish.ts. The line was said under the title.)
+      line = this.touch ? "" : this.finale.line;
       hint = [kbd("Enter"), ` play ${firstMapOfTheDay()} · `, kbd(bind("restart", "KeyR")), " go again"];
-    } else if (this.coach.nudge) {
-      line = withKeys(NUDGES[this.coach.nudge]);
+    } else if (this.coach.nudge && nudgeLine(this.coach.nudge, this.ways())) {
+      line = withKeys(nudgeLine(this.coach.nudge, this.ways()));
       cls = "nudge";
     } else if (done && this.lesson.id !== "final") {
       line = EXIT_OPEN;
@@ -506,6 +570,8 @@ export class TutorialMode {
       hint = [kbd("X"), this.demo ? " hide the ghost" : " show me"];
       if (this.current < this.data.lessons.length - 1) hint.push(" · ", kbd("N"), " skip");
     }
+    // A phone has no keys to name: Skip is a button, the result has its own two (phone/finish.ts).
+    if (this.touch) hint = [];
     const hintKey = hint.map((x) => (typeof x === "string" ? x : x.textContent)).join("");
     const p = this.painted;
     if (title !== p.title) {
@@ -536,6 +602,9 @@ export class TutorialMode {
     this.marks.dispose();
     this.prompt.remove();
     this.guide.el.remove();
+    this.skip?.remove();
+    this.cue?.remove();
+    document.getElementById("touch")?.removeAttribute("data-point");
     document.removeEventListener("pointerlockchange", this.onLock);
     document.body.classList.remove("tutorial-mode", "tutorial-practice", "tutorial-title");
     this.host.session.ghosts.setLessons(false);

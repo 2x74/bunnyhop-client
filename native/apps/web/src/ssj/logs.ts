@@ -67,14 +67,15 @@ export interface LogTags {
   /** The player's name (other players' lines). */
   name?: string;
   practice?: boolean;
-  autostrafe?: boolean;
+  /** The assisted style's name, when the game pressed the strafe keys. */
+  assisted?: string;
 }
 
 const trunc1 = (v: number) => (Math.trunc(v * 10) / 10).toFixed(1);
 
 /**
  * A log line's items: "91.2% gain over 6 jumps", "4.2 strafes per jump", "93% sync", with the name first and
- * "Practice" / "Auto-strafe" last when given (your own lines only: the room relays neither).
+ * "Practice" / the assisted style last when given (your own lines only: the room relays neither).
  */
 export function gainLogItems(r: GainLogReport, t: LogTags = {}): SsjItem[] {
   const out: SsjItem[] = [];
@@ -85,7 +86,7 @@ export function gainLogItems(r: GainLogReport, t: LogTags = {}): SsjItem[] {
     [{ n: `${Math.trunc(r.sync)}%` }, " sync"],
   );
   if (t.practice) out.push(["Practice"]);
-  if (t.autostrafe) out.push(["Auto-strafe"]);
+  if (t.assisted) out.push([t.assisted]);
   return out;
 }
 

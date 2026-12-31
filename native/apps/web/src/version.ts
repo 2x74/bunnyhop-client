@@ -44,7 +44,7 @@
    two words, and VERSION stays below 0.1.0 while STAGE is alpha.
    ============================================================ */
 
-export const VERSION = "0.1.0";
+export const VERSION = "0.1.1";
 
 /** Release stage, printed after the number ("v0.1.0 beta"). */
 export const STAGE = "beta";
@@ -66,15 +66,72 @@ export interface ChangelogEntry {
 
 /** Notes for the next release, unpublished until promoted into CHANGELOG. */
 export const UPCOMING: ChangelogEntry = {
-  version: "0.1.1",
+  version: "0.1.2",
   date: "2026-12-22",
   kind: "minor",
-  title: "Next update",
-  notes: [],
+  title: "Medals, likes, Slow-Mo and TAS",
+  notes: [
+    "Every map has four medals: a Bronze, Silver, Gold and Diamond carrot. The times come from how fast people really finish that map. The runs you already have count, so your medals are waiting for you.",
+    "Medals come in every style, on each map where at least 10 players have finished in it (5 in Normal). Slow-Mo, TAS and Segmented have none.",
+    "Your medal stands before the time wherever a run is listed, and a world record's carrot wears a crown. Maps shows your medal on every map, the four times and how much is missing to the next one. Sort by the closest next medal, or show only the maps where you have none yet.",
+    "New result after a run: your medal lands on it, each one with a bigger sound than the last, and it says how far the next one is. Titles, levels, achievements and items come up one at a time in the corner. Last run in the pause menu lists them all.",
+    "15 achievements for collecting medals, from your first carrot to 50 Diamonds. A better medal counts for the ones below it too. Your profile shows the one you're closest to.",
+    "Slow-Mo: the whole game runs at half speed, your mouse doesn't. Thanks to mine for the idea.",
+    "TAS: Normal's physics with tools. Hold jump, look where you want to go, and the game strafes for you. Pause, go one tick at a time, hold V to rewind, or slow the game down to a tenth. Every TAS run says so beside its time.",
+    "Both have their own boards and replays, and both are for fun: no points, no achievements.",
+    "Every style gives XP now: 20% of the usual in Auto-strafe, Low Gravity, Segmented, Infinite and Slow-Mo, half in Mobile, 10% in TAS.",
+    "Like a run with the heart on a leaderboard row or in a replay (or press L there). On a phone, tap a replay twice. Your inbox shows who liked yours.",
+    "Like maps too: the heart is next to a map's name. Sort Maps by Most liked, and switch the records on the home screen to the runs most liked this week.",
+    "Where to gain points: point at the points on your own card to see five of your runs, a time to aim for on each and what it would add. Click one to play it.",
+    "Your times on a map as a chart, with your bests as a line. Open it from your runs, from Maps or from the pause menu, and play your first run against your best.",
+    "New leaderboards under Stats: Most medals (all, or only Diamond, Gold, Silver or Bronze), Most liked players and Most liked runs.",
+    "Profile > Runs has a search and can be sorted by newest, best place, points, time or tier. Thanks to mine for the suggestion.",
+    "A leaderboard's style menu shows your place and time in every style, in gold where you hold the record. Thanks to PewPewPwnLazer for the suggestion.",
+    "29 new time goals: more steps on the most played maps, one for each style, and a few that take several styles. Titles you hold through a place show on every rank board. Thanks to sdot.",
+    "Jumps and landings sound the way they used to. Menu sounds are quieter and have their own volume, and you can turn off the sound for stages and checkpoints. Thanks to Bonk, PewPewPwnLazer and sdot.",
+    "On maps where you collect things to open a door, the screen shows how many you have: bhop_enlightened, bhop_lego3, bhop_wonderland, bhop_synthetic_fix and bhop_cooksassistant. Move it or turn it off in the HUD editor. Thanks to GothQueen.",
+    "On a computer, the freeze at the start of your first run on a map is much shorter. If the picture starts to lag behind your mouse because the graphics card can't keep up, the game catches up by itself.",
+    "Fixed the leaderboard in Maps sometimes staying empty when you moved through the list quickly.",
+    "Much shorter freezes when a map starts, when a ghost appears and at the finish, and smoother play on slower phones. A slow phone lowers its picture by itself, only between runs. Your own graphics settings always win.",
+    "Turn sensitivity goes up to 10. Thanks to 555_33_99 for the suggestion.",
+    "Hop effects show on phones with a Mali chip. On Android, antialiasing is off unless you turn it on.",
+  ],
 };
 
 /** Newest first. */
 export const CHANGELOG: ChangelogEntry[] = [
+  {
+    version: "0.1.1",
+    date: "2026-12-22",
+    kind: "minor",
+    title: "Play on your phone (beta)",
+    notes: [
+      "New map: bhop_lol_updraft, a Tier 1 map of our own. You hop over rock towers and hot air balloon baskets at sunrise, climb round one huge balloon, and come home over a garden hanging from party balloons. A hall through the rock and swings beside the big balloon are shorter, harder lines.",
+      "New map: bhop_lol_canyon, a Tier 1 map of our own. A river canyon with ledges to hop along, a waterfall and a big stone arch at the way out. The rocks inside the bends are solid, and they make a shorter, harder line.",
+      "New map: bhop_lol_aria, a Tier 1 map of our own. You hop from the harbour through a town on the water, along the aqueduct and up to the gardens.",
+      "bhop_lol_aria has a new route on its water steps: longer landings and a gentler climb, so you keep your speed. There are faster lines inside both corners, and boats, doorsteps and garden walls are solid. Its leaderboard starts again on the new route.",
+      "bunnyhop.lol runs on phones and tablets now: open the site and press Play. A joystick moves you, your other thumb turns the view, and the strafe keys are pressed for you while you steer. Jump stays on until you tap it again. Move and resize the buttons, and set the sensitivity, in Settings.",
+      "Phones play a new style called Mobile, with a board of its own on every map. It gives no points for the overall ranking. You can watch its replays and see its boards on a computer too.",
+      "Turning a phone upright and back keeps the whole game on the screen. On an iPhone the music no longer opens a media player, and it stops when you leave the game.",
+      "Rooms work on a phone, next to players on a computer, with chat and voice. Super Easy is a new room for everyone with Tier 1 maps only.",
+      "Quick actions on a phone: the lightning button opens guns, set start, practice, checkpoints, jump stats and more. Add your own from any chat command, two in one if you like.",
+      "Phones have a button for a gun's right click, like the USP's silencer. It's there while you hold a gun that has one.",
+      "Play on a phone opens every map, easiest tier first, with the maps most players have finished on a phone on top. Pick your bunny's colour on your first visit. The strafe trainer has a switch in Settings.",
+      "Swiping far to the left in the air no longer grabs the joystick and stops your strafe. The pause button sits a little further from the corner.",
+      "Eight achievements for playing on a phone.",
+      "It's a beta, so tell us what's off: Feedback and Discord are on the phone's main menu and in its pause menu.",
+      "On a new world record the game music fades out before the record tune plays. This one is for computers too.",
+      "Music has a button on the phone's main menu and in its pause menu, and a slider under Sound. In Safari, on iPhone and on Mac, the music now follows the volume, Mute and the fades. It ignored them before.",
+      "Newer Pixels and some other Android phones could lose their graphics when a ghost appeared. Players and ghosts are drawn in a simpler way there now.",
+      "Going back on a phone closes the open panel or pauses the game. It used to reload the page in the middle of a run.",
+      "Fewer short server errors at busy times, when a run or a board could fail to load.",
+      "Phones keep the maps you play, so they start without downloading again. Saved maps, their replays and the game itself work without a connection too. Save a map from its page, and turn saving off or clear it in Settings.",
+      "Phones that can vibrate give a light tap when you land and a longer one for a personal best or a record. The switch is Haptics in Settings.",
+      "Share run is in the pause menu on a phone after you finish a map.",
+      "View in a phone's pause menu switches ghosts, other players, names, your hands and the numbers on the screen on and off. Ghosts is a quick action as well, and !ghosts does the same on a computer.",
+      "Gyroscope in a phone's Controls lets you turn by turning the phone, on its own or together with swiping. It has its own sensitivity, and works whichever way round the phone is held.",
+    ],
+  },
   {
     version: "0.1.0",
     date: "2026-12-22",

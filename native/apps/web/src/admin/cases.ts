@@ -1,27 +1,30 @@
-// Anticheat → Cases: triage in one place. On the left the queue, one case per flagged player (score, name, map, the
-// strongest signal, how long it has been open); j / k move through it. On the right the case: the verdict and score,
-// the run's time and its place on the board, the evidence once each (blatant first, review notes folded), the jump
-// strip, and the player in context (account, other accounts, earlier flags and how they ended, bans, chat, their other
-// times on this board). The action bar: c clear (with a note, right there), i invalidate this run, s shadowban,
-// b ban + invalidate, w watch the replay at the flagged jump. Under the head: the case's stage, who has it, its labels and
-// the player's pinned note; at the end, the case's timeline (staff comments, flags, moderation) with the comment box
-// (src/admin/thread.ts, apps/api src/admin-cases.ts). Dealing with the last open flag closes the case. After an action the verdict stamps the row, the next
-// case slides in, and the toast offers Undo for 10 s. The list is not reloaded after an action.
+// Anticheat → Cases: triage in one place (bench.ts). On the left the queue, one case per flagged player (score, name, the
+// strongest signal, how long it has been open); j / k move through it. On the right the case (caseDesk, which the Queue
+// opens too): the verdict and score, the run's time and its place on the board, the evidence once each (blatant first,
+// review notes folded), the jump strip and the comparison; beside it, or under it on a narrow screen, the player in
+// context (other accounts, earlier flags and how they ended, bans, chat, their other times on this board) and the case's
+// timeline with the comment box (thread.ts, apps/api src/admin-cases.ts). The bar at the bottom: c clear (with a note,
+// right there), i invalidate this run, s shadowban, b ban + invalidate, w watch the replay at the flagged jump. Under the
+// head: the case's stage, who has it, its labels and the player's pinned note. Dealing with the last open flag closes the
+// case: the row leaves with its verdict, the next case opens (it was fetched ahead), and the toast offers Undo for 10 s
+// where the API can undo it. The list is not reloaded after an action.
 //
 // API: GET /admin/integrity (the list), /admin/integrity/run/<id> (one run's analysis), /admin/players/<id>?lite=1 (the
 // player in context), the public GET /maps/<map> (the WR time), POST /admin/integrity and /admin/runs.
 
-import { act, ago, age, api, API, ask, badge, clientTag, emptyLine, fmtTime, glyph, h, help, kv, may, mayShadow, n, phone, playerLink, plural, reduced, setKeys, toast, undoCall, when, type RunClient, type View, fill } from "./core";
+import { act, ago, age, ahead, api, API, ask, badge, clientTag, emptyLine, fmtTime, glyph, h, help, kv, may, mayShadow, n, playerLink, plural, prefetch, reroute, swr, toast, undoCall, when, type RunClient, type View, fill } from "./core";
+import { ageEl, bench, dock, type Bench, type Item, type Opened, type WayBack } from "./bench";
+import type { Tone } from "./motion";
 import { jumpStrip, ring, type JumpRow } from "./charts";
 import { mapArt, mapLine } from "./art";
-import { stamp, hopArc } from "./ui";
+import { hopArc } from "./ui";
 import { altRows, AUTO_REVIEWER, chatLines, flagRows, listSection, type PlayerDetail } from "./context";
 import { recentReasons, rememberReason, shadowDialog } from "./dialogs";
 import { invalidateRuns, styleWord } from "./runs";
-import { hopIndicator } from "../ui/hop";
-import { caseProps, loadThread, timeline, type ThreadData } from "./thread";
+import { caseProps, timeline, type ThreadData } from "./thread";
 import { pinnedLine } from "./notes";
 import { markSeen } from "./seen";
+import { onLive } from "./watch";
 import { compareSection, type CompareData } from "./compare";
 import { SCORE_TITLE, scoringRule, whyText } from "./rule-words";
 
@@ -164,25 +167,23 @@ const watchHref = (run: { run_id?: string; id?: string; status: string }, jump?:
   return run.status === "verified" ? `/replay/${id}?${q}` : `/?replay=run:${id}&${q}`;
 };
 
-// Small caches for this page: a case's player, a run's analysis, a board's WR time.
-const players = new Map<string, Promise<PlayerDetail>>();
-const details = new Map<string, Promise<RunDetail>>();
+// What a case is made of. Asked ahead for the case after the open one, and answered from there (core.ts ahead: any action
+// empties it); a board's WR time is kept for the tab.
 const wrTimes = new Map<string, Promise<number | null>>();
-const threads = new Map<string, Promise<ThreadData>>();
-/** `map`'s promise for `key`, made by `load` once; a failed one is forgotten, so selecting the case again retries it. */
-function once<T>(map: Map<string, Promise<T>>, key: string, load: () => Promise<T>): Promise<T> {
-  const hit = map.get(key);
-  if (hit) return hit;
-  const p = load();
-  map.set(key, p);
-  p.catch(() => map.get(key) === p && map.delete(key));
-  return p;
-}
-const thread = (uid: string, fresh = false) => (fresh && threads.delete(uid), once(threads, uid, () => loadThread("ac", uid)));
-const lite = (id: string) => once(players, id, () => api<PlayerDetail>(`/admin/players/${encodeURIComponent(id)}?lite=1`));
-const detail = (id: string) => once(details, id, () => api<RunDetail>(`/admin/integrity/run/${encodeURIComponent(id)}`));
-const compares = new Map<string, Promise<CompareData>>();
-const compare = (id: string) => once(compares, id, () => api<CompareData>(`/admin/integrity/compare/${encodeURIComponent(id)}`));
+const path = {
+  thread: (uid: string) => `/admin/cases/thread?kind=ac&subject=${encodeURIComponent(uid)}`,
+  lite: (id: string) => `/admin/players/${encodeURIComponent(id)}?lite=1`,
+  detail: (id: string) => `/admin/integrity/run/${encodeURIComponent(id)}`,
+  compare: (id: string) => `/admin/integrity/compare/${encodeURIComponent(id)}`,
+};
+const KEEP = 180_000;
+/** A case's own answer is asked for again when it is opened later than this. */
+const FRESH_MS = 20_000;
+const NO_FLAGS = "This case has no flags in this view any more.";
+const thread = (uid: string) => ahead<ThreadData>(path.thread(uid), 20_000);
+const lite = (id: string) => ahead<PlayerDetail>(path.lite(id), KEEP);
+const detail = (id: string) => ahead<RunDetail>(path.detail(id), KEEP);
+const compare = (id: string) => ahead<CompareData>(path.compare(id), KEEP);
 /** Players per page of the case list (the queue view, apps/api src/admin-integrity.ts). */
 const PAGE = 50;
 const wrTime = (map: string, style: string) => {
@@ -237,7 +238,7 @@ function numbers(x: RunDetail): HTMLElement {
       ["Strafes", j ? `${j.spj} per jump, ± ${j.spjSd}` : null],
       ["Sync", j ? pc(j.sync, 0) : null],
       ["Keys", s && keys && s.n ? `${s.n} ${keys} switches; best adjacent pair ${pc(s.pair, 0)}${s.pairAt !== undefined ? ` at ${s.pairAt}/${s.pairAt + 1}` : ""}; ${pc(s.early, 0)} before the mouse; ${pc(s.instant, 0)} instant` : null],
-      ["Aim", f ? `spread ${f.aim?.n ? `${f.aim.spread.toFixed(2)}°` : "–"}, reaction ${f.reaction?.t0 ?? "–"}, run gain ${pc(f.angle.gain)}` : null],
+      ["Aim", f ? `spread ${f.aim?.n ? `${f.aim.spread.toFixed(2)}°` : "–"}, reaction ${f.reaction?.t0 ?? "–"}, run gain ${pc(f.angle?.gain)}` : null],
       ["Consistency", x.consistency ? h("span", { class: x.consistency.notable ? "warn-text" : "" }, x.consistency.text) : "Fewer than 6 verified runs on this board"],
       ["Pooled", x.pooled ? h("span", { class: x.pooled.listed ? "warn-text" : "" }, x.pooled.text) : "Not enough runs"],
       ["This run", x.baseline ?? null],
@@ -268,50 +269,86 @@ function numbers(x: RunDetail): HTMLElement {
   );
 }
 
-export const casesView: View = async (root, params) => {
-  const review = params.get("review") ?? "open";
-  const tier = params.get("tier") ?? "";
-  const runParam = params.get("run");
-  let caseParam = params.get("case");
-  const userParam = params.get("user");
-  // A deep link to one run: open its player's case (history included, so a cleared run still shows).
-  if (runParam) caseParam = (await detail(runParam)).run.user_id;
-  const q = new URLSearchParams();
-  q.set("review", runParam || (caseParam && review === "open") ? "all" : review);
-  if (tier) q.set("tier", tier);
-  if (userParam ?? (runParam || caseParam ? caseParam : null)) q.set("user", (userParam ?? caseParam)!);
-  // The queue lists open cases a page at a time (the light queue view: a few runs per player, scored signals only); a
-  // deep-linked player's case comes first, with their history. Each case's full signals and every run of theirs load
-  // when it is opened (full below).
-  type ListData = { runs: FlagRun[]; players: FlagPlayer[]; total?: number; autoClosedWeek?: number; shadowedOpen?: number };
-  const listUrl = (offset: number) => `/admin/integrity?view=queue&review=${encodeURIComponent(review)}${tier ? `&tier=${tier}` : ""}${userParam ? `&user=${encodeURIComponent(userParam)}` : ""}&limit=${PAGE}&offset=${offset}`;
-  const [data, focusData] = await Promise.all([
-    api<ListData>(listUrl(0)),
-    caseParam && !userParam ? api<{ runs: FlagRun[]; players: FlagPlayer[] }>(`/admin/integrity?${q}`) : Promise.resolve(null),
-  ]);
-  let cases = data.players.slice();
-  let runs = data.runs.slice();
-  let total = data.total ?? cases.length;
-  let loaded = data.players.length;
+/** A player's flags as the list answers them. */
+export interface CaseData {
+  runs: FlagRun[];
+  players: FlagPlayer[];
+}
+export interface DeskHost {
+  /** Which flags are in view: with "open", a dealt-with case leaves the list. */
+  review: string;
+  tier?: string;
+  /** The case is dealt with: its row leaves with the word (bench.ts settle). Returns the way back. */
+  settle: (uid: string, word: string, tone: Tone) => WayBack;
+  /** The case changed but stays: its row, then the case again. */
+  changed: (uid: string) => void;
+}
+export interface CaseDesk {
+  cases: FlagPlayer[];
+  runs: FlagRun[];
+  merge: (d: CaseData) => void;
+  /** What is kept of this player (everyone: no id) may be old: the next opening waits for the server's answer. */
+  outdated: (uid?: string) => void;
+  runsOf: (uid: string) => FlagRun[];
+  headline: (p: FlagPlayer) => string;
+  /** The case in `pane`. `history`: with every flag, not just the ones in view (a link to a dealt-with case). */
+  open: (uid: string, pane: HTMLElement, o?: { chosen?: boolean; run?: string | null; history?: boolean }) => Promise<Opened>;
+  ahead: (uid: string) => void;
+}
+
+/** The anticheat case: its page and everything you can do to it. The Cases page and the Queue both open it. */
+export function caseDesk(host: DeskHost): CaseDesk {
+  const { review, tier } = host;
+  const cases: FlagPlayer[] = [];
+  const runs: FlagRun[] = [];
   /** A player's full list answer folded in: their signals (the queue view has the scored ones only) and every run. */
-  const merge = (f: { runs: FlagRun[]; players: FlagPlayer[] }) => {
+  const merge = (f: CaseData) => {
     for (const p of f.players) {
-      const i = cases.findIndex((c) => c.user_id === p.user_id);
-      if (i < 0) cases.unshift(p);
-      else Object.assign(cases[i], p);
+      const c = cases.find((x) => x.user_id === p.user_id);
+      if (c) Object.assign(c, p);
+      else cases.push(p);
     }
-    for (const r of f.runs) if (!runs.some((x) => x.run_id === r.run_id)) runs.push(r);
+    for (const r of f.runs) {
+      const x = runs.find((y) => y.run_id === r.run_id);
+      if (x) Object.assign(x, r);
+      else runs.push(r);
+    }
   };
-  if (focusData) merge(focusData);
-  // A case's full answer (GET /admin/integrity?user=: every run in this view, the review-only signals), once each.
-  const fulls = new Map<string, Promise<void>>();
-  const full = (uid: string) =>
-    once(fulls, uid, () => {
-      const p = new URLSearchParams({ review: uid === caseParam ? q.get("review")! : review, user: uid, limit: "200" });
-      if (tier) p.set("tier", tier);
-      return api<{ runs: FlagRun[]; players: FlagPlayer[] }>(`/admin/integrity?${p}`).then(merge);
+  const fullPath = (uid: string, all = false) => `/admin/integrity?${new URLSearchParams({ review: all ? "all" : review, user: uid, limit: "200", ...(tier ? { tier } : {}) })}`;
+  // A case's full answer (every run in this view, the review-only signals): when it came, and the ones on their way. It
+  // is asked for again on an opening more than FRESH_MS later (the kept copy shows meanwhile), and waited for when the
+  // kept copy is known to be old.
+  const came = new Map<string, number>();
+  const old = new Set<string>();
+  const going = new Map<string, Promise<void>>();
+  /** Opened with every flag (a link to a dealt-with case): asked for that way from then on. */
+  const whole = new Set<string>();
+  const fresh = (uid: string) => !old.has(uid) && Date.now() - (came.get(uid) ?? 0) < FRESH_MS;
+  const full = (uid: string): Promise<void> => {
+    if (fresh(uid)) return Promise.resolve();
+    const on = going.get(uid);
+    if (on) return on;
+    const path = fullPath(uid, whole.has(uid));
+    const p = (old.has(uid) || came.has(uid) ? api<CaseData>(path) : ahead<CaseData>(path)).then((d) => {
+      if (going.get(uid) !== p) return; // dealt with, or outdated again, while it was on its way
+      going.delete(uid);
+      // What the answer no longer has (someone else dealt with it) goes.
+      const has = new Set(d.runs.map((r) => r.run_id));
+      for (let i = runs.length - 1; i >= 0; i--) if (runs[i].user_id === uid && !has.has(runs[i].run_id)) runs.splice(i, 1);
+      merge(d);
+      came.set(uid, Date.now());
+      old.delete(uid);
     });
-  if (focusData && caseParam) fulls.set(caseParam, Promise.resolve());
+    going.set(uid, p);
+    p.catch(() => going.get(uid) === p && going.delete(uid));
+    return p;
+  };
+  const drop = (uid: string) => (old.add(uid), going.delete(uid));
+  const outdated = (uid?: string) => {
+    for (const id of uid ? [uid] : new Set(runs.map((r) => r.user_id))) drop(id);
+    // The one on screen: asked again behind it.
+    if (current && old.has(current)) behind(current);
+  };
   const runsOf = (uid: string) => runs.filter((r) => r.user_id === uid).sort((a, b) => b.score - a.score);
   const openRuns = (uid: string) => runsOf(uid).filter((r) => r.review === null);
   const headline = (p: FlagPlayer) => {
@@ -319,68 +356,50 @@ export const casesView: View = async (root, params) => {
     return (ev.find((e) => e.blatant) ?? ev.find((e) => !e.review) ?? ev[0])?.text ?? `best run score ${p.max_score}`;
   };
 
-  // --- the queue (left)
-  const list = h("div", { class: "case-list hop-host", role: "listbox", "aria-label": "Cases" });
-  const pane = h("div", { class: "case-pane" });
-  const listRow = (p: FlagPlayer) => {
-    const top = runsOf(p.user_id)[0];
-    const since = Math.min(...runsOf(p.user_id).map((r) => r.created_at), p.last);
-    return h(
-      "div",
-      { class: "case-row", role: "option", tabindex: "-1", "data-user": p.user_id, onclick: () => select(p.user_id) },
-      h("span", { class: `q-score ${p.score >= 90 ? "hi" : p.score >= 70 ? "mid" : ""}` }, ring(p.score), String(p.score)),
-      h("span", { class: "cr-main" }, h("span", { class: "cr-name" }, p.name, p.shadow_at ? h("span", { class: "cr-state warn" }, "shadowed") : null, p.banned ? h("span", { class: "cr-state bad" }, "banned") : null), h("span", { class: "cr-what" }, headline(p))),
-      top ? mapArt(top.map) : h("span"),
-      h("span", { class: "q-age", title: `Open since ${when(since)}` }, age(since)),
-    );
-  };
-  const loadMore = async (btn: HTMLButtonElement) => {
-    btn.disabled = true;
-    const next = await api<ListData>(listUrl(loaded)).catch((e: Error) => (toast(e.message, true), null));
-    btn.disabled = false;
-    if (!next) return;
-    loaded += next.players.length;
-    total = next.total ?? total;
-    for (const p of next.players) if (!cases.some((c) => c.user_id === p.user_id)) cases.push(p);
-    for (const r of next.runs) if (!runs.some((x) => x.run_id === r.run_id)) runs.push(r);
-    paintList();
-    if (current) select(current, currentRun, false);
-  };
-  const paintList = () => {
-    fill(list, ...(cases.length ? cases.map(listRow) : [h("div", { class: "calm-state small" }, hopArc({ size: 72, cls: "still" }), h("p", null, review === "open" ? "No open cases." : "Nothing matches."))]));
-    if (loaded < total) list.append(h("button", { type: "button", class: "small ghost case-more", onclick: (e: Event) => void loadMore(e.currentTarget as HTMLButtonElement) }, `Show more (${total - loaded} more players)`));
-    if (cases.length) hopIndicator(list, ".case-row", { axis: "y", selected: ".on", inset: 8 });
-  };
-
-  // --- the case (right)
   let current: string | null = null;
   let currentRun: string | null = null;
+  let pane: HTMLElement = h("div");
+  /** Each drawing of the case, and each opening: what comes late for an earlier one is dropped. */
   let seq = 0;
-  const note = h("input", { type: "text", placeholder: "Note", title: "Optional note, saved with the review", class: "case-note", list: "case-reasons" });
-
-  const select = (uid: string, runId?: string | null, slide = true) => {
-    current = uid;
-    for (const r of list.querySelectorAll<HTMLElement>(".case-row")) {
-      const on = r.dataset.user === uid;
-      r.classList.toggle("on", on);
-      r.setAttribute("aria-selected", String(on));
-      if (on) r.scrollIntoView({ block: "nearest" });
-    }
-    const p = cases.find((c) => c.user_id === uid);
-    if (!p) return;
+  let openSeq = 0;
+  const note = h("input", { type: "text", placeholder: "Note", title: "Optional, saved with the review", "aria-label": "Note, saved with the review", class: "case-note", list: "case-reasons" });
+  const player = (uid: string | null) => cases.find((c) => c.user_id === uid) ?? null;
+  /** Its full answer came, and nothing in it is open any more. */
+  const none = (uid: string) => review === "open" && came.has(uid) && !old.has(uid) && !runsOf(uid).length;
+  /** Asks for the open case's full answer behind it, and draws it again when it says something else. */
+  const behind = (uid: string) => {
+    const into = pane;
+    const here = () => current === uid && pane === into;
+    const state = () => JSON.stringify([runsOf(uid).map((r) => r.run_id), player(uid)?.signals]);
+    const before = state();
+    void full(uid).then(
+      () => {
+        if (!here() || state() === before) return;
+        // Someone writing a comment keeps the box; the case is drawn again when they leave it.
+        const box = document.activeElement;
+        if (box instanceof HTMLTextAreaElement && into.contains(box)) box.addEventListener("blur", () => setTimeout(() => here() && repaint(uid, currentRun)), { once: true });
+        else repaint(uid, currentRun);
+      },
+      (e: Error) => here() && toast(`Couldn't load the whole case: ${e.message}`, true),
+    );
+  };
+  /** The open case again, on `run` (another tab of it, or its data changed). */
+  const repaint = (uid: string, run: string | null) => {
+    const p = player(uid);
+    if (!p || current !== uid) return;
+    if (none(uid)) return fill(pane, h("div", { class: "wb-scroll" }, emptyLine(NO_FLAGS)));
     const rs = runsOf(uid);
-    currentRun = runId && rs.some((r) => r.run_id === runId) ? runId : (openRuns(uid)[0] ?? rs[0])?.run_id ?? null;
-    void paintCase(p, slide);
-    // The rest of the case (every run, the review-only signals) comes in behind it.
-    if (!fulls.has(uid))
-      void full(uid).then(
-        () => current === uid && select(uid, currentRun, false),
-        (e: Error) => current === uid && toast(`Couldn't load the whole case: ${e.message}`, true),
-      );
-    if (phone()) pane.scrollIntoView({ block: "start", behavior: reduced() ? "auto" : "smooth" });
+    currentRun = run && rs.some((r) => r.run_id === run) ? run : ((openRuns(uid)[0] ?? rs[0])?.run_id ?? null);
+    const top = pane.querySelector(".wb-scroll")?.scrollTop ?? 0;
+    // The note is moved into the new bar: whoever is typing in it goes on typing.
+    const caret = document.activeElement === note ? [note.selectionStart, note.selectionEnd] : null;
+    paintCase(p);
+    const now = pane.querySelector(".wb-scroll");
+    if (now) now.scrollTop = top;
+    if (caret && note.isConnected) (note.focus({ preventScroll: true }), note.setSelectionRange(caret[0], caret[1]));
   };
 
-  const paintCase = async (p: FlagPlayer, slide: boolean) => {
+  const paintCase = (p: FlagPlayer) => {
     const my = ++seq;
     const rs = runsOf(p.user_id);
     const run = rs.find((r) => r.run_id === currentRun) ?? null;
@@ -410,7 +429,7 @@ export const casesView: View = async (root, params) => {
             p.shadow_at ? badge(`shadowed ${ago(p.shadow_at)}${p.shadow_source && p.shadow_source !== "admin" ? ` by ${p.shadow_source.replace(/^auto:/, "")}` : ""}`, "warn") : null,
             p.banned ? badge(p.banned.until ? `banned until ${when(p.banned.until)}` : "banned for good", "bad") : null,
             h("span", { class: "faint" }, `account ${age(p.created_at)} old`),
-            h("span", { class: "faint" }, `${n(p.verified)} verified runs, ${plural(p.wrs, "WR")}, ${plural(p.top10s, "top 10")}`),
+            h("span", { class: "faint" }, `${plural(p.verified, "verified run")}, ${plural(p.wrs, "WR")}, ${plural(p.top10s, "top 10")}`),
           ),
         ),
         run ? h("div", { class: "case-time" }, h("span", { class: "t-run big" }, fmtTime(run.time)), rank) : null,
@@ -423,7 +442,7 @@ export const casesView: View = async (root, params) => {
             rs.map((r) =>
               h(
                 "button",
-                { type: "button", role: "tab", class: `case-runtab${r.run_id === currentRun ? " on" : ""}${r.review ? " done" : ""}`, "aria-selected": String(r.run_id === currentRun), onclick: () => select(p.user_id, r.run_id, false) },
+                { type: "button", role: "tab", class: `case-runtab${r.run_id === currentRun ? " on" : ""}${r.review ? " done" : ""}`, "aria-selected": String(r.run_id === currentRun), onclick: () => repaint(p.user_id, r.run_id) },
                 mapArt(r.map),
                 h("span", { class: "t-run" }, fmtTime(r.time)),
                 h("span", { class: `rt-score ${r.score >= 90 ? "hi" : r.score >= 70 ? "mid" : ""}` }, String(r.score)),
@@ -433,22 +452,17 @@ export const casesView: View = async (root, params) => {
           )
         : null,
       run ? h("div", { class: "case-map" }, mapLine(run.map, { track: run.track }), h("span", { class: "faint" }, styleWord(run.style)), run.session ? h("span", { class: "faint", title: attemptText(run.session) ?? "" }, `attempt ${run.session.attempt}`) : null, h("span", { class: "faint", title: when(run.created_at) }, ago(run.created_at)), clientTag(run.client), h("span", null, run.status === "verified" ? (run.tier === "blatant" ? badge("verified, shadowed by the rule", "warn") : badge("verified", "")) : badge(run.status, "bad")), run.review ? badge(run.reviewed_by === AUTO_REVIEWER ? `closed: ${reviewWord(run)}` : `${run.review}${run.note ? `: ${run.note}` : ""}`, "") : null) : null,
-      h("section", { class: "case-sec" }, h("h3", null, "Evidence"), evidenceBlock([run?.evidence ?? [], p.signals])),
-      holdsSlot,
-      runSlot,
-      cmpSlot,
-      ctxSlot,
-      activity,
+      h("div", { class: "case-main" }, h("section", { class: "case-sec" }, h("h3", null, "Evidence"), evidenceBlock([run?.evidence ?? [], p.signals])), holdsSlot, runSlot, cmpSlot),
+      h("div", { class: "case-aside" }, ctxSlot, activity),
     );
-    fill(pane, body, actionBar(p, run));
-    if (slide && !reduced()) body.animate([{ opacity: 0, transform: "translateX(6px)" }, { opacity: 1, transform: "none" }], { duration: 160, easing: "cubic-bezier(0.15, 0.8, 0.25, 1)" });
+    fill(pane, h("div", { class: "wb-scroll" }, body), actionBar(p, run));
     // The run's place on its board and the WR it is measured against (main track only: the public WR is per style).
     if (run) {
       const wr = run.track ? Promise.resolve(null) : wrTime(run.map, run.style);
       void wr.then((t) => {
         if (my !== seq) return;
         const delta = t !== null && run.time !== null ? run.time - t : null;
-        fill(rank, run.rank === 1 ? h("b", { class: "wr" }, "WR") : run.rank ? `#${run.rank}` : h("span", { class: "faint" }, run.pb ? "" : "not their PB"), delta !== null && run.rank !== 1 ? h("span", { class: "faint" }, ` ${fmtTime(delta, true)} to the WR`) : null);
+        fill(rank, run.rank === 1 ? h("b", { class: "wr" }, "WR") : run.rank ? `#${run.rank}` : h("span", { class: "faint" }, run.pb ? "" : delta !== null ? "not their PB," : "not their PB"), delta !== null && run.rank !== 1 ? h("span", { class: "faint" }, ` ${fmtTime(delta, true)} to the WR`) : null);
       });
       // The jump strip and the numbers.
       void detail(run.run_id).then(
@@ -475,14 +489,13 @@ export const casesView: View = async (root, params) => {
         (e: Error) => my === seq && fill(cmpSlot, h("p", { class: "err" }, `Couldn't load the comparison: ${e.message}`)),
       );
     } else runSlot.replaceChildren();
-    // The case: stage, assignee, labels, the pinned note, and its timeline. Looking at it marks it seen (seen.ts).
-    markSeen("ac", p.user_id);
+    // The case: stage, assignee, labels, the pinned note, and its timeline.
     void thread(p.user_id).then(
       (t) => {
         if (my !== seq) return;
         const pin = t.notes.find((x) => x.pinned);
-        fill(metaSlot, caseProps("ac", p.user_id, { stage: t.case && !t.case.closed_at ? t.case.stage : "triage", assignee: t.case && !t.case.closed_at ? t.case.assignee : null, labels: t.case && !t.case.closed_at ? t.case.labels : [] }, t.staff, { onChange: () => threads.delete(p.user_id) }), pinnedLine(pin, "pin-line big"));
-        fill(activity, h("h3", null, "Activity", t.cases > 1 ? h("small", null, `${t.cases} cases on this player`) : null), timeline("ac", p.user_id, t, { onComment: () => threads.delete(p.user_id), stage: () => metaSlot.querySelector<HTMLElement>(".prop-stage")?.className.match(/s-(\w+)/)?.[1] ?? "triage" }));
+        fill(metaSlot, caseProps("ac", p.user_id, { stage: t.case && !t.case.closed_at ? t.case.stage : "triage", assignee: t.case && !t.case.closed_at ? t.case.assignee : null, labels: t.case && !t.case.closed_at ? t.case.labels : [] }, t.staff, {}), pinnedLine(pin, "pin-line big"));
+        fill(activity, h("h3", null, "Activity", t.cases > 1 ? h("small", null, `${t.cases} cases on this player`) : null), timeline("ac", p.user_id, t, { stage: () => metaSlot.querySelector<HTMLElement>(".prop-stage")?.className.match(/s-(\w+)/)?.[1] ?? "triage" }));
       },
       (e: Error) => my === seq && fill(activity, h("h3", null, "Activity"), h("p", { class: "err" }, `Couldn't load the case: ${e.message}`)),
     );
@@ -508,47 +521,39 @@ export const casesView: View = async (root, params) => {
     );
   };
 
-  /** The case leaves the queue: its verdict stamps the row, then the next case slides in. */
-  const resolve = async (uid: string, word: string, kind: "ink" | "bad" | "warn") => {
-    threads.delete(uid);
-    const row = list.querySelector<HTMLElement>(`.case-row[data-user="${CSS.escape(uid)}"]`);
-    const i = cases.findIndex((c) => c.user_id === uid);
-    const nextId = cases[i + 1]?.user_id ?? cases[i - 1]?.user_id ?? null;
+  /** The case is dealt with. */
+  const resolve = (uid: string, word: string, tone: Tone): WayBack => {
+    drop(uid);
     if (review === "open") {
-      cases = cases.filter((c) => c.user_id !== uid);
-      if (nextId) select(nextId);
-      else fill(pane, h("div", { class: "calm-state land" }, hopArc({ size: 120 }), h("p", null, "That was the last open case.")));
-      if (row) await stamp(row, word, kind);
-      if (!cases.length) paintList();
-    } else if (row) void stamp(row, word, kind, false);
-  };
-  /** Put a resolved case back (Undo). */
-  const restore = (p: FlagPlayer, ids: string[]) => {
-    for (const r of runs) if (ids.includes(r.run_id)) r.review = null;
-    if (!cases.some((c) => c.user_id === p.user_id)) cases.unshift(p);
-    paintList();
-    select(p.user_id);
+      const back = host.settle(uid, word, tone);
+      return back;
+    }
+    host.changed(uid);
+    repaint(uid, currentRun);
+    return () => undefined;
   };
   /** Before acting on a case: every open run of the player is here (the list holds a few). false: it didn't load. */
-  const everyRun = (uid: string) => full(uid).then(() => true, (e: Error) => (toast(`Couldn't load the case's runs: ${e.message}`, true), false));
+  const everyRun = (uid: string) => (came.has(uid) ? Promise.resolve() : full(uid)).then(() => true, (e: Error) => (toast(`Couldn't load the case's runs: ${e.message}`, true), false));
   const markReviewed = async (ids: string[], noteText: string | null, resolution = "cleared") => (ids.length ? !!(await api("/admin/integrity", { action: "clear", ids, note: noteText, resolution }).then(() => true, (e) => (toast(String((e as Error).message), true), false))) : true);
 
   const actions = {
     clear: async (p: FlagPlayer) => {
+      // Read before anything is waited for: the note box is shared, and the next case empties it.
+      const text = note.value.trim() || null;
       if (!(await everyRun(p.user_id))) return;
       const ids = openRuns(p.user_id).map((r) => r.run_id);
       if (!ids.length) return toast("Nothing open in this case.");
-      const text = note.value.trim() || null;
       // A player the rule already shadowed (or banned for good) closes as that, not as Cleared: Shadow on them is Un-shadow.
       const [resolution, word, tone] = p.banned && !p.banned.until ? (["banned", "Banned", "bad"] as const) : p.shadow_at ? (["shadowed", "Shadowed", "warn"] as const) : (["cleared", "Cleared", "ink"] as const);
-      const r = await act("/admin/integrity", { action: "clear", ids: ids.slice(0, 100), note: text, resolution }, ids.length > 1 ? `${ids.length} flags cleared` : "Cleared", {
-        run: async () => (await undoCall("/admin/integrity", { action: "reopen", ids }, "Reopened")) && restore(p, ids),
+      // The row leaves on the press; it comes back if the server says no.
+      const mark = (v: string | null, t: string | null) => runs.forEach((x) => ids.includes(x.run_id) && ((x.review = v), (x.note = t)));
+      const work = act("/admin/integrity", { action: "clear", ids: ids.slice(0, 100), note: text, resolution }, ids.length > 1 ? `${p.name}: ${ids.length} flags cleared` : `${p.name}: cleared`, {
+        run: async () => (await undoCall("/admin/integrity", { action: "reopen", ids }, `${p.name}: reopened`)) && (mark(null, null), back(true)),
       });
-      if (!r) return;
+      mark("cleared", text);
+      const back = resolve(p.user_id, word, tone);
+      if (!(await work)) return mark(null, null), back(false);
       rememberReason(text);
-      for (const x of runs) if (ids.includes(x.run_id)) (x.review = "cleared"), (x.note = text);
-      note.value = "";
-      await resolve(p.user_id, word, tone);
     },
     invalidate: async (p: FlagPlayer, run: FlagRun | null) => {
       if (!run) return;
@@ -560,19 +565,19 @@ export const casesView: View = async (root, params) => {
       await markReviewed([run.run_id], `invalidated: ${v.reason}`, "invalidated");
       run.review = "cleared";
       run.status = "rejected";
-      if (!openRuns(p.user_id).length) await resolve(p.user_id, "Invalidated", "bad");
-      else select(p.user_id, null, false);
+      if (!openRuns(p.user_id).length) resolve(p.user_id, "Invalidated", "bad");
+      else repaint(p.user_id, null);
     },
     shadow: async (p: FlagPlayer) => {
       if (!(await shadowDialog({ id: p.user_id, name: p.name, shadow_at: p.shadow_at }))) return;
-      if (p.shadow_at) return void ((p.shadow_at = null), select(p.user_id, currentRun, false));
+      if (p.shadow_at) return void ((p.shadow_at = null), host.changed(p.user_id), repaint(p.user_id, currentRun));
       p.shadow_at = Date.now();
       p.shadow_source = "admin";
       await everyRun(p.user_id);
       const ids = openRuns(p.user_id).map((r) => r.run_id);
       await markReviewed(ids, "shadowbanned", "shadowed");
       for (const x of runs) if (ids.includes(x.run_id)) x.review = "cleared";
-      await resolve(p.user_id, "Shadowed", "warn");
+      resolve(p.user_id, "Shadowed", "warn");
     },
     ban: async (p: FlagPlayer) => {
       const v = await ask({
@@ -596,13 +601,13 @@ export const casesView: View = async (root, params) => {
       toast(`Banned ${p.name}; ${plural(total, "run")} invalidated`);
       p.banned = { until: null, reason: v.reason };
       for (const x of runs) if (x.user_id === p.user_id && !x.review) x.review = "actioned";
-      await resolve(p.user_id, "Banned", "bad");
+      resolve(p.user_id, "Banned", "bad");
     },
     approve: async (p: FlagPlayer, run: FlagRun) => {
       const v = await ask({ title: `Approve ${p.name}'s run on ${run.map}?`, text: "Overrides the automatic rejection for this run only. It's verified again and counts if it passes.", fields: [{ name: "note", label: "Why (staff only)", kind: "text", required: true }], confirm: "Approve", danger: true });
       if (v && (await act("/admin/integrity", { action: "approve", ids: [run.run_id], note: v.note }, "Approved; verifying again"))) {
         run.review = "approved";
-        if (!openRuns(p.user_id).length) await resolve(p.user_id, "Approved", "ink");
+        if (!openRuns(p.user_id).length) resolve(p.user_id, "Approved", "ink");
       }
     },
     ruleClear: async (p: FlagPlayer, run: FlagRun | null) => {
@@ -634,7 +639,7 @@ export const casesView: View = async (root, params) => {
     const key = (k: string) => h("kbd", { class: "act-key", "aria-hidden": "true" }, k);
     return h(
       "div",
-      { class: "case-actions" },
+      { class: "dock case-actions" },
       may("integrity.review") && open
         ? h("form", { class: "clear-form", onsubmit: (e: Event) => (e.preventDefault(), void actions.clear(p)) }, note, h("button", { type: "submit", class: "primary" }, "Clear", key("c")))
         : null,
@@ -644,11 +649,142 @@ export const casesView: View = async (root, params) => {
       run && run.tier === "blatant" && run.status === "rejected" && run.reason === INHUMAN_REASON && run.review !== "approved" && may("integrity.approve") ? h("button", { type: "button", onclick: () => void actions.approve(p, run) }, "Approve…") : null,
       may("integrity.ban") ? h("button", { type: "button", onclick: () => void actions.ruleClear(p, run) }, "Stop re-flags…") : null,
       h("span", { class: "spacer" }),
-      run ? h("button", { type: "button", class: "ghost", onclick: () => actions.watch(run) }, glyph("play"), "Watch", key("w")) : null,
+      run ? h("button", { type: "button", class: "ghost", "aria-label": "Watch", title: "Watch the run in a new tab", onclick: () => actions.watch(run) }, glyph("play"), h("span", { class: "watch-word" }, "Watch"), key("w")) : null,
     );
   };
 
-  // --- the page
+  const cur = () => player(current);
+  const curRun = () => runs.find((r) => r.run_id === currentRun) ?? null;
+  const open: CaseDesk["open"] = async (uid, into, o = {}) => {
+    const my = ++openSeq;
+    seq++;
+    pane = into;
+    current = uid;
+    note.value = "";
+    if (o.history) whole.add(uid);
+    // Not in the list's answer (the Queue, a link), or what is kept is old: the case's own answer first. A failure is
+    // the bench's to show, with a way to try again.
+    for (let i = 0; i < 3 && my === openSeq && (!player(uid) || old.has(uid)) && !none(uid); i++) await full(uid);
+    if (my !== openSeq) return {};
+    const p = player(uid);
+    if (!p || none(uid)) {
+      fill(into, h("div", { class: "wb-scroll" }, emptyLine(NO_FLAGS)));
+      return { href: `#/suspicious?case=${encodeURIComponent(uid)}` };
+    }
+    repaint(uid, o.run ?? null);
+    if (o.chosen !== false) markSeen("ac", uid);
+    // The rest of the case (every run, the review-only signals) comes in behind it.
+    if (!fresh(uid)) behind(uid);
+    return {
+      href: `#/suspicious?case=${encodeURIComponent(uid)}`,
+      close: () => pane === into && (seq++, (current = null)),
+      keys: {
+        c: () => may("integrity.review") && note.isConnected && note.focus(),
+        i: () => cur() && may("runs.manage") && void actions.invalidate(cur()!, curRun()),
+        s: () => cur() && mayShadow(!!cur()!.shadow_at, cur()!.shadow_source) && void actions.shadow(cur()!),
+        b: () => cur() && may("integrity.ban") && void actions.ban(cur()!),
+        w: () => actions.watch(curRun()),
+      },
+      toBox: ["c"],
+      help: [
+        ["c then Enter", "Clear the case (with a note)"],
+        ...(may("runs.manage") ? [["i", "Invalidate this run"] as [string, string]] : []),
+        ["s", "Shadowban, or lift it"],
+        ...(may("integrity.ban") ? [["b", "Ban and invalidate every run"] as [string, string]] : []),
+        ["w", "Watch the replay at the flagged jump"],
+      ],
+    };
+  };
+  const next = (uid: string) => {
+    prefetch(path.thread(uid));
+    prefetch(path.lite(uid));
+    void full(uid).then(() => {
+      const r = openRuns(uid)[0] ?? runsOf(uid)[0];
+      if (r) (prefetch(path.detail(r.run_id)), prefetch(path.compare(r.run_id)), r.track || void wrTime(r.map, r.style));
+    }, () => undefined);
+  };
+  return { cases, runs, merge, outdated, runsOf, headline, open, ahead: next };
+}
+
+/** A case in a list: the score, who, the strongest signal, how long it has been open. */
+export function caseRow(c: { score: number; name: string; what: string; since: number; states?: (Node | null)[]; runs?: number }): HTMLElement {
+  return h(
+    "div",
+    null,
+    h("span", { class: `q-score ${c.score >= 90 ? "hi" : c.score >= 70 ? "mid" : ""}` }, String(c.score)),
+    h("span", { class: "wr-main" }, h("span", { class: "wr-top" }, h("b", null, c.name), c.states ?? null, c.runs && c.runs > 1 ? h("span", { class: "faint" }, `${c.runs} runs`) : null), h("span", { class: "wr-what" }, c.what)),
+    ageEl(c.since),
+  );
+}
+
+export const casesView: View = async (root, params) => {
+  const review = params.get("review") ?? "open";
+  const tier = params.get("tier") ?? "";
+  const runParam = params.get("run");
+  let caseParam = params.get("case");
+  const userParam = params.get("user");
+  // A deep link to one run: open its player's case (history included, so a cleared run still shows).
+  if (runParam) caseParam = (await detail(runParam)).run.user_id;
+  // The queue lists open cases a page at a time (the light queue view: a few runs per player, scored signals only). Each
+  // case's full signals and every run of theirs load when it is opened.
+  type ListData = CaseData & { total?: number; autoClosedWeek?: number; shadowedOpen?: number };
+  const listUrl = (offset: number) => `/admin/integrity?view=queue&review=${encodeURIComponent(review)}${tier ? `&tier=${tier}` : ""}${userParam ? `&user=${encodeURIComponent(userParam)}` : ""}&limit=${PAGE}&offset=${offset}`;
+  let b!: Bench;
+  /** Dealt with here, and when: a slower answer that still lists them doesn't bring them back; a newer flag does. */
+  const settled = new Map<string, number>();
+  const desk = caseDesk({ review, tier, settle: (uid, word, tone) => (settled.set(uid, Date.now()), paintSub(), wrap(b.settle(uid, word, tone), uid)), changed: () => paint() });
+  const wrap = (back: WayBack, uid: string): WayBack => (open) => (settled.delete(uid), back(open), paintSub());
+  let order: string[] = [];
+  let total = 0;
+  let loaded = 0;
+  const take = (d: ListData, reset: boolean) => {
+    desk.merge(d);
+    if (reset) (order = []), (loaded = 0);
+    for (const p of d.players) if (!order.includes(p.user_id)) order.push(p.user_id);
+    loaded += d.players.length;
+    total = d.total ?? order.length;
+  };
+  const data = await swr<ListData>(listUrl(0), (d) => root.isConnected && (take(d, true), lead && !order.includes(lead) && order.unshift(lead), paint()));
+  take(data, true);
+  /** A deep-linked player's case comes first, whatever the list holds. */
+  const lead = caseParam && !userParam ? caseParam : null;
+  if (lead) {
+    if (!order.includes(lead)) order.unshift(lead);
+    const all = await ahead<CaseData>(`/admin/integrity?${new URLSearchParams({ review: "all", user: lead, limit: "200", ...(tier ? { tier } : {}) })}`, KEEP).catch(() => null);
+    if (all) desk.merge(all);
+  }
+  const one = (uid: string) => desk.cases.find((c) => c.user_id === uid);
+  const items = (): Item[] =>
+    order.flatMap((uid) => {
+      const p = one(uid);
+      if (!p || p.last < (settled.get(uid) ?? 0)) return [];
+      const since = Math.min(...desk.runsOf(uid).map((r) => r.created_at), p.last);
+      const what = desk.headline(p);
+      return [{ key: uid, sig: JSON.stringify([p.score, p.name, p.flags, !!p.shadow_at, !!p.banned, what, since]), row: () => caseRow({ score: p.score, name: p.name, what, since, runs: p.flags, states: [p.shadow_at ? h("span", { class: "cr-state warn" }, "shadowed") : null, p.banned ? h("span", { class: "cr-state bad" }, "banned") : null] }) }];
+    });
+  const more = h("button", { type: "button", class: "small ghost wb-more", onclick: () => void loadMore() });
+  const loadMore = async () => {
+    more.disabled = true;
+    const d = await api<ListData>(listUrl(loaded)).catch((e: Error) => (toast(e.message, true), null));
+    more.disabled = false;
+    if (d) (take(d, false), paint());
+  };
+  const sub = h("span", { class: "sub" });
+  const autoWeek = data.autoClosedWeek ?? 0;
+  // Flags of players already shadowed or banned are closed on arrival (apps/api src/shadow.ts): say so, with the way in.
+  const auto = autoWeek ? h("a", { class: "sub-link sub", href: "#/suspicious?review=auto", title: "Flags of players who were already shadowed or banned: kept as evidence, closed on arrival" }, `${n(autoWeek)} auto-closed this week`) : null;
+  const paintSub = () => {
+    const left = Math.max(0, total - order.filter((u) => settled.has(u) && (one(u)?.last ?? 0) < settled.get(u)!).length);
+    sub.textContent = left ? plural(left, "case") : "";
+  };
+  const paint = () => {
+    b.set(items());
+    more.hidden = loaded >= total;
+    more.textContent = `Show more (${total - loaded})`;
+    paintSub();
+  };
+
+  // --- the bar on top
   const reviewSel = h("select", { "aria-label": "Show" }, REVIEW.map(([v, l]) => h("option", { value: v, selected: review === v }, l)));
   const tierSel = h("select", { "aria-label": "Tier" }, [["", "Any tier"], ["blatant", "Blatant"], ["suspicious", "Suspicious"], ["review", "Review notes only"]].map(([v, l]) => h("option", { value: v, selected: tier === v }, l)));
   const refilter = () => {
@@ -659,14 +795,6 @@ export const casesView: View = async (root, params) => {
   };
   reviewSel.onchange = refilter;
   tierSel.onchange = refilter;
-  // Flags of players already shadowed or banned are closed on arrival (apps/api src/shadow.ts): say so, with the way in.
-  const autoWeek = data.autoClosedWeek ?? 0;
-  const sub = h(
-    "span",
-    { class: "sub" },
-    cases.length ? `${plural(cases.length, "case")}, ${plural(runs.filter((r) => !r.review).length, "open flag")}` : "",
-    autoWeek ? h("a", { class: "sub-link", href: "#/suspicious?review=auto", title: "Flags of players who were already shadowed or banned: kept as evidence, closed on arrival" }, `${cases.length ? " · " : ""}${plural(autoWeek, "flag")} of shadowed players closed this week`) : null,
-  );
   // The backlog from before flags were closed on arrival (admins): one idempotent call.
   const backlog = data.shadowedOpen ?? 0;
   const closeBacklog = backlog && may("integrity.ban")
@@ -678,46 +806,41 @@ export const casesView: View = async (root, params) => {
           const r = await act<{ closed: number; players: number }>("/admin/integrity", { action: "close-shadowed" }, "");
           if (!r) return;
           toast(`Closed ${plural(r.closed, "flag")} of ${plural(r.players, "shadowed player")}`);
-          window.dispatchEvent(new HashChangeEvent("hashchange"));
+          reroute();
         },
       }, `Close ${plural(backlog, "flag")} of shadowed players`)
     : null;
-  fill(root, 
+  const base = new URLSearchParams([...params].filter(([k]) => k !== "at" && k !== "case" && k !== "run"));
+  b = bench({
+    label: "Cases",
+    back: "Cases",
+    hash: () => `#/suspicious${base.size ? `?${base}` : ""}`,
+    open: (uid, pane, chosen) => desk.open(uid, pane, { chosen, run: uid === caseParam ? runParam : null, history: uid === lead }).then((x) => ({ ...x, href: `#/player/${encodeURIComponent(uid)}` })),
+    ahead: (uid) => desk.ahead(uid),
+    empty: () => h("div", { class: "calm-state small" }, hopArc({ size: 72, cls: "still" }), h("p", null, review === "open" ? "No open cases." : "Nothing matches.")),
+  });
+  b.list.append(more);
+  fill(root,
     h(
       "div",
       { class: "view-bar" },
       sub,
+      auto,
       h(
         "div",
         { class: "tools" },
         closeBacklog,
         h("label", { class: "inline-sel" }, "Show", reviewSel),
         h("label", { class: "inline-sel" }, tierSel),
-        help("A blatant run shadowbans its player automatically: their run stays verified for them, and nobody else sees their runs, ranks, profile or chat. Later flags of a shadowed or banned player are closed on arrival (Show: Already shadowed). Suspicious runs stay verified. Scores run 0 to 100. Review notes never count toward a score. Keys: j / k move, c clear (Enter in the note), i invalidate, s shadowban, b ban and invalidate, w watch."),
+        help("A blatant run shadowbans its player automatically: their run stays verified for them, and nobody else sees their runs, ranks, profile or chat. Later flags of a shadowed or banned player are closed on arrival (Show: Already shadowed). Suspicious runs stay verified. Scores run 0 to 100. Review notes never count toward a score. Keys: j / k move, c clear (Enter in the note), i invalidate, s shadowban, b ban and invalidate, w watch, o the player's page."),
       ),
     ),
     h("datalist", { id: "case-reasons" }, recentReasons().map((x) => h("option", { value: x }))),
-    h("div", { class: "cases" }, list, pane),
+    b.el,
   );
-  paintList();
-  const first = caseParam && cases.some((c) => c.user_id === caseParam) ? caseParam : cases[0]?.user_id;
-  if (first) select(first, runParam, false);
-  else fill(pane, review === "open" ? h("div", { class: "calm-state" }, hopArc({ size: 120, cls: "still" }), h("p", null, "Nothing is waiting.")) : emptyLine("Nothing matches."));
-
-  const cur = () => cases.find((c) => c.user_id === current) ?? null;
-  const curRun = () => runs.find((r) => r.run_id === currentRun) ?? null;
-  const step = (d: number) => {
-    const i = cases.findIndex((c) => c.user_id === current);
-    const next = cases[Math.max(0, Math.min(cases.length - 1, i + d))];
-    if (next && next.user_id !== current) select(next.user_id);
-  };
-  setKeys({
-    j: () => step(1),
-    k: () => step(-1),
-    c: () => may("integrity.review") && note.isConnected && note.focus(),
-    i: () => cur() && may("runs.manage") && void actions.invalidate(cur()!, curRun()),
-    s: () => cur() && mayShadow(!!cur()!.shadow_at, cur()!.shadow_source) && void actions.shadow(cur()!),
-    b: () => cur() && may("integrity.ban") && void actions.ban(cur()!),
-    w: () => actions.watch(curRun()),
-  });
+  paint();
+  b.start(lead ?? params.get("at"));
+  // New flags land in the list as they come in (watch.ts); the open case and what is typed in it stay.
+  const unlive = onLive((_s, changed) => changed.has("flags") && void api<ListData>(listUrl(0)).then((d) => root.isConnected && (desk.outdated(), take(d, true), lead && !order.includes(lead) && order.unshift(lead), paint()), () => undefined));
+  return () => (unlive(), b.dispose());
 };

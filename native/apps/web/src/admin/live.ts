@@ -3,7 +3,8 @@
 // line too, and a line's Context shows the ten lines around it in that room. Rooms refresh every 5 s by patching values
 // in place, so a picked map, a typed number and the focus survive the refresh.
 
-import { act, ago, api, ask, badge, dur, emptyLine, glyph, h, may, me, n, playerLink, plural, poll, reroute, rooms, setKeys, short, toast, when, type ChatRow, type ServerRow, type View, fill } from "./core";
+import { act, ago, api, ask, badge, dur, emptyLine, glyph, h, may, me, n, playerLink, plural, recalling, poll, reroute, rooms, setKeys, short, toast, when, type ChatRow, type ServerRow, type View, fill, patch, say } from "./core";
+import { slide } from "./motion";
 import { setOdometer, odometer } from "./ui";
 import { progress, slots } from "./charts";
 import { mapArt, tierTag } from "./art";
@@ -77,12 +78,14 @@ function lineActions(m: ChatRow, room: string | null): HTMLElement {
 
 interface Card {
   el: HTMLElement;
+  /** Its chat at the newest line (once it is in the page). */
+  end: () => void;
   set: (r: RoomRow) => void;
 }
 
 function roomCard(r0: RoomRow): Card {
   const el = h("section", { class: "room", "data-room": r0.id });
-  const hero = h("div", { class: "room-hero" });
+  const artHost = h("span", { class: "rh-art" });
   const nameEl = h("h2", { class: "name" }, r0.name, h("small", { class: "mono" }, r0.id));
   const countV = odometer(0);
   const slotsHost = h("span");
@@ -90,7 +93,8 @@ function roomCard(r0: RoomRow): Card {
   const mapHost = h("span", { class: "rh-map" });
   const timeHost = h("span", { class: "rh-time" });
   const extraHost = h("span", { class: "rh-extra" });
-  const head = h("div", { class: "room-head" }, nameEl, h("span", { class: "rh-players" }, slotsHost, h("b", null, countV), maxEl), mapHost, timeHost, extraHost);
+  const line = h("div", { class: "rh-line" }, h("span", { class: "rh-players" }, slotsHost, h("span", null, h("b", null, countV), maxEl)), mapHost, timeHost, extraHost);
+  const head = h("div", { class: "room-head" }, artHost, nameEl, line);
   // Map, extend and vote (rooms.map): built once; the refresh only adds new pool maps, never resets the pick.
   const mapSel = h("select", { "aria-label": "Map" });
   const extMin = h("input", { type: "number", value: "15", min: "1", max: "240", "aria-label": "Minutes" });
@@ -103,7 +107,7 @@ function roomCard(r0: RoomRow): Card {
         "div",
         { class: "room-ctl" },
         mapSel,
-        h("button", { class: "danger", onclick: async () => (await ask({ title: `Change ${cur.name} to ${mapSel.value}?`, text: "Everyone reloads after a short notice.", confirm: "Change map", danger: true })) && (await op({ op: "map", map: mapSel.value })) }, "Change map"),
+        h("button", { onclick: async () => (await ask({ title: `Change ${cur.name} to ${mapSel.value}?`, text: "Everyone reloads after a short notice.", confirm: "Change map", danger: true })) && (await op({ op: "map", map: mapSel.value })) }, "Change map"),
         h("span", { class: "gap" }),
         extMin,
         h("button", { onclick: async () => (await ask({ title: `Extend ${cur.name} by ${extMin.value} min?`, confirm: "Extend" })) && (await op({ op: "extend", minutes: Number(extMin.value) })) }, "Extend"),
@@ -111,13 +115,12 @@ function roomCard(r0: RoomRow): Card {
       )
     : null;
   const rosterBody = h("tbody");
-  const rosterEmpty = h("tr", { class: "empty-row" }, h("td", { colspan: "5", class: "empty" }, "Nobody here."));
   const roster = h("div", { class: "tablewrap" }, h("table", { class: "roster cards" }, h("thead", null, h("tr", null, h("th", { class: "num" }, "#"), h("th", null, "Player"), h("th", null, "Style"), h("th", null, "Idle"), h("th", null, ""))), rosterBody));
   const rows = new Map<string, { tr: HTMLTableRowElement; set: (p: RoomPlayer, v: RoomView) => void }>();
   const chatList = h("div", { class: "chat-tail", role: "log", "aria-label": `${r0.name} chat` });
   const chatIds = new Set<number>();
   const offline = h("p", { class: "faint" });
-  el.append(hero, head, ctl ?? h("span"), h("div", { class: "room-body" }, h("div", { class: "room-roster" }, roster, offline), h("div", { class: "room-chat" }, h("h3", null, "Chat", may("chat.read") ? h("a", { class: "go-link", href: `#/chat?room=${encodeURIComponent(r0.id)}` }, "Log", glyph("arrow")) : null), chatList)));
+  el.append(head, ctl ?? h("span"), h("div", { class: "room-body" }, h("div", { class: "room-roster" }, roster, offline), h("div", { class: "room-chat" }, h("h3", null, "Chat", may("chat.read") ? h("a", { class: "go-link", href: `#/chat?room=${encodeURIComponent(r0.id)}` }, "Log", glyph("arrow")) : null), chatList)));
 
   const playerRow = (p0: RoomPlayer) => {
     const nameCell = h("td", { class: "ro-who" });
@@ -128,9 +131,9 @@ function roomCard(r0: RoomRow): Card {
     let muted: number | null | undefined;
     let role: StaffRole | null | undefined;
     const set = (p: RoomPlayer, v: RoomView) => {
-      fill(nameCell, playerLink(p.id, p.name), p.role ? badge(p.role, "acc") : p.admin ? badge("admin", "acc") : null, p.shadow ? badge("shadowed", "warn") : null, p.muted !== null ? badge(p.muted ? `muted ${dur(p.muted - v.now)}` : "muted", "bad") : null);
-      fill(styleCell, STYLE_WORD[p.style] ?? p.style, p.spec !== null ? h("span", { class: "faint" }, ` watching #${p.spec}`) : "");
-      idleCell.textContent = dur(v.now - p.lastActive);
+      patch(nameCell, [p.name, p.role, p.admin, p.shadow, p.muted === null ? null : p.muted ? dur(p.muted - v.now) : 0], () => [playerLink(p.id, p.name), p.role ? badge(p.role, "acc") : p.admin ? badge("admin", "acc") : null, p.shadow ? badge("shadowed", "warn") : null, p.muted !== null ? badge(p.muted ? `muted ${dur(p.muted - v.now)}` : "muted", "bad") : null]);
+      patch(styleCell, [p.style, p.spec], () => [STYLE_WORD[p.style] ?? p.style, p.spec !== null ? h("span", { class: "faint" }, ` watching #${p.spec}`) : ""]);
+      say(idleCell, dur(v.now - p.lastActive));
       const r = p.role ?? (p.admin ? "admin" : null);
       if (p.muted === muted && r === role) return;
       muted = p.muted;
@@ -158,30 +161,24 @@ function roomCard(r0: RoomRow): Card {
     cur = r;
     const v = r.view;
     el.classList.toggle("down", !v);
-    if (!v) {
-      fill(head, nameEl, badge("unreachable", "bad"));
-      return;
-    }
-    if (v.map) {
-      const prev = hero.dataset.map;
-      if (prev !== v.map) {
-        fill(hero, mapArt(v.map, "hero"));
-        hero.dataset.map = v.map;
-      }
-    }
+    patch(head, !!v, () => (v ? [artHost, nameEl, line] : [nameEl, badge("unreachable", "bad")]));
+    if (!v) return;
+    el.classList.toggle("quiet-room", !v.players.length);
+    patch(artHost, v.map, () => [v.map ? mapArt(v.map) : null]);
     setOdometer(countV, v.players.length);
-    fill(slotsHost, slots(v.players.length, r.maxPlayers));
-    maxEl.textContent = ` / ${r.maxPlayers}`;
-    fill(mapHost, ...(v.map ? [h("b", null, v.map), tierTag(v.tier)] : [h("span", { class: "faint" }, "no map")]));
+    patch(slotsHost, [v.players.length, r.maxPlayers], () => [slots(v.players.length, r.maxPlayers)]);
+    say(maxEl, ` / ${r.maxPlayers}`);
+    patch(mapHost, [v.map, v.tier], () => (v.map ? [h("b", null, v.map), tierTag(v.tier)] : [h("span", { class: "faint" }, "no map")]));
     const left = v.endsAt - v.now;
     const limit = (r.timeLimitMinutes ?? 0) * 60_000;
-    fill(timeHost, v.changing ? `changing to ${v.changing.map}` : `${dur(left)} left`, v.extends ? h("span", { class: "faint" }, `, extended ${v.extends}×`) : "", !v.changing && limit ? progress(1 - left / limit) : "");
-    fill(extraHost, 
+    const done = Math.round((1 - left / (limit || 1)) * 50) / 50;
+    patch(timeHost, [v.changing?.map, dur(left), v.extends, done], () => [v.changing ? `changing to ${v.changing.map}` : `${dur(left)} left`, v.extends ? h("span", { class: "faint" }, `, extended ${v.extends}×`) : "", !v.changing && limit ? progress(done) : ""]);
+    patch(extraHost, [v.nextMap, v.vote?.kind, v.vote?.votes, v.rtv, v.races?.map((x) => [x.a, x.b])], () => [
       v.nextMap ? h("span", { class: "faint" }, `next ${v.nextMap}`) : "",
       v.vote ? badge(`${v.vote.kind === "rtv" ? "Rock the vote" : "Map vote"}: ${plural(v.vote.votes, "vote")}`, "info") : "",
       v.rtv && !v.vote ? badge(`${v.rtv} want a new map`, "info") : "",
       ...(v.races ?? []).map((x) => badge(`race ${x.a} vs ${x.b}`, "info")),
-    );
+    ]);
     // The map list: built once and extended, so a pick survives the refresh.
     const have = new Set([...mapSel.options].map((o) => o.value));
     for (const m of v.pool) if (!have.has(m)) mapSel.append(h("option", { value: m, selected: !mapSel.options.length && m === v.map }, m));
@@ -198,11 +195,10 @@ function roomCard(r0: RoomRow): Card {
       if (rosterBody.children[i] !== row.tr) rosterBody.insertBefore(row.tr, rosterBody.children[i] ?? null);
     });
     for (const [id, row] of rows) if (!seen.has(id)) (row.tr.remove(), rows.delete(id));
-    if (!v.players.length) fill(rosterBody, rosterEmpty);
-    else rosterEmpty.remove();
+    roster.hidden = !v.players.length;
     const away = v.mutes.filter((m) => !v.players.some((p) => p.id === m.user));
     offline.hidden = !away.length;
-    fill(offline, "Also muted here, offline: ", ...away.map((m, i) => [i ? ", " : "", playerLink(m.user, short(m.user))]).flat());
+    patch(offline, away.map((m) => m.user), () => ["Also muted here, offline: ", ...away.map((m, i) => [i ? ", " : "", playerLink(m.user, short(m.user))]).flat()]);
     // Chat: new lines slide in at the bottom; the oldest go.
     if (r.chat) {
       const fresh = r.chat.filter((m) => !chatIds.has(m.id));
@@ -222,13 +218,14 @@ function roomCard(r0: RoomRow): Card {
         );
       }
       while (chatList.children.length > 15) chatList.firstElementChild!.remove();
-      if (!chatList.children.length) fill(chatList, emptyLine("Quiet."));
-      else chatList.querySelector(".empty-line")?.remove();
+      const none = chatList.querySelector(".empty-line");
+      if (!chatList.children.length) chatList.append(emptyLine("Quiet."));
+      else if (none && chatList.children.length > 1) none.remove();
       if (fresh.length) chatList.scrollTop = chatList.scrollHeight;
     }
   };
   set(r0);
-  return { el, set };
+  return { el, set, end: () => (chatList.scrollTop = chatList.scrollHeight) };
 }
 
 export const roomsView: View = async (root) => {
@@ -245,18 +242,23 @@ export const roomsView: View = async (root) => {
         const made = roomCard(row);
         cards.set(row.id, made);
         list.append(made.el);
+        requestAnimationFrame(made.end);
       }
     }
+    // Rooms with players first, in the site's order otherwise; a room moves only when it fills or empties.
+    const want = [...r.rooms].sort((a, b) => Number(!!b.view?.players.length) - Number(!!a.view?.players.length)).map((x) => cards.get(x.id)!.el);
+    if (want.some((x, i) => list.children[i] !== x)) slide(list.children, () => want.forEach((x, i) => list.children[i] !== x && list.insertBefore(x, list.children[i] ?? null)));
     sub.textContent = `${plural(r.rooms.reduce((a, x) => a + (x.view?.players.length ?? 0), 0), "player")} in ${plural(r.rooms.filter((x) => x.online).length, "room")}. Updated ${when(Date.now()).slice(11, 19)}.`;
   };
   fill(root, h("div", { class: "view-bar" }, sub), list);
-  await draw();
+  // Coming back: the rooms as they were, then as they are.
+  if ((await recalling(draw)).used.size) ((sub.textContent = "Updating…"), void draw().catch(() => undefined));
   // m / k / b on the focused roster row.
   const onRow = (k: string) => () => {
     const tr = document.activeElement?.closest?.("tr[data-user]");
     (tr?.querySelector(`button[data-k="${k}"]`) as HTMLButtonElement | null)?.click();
   };
-  setKeys({ m: onRow("m"), k: onRow("k"), b: onRow("b") });
+  setKeys({ m: onRow("m"), k: onRow("k"), b: onRow("b") }, [["Up / Down", "Next and previous player in the room"], ["m", "Mute the player for 30 minutes"], ["k", "Kick them"], ["b", "Ban them"]]);
   list.addEventListener("keydown", (e) => {
     const tr = (e.target as HTMLElement).closest?.("tr[data-user]") as HTMLElement | null;
     if (!tr || (e.key !== "ArrowDown" && e.key !== "ArrowUp")) return;
@@ -326,21 +328,25 @@ export const lobbiesView: View = async (root) => {
       }
     }
     sub.textContent = `Lobby chat is private and never logged. Updated ${when(Date.now()).slice(11, 19)}.`;
-    fill(list, 
+    patch(list, r.lobbies.map((l) => [l, l.roster.map((p) => dur(r.now - p.lastActive)), dur(r.now - l.createdAt)]), () => [
       ...r.lobbies.map((l) =>
         h(
           "section",
           { class: "room lobby" },
-          h("div", { class: "room-hero" }, l.map ? mapArt(l.map, "hero") : null),
           h(
             "div",
             { class: "room-head" },
+            h("span", { class: "rh-art" }, l.map ? mapArt(l.map) : null),
             h("h2", { class: "name" }, l.name, h("small", { class: "mono" }, l.id)),
+            h(
+              "div",
+              { class: "rh-line" },
             h("span", { class: "rh-players" }, slots(l.players, l.maxPlayers), h("b", null, l.players), h("span", { class: "faint" }, ` / ${l.maxPlayers}`)),
             h("span", { class: "rh-map" }, l.changing ? `changing to ${l.changing}` : l.map ? [h("b", null, l.map), tierTag(l.tier)] : "—"),
             h("span", { class: "faint" }, "host ", playerLink(l.hostId, l.hostName)),
             h("span", { class: "faint" }, l.region),
             h("span", { class: "faint", title: when(l.createdAt) }, `open ${dur(r.now - l.createdAt)}`),
+            ),
             manage
               ? h(
                   "button",
@@ -378,7 +384,7 @@ export const lobbiesView: View = async (root) => {
         ),
       ),
       ...(r.lobbies.length ? [] : [emptyLine("No lobbies are open.")]),
-    );
+    ]);
   };
   fill(root, h("div", { class: "view-bar" }, sub), figs, list);
   await draw();
@@ -413,8 +419,10 @@ async function context(btn: HTMLElement, m: ChatRow): Promise<void> {
   const detail = h("tr", { class: "ctx-detail" }, cell);
   tr.after(detail);
   try {
-    const before = await api<{ messages: ChatRow[] }>(`/admin/chat?room=${encodeURIComponent(m.room_id)}&before=${m.created_at}:${m.id}&limit=10`);
-    const after = await api<{ messages: ChatRow[] }>(`/admin/chat?room=${encodeURIComponent(m.room_id)}&from=${m.created_at}&to=${m.created_at + 30 * 60_000}&limit=200`);
+    const [before, after] = await Promise.all([
+      api<{ messages: ChatRow[] }>(`/admin/chat?room=${encodeURIComponent(m.room_id)}&before=${m.created_at}:${m.id}&limit=10`),
+      api<{ messages: ChatRow[] }>(`/admin/chat?room=${encodeURIComponent(m.room_id)}&from=${m.created_at}&to=${m.created_at + 30 * 60_000}&limit=200`),
+    ]);
     const later = after.messages.filter((x) => x.id !== m.id && (x.created_at > m.created_at || x.id > m.id)).slice(-10);
     const lines = [...before.messages.slice().reverse(), m, ...later.reverse()];
     fill(cell, 

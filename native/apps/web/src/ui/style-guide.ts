@@ -2,9 +2,11 @@
 // style list in the pause menu; the picked style can be read about first and changed to after.
 
 import { getPB } from "../pb";
-import { styleGuide } from "../style-guide";
-import { STYLE_DEFS, STYLE_LINES, styleDef, type StyleId } from "../styles";
+import { stylePointsLine } from "../ranking";
+import { styleGuide, type GuideKey } from "../style-guide";
+import { OPEN_STYLES, STYLE_LINES, styleDef, styleDeviceProblem, type StyleId } from "../styles";
 import { formatTime } from "../timer";
+import { TOUCH_PLAY } from "../touch/mode";
 import { h } from "./dom";
 import { openBoardDialog } from "./leaderboard";
 import { keyLabel, prefs } from "./settings";
@@ -28,14 +30,14 @@ export function openStyleGuide(o: StyleGuideOptions): void {
     label: "How to play each style",
     cls: ".sg-dialog",
     body: (close) => {
-      const key = (a: "cpSave" | "cpTeleport") => {
+      const key = (a: GuideKey) => {
         const c = prefs.get().binds[a]?.[0];
         return c ? keyLabel(c) : null;
       };
       let shown = o.show ?? o.style;
       const text = h("div.sg-text", { "aria-live": "polite" });
       const list = h("div.sg-list", { role: "tablist", "aria-label": "Styles", "aria-orientation": "vertical" });
-      const names = STYLE_DEFS.map((d) => h("button.sg-name", { type: "button", role: "tab", "data-style": d.id, onclick: () => show(d.id) }, d.name));
+      const names = OPEN_STYLES.map((d) => h("button.sg-name", { type: "button", role: "tab", "data-style": d.id, onclick: () => show(d.id) }, d.name));
       list.append(...names);
       function show(id: StyleId, focus = false): void {
         shown = id;
@@ -49,18 +51,19 @@ export function openStyleGuide(o: StyleGuideOptions): void {
         const pb = getPB(o.map, id, o.track ?? 0);
         text.replaceChildren(
           h("h3", null, styleDef(id)!.name),
-          h("p.sg-rule", null, STYLE_LINES[id]),
+          h("p.sg-rule", null, `${STYLE_LINES[id]} ${stylePointsLine(id, o.track)}`),
           h("p", null, styleGuide(id, key)),
           pb ? h("p.sg-rule", null, `Your time on ${o.map} is ${formatTime(pb.time)}.`) : "",
-          o.onPlay && id !== o.style ? h("button.btn", { type: "button", onclick: () => (close(), o.onPlay!(id)) }, `Play ${styleDef(id)!.name}`) : "",
+          // (No "Play Mobile" on a computer, nor a computer's style on a phone: this device can't run it. Reading stays.)
+          o.onPlay && id !== o.style && !styleDeviceProblem(id, TOUCH_PLAY) ? h("button.btn", { type: "button", onclick: () => (close(), o.onPlay!(id)) }, `Play ${styleDef(id)!.name}`) : "",
         );
       }
       list.addEventListener("keydown", (e) => {
         const step = e.key === "ArrowDown" ? 1 : e.key === "ArrowUp" ? -1 : 0;
         if (!step) return;
         e.preventDefault();
-        const i = STYLE_DEFS.findIndex((d) => d.id === shown) + step;
-        if (STYLE_DEFS[i]) show(STYLE_DEFS[i].id, true);
+        const i = OPEN_STYLES.findIndex((d) => d.id === shown) + step;
+        if (OPEN_STYLES[i]) show(OPEN_STYLES[i].id, true);
       });
       show(shown);
       requestAnimationFrame(() => names.find((b) => b.dataset.style === shown)?.focus({ preventScroll: true }));

@@ -1,0 +1,53 @@
+/* Where to gain points (ui/gains-panel.ts): a small panel off the points on your profile card. Custom CSS hook:
+   [data-part="gains"]. */
+.pc-points.has-gains { align-self: flex-start; cursor: pointer; text-decoration: underline dotted 1px; text-decoration-color: color-mix(in srgb, currentColor 55%, transparent); text-underline-offset: 0.28em; transition: color var(--t-step); }
+.pc-points.has-gains:hover, .pc-points.has-gains[aria-expanded="true"] { color: var(--text); text-decoration-color: currentColor; }
+.pc-points.has-gains:focus-visible { outline: none; border-radius: 3px; box-shadow: var(--ring); }
+/* (A finger needs more than the number's own height.) */
+@media (hover: none) { .pc-points.has-gains { position: relative; -webkit-tap-highlight-color: transparent; } .pc-points.has-gains::after { content: ""; position: absolute; inset: -0.6rem -1.2rem -0.9rem -0.6rem; } }
+
+.gains-panel { position: fixed; inset: auto; z-index: calc(var(--z-toast) + 1); box-sizing: border-box; width: min(33rem, calc(100vw - 16px)); margin: 0; padding: 0; border: 0; overflow: visible; background: none; color: var(--text); font: 400 var(--fs-sm)/1.3 var(--font-ui); font-variant-numeric: tabular-nums; display: flex; animation: gp-in 0.2s var(--ease-glide) both; transform-origin: 2rem 0; }
+.gains-panel.up { transform-origin: 2rem 100%; }
+@keyframes gp-in { from { opacity: 0; transform: translateY(-5px) scale(0.985); } }
+.gains-panel.up { animation-name: gp-in-up; }
+@keyframes gp-in-up { from { opacity: 0; transform: translateY(5px) scale(0.985); } }
+/* The way from the number to the panel. */
+.gains-panel::before { content: ""; position: absolute; left: 0; width: 60%; height: 10px; bottom: 100%; }
+.gains-panel.up::before { bottom: auto; top: 100%; }
+/* (A finger doesn't travel, and while the panel slides in the way lies over the number: a quick second tap hit it.) */
+@media (hover: none) { .gains-panel::before { display: none; } }
+.gp-in { flex: 1; min-width: 0; min-height: 0; box-sizing: border-box; overflow: auto; padding: 0.55rem 0.5rem 0.5rem; border-radius: var(--radius); background: var(--panel-solid); box-shadow: var(--shadow), 0 0 0 1px var(--line-2); scrollbar-width: thin; }
+
+/* The map takes what is left; the three numbers line up under their headings. */
+.gp-head, .gp-row { display: grid; grid-template-columns: 4.4rem minmax(0, 1fr) 5.2rem 6.1rem 3.6rem; align-items: center; column-gap: 0.75rem; padding: 0 0.45rem; }
+.gp-head { min-height: 1.6rem; padding-bottom: 0.25rem; color: var(--faint); font-size: var(--fs-xs); }
+.gp-head h4 { grid-column: 1 / 3; margin: 0; color: var(--text); font-size: var(--fs-md); font-weight: 700; }
+.gp-head span { text-align: right; }
+.gp-row { width: 100%; box-sizing: border-box; min-height: 3.15rem; border: 0; border-top: 1px solid var(--line); border-radius: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; transition: background var(--t-step); }
+.gp-row:hover { background: var(--ink-2); }
+.gp-row:focus-visible { outline: 2px solid var(--amber); outline-offset: -2px; border-radius: var(--radius-sm); }
+.gp-row .run-art { width: 4.4rem; }
+.gp-map, .gp-num { display: grid; gap: 0.1rem; min-width: 0; }
+.gp-map > b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 650; }
+.gp-row small { color: var(--dim); font-size: var(--fs-xs); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.gp-map small b { margin-right: 0.45rem; color: var(--tc, var(--tier-x)); font-weight: 750; }
+.gp-num { justify-items: end; color: var(--dim); }
+.gp-aim > b { display: inline-flex; align-items: center; gap: 0.25rem; color: var(--text); font-weight: 700; }
+/* (Out of the width, so the times stay in line.) */
+.gp-aim i { display: flex; width: 1rem; height: 1rem; margin-left: -1.25rem; }
+.gp-aim i svg { width: 100%; height: 100%; }
+.gp-row small.wr-word { color: var(--wr); font-weight: 700; }
+.gp-gain { color: var(--gain); font-weight: 750; text-align: right; }
+.gp-none { margin: 0; padding: 0.5rem 0.45rem 0.45rem; border-top: 1px solid var(--line); color: var(--dim); }
+.gains-panel.is-empty { width: min(23rem, calc(100vw - 16px)); }
+.gains-panel.is-empty .gp-head span { display: none; }
+.gp-row.is-loading { cursor: default; background: none; }
+.gp-sk { height: 0.7rem; border-radius: 3px; background: var(--ink-3); }
+
+@media (max-width: 34rem) {
+  .gp-head, .gp-row { grid-template-columns: minmax(0, 1fr) 4.7rem 5.7rem 2.9rem; column-gap: 0.5rem; }
+  .gp-head h4 { grid-column: 1; }
+  .gp-row .run-art { display: none; }
+  .gp-head h4 { font-size: var(--fs-sm); }
+}
+@media (prefers-reduced-motion: reduce) { .gains-panel { animation-name: gp-fade; } @keyframes gp-fade { from { opacity: 0; } } }

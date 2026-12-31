@@ -18,7 +18,7 @@
 // third-person gun keeps the bunny's own material (no extra program per player): colours + baked chamfers only.
 
 import * as THREE from "three";
-import { solidMaterial, type PlayerUniforms } from "../../player/materials";
+import { heldMaterial, type PlayerUniforms } from "../../player/materials";
 import { FIN_ENV_LODS } from "../finishes/environment";
 import type { MaterialLook } from "../finishes/shader";
 import type { Paint } from "../../player/bunny/builder";
@@ -207,7 +207,7 @@ let warned = false;
  * attributes; hands (and anything else with finishUV.w < 1.5) shade exactly as in solidMaterial.
  */
 export function gunMaterial(u: PlayerUniforms, look: MaterialLook, o: GunMaterialOptions = {}): THREE.ShaderMaterial {
-  const m = solidMaterial(u, look);
+  const m = heldMaterial(u, look);
   if (o.camo && patchCamo(m, o.camo)) camoUniforms(u as unknown as Record<string, THREE.IUniform>, o.camo);
   if (o.cheap) {
     m.defines = { ...m.defines, GUN_CHEAP: 1 };

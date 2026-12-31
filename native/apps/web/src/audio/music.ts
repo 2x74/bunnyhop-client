@@ -5,7 +5,8 @@
 // Tracks stream through two <audio> elements ("decks") routed into the music bus, so nothing is decoded up front and
 // only the track playing is downloaded. A deck crossfades into the other a few seconds before its track ends.
 
-import { assetUrl, manifest, musicPath, type MusicEntry } from "./assets";
+import { manifest, musicUrl, type MusicEntry } from "./assets";
+import { DecodedTrack } from "./decoded-track";
 import type { AudioEngine } from "./engine";
 import { Rotation } from "./rotation";
 
@@ -20,7 +21,7 @@ const PAUSE_FADE = 0.3;
 const PREV_RESTARTS_AFTER = 4;
 
 interface Deck {
-  el: HTMLAudioElement;
+  el: HTMLAudioElement | DecodedTrack;
   gain: GainNode;
   track: MusicEntry | null;
   /** Invalidates delayed cleanup whenever the deck is reused or resumed. */
@@ -51,6 +52,8 @@ export class MusicPlayer {
   private blocked = false;
   private rotation: Rotation;
   private listeners = new Set<() => void>();
+  /** Set before the first track: decodes each one instead of streaming it through an <audio> element (iPhones, decoded-track.ts). */
+  decode: ((url: string) => Promise<AudioBuffer>) | null = null;
   /** Track changes (now-playing toast). */
   onTrack: ((t: MusicEntry) => void) | null = null;
 
@@ -101,16 +104,20 @@ export class MusicPlayer {
     const ctx = this.e.ctx;
     if (!ctx || !this.e.unlocked) return false;
     for (let i = 0; i < 2; i++) {
-      const el = new Audio();
-      el.preload = "auto";
-      el.crossOrigin = "anonymous";
       const gain = ctx.createGain();
       gain.gain.value = 0;
-      try {
-        ctx.createMediaElementSource(el).connect(gain);
-      } catch (err) {
-        console.warn("music:", err);
-        return false;
+      let el: Deck["el"];
+      if (this.decode) el = new DecodedTrack(ctx, gain, this.decode);
+      else {
+        el = new Audio();
+        el.preload = "auto";
+        el.crossOrigin = "anonymous";
+        try {
+          ctx.createMediaElementSource(el).connect(gain);
+        } catch (err) {
+          console.warn("music:", err);
+          return false;
+        }
       }
       gain.connect(this.e.buses.music);
       el.addEventListener("ended", () => this.decks[this.active]?.el === el && this.advance(0.2));
@@ -207,7 +214,7 @@ export class MusicPlayer {
         d.gain.gain.cancelScheduledValues(t);
         d.gain.gain.setValueAtTime(d.gain.gain.value, t);
         d.gain.gain.linearRampToValueAtTime(0, t + PAUSE_FADE);
-        this.pauseLater(d, PAUSE_FADE * 1000 + 50);
+        this.pauseLater(d, PAUSE_FADE * 1000 + 50, d !== this.decks[this.active]);
       }
       // A deck that was fading out is done with.
       const other = this.decks[1 - this.active];
@@ -253,7 +260,7 @@ export class MusicPlayer {
   private crossfadeTo(track: MusicEntry, fade: number, force = false): void {
     const ctx = this.e.ctx;
     if (!ctx) return;
-    const url = assetUrl(musicPath(track.id));
+    const url = musicUrl(track.id);
     if (!url) return;
     const from = this.decks[this.active];
     if (!force && from.track?.id === track.id && !from.el.paused) return;
@@ -264,7 +271,7 @@ export class MusicPlayer {
       from.gain.gain.cancelScheduledValues(t);
       from.gain.gain.setValueAtTime(from.gain.gain.value, t);
       from.gain.gain.linearRampToValueAtTime(0, t + fade);
-      this.pauseLater(from, fade * 1000 + 100);
+      this.pauseLater(from, fade * 1000 + 100, true);
     }
     to.revision++;
     to.track = track;
@@ -333,10 +340,13 @@ export class MusicPlayer {
     this.start(d);
   }
 
-  private pauseLater(d: Deck, ms: number): void {
+  /** `done`: the deck won't pick up from here, so a decoded track can go. */
+  private pauseLater(d: Deck, ms: number, done = false): void {
     const revision = ++d.revision;
     window.setTimeout(() => {
-      if (d.revision === revision) d.el.pause();
+      if (d.revision !== revision) return;
+      if (done && d.el instanceof DecodedTrack) d.el.release();
+      else d.el.pause();
     }, ms);
   }
 
@@ -352,7 +362,7 @@ export class MusicPlayer {
       d.gain.gain.setValueAtTime(d.gain.gain.value, t);
       d.gain.gain.linearRampToValueAtTime(0, t + fade);
       d.track = null;
-      this.pauseLater(d, fade * 1000 + 100);
+      this.pauseLater(d, fade * 1000 + 100, true);
     }
     if (any) this.emit();
   }

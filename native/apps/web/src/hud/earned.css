@@ -1,11 +1,7 @@
-/* What a run earned, on the result (hud/earned.ts): a row each, in the card's own rows' measures (.ec-row, style.css). */
-.ec-earned { width: 31em; max-width: calc(100vw - 4rem); text-align: left; text-shadow: none; }
-.ec-earned[hidden] { display: none; }
-.ec-card > .ec-earned { grid-column: 1 / -1; margin: 0.2em -1.2em 0; width: 33em; max-width: calc(100vw - 2rem); }
-#hud-endcard.has-next .ec-card > .ec-earned { flex: 1 0 100%; width: auto; max-width: none; margin: 0.35em -1.25em -0.3em; }
-/* (Rows under a row without a rule of their own keep one line between them.) */
+/* What the last run earned, as rows in the pause menu ("Last run", hud/earned.ts). */
+.ec-earned { width: 100%; max-width: 34rem; font-size: 0.9rem; text-align: left; }
 .er-row { display: flex; align-items: center; gap: 0 1em; min-height: 3.1em; padding: 0.45em 1.25em; border-top: 1px solid var(--line); }
-/* (The width of the keys under them: every row's words start on one line.) */
+/* (Every row's words start on one line.) */
 .er-mark { position: relative; flex: none; display: grid; place-items: center start; min-width: 3.6em; }
 .er-text { display: flex; flex: 1; flex-direction: column; gap: 0.05em; min-width: 0; line-height: 1.32; }
 .er-text > b { font-size: 1.06em; font-weight: 700; color: var(--cream); }
@@ -49,16 +45,12 @@
 .er-flat .pf-sw { width: 100%; height: 100%; }
 .er-item.has-model:not(.nt-model-off) .er-flat { opacity: 0; }
 .er-equip { flex: none; font-weight: 700; color: var(--cream); }
-.er-equip kbd { margin-right: 0.35em; padding: 0.25em 0.6em; border: 0; border-radius: var(--r-1); background: var(--raise-3); font-family: inherit; font-size: 0.86em; font-weight: 700; color: var(--cream); }
 .er-equip.done { color: var(--gain); }
 
-/* The pause menu's copy. */
-.earned-still { width: 100%; max-width: 34rem; font-size: 0.9rem; }
 .earned-still .endcard-reel { padding-bottom: 0.4rem; margin: 0; }
 .earned-still .er-row { padding-inline: 0; }
 
 @media (max-width: 560px) {
-  #hud-endcard.has-next .ec-card { box-sizing: border-box; width: calc(100vw - 1rem); max-width: none; }
   .er-place { min-width: 7.6em; }
   .er-row { gap: 0 0.75em; }
 }

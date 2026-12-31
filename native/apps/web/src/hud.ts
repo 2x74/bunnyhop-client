@@ -10,6 +10,7 @@
 // once per layout change. Styles: hud/hud.css (+ crosshair / toast / end card in style.css).
 
 import type { MapTimes } from "./map-time";
+import type { MedalResult } from "./medals";
 import "./hud/hud.css";
 import { StrafeTrainer, trainerCommand, trainerZone, type TrainerSample, type TrainerZone } from "./hud/strafe-trainer";
 import { StrafeTrainerView } from "./hud/strafe-trainer-view";
@@ -17,8 +18,10 @@ import { registerChatCommand } from "./chat-commands";
 import type { Settings } from "./core";
 import type { Submission } from "./api";
 import { EVENT_JUMPED, EVENT_TELEPORTED, type PlayerState } from "./core";
+import type { ItemCount } from "./collectibles";
 import { HudEditor } from "./hud/editor";
 import { SpeedGraph } from "./hud/graph";
+import { ItemsView } from "./hud/items";
 import { JumpTracker } from "./hud/jumps";
 import { JHUD_DEMO, JhudView, SSJ_DEMO, SsjView } from "./ssj/view";
 import type { SsjReport } from "./ssj/stats";
@@ -28,8 +31,11 @@ import type { MovementReading } from "./movement-stats";
 import type { LjReport } from "./movement-stats/stats";
 import { LjView, fjtNodes, offsetNodes, startPreNodes } from "./movement-stats/view";
 import { KeysOverlay, PREVIEW_BITS } from "./hud/keys";
-import { EDGE_PAD, HUD_ELEMENTS, hudPoints, keepOnScreen, placeStyle, remFraction, type HudElId, type HudLayout } from "./hud/layout";
+import { clearOfTimer, EDGE_PAD, HUD_ELEMENTS, hudPoints, keepOnScreen, placeStyle, remFraction, touchSpread, type HudElId, type HudLayout } from "./hud/layout";
+import { TOUCH_PLAY } from "./touch/mode";
+import { settled } from "./touch/settle";
 import { spectatorLines } from "./net/spectators";
+import { TAS_DEMO, TasPanel, type TasView } from "./tas/panel";
 import { IS_RESET, type NetInputTick } from "./net/protocol";
 import { watchedSample, type InputSettings } from "./net/spectate-input";
 import { EVENT_RESPAWNED, formatTime, type RunStatus, type TickCmd } from "./timer";
@@ -52,6 +58,17 @@ export { formatDelta } from "./hud/time-face";
 
 /** The strafe trainer's per-jump tick: high for on pace, low for far off. */
 const TRAINER_PITCH: Record<TrainerZone, number> = { good: 1.5, ok: 1.1, bad: 0.75 };
+registerChatCommand({
+  name: "ghosts", args: "[on|off]", help: "ghosts", group: "more", where: "both",
+  about: "shows or hides the ghosts you race. Settings → Ghosts & players picks which ones.",
+  run: (ctx, arg) => {
+    const value = arg.toLowerCase();
+    if (value && value !== "on" && value !== "off") return void ctx.reply("Usage: !ghosts [on|off]");
+    const on = value ? value === "on" : !prefs.get().showGhost;
+    prefs.update((p) => (p.showGhost = on));
+    ctx.reply(`Ghosts ${on ? "on" : "off"}.`);
+  },
+});
 registerChatCommand(trainerCommand(() => prefs.get().hud.layout.strafeTrainer.on, (on) => prefs.update(p => { p.hud.layout.strafeTrainer.on = on; })));
 
 export interface HudFrame {
@@ -101,12 +118,18 @@ export interface RunResult {
   sync: number;
   /** Style name of the run ("W-Only"). */
   style?: string;
+  /** A fun style's run (styles.ts isFunStyle): the best time on its board is a place, not a world record. */
+  fun?: boolean;
+  /** The tool did all the strafing (tas/modes.ts toolStrafed): no strafes and sync. */
+  toolStrafed?: boolean;
   /** Track label for bonus runs ("Bonus 1"); null/absent on the main track. */
   track?: string | null;
   /** No replay to watch (a practice mode finish): the card's hint line leaves out V. */
   noReplay?: boolean;
   /** The map's attempts and time played on this device (map-time.ts), this run included. */
   onMap?: MapTimes;
+  /** The map's medal times and what this run does for yours, before the verdict (session.ts medalOf). Null: no medals here. */
+  medal?: MedalResult | null;
 }
 
 /** What the end-of-run card shows about online submission. Session/online code drives this. */
@@ -143,8 +166,10 @@ export interface Spectated {
   inStart: boolean;
   /** Their attempt is practice (the roster's `practice`): the timer goes yellow, as it does for them. */
   practice?: boolean;
-  /** They run Segmented (and aren't practising): the quiet Segmented line. */
+  /** They run Segmented or TAS (and aren't practising): a quiet line with the style's name. */
   segmented?: boolean;
+  /** Their style's id. */
+  style?: string;
   /** Their practice timescale while slowed (roster `slow`, 0.0.46): the line says "Practice · 0.5x". */
   slow?: number | null;
 }
@@ -176,6 +201,8 @@ const LJ_DEMO: LjReport = { kind: "LJ", distance: 254.32, displacement: 222.32, 
 const MOVEMENT_DEMO: MovementReading = { offset: { ticks: -1, gap: false, overlap: false, streak: 2 }, slow: 3, fjt: 1, lj: LJ_DEMO };
 /** The spectator list in the layout editor. */
 const SPEC_DEMO = ["hopper", "strafegod"];
+/** The items count in the layout editor. */
+const ITEMS_DEMO: ItemCount = { kind: "coin", have: 2, of: 3 };
 const text = () => document.createTextNode("");
 
 /** What the ammo readout shows (GunPresenter.ammo()). */
@@ -256,8 +283,8 @@ export class Hud {
   private syncFill: HTMLElement;
   private syncText = text();
   private perfText = text();
-  private perfEl = h("span.sync-label.hud-perf", null, this.perfText);
-  private statPerf = h("span.hud-perf");
+  private perfEl = h("span.sync-label.hud-perf", { hidden: true }, this.perfText);
+  private statPerf = h("span.hud-perf", { hidden: true });
   private mapLine: HTMLElement;
   private pbText = text();
   private pbVal = h("b.pb-val", null, this.pbText);
@@ -386,6 +413,8 @@ export class Hud {
       pb: h("div.hud-pb", null, h("small", null, "PB"), this.pbVal),
       // The PB's look (hud.css .hud-pb), its own element so it can sit anywhere.
       wr: h("div.hud-pb.hud-wr", null, h("small", null, "WR"), h("b", null, this.wrText)),
+      items: this.itemsView.el,
+      tas: this.tasPanel.el,
       fps: h("div.hud-fps", null, this.fpsText, " fps", this.pingText),
       // Chat (net/hud.ts ChatBox: net/mp.ts in a room, solo-chat.ts in solo play); demo lines only in the layout editor.
       chat: (this.chatEl = h(
@@ -410,7 +439,7 @@ export class Hud {
       this.els[id] = box;
       boxes.push(box);
     }
-    this.root.append(this.xhair, ...boxes, this.card.el);
+    this.root.append(this.xhair, ...boxes, this.card.el, this.card.pops.el);
     this.card.onRecord = (t) => (this.wr = t);
     this.els.chat.classList.add("empty"); // shown by the chat (net/mp.ts, solo-chat.ts)
     this.els.ammo.classList.add("empty"); // shown while a gun is out (setAmmo)
@@ -419,6 +448,8 @@ export class Hud {
     this.els.jhud.classList.add("empty"); // shown for a moment after each jump (setJhud)
     this.els.ghostSpeed.classList.add("empty"); // shown while there's a ghost to compare with (update)
     this.els.wr.classList.add("empty"); // shown while the board has a world record (update)
+    this.els.items.classList.add("empty"); // shown while a map's items count (setItems, session.ts)
+    this.els.tas.classList.add("empty"); // shown in the TAS style (setTas)
     this.jumps.onJump = (n, _speed, gain) => {
       this.graph.mark(gain, n === 1);
       if (n > 1) this.pendingGain = gain;
@@ -437,17 +468,25 @@ export class Hud {
     for (const box of boxes) fitWatch.observe(box);
     // The centre column's pivots depend on the window's shape (remFraction); positions are re-placed on resize.
     addEventListener("resize", () => this.placeAll(this.p.hud.layout));
+    // A phone being turned reports sizes on the way that it doesn't keep, with the HUD's own box a step behind them: again once it is still.
+    if (TOUCH_PLAY) new ResizeObserver(settled(() => this.placeAll(this.p.hud.layout))).observe(this.root);
   }
 
   // -------------------------------------------------------------------------------------------
   // Prefs / layout
+
+  /** The layout on screen: the saved one, or the editor's while something is dragged. */
+  private placed: HudLayout | null = null;
 
   /**
    * Positions every element for `layout` at the HUD scale (hud/layout.ts hudPoints: the gaps grow with the scale too),
    * then keeps them on screen (fit). Layout changes only, never per frame.
    */
   private placeAll(layout: HudLayout, held?: { id: HudElId; left: number; top: number }): void {
-    const at = hudPoints(layout, this.p.hud.scale, remFraction(innerWidth, innerHeight));
+    this.placed = layout;
+    const rem = remFraction(innerWidth, innerHeight);
+    // (A phone: the presets' centre block with room between its lines, hud/layout.ts touchSpread.)
+    const at = hudPoints(layout, this.p.hud.scale, rem, TOUCH_PLAY ? touchSpread(layout, this.p.hud.scale, rem) : 1);
     for (const { id } of HUD_ELEMENTS) {
       const el = this.els[id];
       const p = layout[id];
@@ -469,20 +508,26 @@ export class Hud {
   }
 
   /**
-   * Moves any element that a big HUD scale or element size pushed past the screen's edge back onto it (margins, so the
-   * stored layout is untouched). On layout changes, on resize, and when an element's size changes (fitWatch): reads
+   * Moves any element that a big HUD scale or element size pushed past the screen's edge back onto it, and the items
+   * count clear of the timer (margins, so the stored layout is untouched). On layout changes, on resize, and when an element's size changes (fitWatch): reads
    * every box first, then writes.
    */
   private fit(): void {
     const vw = innerWidth;
     const vh = innerHeight;
     const moves: [HTMLElement, { dx: number; dy: number }][] = [];
+    const unmoved = (id: HudElId) => {
+      const r = this.els[id].getBoundingClientRect();
+      const old = this.shift.get(this.els[id]) ?? { dx: 0, dy: 0 };
+      return { left: r.left - old.dx, top: r.top - old.dy, width: r.width, height: r.height };
+    };
     for (const { id } of HUD_ELEMENTS) {
       const el = this.els[id];
-      const r = el.getBoundingClientRect();
+      const r = unmoved(id);
       if (!r.width && !r.height) continue; // not shown (off, or no HUD on screen)
       const old = this.shift.get(el) ?? { dx: 0, dy: 0 };
-      const n = keepOnScreen({ left: r.left - old.dx, top: r.top - old.dy, width: r.width, height: r.height }, vw, vh, EDGE_PAD);
+      const n = keepOnScreen(r, vw, vh, EDGE_PAD);
+      if (id === "items") n.dx += clearOfTimer(this.placed ?? this.p.hud.layout, r, unmoved("timer"));
       if (n.dx !== old.dx || n.dy !== old.dy) moves.push([el, n]);
     }
     for (const [el, n] of moves) {
@@ -499,6 +544,7 @@ export class Hud {
     for (const { id } of HUD_ELEMENTS) this.els[id].classList.toggle("off", !p.hud.layout[id].on);
     this.placeAll(p.hud.layout);
     this.graph.visible = p.hud.layout.graph.on;
+    this.keys.visible = this.editing || p.hud.layout.keys.on;
     this.trainerView.configure(p.hud.strafeTrainer);
     this.trainer.smoothing = p.hud.strafeTrainer.smoothing;
     this.trainer.zone = p.hud.strafeTrainer.style === "bar" ? 10 : p.hud.strafeTrainer.zone;
@@ -529,7 +575,29 @@ export class Hud {
     this.drawAmmo();
     this.drawSpecs();
     this.drawPractice();
+    this.drawItems();
+    this.drawTas();
     this.applyPrefs(this.p);
+  }
+
+  /**
+   * The TAS style's tools as they are now (main.ts, every frame there), or null in any other style. With the strafer on,
+   * strafes and sync say nothing about you, so they go.
+   */
+  setTas(v: TasView | null): void {
+    this.tasView = v;
+    this.card.pops.inTas = !!v;
+    this.drawTas();
+  }
+  private tasView: TasView | null = null;
+  private tasPanel = new TasPanel();
+  private tasShown: boolean | null = null;
+
+  private drawTas(): void {
+    const v = this.tasView ?? (this.editing ? TAS_DEMO : null);
+    if (v) this.tasPanel.render(v, bindLabel);
+    if (!!v !== this.tasShown) this.els.tas.classList.toggle("empty", !(this.tasShown = !!v));
+    this.root.classList.toggle("tas-strafer", !!this.tasView && this.tasView.strafer !== "off");
   }
 
   /** Jump stats: a reported jump (ssj/index.ts LiveSsj via session.ts). Shown until the next one. */
@@ -630,6 +698,33 @@ export class Hud {
     el.toggle("low", !a.reloading && clip > 0 && clip <= lowClip(a.size));
   }
 
+  // --- items: how many of a map's things you hold (collectibles.ts), yours or the watched player's.
+  private itemsView = new ItemsView();
+  private items: ItemCount | null = null;
+
+  /**
+   * The count (null: none here, the element hides); `landed`: an item was picked up since the last call. Every frame on
+   * the maps that have items (session.ts), cheap when unchanged.
+   */
+  setItems(c: ItemCount | null, landed = false): void {
+    const o = this.items;
+    if (!landed && (o === c || (o && c && o.have === c.have && o.of === c.of && o.kind === c.kind))) return;
+    this.items = c;
+    if (!this.spectated) this.drawItems(landed);
+  }
+
+  /** The watched player's count, from their feed (net/mp.ts); a client that sends none has none shown. */
+  setWatchedItems(c: ItemCount | null, landed = false): void {
+    this.watchedItems = c;
+    this.drawItems(landed);
+  }
+  private watchedItems: ItemCount | null = null;
+
+  private drawItems(landed = false): void {
+    const shown = this.itemsView.show(this.editing ? ITEMS_DEMO : this.spectated ? this.watchedItems : this.items, landed && !this.editing);
+    this.els.items.classList.toggle("empty", !shown);
+  }
+
   // --- spectators: who is watching you in a room (or, while you spectate, who else watches them), plain white lines on
   // the left like a CS:S server's spectator list (net/spectators.ts). Hidden when nobody is; a sample while editing.
   private specEl = h("div.hud-specs");
@@ -673,7 +768,7 @@ export class Hud {
 
   /**
    * The Practice line and the yellow timer: your attempt's (setPractice), or while spectating the watched player's
-   * (setSpectated, 0.0.44): their practice attempt is yellow and says Practice, their Segmented run says Segmented (the
+   * (setSpectated, 0.0.44): their practice attempt is yellow and says Practice, their Segmented or TAS run says its style (the
    * room doesn't send the load count). Yours stays as it was for when you're back.
    */
   private drawPractice(): void {
@@ -772,6 +867,7 @@ export class Hud {
     this.setJumpStats(null);
     this.setJhud(null);
     this.setStartPre(null);
+    this.setWatchedItems(null);
   }
 
   /** One tick of the watched player's feed (net/spectate-input.ts InputFeed), as their own HUD got it. */
@@ -856,7 +952,8 @@ export class Hud {
   setSpectated(v: Spectated | null): void {
     const was = this.spectated;
     this.spectated = v;
-    if (!was !== !v || (was && v && (!!was.practice !== !!v.practice || !!was.segmented !== !!v.segmented || (was.slow ?? null) !== (v.slow ?? null)))) this.drawPractice();
+    if (!was !== !v || (was && v && (!!was.practice !== !!v.practice || !!was.segmented !== !!v.segmented || was.style !== v.style || (was.slow ?? null) !== (v.slow ?? null)))) this.drawPractice();
+    if (!was !== !v) this.drawItems();
   }
 
   // -------------------------------------------------------------------------------------------
@@ -899,16 +996,16 @@ export class Hud {
 
     // Tick-driven widgets (each touches the DOM only if it changed).
     this.keys.render();
-    const ghost = this.editing || (this.p.showGhost && this.feedGhost(frame.track ?? 0, frame.ghostTick));
+    const ghost = this.editing || (this.p.showGhost && this.p.hud.layout.ghostKeys.on && this.feedGhost(frame.track ?? 0, frame.ghostTick));
     if (ghost !== s.ghost) this.els.ghostKeys.classList.toggle("empty", !(s.ghost = ghost));
     if (ghost) this.ghostKeys.render();
     this.graph.render();
     if (this.editing) this.trainerView.render({ cue: "good", pace: 100, side: 0, gain: 1 }, 100);
-    else this.trainerView.render(this.trainer.reading, this.trainer.lastJump);
+    else if (this.p.hud.layout.strafeTrainer.on) this.trainerView.render(this.trainer.reading, this.trainer.lastJump);
     // Hide above (Settings → Trainer & stats → Strafe trainer): over the player's speed limit it's hidden until they slow down.
     const above = !this.editing && aboveSpeed(f.speed, this.p.hud.strafeTrainer.hideAbove);
     if (above !== s.trainerAbove) this.trainerView.el.classList.toggle("st-above", (s.trainerAbove = above));
-    const sync = Math.round(this.editing ? 87 : this.jumps.sync);
+    const sync = this.editing ? 87 : this.p.hud.layout.sync.on ? Math.round(this.jumps.sync) : s.sync;
     if (sync !== s.sync) {
       s.sync = sync;
       this.syncText.data = `${sync}%`;
@@ -930,6 +1027,7 @@ export class Hud {
     // Notifications hold celebrations while a run is going (on change only: nothing per frame).
     const running = frame.status === "running";
     if (running !== this.runActive) setRunActive((this.runActive = running));
+    this.card.pops.starting = (frame.pending ?? 0) > 0;
 
     // Timer / start-zone state. In the start zone: a dim zero over a zone-green line (no pill).
     let state: string = f.status;
@@ -950,7 +1048,8 @@ export class Hud {
       const split = f.split === null ? "" : formatDelta(f.split);
       if (split !== s.split) {
         this.splitText.data = s.split = split;
-        this.splitEl.className = `hud-split ${f.split === null ? "" : f.split <= 0 ? "ahead" : "behind"}`;
+        const side = f.split === null ? "" : f.split <= 0 ? "ahead" : "behind";
+        if (this.splitEl.className !== `hud-split ${side}`) this.splitEl.className = `hud-split ${side}`;
       }
       // Ahead turns to behind (or back): one nudge, on the change only.
       const sign = f.split === null || f.status !== "running" ? 0 : f.split <= 0 ? -1 : 1;
@@ -963,7 +1062,8 @@ export class Hud {
       this.gspeedShown = gs;
       if (gs === gs) {
         this.gspeedText.data = formatSpeedDiff(gs);
-        this.gspeedEl.className = `hud-gspeed${gs > 0 ? " ahead" : gs < 0 ? " behind" : ""}`;
+        const side = `hud-gspeed${gs > 0 ? " ahead" : gs < 0 ? " behind" : ""}`;
+        if (this.gspeedEl.className !== side) this.gspeedEl.className = side;
       }
       this.els.ghostSpeed.classList.toggle("empty", gs !== gs);
     }
@@ -994,9 +1094,10 @@ export class Hud {
     const perf = `${perfHidden ? 1 : 0}${this.p.hud.layout.sync.on ? 1 : 0}|${perfOn && perfect ? `${perfOn}  ${perfect}` : perfOn || perfect}`;
     if (perf !== s.perf) {
       s.perf = perf;
-      this.perfEl.hidden = perfHidden;
       this.perfText.data = perf.slice(3);
-      this.statPerf.hidden = this.p.hud.layout.sync.on || perfHidden;
+      const none = perfHidden || !this.perfText.data;
+      this.perfEl.hidden = none;
+      this.statPerf.hidden = this.p.hud.layout.sync.on || none;
       this.statPerf.textContent = this.perfText.data;
     }
     const stats = f.status === "idle" ? "" : `${f.jumps}|${f.strafes}|${f.sync.toFixed(1)}`;

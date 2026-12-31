@@ -9,7 +9,7 @@ import { icon } from "../ui/icons";
 import { uiClose, uiOpen } from "../audio/ui";
 
 export type MenuItem =
-  | { label: string; run: () => void | Promise<void>; tone?: "bad"; hint?: string; disabled?: boolean; checked?: boolean; title?: string }
+  | { label: string; run: () => void | Promise<void>; tone?: "bad"; hint?: string | Node; disabled?: boolean; checked?: boolean; title?: string }
   | { note: string | Node }
   | null
   | false;

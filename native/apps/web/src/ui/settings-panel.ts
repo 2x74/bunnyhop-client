@@ -27,6 +27,7 @@
 // together: a 0.4 s freeze on a slow laptop when built in the click). A jump builds its section there and then, a search
 // builds all of them first, so neither can miss a row that isn't there yet.
 
+import { autoScale } from "../graphics/auto-scale";
 import { fpsSelect } from "./fps-select";
 import { FPS_MAX_RANGE, FPS_MENU_RANGE } from "../console/cvars";
 import { cinematicSettings } from "../graphics/cinematic-preset";
@@ -50,7 +51,8 @@ import { icon, sectionIcon } from "./icons";
 import { renderCrosshair } from "../hud";
 import { EDITOR_CLOSED, hudEditorAvailable, openHudEditor } from "../hud/editor";
 import { mouseFromPrefs } from "../mouse-settings";
-import { styleLabel } from "../styles";
+import { isOpenStyle, styleLabel } from "../styles";
+import { STRAFER_MODES, STRAFER_NAMES, type StraferMode } from "../tas/modes";
 import { selectedStyle } from "./style-picker";
 import { api } from "../api";
 import { uiSound } from "../audio/ui";
@@ -407,6 +409,8 @@ const ELEMENT_NOTES: Partial<Record<HudElId, string>> = {
   wr: "The world record on this map, track and style. Hidden when there's none.",
   ammo: "Rounds left in the clip while a gun is out.",
   voice: "Who is talking in a room. Edit layout moves it.",
+  items: "What you've picked up on a map whose door needs it all.",
+  tas: "The keys and settings of the TAS style, while you play it.",
 };
 
 function hudSection(ctx: Ctx): SettingsContent {
@@ -553,7 +557,7 @@ function hudSection(ctx: Ctx): SettingsContent {
         h(
           "div.check-grid",
           null,
-          ...HUD_ELEMENTS.filter((e) => !OWN_ROW.has(e.id)).map((e) => check(e.label, () => P().hud.layout[e.id].on, (v) => up((p) => (p.hud.layout[e.id].on = v)), { desc: ELEMENT_NOTES[e.id], keywords: "hud element show hide" })),
+          ...HUD_ELEMENTS.filter((e) => !OWN_ROW.has(e.id) && (e.id !== "tas" || isOpenStyle("tas"))).map((e) => check(e.label, () => P().hud.layout[e.id].on, (v) => up((p) => (p.hud.layout[e.id].on = v)), { desc: ELEMENT_NOTES[e.id], keywords: "hud element show hide" })),
           check("Gain ticks", () => P().hud.gainTicks, (v) => up((p) => (p.hud.gainTicks = v)), { desc: "Each jump's speed gain floats off the speed.", keywords: "gain loss jump ssj speed tick" }),
           check("Edge glow", () => P().hud.edgeGlow, (v) => up((p) => (p.hud.edgeGlow = v)), { desc: "The edges of the screen glow at high speed.", keywords: "speed glow vignette edge effect" }),
         ),
@@ -783,6 +787,13 @@ const BIND_KEYWORDS: Partial<Record<Action, string>> = {
   cpTeleport: "checkpoint teleport tp load gocheck back practice x",
   cpPrev: "checkpoint previous prev back practice",
   cpNext: "checkpoint next forward practice",
+  tasRewind: "tas rewind back undo v",
+  tasPause: "tas pause stop freeze time k",
+  tasBack: "tas tick frame step back advance",
+  tasStep: "tas tick frame step advance forward",
+  tasSlower: "tas slow motion speed timescale",
+  tasFaster: "tas slow motion speed timescale",
+  tasStrafer: "tas strafer strafe auto max gain keys only off",
   turnLeft: "+left turn left keyboard yaw arrow cl_yawspeed mouse4 mouse5 ranked",
   turnRight: "+right turn right keyboard yaw arrow cl_yawspeed mouse4 mouse5 ranked",
   turnFast: "+speed fast turn quick turn around 180 keyboard yaw arrow cl_anglespeedkey ranked",
@@ -878,6 +889,22 @@ function keysSection(ctx: Ctx): SettingsContent {
           }),
         ),
         binds("Practice", "practice", "noclip", "cpSave", "cpTeleport", "cpPrev", "cpNext"),
+        ...(isOpenStyle("tas") ? [group(
+          "TAS",
+          segmented<StraferMode>("Strafer", () => P().tas.strafer, (v) => up((p) => (p.tas.strafer = v)), STRAFER_MODES.map((m) => [m, STRAFER_NAMES[m]]), {
+            desc: "What strafes for you in the TAS style. Max gain takes the most speed there is towards where you look. Keys only presses A and D as Auto-strafe does.",
+            keywords: "tas strafer auto strafe max gain keys only off !strafer",
+          }),
+          toggle("Ground start", () => P().tas.ground, (v) => up((p) => (p.tas.ground = v)), {
+            desc: "In TAS, W on the ground runs up to 290 u/s, the most a run can start with. Off: 260.",
+            keywords: "tas ground start prestrafe pre strafe prespeed 290",
+          }),
+          toggle("Edge jump", () => P().tas.edge, (v) => up((p) => (p.tas.edge = v)), {
+            desc: "In TAS, walking off an edge jumps on its last tick.",
+            keywords: "tas edge jump last tick ledge",
+          }),
+          ...(["tasRewind", "tasPause", "tasBack", "tasStep", "tasSlower", "tasFaster", "tasStrafer"] as const).map(bindRow),
+        )] : []),
         commandKeysGroup(ctx.refresh, bindRow("chat"), pushToTalkRow(ui, true)),
         ctx.openControls ? h("div.set-aside", null, h("button.link-btn", { type: "button", onclick: ctx.openControls }, "How to bhop and every control", icon("chevronRight"))) : null,
       ].filter((x): x is HTMLElement => !!x),
@@ -1032,7 +1059,8 @@ function graphicsSection(ctx: Ctx): SettingsContent {
   const res = h("small.set-readout");
   const paintRes = () => {
     const v = gameView(P().graphics, innerWidth, innerHeight);
-    res.textContent = `${v.bufW}×${v.bufH}`;
+    // (A phone that fell behind draws a smaller picture until these settings are changed by hand: touch/phone-picture.ts.)
+    res.textContent = `${v.bufW}×${v.bufH}${autoScale.value < 1 ? ", lowered to keep it smooth" : ""}`;
   };
   paintRes();
   const G = () => P().graphics;

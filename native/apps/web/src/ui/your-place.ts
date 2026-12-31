@@ -54,6 +54,8 @@ export interface YourPlaceOptions {
   ranked?: boolean | null;
   race?: ((e: LeaderboardEntry) => void) | null;
   onFull: () => void;
+  /** Every time you set here (ui/run-history.ts), offered once you have one on the board. */
+  onTimes?: () => void;
 }
 
 /** The pause menu's section: heading, your place, the record and the rows around you. Without a time: the fastest three. */
@@ -66,7 +68,10 @@ export function yourPlace(o: YourPlaceOptions): HTMLElement {
   const table = h("table.rb-table.pr-table", { "aria-label": `Your place on ${o.map}` }, rows);
   bindRunStats(table);
   const body = h("div.yp-body", null, table);
-  const root = h("section.your-place", null, h("header.sec-head", null, title, sub, o.ranked !== false && api.available() ? fullLink("Full leaderboard", o.onFull) : null), body);
+  const times = o.onTimes ? fullLink("Your times", o.onTimes) : null;
+  if (times) times.hidden = true;
+  const online = o.ranked !== false && api.available();
+  const root = h("section.your-place", null, h("header.sec-head", null, title, sub, times, online ? fullLink("Full leaderboard", o.onFull) : null), body);
   const local = getPB(o.map, o.style, track);
   const say = (text: string) => body.replaceChildren(h("p.sec-note", null, text, local ? [" Your best on this device is ", formatTime(local.time), "."].join("") : null));
   if (o.ranked === false) say("This map isn't ranked, so it has no leaderboard.");
@@ -76,6 +81,7 @@ export function yourPlace(o: YourPlaceOptions): HTMLElement {
       (lb) => {
         if (lb.me) {
           sub.textContent = placeText(lb.me.rank, lb.total);
+          if (times) times.hidden = false;
           rows.replaceChildren(...placeRows(lb, { record: true, behind: 1, race: o.race }));
         } else if (lb.entries.length) {
           title.textContent = "Fastest";

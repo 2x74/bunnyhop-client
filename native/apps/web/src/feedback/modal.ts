@@ -148,7 +148,7 @@ export function gameContext(fps: number | null): Record<string, unknown> {
     screenSize: `${screen.width}x${screen.height}`,
     viewport: `${innerWidth}x${innerHeight}`,
     dpr: Math.round(devicePixelRatio * 100) / 100,
-    gpu: gpuInfo(),
+    gpu: gpuInfo(true),
     fps,
     settings: { sensitivity: p.sensitivity, mYaw: p.mYaw, fov: p.fov, rawInput: p.rawInput, resolutionScale: p.graphics.resolutionScale, menuBackground: p.graphics.menuBackground, potato: p.graphics.potato },
     errors: recentErrors(),

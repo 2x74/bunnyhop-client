@@ -6,7 +6,7 @@ body.menu-open #tut-prompt, body.menu-open #tut-guide { visibility: hidden; }
    stage) beside the lesson's one line. The speed stays. The final course is a timed run and shows them all. */
 body.tutorial-practice #hud :is(.hud-timer, .hud-split, .hud-stats, .hud-stage) { visibility: hidden; }
 /* The final course's finish opens on the title line alone; the end card comes in after it (mode.ts TITLE_MS). */
-body.tutorial-title #hud-endcard { visibility: hidden; }
+body.tutorial-title :is(#hud-endcard, #phone-finish) { visibility: hidden; }
 
 /* One quiet line near the bottom: the instruction or a nudge, key hints under. The title line is only for the finish. */
 #tut-prompt {
@@ -59,3 +59,30 @@ body.tutorial-title #hud-endcard { visibility: hidden; }
 .tb-line { margin-top: 0.4em; font-size: 0.9em; color: rgba(255, 255, 255, 0.75); }
 .tb-line b { color: #fff; }
 .tb-line.dim { color: rgba(255, 255, 255, 0.5); }
+
+/* A phone's finish of the final course goes nowhere (session.ts offBoard): the time alone, no "Not submitted". */
+body.touch-play.tutorial-mode #hud-endcard :is(.ec-card, .ec-track) { display: none; }
+
+/* A phone (mode.ts phoneParts, point): Skip with the controls' own buttons; the control a lesson is about is marked on
+   the control itself; the swipe is a dot crossing the turning side. No keys are named anywhere. */
+.tc-btn.tut-skip { width: auto; padding: 0 0.95rem; border-radius: 1.375rem; font: 650 0.95rem / 1 var(--font-ui); }
+.tc-btn.tut-skip[hidden] { display: none; }
+#touch[data-point="jump"] .tc-jump, #touch[data-point="stick"] .tc-stick { border-color: var(--amber); border-width: 3px; animation: tut-point 1s ease-in-out infinite alternate; }
+@keyframes tut-point { from { outline: 2px solid var(--amber); outline-offset: 2px; } to { outline: 2px solid transparent; outline-offset: 12px; } }
+.tut-swipe { position: absolute; right: 22%; top: 42%; width: 9rem; height: 2.75rem; pointer-events: none; color: var(--cream); filter: drop-shadow(0 0 1.5px rgba(0, 0, 0, 0.75)); }
+#touch.swapped .tut-swipe { right: auto; left: 22%; }
+.tut-swipe::before { content: ""; position: absolute; left: 0; right: 0; top: 50%; height: 2px; margin-top: -1px; border-radius: 1px; background: currentColor; opacity: 0.4; }
+.tut-swipe::after { content: ""; position: absolute; top: 50%; width: 0.6rem; height: 0.6rem; margin-top: -0.3rem; box-sizing: border-box; border: solid currentColor; border-width: 2px 0 0 2px; opacity: 0.8; }
+.tut-swipe.l::after { left: 1px; rotate: -45deg; }
+.tut-swipe.r::after { right: 1px; rotate: 135deg; }
+.tut-swipe.lr::after { display: none; }
+.tut-swipe i { position: absolute; left: 50%; top: 50%; width: 1.5rem; height: 1.5rem; margin: -0.75rem; border-radius: 50%; background: currentColor; opacity: 0.85; }
+.tut-swipe.l i { translate: -3rem 0; }
+.tut-swipe.r i { translate: 3rem 0; }
+@media (prefers-reduced-motion: no-preference) {
+  .tut-swipe.l i { animation: tut-swipe 1.25s var(--ease) infinite; --from: 3rem; --to: -3rem; }
+  .tut-swipe.r i { animation: tut-swipe 1.25s var(--ease) infinite; --from: -3rem; --to: 3rem; }
+  .tut-swipe.lr i { animation: tut-swing 0.75s ease-in-out infinite alternate; }
+}
+@keyframes tut-swipe { 0% { translate: var(--from) 0; opacity: 0; } 15% { opacity: 0.85; } 70% { translate: var(--to) 0; opacity: 0.85; } 100% { translate: var(--to) 0; opacity: 0; } }
+@keyframes tut-swing { from { translate: -3rem 0; } to { translate: 3rem 0; } }

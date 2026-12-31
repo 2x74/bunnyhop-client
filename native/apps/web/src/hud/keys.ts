@@ -105,9 +105,16 @@ export class KeysOverlay {
     this.dirty = true;
   }
 
+  /** Off (Settings → HUD): nothing is written or flashed until it is on again. */
+  set visible(on: boolean) {
+    if (on && !this.seen) (this.edges = 0), (this.dirty = true);
+    this.seen = on;
+  }
+  private seen = true;
+
   /** Per rendered frame; touches the DOM only when something changed. */
   render(): void {
-    if (!this.dirty) return;
+    if (!this.dirty || !this.seen) return;
     this.dirty = false;
     const now = this.latest;
     if (now !== this.shown) {

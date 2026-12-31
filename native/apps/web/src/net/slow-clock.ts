@@ -1,5 +1,6 @@
-// The room clock of your state batches (net/mp.ts afterTick), stretched while practice timescale slows you (0.0.46,
-// practice-mode/timescale.ts). Receivers place each sample at 10 ms of their own time per net tick (net/interp.ts), so
+// The room clock of your state batches (net/mp.ts afterTick), stretched while practice timescale or Slow-Mo slows you
+// (practice-mode/timescale.ts; 0.0.46), and the other end of it: a slowed player's run time as others read it (remoteTime).
+// Receivers place each sample at 10 ms of their own time per net tick (net/interp.ts), so
 // a clock that moved one net tick per sim tick would put a slowed player's samples ahead of their real pace: the
 // others saw stop-motion (frozen, then a 60 u snap; ~70% of frames frozen at 0.5x). Here a sim tick at `scale` moves
 // the clock 1 / scale net ticks, so net ticks keep the wall clock's pace (100 a second) and every receiver, older tabs
@@ -10,7 +11,8 @@
 // (test/slow-clock.test.ts).
 
 import { TIMESCALE_MIN } from "../practice-mode/timescale";
-import { SAMPLE_TICKS, SEND_TICKS, type ClientMsg } from "./protocol";
+import { remoteSpeed } from "../hud/practice-line";
+import { SAMPLE_TICKS, SEND_TICKS, styleAt, TIMER_FINISHED, TIMER_RUNNING, type ClientMsg, type NetMeta } from "./protocol";
 
 /** What one sim tick does on the wire. */
 export interface NetStep {
@@ -68,4 +70,26 @@ export class NetClock {
 export function practiceMessage(practicing: boolean, timescale: number): Extract<ClientMsg, { t: "practice" }> {
   const scale = Math.round(timescale * 100) / 100;
   return practicing && scale < 1 && scale >= TIMESCALE_MIN ? { t: "practice", on: true, scale } : { t: "practice", on: practicing };
+}
+
+/**
+ * How fast a TAS player's timer runs between metas: they stop time, slow it and go back in it, and nothing on the wire says
+ * when. So it goes on as it did between the last two metas, never backwards and never faster than the clock. Undefined in
+ * every other style (remoteSpeed knows theirs) and before two metas of one run.
+ */
+export function metaRate(was: NetMeta | null, wasAt: number, m: NetMeta, now: number): number | undefined {
+  if (styleAt(m.style) !== "tas" || was?.style !== m.style || was.track !== m.track || was.timer !== TIMER_RUNNING || m.timer !== TIMER_RUNNING || now <= wasAt) return undefined;
+  return Math.max(0, Math.min(1, ((m.timerTicks - was.timerTicks) * 10) / (now - wasAt)));
+}
+
+/** Current run time of a remote player from their latest meta (display only; never trusted for records). */
+export function remoteTime(p: { meta: NetMeta | null; metaAt: number; rate?: number; info?: { practice?: boolean; slow?: number | null; style?: string } }, now: number): { status: number; seconds: number } | null {
+  const m = p.meta;
+  if (!m) return null;
+  // Their timer shows game time: a slowed player's (roster `slow`, 0.0.46; Slow-Mo) runs at their speed between metas, so
+  // a spectator's clock doesn't run ahead and jump back at each meta.
+  const rate = p.rate ?? remoteSpeed(p);
+  if (m.timer === TIMER_RUNNING) return { status: m.timer, seconds: m.timerTicks / 100 + Math.max(0, ((now - p.metaAt) / 1000) * rate) };
+  if (m.timer === TIMER_FINISHED) return { status: m.timer, seconds: m.timerTicks / 100 };
+  return { status: m.timer, seconds: 0 };
 }

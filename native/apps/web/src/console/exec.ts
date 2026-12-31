@@ -8,7 +8,7 @@
 // command bind (Prefs.cmdBinds; console/bind-run.ts runs it like Source). Chat from a key goes through the same chat path
 // as typing it (rooms: the server's limits, filters and mutes) behind a small client guard (ChatGuard).
 
-import { DEFAULT_BINDS, type BindAction } from "../binds";
+import { DEFAULT_BINDS, isTasAction, type BindAction } from "../binds";
 import { DEFAULT_PREFS, assignBindSlot, type Action, type Prefs } from "../ui/settings";
 import { argString, quoteArg, splitCommands, tokenize } from "./parse";
 import { actionForCommand, codeForKey, commandForAction, keyForCode, COMMAND_LIST, KEY_LIST, UNSUPPORTED_COMMANDS } from "./names";
@@ -798,7 +798,8 @@ export function importConfig(text: string, base: Prefs, o: ImportOptions = {}): 
       }
       const owner = actionOfKey(p.binds, code);
       const r = "action" in plan ? plan.action : null;
-      if (keepOwn && owner && owner !== r && ownAction(owner)) {
+      // (A TAS key works in one style: a config's own bind for it wins.)
+      if (keepOwn && owner && owner !== r && ownAction(owner) && !isTasAction(owner)) {
         line(cmd, "kept", `${keyForCode(code)} stays on ${commandForAction(owner)}`);
         continue;
       }

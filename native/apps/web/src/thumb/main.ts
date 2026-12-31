@@ -71,6 +71,8 @@ export interface RenderOptions {
   quality?: number;
   /** Fixed hero view (manual override from tools/thumbs/overrides.json). */
   hero?: View | null;
+  /** Fixed gallery views, before any found ones (overrides.json too). */
+  extras?: View[];
 }
 
 /** `?raw`: no auto-exposure. */
@@ -635,7 +637,7 @@ async function run(opts: RenderOptions = {}): Promise<RenderResult> {
     hero = best;
   }
   if (!hero) throw new Error("no view found");
-  const chosen: { role: "hero" | "extra"; c: Cand | View }[] = [{ role: "hero", c: hero }];
+  const chosen: { role: "hero" | "extra"; c: Cand | View }[] = [{ role: "hero", c: hero }, ...(opts.extras ?? []).slice(0, want - 1).map((c) => ({ role: "extra" as const, c }))];
   const distinct = (c: Cand) => chosen.every(({ c: o }) => dist(o.pos, c.pos) > 768 || (dist(o.pos, c.pos) > 160 && angDiff(o.yaw, c.yaw) > 75) || angDiff(o.yaw, c.yaw) > 120);
   for (const c of all) {
     if (chosen.length >= want) break;

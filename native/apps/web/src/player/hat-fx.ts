@@ -221,6 +221,8 @@ export function advancePonytail(s: PonytailMotion, vel: ArrayLike<number>, yawDe
 const RING_T = 16.0, GEM_BOB = 0.22, GLINT_T = 3.0, LAP = 7.0, BOB = 0.38, BOB_T = 3.2, SCAN_T = 3.6;
 
 const v3 = (p: V3) => `vec3(${p.map((x) => x.toFixed(3)).join(", ")})`;
+/** The body of a lookup by `int i`, without an array constructor (test/shader-arrays.test.ts). */
+const pick = (line: readonly V3[]) => line.map((p, i) => `${i < line.length - 1 ? `if (i == ${i}) ` : ""}return ${v3(p)};`).join(" ");
 
 /** Vertex declarations. */
 export const HAT_FX_VERTEX_PARS = /* glsl */ `
@@ -240,8 +242,8 @@ const vec3 FX_PROPELLER_C = ${v3(PROPELLER_C)};
 const vec3 FX_MAXWELL_C = ${v3(MAXWELL_C)};
 const vec3 FX_PONYTAIL_C = ${v3(PONYTAIL_C)};
 const vec3 FX_PONYTAIL_HEAD_C = ${v3(PONYTAIL_HEAD_C)};
-const vec3 FX_PONY_HOOD[6] = vec3[6](${PONYTAIL_LINE.map(v3).join(", ")});
-const vec3 FX_PONY_HEAD[6] = vec3[6](${PONYTAIL_HEAD_LINE.map(v3).join(", ")});
+vec3 fxPonyHood(int i) { ${pick(PONYTAIL_LINE)} }
+vec3 fxPonyHead(int i) { ${pick(PONYTAIL_HEAD_LINE)} }
 // vFx: 1 orbit, 2 halo, 3 halo inset, 4 circlet line (codes 12-15), 5 aurora ribbon (code 11), 0 none.
 float fxCode() { return accent > 11.5 && accent < 15.5 ? floor(accent - 11.0 + 0.5) : accent > 10.5 && accent < 11.5 ? 5.0 : 0.0; }
 vec2 fxRot(vec2 p, float a) { float c = cos(a), s = sin(a); return vec2(c * p.x - s * p.y, s * p.x + c * p.y); }
@@ -275,7 +277,7 @@ bool fxPony() { return (accent < -8.5 && accent > -9.5) || (accent < -10.5 && ac
 vec3 fxPonyC() { return accent < -10.5 ? FX_PONYTAIL_HEAD_C : FX_PONYTAIL_C; }
 // The tail's length over the built one (uPonytail.z; 0 before it's set = as built).
 float fxPonyLen() { return uPonytail.z > 0.01 ? uPonytail.z : 1.0; }
-vec3 fxPonyPt(int i) { return accent < -10.5 ? FX_PONY_HEAD[i] : FX_PONY_HOOD[i]; }
+vec3 fxPonyPt(int i) { return accent < -10.5 ? fxPonyHead(i) : fxPonyHood(i); }
 vec3 fxPonyAt(float s) { int i = int(min(floor(s), 4.0)); return mix(fxPonyPt(i), fxPonyPt(i + 1), s - float(i)); }
 // Where centreline point s (0..5 along its six points) goes at length L: the arc out of the tie (to point 2) keeps its
 // shape (shrunk a little for a short tail), the falling part after it scales (see below).

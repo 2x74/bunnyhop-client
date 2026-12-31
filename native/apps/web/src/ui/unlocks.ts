@@ -11,7 +11,8 @@ import { MARK_VIEWBOX, markShapes } from "../brand/mark";
 import { shareHave, type AchievementShares } from "../achievement-share";
 import "./profile.css";
 import { api, type LevelView, type Profile } from "../api";
-import { claimNotices, NOTICE_CATCH_UP, NOTICE_STAFF_ALL } from "../notices";
+import { setOf } from "../achievement-set";
+import { claimNotices, noticeCatchUp, NOTICE_STAFF_ALL } from "../notices";
 import {
   achievement,
   ACHIEVEMENTS,
@@ -50,33 +51,12 @@ import { me } from "./account-state";
 import { navigate } from "./nav";
 import { celebrate as notifyCelebrate, moment as notifyMoment, PRIORITY, runGoing, type Mood } from "../notify";
 import { liveEmblem } from "../notify/item3d";
-import { earnedHint, shortGoal } from "./unlock-text";
+import { earnedHint, shortGoal, SLOT_NAMES } from "./unlock-text";
 
-export { shortGoal };
+export { shortGoal, SLOT_NAMES };
 
 // ---------------------------------------------------------------------------------------------
 // Ownership + progress
-
-export const SLOT_NAMES: Record<CosmeticSlot, string> = {
-  background: "Background",
-  frame: "Frame",
-  title: "Title",
-  outfit: "Colourway",
-  ghost: "Ghost",
-  trail: "Trail",
-  shape: "Trail shape",
-  knife: "Knife",
-  finish: "Finish",
-  glove: "Gloves",
-  hilt: "Hilt",
-  hat: "Hat",
-  body: "Player model",
-  camo: "Gun camo",
-  back: "Back",
-  worn: "Accessory",
-  hop: "Hop effect",
-  charm: "Charm",
-};
 
 /**
  * Cosmetic ids the profile's owner has unlocked (same rule as the server's /me/cosmetics, so staff own everything but
@@ -319,15 +299,17 @@ export function profileNotices(p: Profile | null): void {
   staffNote(p);
 }
 
-/** Achievements a new set found in runs that were already there (api.ts `past`): one card for all of them, once. */
+/** Achievements a new set found in runs that were already there (api.ts `past`): one card for all of them, once a set. */
 function pastNote(p: Profile): void {
-  const n = p.achievements.filter((a) => a.past).length;
-  if (!n || !claimFor(p, [NOTICE_CATCH_UP]).length) return;
+  const keys = p.achievements.filter((a) => a.past && setOf(a.id)).map((a) => noticeCatchUp(setOf(a.id)));
+  const told = claimFor(p, [...new Set(keys)]);
+  const n = keys.filter((k) => told.includes(k)).length;
+  if (!n) return;
   celebrate({
     title: n === 1 ? "1 new achievement" : `${n} new achievements`,
     detail: "Earned by runs you'd already done.",
     action: { label: "See them", run: () => navigate({ screen: "profile", id: p.player.id, tab: "achievements" }) },
-    key: NOTICE_CATCH_UP,
+    key: told.join(),
   });
 }
 

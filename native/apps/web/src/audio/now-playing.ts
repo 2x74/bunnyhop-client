@@ -22,7 +22,8 @@ export interface NowPlaying {
   setEnabled(on: boolean): void;
 }
 
-export function mountNowPlaying(player: MusicPlayer): NowPlaying {
+/** `system`: the Media Session too (not on an iPhone, where it is a player in the Dynamic Island: session.ts). */
+export function mountNowPlaying(player: MusicPlayer, system = true): NowPlaying {
   const root = document.createElement("div");
   root.id = "music-now";
   const title = document.createElement("span");
@@ -80,7 +81,7 @@ export function mountNowPlaying(player: MusicPlayer): NowPlaying {
   };
 
   // Media Session: keys on the keyboard / headset and the browser's media controls.
-  const ms = typeof navigator !== "undefined" ? navigator.mediaSession : undefined;
+  const ms = system && typeof navigator !== "undefined" ? navigator.mediaSession : undefined;
   let mediaId = "";
   const media = (t: MusicEntry | null, playing: boolean) => {
     if (!ms) return;

@@ -3,7 +3,7 @@
 // analytics; GET /admin/costs answers {available: false} until its token is set). Polls once a minute while visible;
 // the charts every five minutes.
 
-import { api, clock, compact, dayName, dur, fmtMs, glyph, h, may, n, plural, poll, when, type ServerRow, type View, fill } from "./core";
+import { api, clock, compact, dayName, dur, fmtMs, glyph, h, may, n, plural, poll, when, type ServerRow, type View, fill, patch, say } from "./core";
 import { odometer, setOdometer } from "./ui";
 import { columns, line, progress, slots } from "./charts";
 import { mapArt, tierTag } from "./art";
@@ -70,8 +70,8 @@ export function figEl(s: Stat, cls = ""): { el: HTMLElement; set: (s: Stat) => v
   const set = (x: Stat) => {
     const v = typeof x.value === "number" ? x.value : 0;
     setOdometer(val, v);
-    label.textContent = x.label;
-    foot.textContent = x.foot ?? "";
+    say(label, x.label);
+    say(foot, x.foot ?? "");
     el.classList.toggle("hot", x.tone === "hot");
     el.classList.toggle("bad", x.tone === "bad");
     el.classList.toggle("zero", !x.tone && v === 0);
@@ -240,13 +240,14 @@ export const pulseView: View = async (root) => {
     }
     updated.textContent = `Updated ${when(Date.now()).slice(11, 16)}`;
     roomsSub.textContent = `${o.rooms.filter((r) => r.online).length} of ${o.rooms.length} up, ${plural(o.online, "player")}`;
-    fill(roomsSlot, roomsList(o.rooms));
+    patch(roomsSlot, o.rooms.map((r) => [r.id, r.online, r.players, r.map, r.changing, r.timeLeftMs === null ? null : dur(r.timeLeftMs)]), () => [roomsList(o.rooms)]);
   };
   const drawSeries = (sr: SeriesData | null, intro: boolean) => {
-    if (!sr) return void (runsSlot.replaceChildren(), gridSlot.replaceChildren());
+    if (!sr) return void [runsSlot, gridSlot].forEach((x) => patch(x, null, () => []));
+    const { now: _now, ...data } = sr;
     const c = seriesCharts(sr, latest, intro);
-    fill(runsSlot, c.runs);
-    fill(gridSlot, c.grid);
+    patch(runsSlot, [data.runs, data.hourStart], () => [c.runs]);
+    patch(gridSlot, [data, latest.online], () => [c.grid]);
   };
 
   fill(root, 

@@ -51,7 +51,9 @@ export const waterUniforms = {
 };
 
 const FOG_DECL = /* glsl */ `
+#ifndef WATER_MAX
 #define WATER_MAX ${WATER_MAX}
+#endif
 uniform int uWaterCount;
 uniform vec3 uWaterMin[WATER_MAX];
 uniform vec3 uWaterMax[WATER_MAX];
@@ -113,9 +115,10 @@ vec3 applyWaterFog(vec3 col, vec3 p) {
 
 /**
  * Adds the water-volume fog to a built-in material (keeps any existing onBeforeCompile). `sky`: the camera-centred
- * skybox, whose fragments count as infinitely far away.
+ * skybox, whose fragments count as infinitely far away. `max`: no more than this many volumes will ever be passed in.
  */
-export function withWaterFog<M extends THREE.Material>(m: M, opts: { sky?: boolean } = {}): M {
+export function withWaterFog<M extends THREE.Material>(m: M, opts: { sky?: boolean; max?: number } = {}): M {
+  const max = Math.min(opts.max ?? WATER_MAX, WATER_MAX);
   m.userData.waterFog = true;
   const at = opts.sky ? "cameraPosition + normalize(vWaterWorld - cameraPosition) * 1.0e5" : "vWaterWorld";
   const prev = m.onBeforeCompile;
@@ -133,10 +136,10 @@ export function withWaterFog<M extends THREE.Material>(m: M, opts: { sky?: boole
       .replace("#include <common>", "#include <common>\nvarying vec3 vWaterWorld;\nvarying vec3 vWaterClip;")
       .replace("#include <project_vertex>", "#include <project_vertex>\n  vWaterWorld = (modelMatrix * vec4(transformed, 1.0)).xyz;\n  vWaterClip = gl_Position.xyw;");
     shader.fragmentShader = shader.fragmentShader
-      .replace("#include <common>", `#include <common>\n${FOG_DECL}`)
+      .replace("#include <common>", `#include <common>\n${max < WATER_MAX ? `#define WATER_MAX ${max}\n` : ""}${FOG_DECL}`)
       .replace("#include <fog_fragment>", `gl_FragColor.rgb = ${outputFog};\n#include <fog_fragment>`);
   };
-  m.customProgramCacheKey = () => `${prevKey.call(m)}+waterfog${opts.sky ? "-sky" : ""}`;
+  m.customProgramCacheKey = () => `${prevKey.call(m)}+waterfog${opts.sky ? "-sky" : ""}${max < WATER_MAX ? max : ""}`;
   return m;
 }
 

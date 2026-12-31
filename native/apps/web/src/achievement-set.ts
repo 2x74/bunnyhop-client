@@ -5,11 +5,13 @@
 // (apps/api/src/achievement-catchup.ts).
 //
 // Every one is decided by the server from verified runs, the verifier's own summary of a run (run_summary) or totals
-// the server keeps. Auto-strafe, Low Gravity, Segmented and Infinite don't count (styles.ts earnsProgression), and the
+// the server keeps. Auto-strafe, Low Gravity, Segmented and Infinite don't count (styles.ts earnsProgression), Mobile only for the phone ones, and the
 // tutorial isn't a map, as for every other achievement. An achievement stays once earned, also when the run behind it is
 // invalidated later; its progress is counted from the runs that are still verified.
 
 import type { AchievementDef, ProgressStats } from "./progression";
+import { MEDAL_SET } from "./medal-goals";
+import { TIME_SET } from "./time-goals";
 
 /** What the new achievements read, per player (apps/api/src/progress.ts boardStats). Absent = nothing yet. */
 export interface SetStats {
@@ -42,11 +44,14 @@ export interface SetStats {
   views: number;
   bugsFixed: number;
   zonesAccepted: number;
+  /** Mobile (styles.ts): maps finished on a phone, times beaten there, days, a finish on a server, and maps finished on a computer too. */
+  phone: { maps: number; improved: number; days: number; inRoom: boolean; both: number };
 }
 
 export const NO_SET_STATS: Readonly<SetStats> = {
   days: 0, mapsInDay: 0, improved: 0, bestCut: 0, mostRepeats: 0, sameTime: false, worstLatest: false, longest: 0, shortest: null,
   topSpeed: 0, metres: 0, chain: 0, stylesOnMap: 0, offStyle: 0, inRoom: false, views: 0, bugsFixed: 0, zonesAccepted: 0,
+  phone: { maps: 0, improved: 0, days: 0, inRoom: false, both: 0 },
 };
 
 /** Hammer units to metres (1 unit = 1 inch). */
@@ -101,6 +106,15 @@ export const SET_ACHIEVEMENTS: AchievementDef[] = [
   { id: "views_100", name: "Study Material", desc: "Your replays were watched 100 times", goal: "Your replays watched 100 times", group: "social", icon: "eye", ring: 1, progress: (s) => at(x(s).views, 100) },
   { id: "bug_fixed", name: "Good Eye", desc: "Report a bug that gets fixed", goal: "Report a bug that gets fixed", group: "social", icon: "eye", ring: 1, progress: (s) => at(x(s).bugsFixed, 1) },
   { id: "zones_1", name: "Surveyor", desc: "Send stage zones for a map that are accepted", goal: "Send stage zones that are accepted", group: "social", icon: "architect", ring: 1, progress: (s) => at(x(s).zonesAccepted, 1) },
+  // On a phone. The game helps with the strafing there, so these count Mobile runs alone, and no other goal counts them.
+  { id: "phone_1", name: "Pocket Hop", desc: "Finish a map on a phone", goal: "Finish a map on a phone", group: "phone", icon: "phone", ring: 0, progress: (s) => at(x(s).phone.maps, 1) },
+  { id: "phone_5", name: "Bus Ride", desc: "Finish 5 different maps on a phone", goal: "5 different maps on a phone", group: "phone", icon: "phone", ring: 0, progress: (s) => at(x(s).phone.maps, 5) },
+  { id: "phone_25", name: "Thumb War", desc: "Finish 25 different maps on a phone", goal: "25 different maps on a phone", group: "phone", icon: "phone", ring: 1, progress: (s) => at(x(s).phone.maps, 25) },
+  { id: "phone_100", name: "All Thumbs", desc: "Finish 100 different maps on a phone", goal: "100 different maps on a phone", group: "phone", icon: "phone", ring: 3, title: "All Thumbs", progress: (s) => at(x(s).phone.maps, 100) },
+  { id: "phone_pb", name: "Better Grip", desc: "Beat your own time on a phone", goal: "Beat your own time on a phone", group: "phone", icon: "again", ring: 0, progress: (s) => at(x(s).phone.improved, 1) },
+  { id: "phone_room", name: "Group Call", desc: "Finish a run on a multiplayer server from a phone", goal: "Finish a run on a server from a phone", group: "phone", icon: "together", ring: 0, progress: (s) => once(x(s).phone.inRoom) },
+  { id: "phone_both", name: "Second Screen", desc: "Finish the same map on a phone and on a computer", goal: "The same map on a phone and on a computer", group: "phone", icon: "twice", ring: 0, progress: (s) => at(x(s).phone.both, 1) },
+  { id: "phone_days_10", name: "Low Battery", desc: "Finish a run on a phone on 10 different days", goal: "Finish a run on a phone on 10 different days", group: "phone", icon: "calendar", ring: 1, progress: (s) => at(x(s).phone.days, 10) },
   // Hidden: "???" until earned. None of them is worth chasing, and none needs a bad run on purpose for long.
   { id: "deja_vu", name: "Same Again", desc: "Finish a map twice in exactly the same time", goal: "Finish a map twice in exactly the same time", group: "time", icon: "twice", ring: 0, hidden: true, secretHint: "To the millisecond.", progress: (s) => once(x(s).sameTime) },
   { id: "one_more_50", name: "Just One More", desc: "Finish the same map 50 times", goal: "Finish the same map 50 times", group: "lifetime", icon: "again", ring: 1, hidden: true, secretHint: "You said that last time.", progress: (s) => once(x(s).mostRepeats >= 50) },
@@ -109,7 +123,13 @@ export const SET_ACHIEVEMENTS: AchievementDef[] = [
   { id: "blink", name: "Blink", desc: "Finish a run in under a second", goal: "Finish a run in under a second", group: "time", icon: "clock", ring: 0, hidden: true, secretHint: "You missed it.", progress: (s) => once(x(s).shortest !== null && x(s).shortest! < 1) },
 ];
 
-/** The ids of this set, for the catch-up. */
-export const SET_IDS: ReadonlySet<string> = new Set(SET_ACHIEVEMENTS.map((a) => a.id));
-/** player_progress.ach_set once a player's older runs have been looked at for this set (a later set counts up). */
-export const SET_VERSION = 1;
+/**
+ * The sets of achievements that came when players had runs already, oldest first: v0.1.0's above, v0.1.2's time goals
+ * (time-goals.ts) and medal goals (medal-goals.ts). A player's older runs are looked at once for each (the catch-up):
+ * player_progress.ach_set counts the sets that has happened for. A new set goes at the end.
+ */
+export const SETS: readonly (readonly AchievementDef[])[] = [SET_ACHIEVEMENTS, TIME_SET, MEDAL_SET];
+export const SET_VERSION = SETS.length;
+const SET_OF = new Map(SETS.flatMap((set, i) => set.map((a) => [a.id, i + 1] as const)));
+/** Which set an achievement came with; 0: it has always been there. */
+export const setOf = (id: string): number => SET_OF.get(id) ?? 0;

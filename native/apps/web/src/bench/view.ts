@@ -324,7 +324,7 @@ export function showResults(run: BenchRun): void {
 
   // A preset to try, by rule (only for the newest run: it is about the settings you have now).
   if (runs[0]?.at === run.at) {
-    const renderer = gpuInfo()?.renderer ?? "";
+    const renderer = gpuInfo(true)?.renderer ?? "";
     const detected = bestPreset(renderer, (navigator as { deviceMemory?: number }).deviceMemory).preset;
     const current = graphicsPreset(prefs.get().graphics);
     const advice = adviseAfter(run, run.env.quality === "custom" ? null : (run.env.quality as GraphicsPreset), detected);

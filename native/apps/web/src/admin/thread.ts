@@ -5,6 +5,7 @@
 // Second opinion.
 
 import { act, ago, api, avatar, emptyLine, glyph, h, may, me, toast, when, fmtTime, type Person } from "./core";
+import { openMenu } from "./menu";
 import { markSeen } from "./seen";
 import { actionWords, detailSentence } from "./words";
 import type { Note } from "./notes";
@@ -79,81 +80,6 @@ export const loadThread = (kind: CaseKind, subject: string) => api<ThreadData>(`
 
 /** POST /admin/cases; resolves with the response or null (the toast says why). */
 export const caseAct = <T = Record<string, unknown>>(kind: CaseKind, subject: string, body: Record<string, unknown>, done = "") => act<T>("/admin/cases", { kind, subject, ...body }, done);
-
-// ---------------------------------------------------------------------------------------------
-// A small menu under a button (stage, assignee, labels). Esc, a pick or a click elsewhere closes it.
-
-export interface MenuItem {
-  label: string;
-  icon?: Node | null;
-  on: () => void;
-  checked?: boolean;
-  hint?: string;
-}
-
-let openMenuEl: HTMLElement | null = null;
-export function closeMenu(): void {
-  openMenuEl?.remove();
-  openMenuEl = null;
-}
-
-export function openMenu(anchor: HTMLElement, items: MenuItem[], o: { input?: { placeholder: string; onEnter: (v: string) => void } } = {}): void {
-  closeMenu();
-  const r = anchor.getBoundingClientRect();
-  const list = h(
-    "div",
-    { class: "menu", role: "menu" },
-    o.input
-      ? h("input", {
-          type: "text",
-          class: "menu-input",
-          placeholder: o.input.placeholder,
-          maxlength: "24",
-          onkeydown: (e: KeyboardEvent) => {
-            const t = e.currentTarget as HTMLInputElement;
-            if (e.key === "Enter" && t.value.trim()) (e.preventDefault(), o.input!.onEnter(t.value.trim()), closeMenu());
-          },
-        })
-      : null,
-    items.map((it) =>
-      h(
-        "button",
-        { type: "button", role: "menuitemradio", "aria-checked": String(!!it.checked), class: `menu-item${it.checked ? " on" : ""}`, onclick: () => (closeMenu(), it.on()) },
-        it.icon ?? null,
-        h("span", { class: "menu-label" }, it.label),
-        it.hint ? h("span", { class: "menu-hint" }, it.hint) : null,
-        it.checked ? glyph("check") : null,
-      ),
-    ),
-  );
-  document.body.append(list);
-  const w = list.offsetWidth;
-  list.style.left = `${Math.max(8, Math.min(innerWidth - w - 8, r.left))}px`;
-  const below = r.bottom + 6;
-  list.style.top = below + list.offsetHeight > innerHeight - 8 ? `${Math.max(8, r.top - list.offsetHeight - 6)}px` : `${below}px`;
-  openMenuEl = list;
-  (list.querySelector("input, .menu-item.on, .menu-item") as HTMLElement | null)?.focus({ preventScroll: true });
-  const away = (e: Event) => {
-    if (!list.contains(e.target as Node) && e.target !== anchor) (closeMenu(), document.removeEventListener("pointerdown", away, true));
-  };
-  document.addEventListener("pointerdown", away, true);
-  list.addEventListener("keydown", (e) => {
-    if (e.key === "Escape") (e.stopPropagation(), closeMenu(), anchor.focus());
-    if (e.key === "ArrowDown" || e.key === "ArrowUp") {
-      e.preventDefault();
-      const all = [...list.querySelectorAll<HTMLElement>(".menu-item")];
-      const i = all.indexOf(document.activeElement as HTMLElement);
-      all[(i + (e.key === "ArrowDown" ? 1 : -1) + all.length) % all.length]?.focus();
-    }
-  });
-  // The page scrolling away closes it (not the menu's own list scrolling); armed after this frame's layout settles.
-  const onScroll = (e: Event) => {
-    if (list.contains(e.target as Node)) return;
-    removeEventListener("scroll", onScroll, true);
-    if (openMenuEl === list) closeMenu();
-  };
-  requestAnimationFrame(() => openMenuEl === list && addEventListener("scroll", onScroll, true));
-}
 
 // ---------------------------------------------------------------------------------------------
 // Properties: stage, assignee, labels
@@ -446,9 +372,13 @@ export type TimelineEl = HTMLElement & {
   focusMode: (m: "reply" | "comment") => void;
   /** The composer's box (null: nothing to write). */
   box: HTMLTextAreaElement | null;
+  /** The composer itself, to put where it stays in reach (null: nothing to write). */
+  form: HTMLElement | null;
   /** "Reply and resolve" with what's in the box (the ticket page's r key). */
   replyResolve: () => void;
 };
+
+const drafts = new Map<string, { text: string; mode: "reply" | "comment" }>();
 
 /**
  * The timeline and the composer. `legacyNote`: a ticket's old single staff note, shown first. `items`: the ticket's
@@ -481,23 +411,27 @@ export function timeline(kind: CaseKind, subject: string, data: ThreadData, o: {
   };
   root.focusMode = () => undefined;
   root.box = null;
+  root.form = null;
   root.replyResolve = () => undefined;
   if (!may("cases.work") && !o.reply) return root.append(list), root;
 
   const canComment = may("cases.work");
   const reply = o.reply && !o.reply.blocked ? o.reply : null;
   let mode: "reply" | "comment" = reply ? "reply" : "comment";
-  const text = h("textarea", { class: "tl-input", rows: 2, maxlength: "2000" });
+  const text = h("textarea", { class: "tl-input", rows: 2, "aria-label": "Message", maxlength: "2000" });
   const asNote = h("button", { type: "button", class: "small ghost tl-note-toggle", "aria-pressed": "false", title: "Also save it as a note on the player", disabled: !data.user || !may("player.notes") }, glyph("pin"), "Also a player note");
   asNote.onclick = () => asNote.setAttribute("aria-pressed", String(asNote.getAttribute("aria-pressed") !== "true"));
   const me_ = () => data.staff.find((s) => s.id === me?.id) ?? { id: me?.id ?? "token", name: me?.name ?? "You", avatar: me?.avatar ?? null };
   const sendComment = async () => {
+    if (sending) return;
     const body = text.value.trim();
     if (!body) return toast("Write a comment first.", true), text.focus();
     const note = asNote.getAttribute("aria-pressed") === "true";
-    const r = await caseAct<{ case: number }>(kind, subject, { action: "comment", body, note }, note ? "Comment added and saved as a note" : "Comment added");
+    sending = true;
+    const r = await caseAct<{ case: number }>(kind, subject, { action: "comment", body, note }, note ? "Comment added and saved as a note" : "Comment added").finally(() => (sending = false));
     if (!r) return;
     text.value = "";
+    text.dispatchEvent(new Event("input"));
     asNote.setAttribute("aria-pressed", "false");
     markSeen(kind, subject);
     data.events.push({ id: `new${Date.now()}`, at: Date.now(), kind: "comment", actor: me_(), body, data: note ? { note: 1 } : null });
@@ -509,11 +443,14 @@ export function timeline(kind: CaseKind, subject: string, data: ThreadData, o: {
     paint();
     o.onComment?.(note);
   };
+  let sending = false;
   const sendReply = async (resolve: boolean) => {
-    if (!reply) return;
+    if (!reply || sending) return;
     const body = text.value.trim();
     if (!body) return toast("Write a reply first.", true), text.focus();
-    if (!(await reply.send(text.value, resolve))) return;
+    sending = true;
+    const sent = await reply.send(text.value, resolve).finally(() => (sending = false));
+    if (!sent) return;
     text.value = "";
     text.dispatchEvent(new Event("input"));
     markSeen(kind, subject);
@@ -526,6 +463,19 @@ export function timeline(kind: CaseKind, subject: string, data: ThreadData, o: {
   const acts = h("div", { class: "tl-new-acts" });
   const seg = reply && canComment ? h("div", { class: "seg tl-modes", role: "radiogroup", "aria-label": "Who reads it" }) : null;
   const form = h("form", { class: "tl-new", onsubmit: (e: Event) => (e.preventDefault(), void send()) });
+  // Half-written text is kept while the panel is open: moving on in a list and back doesn't lose it.
+  const kept = drafts.get(`${kind}:${subject}`);
+  if (kept) (text.value = kept.text), (mode = kept.mode === "reply" && reply ? "reply" : canComment ? "comment" : mode);
+  const grow = () => {
+    text.style.height = "";
+    if (text.scrollHeight > text.clientHeight + 2) text.style.height = `${Math.min(text.scrollHeight + 2, 280)}px`;
+  };
+  const keepDraft = () => {
+    if (text.value.trim()) drafts.set(`${kind}:${subject}`, { text: text.value, mode });
+    else drafts.delete(`${kind}:${subject}`);
+  };
+  text.addEventListener("input", () => (grow(), keepDraft()));
+  if (kept) requestAnimationFrame(grow);
   const paintMode = () => {
     form.classList.toggle("mode-reply", mode === "reply");
     form.classList.toggle("mode-comment", mode === "comment");
@@ -548,18 +498,22 @@ export function timeline(kind: CaseKind, subject: string, data: ThreadData, o: {
     if (m === "reply" && !reply) return;
     if (m === "comment" && !canComment) return;
     mode = m;
+    keepDraft();
     paintMode();
     text.focus();
   };
-  root.focusMode = setMode;
+  /** A staff comment in the box never becomes a reply by a key: only the switch above the box does that. */
+  const staffOnly = () => mode === "comment" && !!reply && !!text.value.trim() && (text.focus(), toast("This is a staff comment. Switch it to a reply first."), true);
+  root.focusMode = (m) => void ((m === "reply" && staffOnly()) || setMode(m));
   root.box = text;
-  root.replyResolve = () => (reply ? (mode !== "reply" && setMode("reply"), void sendReply(true)) : undefined);
+  root.replyResolve = () => void (reply && !staffOnly() && (mode === "reply" ? sendReply(true) : setMode("reply")));
   form.append(
     avatar(me_(), { size: 26, staff: true }),
     h("div", { class: "tl-new-main" }, seg, text, tools, acts),
   );
   paintMode();
   const blocked = o.reply?.blocked ? h("p", { class: "tl-blocked faint" }, o.reply.blocked) : null;
+  if (reply || canComment) root.form = form;
   root.append(list, blocked ?? "", ...(reply || canComment ? [form] : []));
   return root;
 }

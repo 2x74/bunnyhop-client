@@ -3,6 +3,7 @@
 // a copied link.
 
 import { toast as notifyToast, whisper } from "../notify";
+import { app, appCan } from "../platform/app";
 import { publicOrigin } from "../platform/env";
 
 // The site's pages, in the Wavedash build too (its own origin is a per-player Wavedash frame).
@@ -19,6 +20,7 @@ export interface ShareData {
 
 /** Shares or copies `d.url`; resolves with a short message for a toast ("Link copied"), or null if cancelled. */
 export async function share(d: ShareData): Promise<string | null> {
+  if (appCan("share")) return app.share({ url: d.url, title: d.title, text: d.text }), null;
   const native = typeof navigator.share === "function" && matchMedia("(pointer: coarse)").matches;
   if (native) {
     try {

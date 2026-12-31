@@ -11,6 +11,7 @@
 //   await warmPrograms(renderer, root, camera, scene)       compiles `root`'s programs for those (serial without KHR)
 import * as THREE from "three";
 import { isGammaBlend } from "./gamma-blend";
+import { hiddenDraws } from "./hidden-draws";
 
 export interface DrawTargets {
   /** Drawn straight to the canvas. */
@@ -287,6 +288,7 @@ function hiddenDrawBuffer(renderer: THREE.WebGLRenderer): DrawBuffer {
  * made there's nothing queued. Safe to call more than once; any failure is left for the first hidden draw to report.
  */
 export function prepareHiddenDraws(renderer: THREE.WebGLRenderer): void {
+  if (!hiddenDraws.on) return;
   try {
     hiddenDrawBuffer(renderer);
   } catch {
@@ -310,7 +312,7 @@ export async function drawHiddenPrograms(renderer: THREE.WebGLRenderer, root: TH
   // first appears mid-run, the gun viewmodel on a pickup, otherwise builds its backend pipeline in that frame: 167 ms
   // on Metal with its program already linked.)
   const paced = !renderer.extensions.has("KHR_parallel_shader_compile");
-  if (!always && !paced) return;
+  if (!hiddenDraws.on || (!always && !paced)) return;
   const jobs: Promise<void>[] = [];
   const where = drawTargets(scene);
   root.updateMatrixWorld(true);

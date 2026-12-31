@@ -30,7 +30,7 @@
 // them with the CS:S timings below.
 
 import * as THREE from "three";
-import { playerUniforms, solidMaterial, type PlayerUniforms } from "../player/materials";
+import { playerUniforms, heldMaterial, type PlayerUniforms } from "../player/materials";
 import { RobeSleeves } from "./robe-sleeves";
 import { KnifeCharm } from "./charms/knife";
 import { setViewmodelOutfit, setViewmodelSleeve } from "./outfit";
@@ -126,6 +126,12 @@ interface Playing {
   fadeT: number;
 }
 
+/**
+ * The knives whose grips are solved ahead, in idle time (refreshHold). A phone sets its own rotation only (main.ts): a
+ * grip is 50 to 200 ms there, and its idle time is in the middle of a run.
+ */
+export const gripsAhead = { knives: (): readonly KnifeDef[] => KNIVES };
+
 export class Viewmodel {
   readonly scene = new THREE.Scene();
   readonly camera = new THREE.PerspectiveCamera(41, 1, 0.75, 400);
@@ -220,7 +226,7 @@ export class Viewmodel {
     this.W = new Float32Array(n * 12);
     this.S = new Float32Array(n * 12);
     this.skeleton = new DirectSkeleton(n);
-    this.mesh = new THREE.SkinnedMesh(viewmodelGeometry(), solidMaterial(this.uniforms));
+    this.mesh = new THREE.SkinnedMesh(viewmodelGeometry(), heldMaterial(this.uniforms));
     this.mesh.bindMode = THREE.DetachedBindMode;
     this.mesh.bind(this.skeleton, new THREE.Matrix4());
     this.mesh.frustumCulled = false;
@@ -283,7 +289,7 @@ export class Viewmodel {
     this.inspects.setKnife(k, k ? this.knifeHold.state : null);
     // The other knives' grips in these gloves, solved when the browser is idle (cached in knives/hold.ts), so switching
     // knives (the Loadout's hover previews) never solves on the spot.
-    if (glove !== this.prewarmed) prewarmGrips(KNIVES, (this.prewarmed = glove), this.r);
+    if (glove !== this.prewarmed) prewarmGrips(gripsAhead.knives(), (this.prewarmed = glove), this.r);
   }
   private prewarmed: string | null = null;
 
@@ -332,7 +338,7 @@ export class Viewmodel {
    */
   private kept = new Map<string, THREE.ShaderMaterial>();
   private materialFor(look: MaterialLook): THREE.ShaderMaterial {
-    return this.kept.get(JSON.stringify(lookDefines(look))) ?? solidMaterial(this.uniforms, look);
+    return this.kept.get(JSON.stringify(lookDefines(look))) ?? heldMaterial(this.uniforms, look);
   }
 
   /**
@@ -355,7 +361,7 @@ export class Viewmodel {
     const root = new THREE.Group();
     for (const [key, look] of want) {
       let m = this.kept.get(key);
-      if (!m) this.kept.set(key, (m = sameLook(look, this.look) ? (this.mesh.material as THREE.ShaderMaterial) : solidMaterial(this.uniforms, look)));
+      if (!m) this.kept.set(key, (m = sameLook(look, this.look) ? (this.mesh.material as THREE.ShaderMaterial) : heldMaterial(this.uniforms, look)));
       const mesh = new THREE.SkinnedMesh(this.mesh.geometry, m);
       mesh.bindMode = THREE.DetachedBindMode;
       mesh.bind(this.skeleton, new THREE.Matrix4());

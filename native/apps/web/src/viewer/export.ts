@@ -28,7 +28,7 @@ import { exportRenderSize, graphicsPreset, presetConfig, type GraphicsPreset } f
 import { h } from "../ui/dom";
 import { prefs, verticalFov } from "../ui/settings";
 import { CameraRig, directShots, type TraceFn } from "./cameras";
-import { CanvasHud, drawBranding, drawOutroCard, drawTitleCard, type CardInfo } from "./canvas-hud";
+import { CanvasHud, drawBranding, drawOutroCard, drawStyleTag, drawTitleCard, styleTag, type CardInfo } from "./canvas-hud";
 import { canEncodeVideo, encodeOptions, Mp4Muxer, pickVideoCodec, type PickedCodec } from "./mp4";
 import { FrameBlend } from "./frame-blend";
 import type { RunData } from "./player";
@@ -75,6 +75,7 @@ export interface ExportSource {
   exportSpan?(): { n: number; tickrate: number; startTick: number; endTick: number };
 }
 
+import { replayStyle } from "../replay";
 import { RESOLUTIONS, FPS_CHOICES, QUALITIES, CODECS, MOTION_BLUR, SHORTS_PRESET, EDITING_PRESET, CAPTION_LIMIT, INTRO_S, OUTRO_S, normalizeExportOptions, exportBitrate, exportCost, exportSize, exportTimeline, keyframeInterval, motionBlurOf, savedSettings, setMotionBlur, type ExportCam, type ExportCodec, type ExportOptions } from "./export-options";
 export { RESOLUTIONS, FPS_CHOICES, QUALITIES, SHORTS_PRESET } from "./export-options";
 export type { ExportOptions, ExportCam } from "./export-options";
@@ -275,10 +276,13 @@ export async function exportMp4(src: ExportSource, o: ExportOptions, onProgress:
     seeded(() => src.drawViewmodel?.(t, dt, rig));
     g.drawImage(renderer.domElement, 0, 0, w, hgt);
   };
+  // Head to head's panels carry it beside each run's time (h2h-panel.ts).
+  const tag = src.overlay ? null : styleTag(replayStyle(d.replay.header));
   const overlay = (t: number) => {
     if (src.overlay) return src.overlay(g, w, hgt, t, { hud: o.hud, speed: o.speed, keys: o.keys, graph: o.graph, caption: o.caption }, !!o.branding);
     hud.draw(g, d, t, src.deltaAt(t), { hud: o.hud, speed: o.speed, keys: o.keys, graph: o.graph, caption: o.caption, crosshair: !!o.crosshair && rig.firstPerson }, src.speedDiffAt(t));
     if (o.branding) drawBranding(g, w, hgt);
+    if (tag) drawStyleTag(g, w, hgt, tag);
   };
   try {
   renderer.setPixelRatio(1);

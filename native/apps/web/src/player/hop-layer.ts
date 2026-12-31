@@ -160,6 +160,10 @@ varying vec4 vReachA;
 varying vec4 vReachB;
 varying vec2 vAge;
 
+// The floor's reach in direction i, 0-7 (no array constructor: test/shader-arrays.test.ts).
+float reach(int i) {
+  return dot(i < 4 ? vReachA : vReachB, vec4(equal(ivec4(i % 4), ivec4(0, 1, 2, 3))));
+}
 const vec3 HOT = vec3(1.0, 0.96, 0.88);
 
 mat2 rot2(float a) { float c = cos(a), s = sin(a); return mat2(c, s, -s, c); }
@@ -335,9 +339,8 @@ void main() {
     vec2 o = vec2(vQ.z, -vQ.w);
     float f = mod(atan(o.y, o.x) / 0.7853982 + 8.0, 8.0);
     int k = int(floor(f)) % 8;
-    float rr[8] = float[8](vReachA.x, vReachA.y, vReachA.z, vReachA.w, vReachB.x, vReachB.y, vReachB.z, vReachB.w);
     float a0 = float(k) * 0.7853982, a1 = a0 + 0.7853982;
-    vec2 p0 = rr[k] * vec2(cos(a0), sin(a0)), p1 = rr[(k + 1) % 8] * vec2(cos(a1), sin(a1));
+    vec2 p0 = reach(k) * vec2(cos(a0), sin(a0)), p1 = reach((k + 1) % 8) * vec2(cos(a1), sin(a1));
     vec2 e = p1 - p0;
     float inside = (e.x * (o.y - p0.y) - e.y * (o.x - p0.x)) / max(length(e), 1e-4);
     a *= smoothstep(0.0, 0.9, inside);

@@ -18,6 +18,7 @@ import { bindLabel, prefs } from "../ui/settings";
 import { liveMark, nameAttrs, nameMarks } from "../ui/marks";
 import { liveOf } from "../live";
 import { hoverCardFor } from "../ui/hover-card";
+import { TOUCH_PLAY } from "../touch/mode";
 import { hopKeyframes, hopOffKeyframes } from "../notify/spring";
 
 const MAX_LINES = 60;
@@ -80,6 +81,15 @@ export function postLocalLine(text: string, rich?: (string | Node)[]): boolean {
 const HISTORY_KEY = "bunnyhop:chat-history";
 const HISTORY_MAX = 50;
 
+/** What shows the chat in the HUD's place: the phone's panel (phone/chat/index.ts), which takes the log and the form. */
+export interface ChatView {
+  shown(on: boolean): void;
+  /** The chat stays open after this line. */
+  stays(text: string): boolean;
+  /** Answers a typed line itself (true), so it is neither run nor sent. */
+  take(text: string): boolean;
+}
+
 /**
  * Chat log + input, rendered into the HUD's chat element (hud.chatEl). Y opens, Enter sends, Esc closes, Up / Down go
  * through what you sent before (kept for the tab's session, so it survives map changes), Tab completes a command.
@@ -87,7 +97,7 @@ const HISTORY_MAX = 50;
 export class ChatBox {
   readonly lines = h("div.chat-lines", { role: "log", "aria-live": "polite" });
   readonly input: HTMLInputElement;
-  private form: HTMLFormElement;
+  readonly form: HTMLFormElement;
   /** Matching commands under the input while typing one (chat-commands.ts suggestChat). */
   private hint = h("div.chat-hint", { hidden: true });
   /** Which key opens the chat, for new players (chat-key-hint.ts): under the log while the chat is closed. */
@@ -100,6 +110,9 @@ export class ChatBox {
   onClose: () => void = () => {};
   /** Command usages matching what's typed so far ("!s" → ["!setstart", "!spec [player]"]). */
   suggest: (text: string) => string[] = () => [];
+  view: ChatView | null = null;
+  /** After each line added (the phone's unread mark). */
+  onLine: (o: ChatLineOpts) => void = () => {};
 
   constructor(private container: HTMLElement, placeholder = "say…  (Enter to send, Esc to close)") {
     this.input = h("input.chat-input", { type: "text", maxlength: 128, autocomplete: "off", spellcheck: false, "aria-label": "Chat message", placeholder });
@@ -108,12 +121,7 @@ export class ChatBox {
     current = this;
     this.form.addEventListener("submit", (e) => {
       e.preventDefault();
-      const t = this.input.value.trim();
-      this.input.value = "";
-      if (t) this.remember(t);
-      // Closed first: a command's answer (or a restart) lands with the chat already out of the way.
-      this.close();
-      if (t) this.onSend(t);
+      this.submit(this.input.value.trim());
     });
     this.input.addEventListener("keydown", (e) => {
       if (e.key === "Escape") this.close();
@@ -129,7 +137,7 @@ export class ChatBox {
       e.stopPropagation(); // typing is not game input (input.ts also ignores text fields)
     });
     this.input.addEventListener("input", () => this.updateHint());
-    this.input.addEventListener("blur", () => this.close());
+    this.input.addEventListener("blur", () => !this.view && this.close());
     // The cursor is free while the chat is open (free-cursor.ts): scrolling or clicking the log keeps the chat open
     // (a click on the game closes it and resumes, through the blur).
     container.addEventListener("mousedown", (e) => this.isOpen && e.target !== this.input && e.preventDefault());
@@ -137,6 +145,22 @@ export class ChatBox {
 
   get isOpen(): boolean {
     return !this.form.hidden;
+  }
+
+  /** Runs a line as if typed and sent. */
+  submit(t: string): void {
+    this.setValue("");
+    if (t) this.remember(t);
+    if (t && this.view?.take(t)) return;
+    // Closed first: a command's answer (or a restart) lands with the chat already out of the way.
+    if (!t || !this.view?.stays(t)) this.close();
+    if (t) this.onSend(t);
+  }
+
+  /** The log back over the game (a view took it while the chat was open). */
+  home(): void {
+    this.container.prepend(this.lines);
+    this.lines.scrollTop = this.lines.scrollHeight;
   }
 
   /** Shows `text` under the log until the chat is opened; null takes it down. */
@@ -153,6 +177,12 @@ export class ChatBox {
     this.at = this.history.length;
     this.draft = "";
     this.setValue(prefill);
+    if (this.view) {
+      this.view.shown(true);
+      // At once: iOS only brings the keyboard up inside the tap.
+      this.input.focus({ preventScroll: true });
+      return;
+    }
     // After the keydown that opened us, so its character isn't typed.
     requestAnimationFrame(() => this.input.focus({ preventScroll: true }));
   }
@@ -163,6 +193,7 @@ export class ChatBox {
     this.hint.hidden = true;
     this.container.classList.remove("chat-open");
     this.input.blur();
+    this.view?.shown(false);
     this.onClose();
   }
 
@@ -221,6 +252,7 @@ export class ChatBox {
     if (follow) l.scrollTop = l.scrollHeight;
     while (this.lines.childElementCount > MAX_LINES) this.lines.firstElementChild!.remove();
     setTimeout(() => line.classList.add("old"), Math.max(o.ms ?? 0, prefs.get().hud.chat.secs * 1000));
+    this.onLine(o);
   }
 }
 
@@ -270,9 +302,12 @@ export class NumberMenu {
   readonly id = { current: "" };
   /** After the menu closes (a pick, 0, or hide()). */
   onHide: () => void = () => {};
+  /** Draws the menus in place of render(): rows to tap on a phone (phone/chat/menu.ts, set before a menu opens). */
+  static painter: ((menu: NumberMenu, id: string, spec: MenuSpec) => void) | null = null;
 
   constructor(parent: HTMLElement) {
-    parent.append(this.el);
+    // (A phone's thumb layer lies over the HUD: the menu goes over both, or it could not be tapped.)
+    (TOUCH_PLAY ? document.body : parent).append(this.el);
   }
 
   get open(): boolean {
@@ -307,6 +342,7 @@ export class NumberMenu {
 
   private render(): void {
     const s = this.spec!;
+    if (NumberMenu.painter) return NumberMenu.painter(this, this.id.current, s);
     clear(this.el,
       h("div.mm-title", null, s.title),
       s.head ?? null,

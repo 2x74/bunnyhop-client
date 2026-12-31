@@ -11,7 +11,7 @@ import { resolveVisualProfile } from "./profiles";
 import { projectSun } from "./sun";
 import { particleRandom } from "../map-effects/smoke";
 import { OpaqueDepthScene } from "./depth-scene";
-import { setMaterialDetail, setMaterialShowcase } from "../material-detail";
+import { needMaterialDetail, setMaterialDetail, setMaterialShowcase } from "../material-detail";
 import { VolumetricScatteringPass } from "./volumetric-scattering";
 import { TemporalAccumulationPass, createSpatialAAPass } from "./cinematic-sampling";
 import { LocalLights, LOCAL_LIGHT_DECLARATIONS } from "./local-lights";
@@ -129,7 +129,7 @@ export class ComposerPipeline {
     this.options = { ...options };
     if (!options.dynamicShadows && !(this.getProfile().skyFill??0)) { this.shadows?.dispose(); this.shadows = null; }
     const config = presetConfig(options);
-    if (!config.postprocessing || !this.supported) this.releaseEffects();
+    if (!config.postprocessing || !this.supported) this.releaseEffects(); else needMaterialDetail();
     this.applyAppearance();if(!options.tracedGI)this.updateHybridStatus();
   }
   private applyAppearance():void{const options=this.options,config=presetConfig(options);

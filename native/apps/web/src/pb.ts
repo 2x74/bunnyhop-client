@@ -1,4 +1,5 @@
 import { api, type User } from "./api";
+import type { Medal } from "./medals";
 
 // Personal bests: account-scoped verified snapshots plus device-only attempts and legacy guest records.
 // Replay bodies stay in IndexedDB and are recovered from the server only when requested.
@@ -38,6 +39,8 @@ export interface ServerPB extends PersonalBest {
   /** Its place and the players on the board when it was last scored (null: a map that gives no points; absent: an older API). */
   rank?: number | null;
   players?: number | null;
+  /** The map medal the account holds there (medals.ts; absent: none, or an older API). */
+  medal?: Medal;
 }
 
 let account: string | null = null;
@@ -103,6 +106,12 @@ export function getPB(map: string, style: string, track = 0): PersonalBest | nul
 export function placeOf(map: string, style: string, track = 0): { rank: number; players: number | null } | null {
   const pb = getPB(map, style, track) as ServerPB | null;
   return pb?.runId && pb.rank ? { rank: pb.rank, players: pb.players ?? null } : null;
+}
+
+/** The map medal the account holds, as the server said it (map-medals.ts myMedal adds this device's own times). */
+export function accountMedal(map: string, style: string): Medal | null {
+  const pb = server.get(pbKey(map, style));
+  return pb?.medal && compatible(pb) ? pb.medal : null;
 }
 
 /** Your verified times, one per board, newest first (the challenge dialog picks from them). */

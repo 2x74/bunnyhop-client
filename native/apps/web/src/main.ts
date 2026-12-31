@@ -17,7 +17,7 @@ import { stalls } from "./stall-log";
 import { noteError, openFeedback, setGameInfo } from "./feedback/state";
 import { GlLoss } from "./gl-loss";
 import { glLossNotice } from "./ui/gl-loss-notice";
-import { gpuInfo } from "./gpu-info";
+import { gpuInfo, gpuLabel, useGameContext } from "./gpu-info";
 import { softwareGpuText } from "./gpu-help";
 import { WebGLUnavailable } from "./start-error";
 import * as THREE from "three";
@@ -35,28 +35,44 @@ import { takeLocalPop } from "./ui/nav";
 import { loadFlags } from "./ui/country-flag";
 import { stopMenuWork } from "./ui/menu-work";
 import { attackReport, restartPoint, Core, DEFAULT_SETTINGS, EVENT_ANGLES_CHANGED, EVENT_ATTACK, EVENT_JUMPED, EVENT_TELEPORTED, traceRay, weaponReport, type PlayerState, type RestartPoint } from "./core";
+import { PHONE_STYLE, TOUCH_PLAY } from "./touch/mode";
+import { readMedals } from "./map-medals";
+import { lightModels, notePhoneLoss, startLightModels } from "./graphics/light-models";
+import { settled } from "./touch/settle";
+import { hiddenDraws } from "./graphics/hidden-draws";
+import { smallPrograms } from "./graphics/small-programs";
+import { installTouchLock } from "./touch/lock";
+import { closeOnTop, PhoneBack } from "./touch/back";
+import { hapticLand } from "./touch/haptics";
+import { TouchControls } from "./touch/controls";
 import { hasRawUpdate, IN_FORWARD, Input, isTextField, type UserCmd } from "./input";
 import { ExperimentWeapons, LiveInputCapture, InputExperimentCapture, experimentRejection, localInputExperimentAllowed, pumpInputExperiment } from "./input-experiment";
 import type { SampledInput, SamplerSource } from "./input-sampler";
 import { InputDebug, summary as inputSummary } from "./input-debug";
 import { initInputCheck, openInputCheck } from "./input-check/screen";
 import { setLivePlay } from "./live-play";
-import { allowLeave, attemptInProgress, initPlayLock, modalOpen, resumePlay, setPlayAttempt, setRunGuard, showStartPrompt } from "./play-lock";
+import { takeStart } from "./phone/start";
+import { dropDaily, takeDailyNote } from "./phone/no-daily";
+import { allowLeave, attemptInProgress, fullscreenOnTap, initPlayLock, modalOpen, resumePlay, setPlayAttempt, setPanelClose, setRunGuard, showStartPrompt } from "./play-lock";
 import { benchWhileHome, isBenchMenuPage, setBenchLeave, takeBenchParam } from "./bench/runner";
 import { webBenchRunner, type WebBenchRunner } from "./bench/web-runner";
 import { describeHere } from "./bench/env";
 import { initConsole, runBoundCommand, setConsoleHooks } from "./console/view";
 import { jumpHoldRefusal } from "./jump-toggle";
+import { pushedFov } from "./hud/push";
 import { ShowPos, type ShowPosState } from "./hud/showpos";
 import { buildWorld, type WorldView } from "./render";
 import { setMapVolumes, volumesOf } from "./player/map-volumes";
 import { debugHookOptIn, RunSession } from "./session";
-import { fetchMapIndex, goToMainMenu, initMenu, openMap, revealGame, showError, showHome, showLoading, showOpening, showReady } from "./menu";
+import { fetchMapIndex, goToMainMenu, initMenu, menuBack, openMap, revealGame, showError, showHome, showLoading, showOpening, showReady } from "./menu";
 import { bindLabel, gameView, graphicsPreset, keyLabel, PRECIPITATION_DENSITY, prefs, verticalFov } from "./ui/settings";
 import { applyPalette } from "./palette";
 import { setUiHidden, uiHidden } from "./ui/hide-ui";
-import { isSegmented, isStyleId, styleDef, styleLabel, styleSettings, type StyleId } from "./styles";
+import { isSegmented, isStyleId, styleDef, styleLabel, styleSettings, styleSpeed, type StyleId } from "./styles";
 import { registerTimescaleCommand, runTicks, Timescale, timescaleBlocked, type TimescaleContext } from "./practice-mode/timescale";
+import { TasTools } from "./tas/tools";
+import { registerTasCommands } from "./tas/commands";
+import { STRAFER_MODES, STRAFER_NAMES } from "./tas/modes";
 import { turnBindsAllowed } from "./turn-binds";
 import { nullBindsAllowed } from "./null-binds";
 import { wReleaseAllowed, type WReleaseContext } from "./w-release";
@@ -67,7 +83,7 @@ import { startQueueMode } from "./queue-mode";
 import { GAUNTLET_STYLE } from "./gauntlet/state";
 import { startDailyMode } from "./daily/mode";
 import { dailyNow, dailyStyle, isDay } from "./daily/state";
-import { selectedStyle, setSelectedStyle } from "./ui/style-picker";
+import { onStyleChange, selectedStyle, setSelectedStyle } from "./ui/style-picker";
 import { afterPaint, fmtBytes } from "./ui/dom";
 import { countJump, hasFinishedAMap, recordMapPlayed } from "./ui/stats";
 import { startFirstPlay } from "./first-play";
@@ -86,13 +102,17 @@ import { watchFromUrl } from "./gauntlet/watch";
 import { preloadedViewerRequest, onViewerRequest, openReplayViewer, takePending, viewerTargetFromUrl, type ViewerRequest } from "./viewer/request";
 import { ThirdPerson } from "./viewer/thirdperson";
 import { Freecam, freecamSample, freecamUnavailable } from "./freecam";
-import { Viewmodel } from "./viewmodel/viewmodel";
+import { gripsAhead, Viewmodel } from "./viewmodel/viewmodel";
+import { knifeById } from "./viewmodel/knives/index";
+import { carrot } from "./viewmodel/knives/carrot";
+import type { KnifeDef } from "./viewmodel/knives/types";
+import { gloveStyle, type GloveStyleId } from "./loadout";
 import { WeaponPresenter } from "./viewmodel/weapons";
 import { GunPresenter } from "./viewmodel/guns/presenter";
 import { EyeFeel } from "./viewmodel/eye-feel";
 import { HitEffects } from "./effects";
 import { scheduleImpactSurfaces } from "./audio/impacts";
-import { isWeaponAction, type BindAction } from "./binds";
+import { isTasAction, isWeaponAction, type BindAction } from "./binds";
 import "./viewmodel/settings"; // Settings -> Viewmodel
 import "./ui/account-settings"; // Settings -> Account (name, sign-in, replay the intro)
 import { initCustomCss } from "./custom-css";
@@ -103,7 +123,10 @@ import { buildSurfaces } from "./audio/surfaces";
 import { registerAudioSettings } from "./audio/settings-section";
 import { TUTORIAL_MAP } from "./tutorial/data";
 import { fetchBytes, withTimeout } from "./content/fetch";
+import { keepsContent } from "./content/client-cache";
 import { bspUrl, indexSha, mapParam } from "./content/map-url";
+import { initOffline } from "./offline/shell";
+import { mapKept, startKeeping } from "./offline/maps";
 import { MapFile } from "./content/map-file";
 import { BIG_MAP_NOTICE, bigForDevice } from "./low-memory";
 import { collisionLostActions, contentLoading, loadErrorActions, playingWithoutCollision, playingWithoutTextures } from "./content/load-screen";
@@ -113,9 +136,12 @@ import { CONFIRM_MS, LeaveHold } from "./leave-confirm";
 import { SoloChat } from "./solo-chat";
 import { chatGame } from "./chat-game";
 import { copyRunStart, setCopyStartHandler } from "./copy-start-request";
-import { listenForErrors } from "./client-errors";
+import { dropKeylessEvents } from "./browser-keys";
+import { listenForErrors, reportFault } from "./client-errors";
 import { NAME_LOCAL_KEY } from "./ui/account-name";
 import { initChunkRecovery, initUpdateCheck, setUpdateBusy } from "./update";
+import { app, appLimit, IN_APP } from "./platform/app";
+import { initAppSignIn } from "./platform/app-signin";
 import { WAVEDASH } from "./platform/env";
 import { initPlatform } from "./platform/hooks";
 import { initMouseProfileSync } from "./mouse-profile";
@@ -138,14 +164,16 @@ import { hopFxOf } from "./player/hop-fx";
 import { setCosmeticsTier, tierOf } from "./viewmodel/finishes/detail";
 import { lookTierOf, setPlayerLookTier } from "./player/look-tier";
 import { PotatoHint } from "./potato-hint";
+import { phonePicture, startPhonePicture } from "./touch/phone-picture";
 import { CanvasVideoGrade } from "./video-grade";
 import { mapLook, setLookMapNow } from "./map-look";
 import { initLookMenu, registerLookCommands } from "./look-menu";
 import { initTriggerOverlay, triggerOverlayFrame } from "./triggers";
 import { hideLanding, initLanding, landingFrame } from "./landing";
 import { FrameLoop, GpuFence } from "./frame-loop";
+import { GpuQueue } from "./gpu-queue";
 import { gpuLatency } from "./gpu-latency";
-import { autoTuneGraphics } from "./gfx-auto";
+import { autoTuneGraphics, easeGraphics } from "./gfx-auto";
 import { toast, whisper } from "./notify";
 import { clearPaint, initPaint, paintFrame, paintVisible, registerPaint, requestPaint } from "./paint";
 import { registerMovementStats } from "./movement-stats";
@@ -153,6 +181,7 @@ import { openLastJump } from "./movement-stats/share";
 import { clearMeasure, initMeasure, measureFrame, measureVisible, registerMeasure, requestMeasure } from "./measure";
 
 setStartErrorScreen(showError); // whatever throws from here on is said (start.ts)
+dropKeylessEvents(window); // (before anything below listens for keys)
 const canvas = document.getElementById("game") as HTMLCanvasElement;
 const canvasVideoGrade = new CanvasVideoGrade();
 // Sounds + music: preloads now, starts on the first click / key press (autoplay rules). Never touches the sim.
@@ -178,6 +207,8 @@ listenForErrors({
   },
 });
 const params = appLocation().searchParams;
+// A phone has no Daily Challenge for now (phone/no-daily.ts): its links open the map alone, and a line says so below.
+if (TOUCH_PLAY) dropDaily(params);
 // A link with an empty ?map= names no map: the rest of the page reads it as absent (mapParam).
 if (params.has("map") && !mapParam(params)) {
   params.delete("map");
@@ -190,7 +221,9 @@ if (params.has("map") && !mapParam(params)) {
 initPageCache({ busy: exitHeld });
 
 // A software renderer (no GPU) seen for the first time: Lowest graphics before the context is made (gfx-auto.ts).
-const gfxAuto = autoTuneGraphics();
+// A phone has its own first settings, and keeps its picture to its speed (touch/phone-picture.ts).
+if (TOUCH_PLAY) startPhonePicture();
+const gfxAuto = TOUCH_PLAY ? { software: false, tuned: false } : autoTuneGraphics();
 // Antialiasing (Settings → Graphics) applies from the next page load: a context can't change it. So does the low-latency
 // canvas: a desynchronized context, so frames past the refresh rate reach the screen (frame-loop.ts). Its context is made here (three.js has no option for it) with three's own attributes, alpha
 // off as three renders it anyway.
@@ -221,10 +254,31 @@ function lowLatencyContext(): WebGL2RenderingContext | undefined {
   return canvas.getContext("webgl2", attrs) ?? undefined;
 }
 const gpuFence = new GpuFence(renderer.getContext());
+const gpuQueue = new GpuQueue(renderer.getContext());
 gpuLatency.use(renderer.getContext());
+useGameContext(renderer.getContext());
 gpuInfo(); // read while there is a context: a report sent after a loss still names the card
+if (TOUCH_PLAY) (hiddenDraws.on = false), startLightModels(gpuInfo()?.renderer ?? "");
+if (TOUCH_PLAY) {
+  // A phone's driver takes 0.3 to 10 s over a program. So: smaller ones, and nothing in a frame waits for one (the
+  // renderer leaves out what isn't ready yet: patches/three).
+  smallPrograms.on = true;
+  Object.assign(renderer.debug, { skipUnready: true });
+  gripsAhead.knives = () => poolPicks().flatMap((l) => knifeById(l.knife) ?? []);
+}
+/** The canvas's sizes so far, for the report of a lost picture. */
+const sized = { n: 0, at: 0 };
 // The graphics driver restarting mid-game (gl-loss.ts): paused, and said, until there is a picture again.
-const glLoss = new GlLoss(canvas, { ...glLossNotice(), note: noteError, pause: () => void (document.pointerLockElement && document.exitPointerLock()) });
+const lossNotice = glLossNotice();
+/** A phone's own settings go down a step with each loss, once nothing is being drawn or everything is drawn anew. */
+let ease: (() => void) | null = null;
+let wasLight = false;
+const glLoss = new GlLoss(canvas, { ...lossNotice, lost: () => {
+  if (!TOUCH_PLAY) return;
+  const again = (wasLight = lightModels.on);
+  ease = () => ((ease = null), phonePicture.lost(again) || easeGraphics(again));
+  notePhoneLoss();
+}, stuck: () => (ease?.(), lossNotice.stuck()), restored: () => (ease?.(), lossNotice.restored()), note: (text) => (noteError(text), text.includes("lost") && reportFault(`WebGL context lost on ${gpuLabel(gpuInfo()?.renderer ?? "")}${wasLight ? " light" : ""} after ${stalls.latestAges()}, ${canvas.width}x${canvas.height} sized ${sized.n} times, last ${((performance.now() - sized.at) / 1000).toFixed(1)}s ago`)), pause: () => void (document.pointerLockElement && document.exitPointerLock()) });
 // Unlock cards draw their little 3D models with it (notify/item3d.ts): no second context.
 setSharedRenderer(renderer);
 const scene = new THREE.Scene();
@@ -252,8 +306,13 @@ function resize() {
   viewHeightCache = -1;
   const p = prefs.get();
   const v = gameView(p.graphics, innerWidth, innerHeight);
-  renderer.setPixelRatio(1);
-  renderer.setSize(v.bufW, v.bufH, false);
+  // (Setting a canvas's size makes its buffers anew, the same size too: on a phone every bar that slides away asks.)
+  if (!TOUCH_PLAY || canvas.width !== v.bufW || canvas.height !== v.bufH) {
+    renderer.setPixelRatio(1);
+    renderer.setSize(v.bufW, v.bufH, false);
+    sized.n++;
+    sized.at = performance.now();
+  }
   renderPixelRatio = v.bufH / Math.max(1, v.cssH);
   canvas.style.setProperty("--game-w", `${v.cssW}px`);
   canvas.style.setProperty("--game-h", `${v.cssH}px`);
@@ -264,7 +323,12 @@ function resize() {
   camera.fov = verticalFov(p.fov);
   camera.updateProjectionMatrix();
 }
-addEventListener("resize", resize);
+if (TOUCH_PLAY) {
+  // A phone being turned: once, at its new size. (The page's own box too: iOS can change it after the last resize.)
+  const turned = settled(resize);
+  addEventListener("resize", turned);
+  new ResizeObserver(turned).observe(document.body);
+} else addEventListener("resize", resize);
 
 function applyAnisotropy(root: THREE.Object3D, n: number) {
   const v = Math.max(1, Math.min(n, maxAniso));
@@ -281,7 +345,10 @@ function applyAnisotropy(root: THREE.Object3D, n: number) {
   });
 }
 
+// Phones have no pointer lock: the touch controls stand in for it (before anything asks for it).
+if (TOUCH_PLAY) installTouchLock();
 const input = new Input(canvas);
+const touch = TOUCH_PLAY ? new TouchControls(input) : null;
 // Input diagnostics overlay (Settings → Mouse & view → Show input stats, or ?inputdebug=1 for this page load).
 const inputDebug = new InputDebug(input);
 const inputDebugParam = params.get("inputdebug") === "1";
@@ -316,7 +383,7 @@ prefs.watch((p) => {
   input.settings.verticalSensitivity = p.verticalSensitivity;
   input.settings.m_yaw = p.mYaw;
   input.settings.m_pitch = p.invertY ? -p.mPitch : p.mPitch; // (a negative m_pitch inverts, as in CS:S)
-  input.rawInput = p.rawInput;
+  input.rawInput = p.rawInput && !touch;
   input.rawUpdates = p.graphics.uncapped; // from the next lock (frame-loop.ts)
   input.filter.enabled = p.spikeFilter;
   input.timed = p.timedInput;
@@ -348,6 +415,11 @@ prefs.watch((p) => {
 let viewer: ReplayViewer | null = null;
 // Pointer lock + fullscreen / keyboard lock + Esc pause / resume + the Ctrl+W leave guard (play-lock.ts).
 initPlayLock(input);
+if (touch) fullscreenOnTap();
+const phoneBack = touch ? new PhoneBack({ closePanel: () => touch.closePanel(), menuBack, playing: () => input.locked, pause: () => document.exitPointerLock() }) : null;
+if (touch) setPanelClose(() => touch.closePanel());
+if (IN_APP) (globalThis as { bunnyhopBack?: () => boolean }).bunnyhopBack = () => closeOnTop();
+document.addEventListener("pointerlockchange", () => input.locked && phoneBack?.arm());
 // The console (console/): ` anywhere on the page; the game hooks come once a map runs (setConsoleHooks below).
 initConsole();
 setConsoleHooks({
@@ -369,6 +441,9 @@ initMenu({
 if (!WAVEDASH) initUpdateCheck();
 // Settings kept with the account; the Wavedash build's SDK, stats and outside links (platform/hooks.ts).
 initPlatform();
+initAppSignIn();
+initOffline();
+app.ready();
 if (gfxAuto.software) {
   const t = softwareGpuText(gfxAuto.tuned);
   toast(t.text, { key: "software-gl", ms: 16_000, action: { label: "How", run: () => toast(t.how, { key: "software-gl-how", ms: 14_000 }) } });
@@ -392,7 +467,7 @@ registerSocialCommands();
 void deviceIdSettled();
 // Map picked from the main menu is a pushState; going Back returns to the menu. (Unless the menu went Back itself from
 // a profile it opened: then the screen under it is still there, ui/nav.ts claimNextPop.)
-addEventListener("popstate", () => takeLocalPop() || location.reload());
+addEventListener("popstate", () => takeLocalPop() || phoneBack?.take() || location.reload());
 
 // Downloads time out and retry (content/fetch.ts): a stalled request shows an error with Retry instead of loading forever.
 const wasmBytesP = coreWasm(); // (a failure is reported by the map load that awaits it)
@@ -419,7 +494,8 @@ async function downloadMap(name: string, onProgress: (got: number, total: number
   if (sha) onSha?.(sha);
   try {
     return await fetchBytes(bspUrl(name, sha), {
-      cacheSha256: nativeClient() ? sha ?? undefined : undefined,
+      // (On a phone only the map that is opened is kept, not the menu's background.)
+      cacheSha256: nativeClient() || (onSha && keepsContent()) ? sha ?? undefined : undefined,
       attempts: 4,
       // A connection that stops sending is dropped after 8 s and the download continues where it stopped.
       resume: !!sha,
@@ -602,7 +678,8 @@ const styleParam = params.get("style");
 // The Daily Challenge's entry (?daily=<day>, daily/mode.ts): the day's style (Normal unless the link names the day's
 // own, ?style=), and only for this session.
 // (Read from the address as it is now: picking the daily on the home screen sets it without a page load.)
-const dailyParam = appLocation().searchParams.get("daily");
+// (Not on a phone, where a daily picked in a menu is dropped as one in a link is: phone/no-daily.ts.)
+const dailyParam = TOUCH_PLAY && dropDaily() ? null : appLocation().searchParams.get("daily");
 // The Daily room's Join and its own map change carry the day too (?server=<id>&daily=<day>, net/daily-room.ts): the
 // page plays the day's style there as well. Its links may not name the style, so it is read from GET /daily (the same
 // answer daily/mode.ts asks for next, so no extra request), else the link's.
@@ -612,7 +689,8 @@ if (isStyleId(styleParam) && !gauntletStart && !dailyEntry) setSelectedStyle(sty
 const dayStyle = dailyRoom ? await withTimeout(dailyNow().then((v) => (v.enabled ? v.today.style : null), () => null), 1500, null) : null;
 // (Gauntlets are Normal only, a daily is its day's style: this session runs it without changing the style you picked
 // for other maps.)
-const style = gauntletStart ? (GAUNTLET_STYLE as StyleId) : dailyEntry ? dailyStyle(dayStyle ?? appLocation().searchParams.get("style")) : selectedStyle();
+// A phone plays Mobile there too, so its run goes to the Mobile board and not to the day's or the gauntlet's.
+const style = TOUCH_PLAY ? PHONE_STYLE : gauntletStart ? (GAUNTLET_STYLE as StyleId) : dailyEntry ? dailyStyle(dayStyle ?? appLocation().searchParams.get("style")) : selectedStyle();
 saveItem("bunnyhop:last-map", mapName); // (a full storage must not stop the map)
 lookMap = mapName;
 setLookMapNow(mapName);
@@ -626,20 +704,28 @@ const loading = showLoading(mapName);
 const loadStart = performance.now();
 const firstPlay = viewerStart || replayMap ? null : startFirstPlay({ map: mapName, tutorial: mapName === TUTORIAL_MAP, room: !!params.get("server"), tick: DEFAULT_SETTINGS.tickInterval, lessons: mapName === TUTORIAL_MAP ? () => Object.keys(tutorialProgress().lessons).length : undefined }, hasFinishedAMap());
 // Never finished a map: after a while stuck here, one line points to the tutorial and other maps (ui/stuck-hint.ts).
-const stuckHint = !hasFinishedAMap() && mapName !== TUTORIAL_MAP && !params.get("server") && !viewerStart && !replayMap ? new StuckHint() : null;
+const stuckHint = !touch && !hasFinishedAMap() && mapName !== TUTORIAL_MAP && !params.get("server") && !viewerStart && !replayMap ? new StuckHint() : null;
 // A new player hopping in place holding W (standing-jump-hint.ts): one line, until their first finish. The same gate as
 // the Stuck line (never finished a map, solo, not the tutorial).
 const standingJumpHint = stuckHint ? StandingJumpHint.start() : null;
 // A lock that asked for raw input came back with the OS's acceleration: said once in this browser (lock-path.ts).
 input.onOsAccel = () => void (sayOsAccelOnce() && session.hud.toast(OS_ACCEL_LINE, 9000));
 await loading.stage("Downloading map", 0);
+// A phone builds your bunny and your hands in the worker while the map downloads: on the page they were two tasks of 1.5 s
+// each on a slow one, after the download.
+const dressing = TOUCH_PLAY ? import("./player/bunny/prebuild").then((pre) => {
+  const l = getHeldLoadout(), hands: [KnifeDef, GloveStyleId][] = [[carrot, "knit"], [knifeById(l.knife) ?? carrot, gloveStyle(l.glove).style]];
+  return { body: pre.prebuildBunny(getOutfit(), l), hands: pre.prebuildViewmodels(hands) };
+}).catch(() => null) : null;
 // A big map on a low-memory device (low-memory.ts): said before it downloads.
 void withTimeout(fetchMapIndex(), 1500, []).then((maps) => {
   const size = maps.find((m) => m.name === mapName)?.size;
   if (size && bigForDevice(size)) loading.notice(BIG_MAP_NOTICE);
 });
 // Map detail (the server's zones for this build) doesn't wait for the map: asked now, used in "Preparing run".
-const mapDetail = api.available() ? api.mapDetail(mapName).catch(() => null) : null;
+const mapDetail = api.available() ? api.mapDetail(mapName, style).catch(() => null) : null;
+// (It brings the medal times of the style you start in; one picked later reads its own.)
+onStyleChange((id) => readMedals(mapName, id));
 
 let core: Core;
 /** The map's BSP: its bytes for the load, then a Blob for the page's later readers (content/map-file.ts). */
@@ -669,8 +755,9 @@ try {
     },
     (attempt, why) => void loading.stage("Downloading map", null, /resuming/.test(why) ? `${why}…` : `${why}: retrying (${attempt}/4)…`),
     mapName === replayMap ? replayBuild : null,
-    (sha) => (contentEarly = prefetchMapContent(sha, playingWithoutTextures())),
+    (sha) => (startKeeping(mapName, sha), (contentEarly = prefetchMapContent(sha, playingWithoutTextures()))),
   );
+  if (cached && TOUCH_PLAY) startKeeping(mapName, await sha256Hex(bsp as Uint8Array<ArrayBuffer>), bsp);
   mapFile = new MapFile(bsp);
   await loading.stage("Starting engine", 0.72, fmtBytes(bsp.length));
   const bspSha = sha256Hex(bsp as Uint8Array<ArrayBuffer>);
@@ -685,6 +772,7 @@ try {
   content = contentLoading(loading, 0.82, 0.92);
   mapSha256 = await bspSha;
   world = await buildWorld(core, renderer, { bsp, mapSha256, content: { ...content.options, early: contentEarly } });
+  await dressing?.then((d) => d?.body);
   propsLost = mapContentStatus()?.collisionLost ?? 0;
   if (propsLost && !playingWithoutCollision())
     throw Object.assign(new Error(`${propsLost} prop model${propsLost === 1 ? "" : "s"} without collision`), { download: "collision" });
@@ -755,7 +843,7 @@ function applyTeleportAngles(s: PlayerState, kind = YAW_SET_SPAWN) {
 }
 applyTeleportAngles(curr);
 // Dev hook for automated visual checks (pointer lock can't engage in automation).
-if (import.meta.env.DEV) Object.assign(window, { bunnyhop: { input, core, camera, scene, renderer, graphicsPipeline, world: w } });
+if (import.meta.env.DEV) Object.assign(window, { bunnyhop: { input, core, camera, scene, renderer, graphicsPipeline, world: w, gpuQueue } });
 // Dev hook: voice chat's surfaces without a room (voice/mock.ts).
 if (import.meta.env.DEV)
   Object.assign(window, {
@@ -770,6 +858,7 @@ if (import.meta.env.DEV)
 function restart(track?: number, at?: RestartPoint | null, canonical = false) {
   setFreecam(false); // R / B / M, a style switch, spectating: back in your eyes, keys released
   input.setJumpToggle(false); // Hold jump (toggle) ends with the attempt (style and map changes restart too)
+  touch?.restarted();
   liveCapture.stop(); // a core/world reset ends this independently reproducible segment
   if (liveCapture.status.stopping) liveCapture.fail("Restart during command application requires a new capture");
   const view = run!.resetCore(track, at ?? null, canonical);
@@ -783,6 +872,7 @@ function restart(track?: number, at?: RestartPoint | null, canonical = false) {
   // A new attempt is a practice run only if it starts in third person (or practice mode is on: session.ts).
   run!.practice = thirdPerson.active;
   practice?.onRestart();
+  tasTools?.restarted();
   thirdPerson.snap();
   eyeFeel.reset();
   stairs.reset();
@@ -836,6 +926,8 @@ const eyeFeel = new EyeFeel();
 const stairs = new StairCamera();
 // Practice mode (practice-mode/): noclip, checkpoints, +left / +right. Solo and in rooms, not on the tutorial.
 let practice: Practice | null = null;
+// The TAS style's clock (tas/tools.ts): pause, step, rewind, speed. It does nothing in any other style.
+let tasTools: TasTools | null = null;
 /** The zone editor (Z) is a dev tool: the dev server, or ?debug=1 / the debug opt-in. Players have no key for it. */
 const zoneEditorAllowed = import.meta.env.DEV || debugHookOptIn();
 
@@ -843,6 +935,7 @@ const zoneEditorAllowed = import.meta.env.DEV || debugHookOptIn();
 await loading.stage("Preparing run", 0.94, "zones, PB ghost");
 await afterPaint();
 let mapLoaded!: () => void;
+await dressing?.then((d) => d?.hands);
 run = await RunSession.create({
   core, scene, canvas, input, map: mapName, bsp: mapFile!, mapSha256, mapDetail, wasmBytes, style, renderer,
   physicsStart: new Promise<void>((done) => (mapLoaded = done)),
@@ -937,15 +1030,49 @@ practice = new Practice({
     playerAudio.reset();
     arms.reset(curr);
     gunView.reset(weaponReport(core));
+    tasTools?.loaded();
   },
   // Practice keys where practice doesn't work: the tutorial's own keys (X shows the demo); the dev zone editor's Z
   // while practice mode is off.
   fallthrough: (code) => !!tutorial?.onKey(code) || (zoneEditorAllowed && code === "KeyZ" && session.onKey(code)),
   menu: practiceMenuView(),
-  timescaleMenu: () => timescaleBlocked(timescaleContext()) ? null : { get value() { return timescale.value; }, set: (v) => void timescale.set(v, timescaleContext()) },
+  // (The menu is drawn again right after a style pick, before a frame has run at the new style's speed.)
+  timescaleMenu: () => timescaleBlocked(timescaleContext()) ? null : { get value() { return timescale.frame(timescaleContext()); }, set: (v) => void timescale.set(v, timescaleContext()) },
 });
 const practiceMode = practice;
 if (import.meta.env.DEV) Object.assign(window, { __practice: practice });
+const tas = tasTools = new TasTools({
+  tick: (at) => tick(at),
+  range: () => (practiceMode.noclipping ? null : session.tasRange()),
+  rewind: (n) => session.tasRewind(n),
+  rewound: () => {
+    session.tasRewound();
+    input.resetSampler(performance.now(), "tas-rewind");
+    playerAudio.reset();
+    arms.reset(curr);
+    gunView.reset(weaponReport(core));
+  },
+  show: (a, b, view) => {
+    prev = a;
+    curr = b;
+    stairs.reset();
+    if (!view) return;
+    input.setYaw(view.yaw, YAW_SET_TELEPORT);
+    input.pitch = view.pitch;
+  },
+  held: (a) => input.actionHeld(a),
+  others: (rate) => {
+    if (!mp) return;
+    session.timescale = 1; // (a sample for 10 ms of real time)
+    const gun = weaponReport(core);
+    const velocity = curr.velocity.map((v) => v * rate) as typeof curr.velocity;
+    mp.afterTick({ ...curr, velocity }, { yaw: input.yaw, pitch: input.pitch, forwardmove: 0, sidemove: 0, buttons: 0 }, 0, gun ? gun.active : null, gun?.silencer ?? false);
+  },
+  finished: () => session.timer.status === "finished" && !!session.lastRun,
+  watchLast: () => session.watchLast(),
+  say: (line) => session.hud.toast(line, 2500, "tas"),
+}, DEFAULT_SETTINGS.tickInterval * 1000);
+if (import.meta.env.DEV) Object.assign(window, { __tas: tas });
 // Gauntlet mode: the tag on this map's runs, the HUD line, pings, the next map's prefetch and the split flow.
 if (gauntletStart) startGauntletMode(gauntletStart, session);
 // The Daily Challenge: the day's line in the HUD on the day's map, and the day place under a counted run's result.
@@ -954,8 +1081,10 @@ else if (mapName !== TUTORIAL_MAP && !viewerStart && !replayMap) startDailyMode(
 startQueueMode({ session, map: mapName, arrived: queued, gauntlet: !!gauntletStart });
 // The result's Enter: the next map (next-map-mode.ts).
 if (mapName !== TUTORIAL_MAP && !viewerStart && !replayMap) startNextMapMode({ session, map: mapName, gauntlet: !!gauntletStart, bound: (code) => input.isBound(code) });
+// On a phone the result has two buttons under the thumbs: Again and the next map (phone/finish.ts).
+if (touch && !viewerStart && !replayMap) void import("./phone/finish").then((m) => m.startPhoneFinish({ session, map: mapName, restart: () => restart() }));
 // Tutorial mode on the tutorial map: lessons, strafe guide, demos (tutorial/mode.ts, loaded on demand).
-const tutorial = mapName === TUTORIAL_MAP ? await (await import("./tutorial/mode")).startTutorialMode({ session, core, input, scene, bsp: mapFile!, wasmBytes, renderer, camera, restart }) : null;
+const tutorial = mapName === TUTORIAL_MAP ? await (await import("./tutorial/mode")).startTutorialMode({ session, core, input, scene, bsp: mapFile!, wasmBytes, renderer, camera, touch, restart }) : null;
 if (import.meta.env.DEV && tutorial) Object.assign(window, { __tutorial: tutorial });
 // The rest of the scene (your own bunny, zones, floor guns) joins the world's programs (warmed at build, so skipped
 // here), so no part of the map, its water or its HDR target compiles a program inside a frame. A slow driver gets 10 s;
@@ -977,7 +1106,7 @@ const hopWarmSteps: HopWarmSteps = {
   warm: (mesh) => warmPrograms(renderer, mesh, camera, scene),
   draw: (mesh) => drawHiddenPrograms(renderer, mesh, camera, scene, true),
 };
-const hopWanted = () => hopLayerWanted(prefs.get().showHopFx, hopFxOf(getHeldLoadout().hop));
+const hopWanted = () => !lightModels.on && hopLayerWanted(prefs.get().showHopFx, hopFxOf(getHeldLoadout().hop));
 const hopWarmStart = performance.now();
 const hopWarm = prewarmHopLayer(scene, hopWanted(), hopWarmSteps)
   ?.then(() => console.info(`hop layer ready in ${Math.round(performance.now() - hopWarmStart)} ms`))
@@ -985,17 +1114,27 @@ const hopWarm = prewarmHopLayer(scene, hopWanted(), hopWarmSteps)
 // (Its own warm-up compiles it: the scene's below leaves it out.)
 const hopLayerMesh = hopLayerOf(scene)?.mesh;
 if (hopLayerMesh) worldWarmed.add(hopLayerMesh);
+// Phones compile one program after the other, slowly: what every run shows comes first (your hands, a ghost), your own
+// body in third person only once it is on (it is left out of its first frames then), and Ready waits longer, as a program
+// that isn't done by then is a hole in the picture.
+const phoneWarm: Promise<unknown>[] = [];
+if (touch) {
+  if (!thirdPerson.active) thirdPerson.shadowRoot.traverse((o) => void worldWarmed.add(o));
+  phoneWarm.push(warmPrograms(renderer, vm.scene, vm.camera, vm.scene).catch(() => {}));
+  if (prefs.get().showGhost) phoneWarm.push(session.ghosts.keepPrograms().catch(() => {}));
+}
 await Promise.race([
   // (The gun viewmodel is its own scene, drawn over this one: warmed here on a map with floor guns. So is the knife
   // viewmodel, every map: its program linked in the first frame after Ready. And the tutorial's demo ghosts.)
-  Promise.all([worldPrograms, warmPrograms(renderer, scene, camera, scene, true, worldWarmed).catch(() => {}), gunView.warm(renderer).catch(() => {}), warmPrograms(renderer, vm.scene, vm.camera, vm.scene).catch(() => {}), hopWarm, tutorial?.prepared])
+  Promise.all([worldPrograms, ...phoneWarm, warmPrograms(renderer, scene, camera, scene, true, worldWarmed).catch(() => {}), gunView.warm(renderer).catch(() => {}), touch ? null : warmPrograms(renderer, vm.scene, vm.camera, vm.scene).catch(() => {}), hopWarm, tutorial?.prepared])
     .then(() => graphicsPipeline.warmDraw(scene, camera))
     .catch((e) => console.warn("warm draw:", e)),
-  new Promise((r) => setTimeout(r, 10_000)),
+  new Promise((r) => setTimeout(r, touch ? 30_000 : 10_000)),
 ]);
 if (sharedPlayerPrograms) await sharedPlayerPrograms;
 await loading.stage("Ready", 1);
 mapLoaded();
+if (TOUCH_PLAY && !playingWithoutTextures() && !propsLost) void mapKept();
 // The stall log's times count from here (stall-log.ts).
 stalls.origin = performance.now();
 // Hop effects turned on (or one equipped) mid-map: the layer warms then, in the background.
@@ -1003,12 +1142,15 @@ const warmHopsLate = () => {
   if (hopWanted()) void prewarmHopLayer(scene, true, hopWarmSteps)?.catch((e) => console.warn("hop layer warm-up:", e));
 };
 prefs.watch(warmHopsLate);
+lightModels.watch(() => hopLayerOf(scene)?.mesh.removeFromParent());
 onHeldLoadout(warmHopsLate);
+/** Runs started on a phone after which it stops saying how to play, finished or not. */
+const PHONE_LINE_RUNS = 2;
 // A new player's first look (until their first finish on a real map, and always in the tutorial): the world and one
 // "Click to start" line, not the pause menu with its empty leaderboard. Esc opens the menu. Returning players get the
 // menu as before (style, board and replays before a run). Not in rooms or when opening a replay; not on phones.
 const firstLook =
-  (mapName === TUTORIAL_MAP || !hasFinishedAMap()) && !params.get("server") && !viewerStart && !matchMedia("(pointer: coarse)").matches;
+  (mapName === TUTORIAL_MAP || (!hasFinishedAMap() && !(touch && mapTime.attempts() >= PHONE_LINE_RUNS))) && !params.get("server") && !viewerStart && (!!touch || !matchMedia("(pointer: coarse)").matches);
 // Arriving: the camera swoops down into first person as the loading screen lifts (arrival.ts; camera only, before the
 // run). Not into a replay or a room (their own cameras: spectating, races), not with reduced motion or potato mode.
 const arrival = new Arrival();
@@ -1027,12 +1169,19 @@ if (firstPlay) {
   firstPlay.setZones(session.zones?.zones ?? []);
 }
 await showReady({ menu: !firstLook });
+// A map picked with a tap in the phone menus starts as it shows: the tap was the "play" (phone/start.ts). A first look
+// keeps its "Tap to start" line.
+// A room does too, on joining it and on each map it changes to: it has nothing to read first, and no key to press.
+if (touch && !viewerStart && (params.get("server") || (!firstLook && takeStart(mapName)))) void resumePlay();
+// (A Daily link opened as a plain one, phone/no-daily.ts: said once, here or on the front screen, whichever shows first.)
+const noDaily = touch ? takeDailyNote() : null;
+if (noDaily) session.hud.toast(noDaily, 6000, "no-daily");
 // Checkpoints kept from the last visit came back (practice-mode/cp-store.ts): said once, now that the game shows (a
 // page opened on a replay says it on the first checkpoint key instead).
 if (!viewerStart) practiceMode.announceKept();
 // Before their first finish, what the map wants. Holding jump from a standstill hops before the ground speeds you up,
 // and W alone can't go past 30 u/s in the air: the first thing a newcomer does, so the line says to run first.
-if (firstLook) showStartPrompt(mapName === TUTORIAL_MAP ? undefined : styleDef(session.runStyle)?.autohop ? "Get to the end zone. Run first, then hold jump to keep hopping." : "Get to the end zone.");
+if (firstLook) showStartPrompt(mapName === TUTORIAL_MAP ? undefined : styleDef(session.runStyle)?.autohop ? touch ? "Swipe side to side to go faster." : "Get to the end zone. Run first, then hold jump to keep hopping." : "Get to the end zone.");
 
 // Replay viewer: its own physics-only sim instance; the live run below is paused, never stepped or restored by it.
 viewer = new ReplayViewer({
@@ -1091,10 +1240,16 @@ if (params.has("spectate")) {
   url.searchParams.delete("spectate");
   history.replaceState(history.state, "", url.pathname + url.search + url.hash);
 }
+// Phones: the chat with its commands, the players, spectating and the microphone, by touch (phone/chat/index.ts).
+const phoneChat = touch && !tutorial ? await import("./phone/chat") : null;
 if (serverId) mp = (await import("./net/mp")).startMultiplayer({ serverId, map: mapName, scene, core, input, session, restart, impacts: gunView.impacts, game, renderer, spectate: spectateId, spectateGuard: () => (guardAsks("spectate") ? guardRun().runSeconds : null) });
 // Chat in solo play (solo-chat.ts): the chat key (Y) types the same commands as in rooms (!r, !setstart, !help; chat-commands.ts).
 // Not on the tutorial map, whose lessons own the restart keys.
 const soloChat = mp || tutorial ? null : new SoloChat({ input, session, restart: (t) => restart(t), enabled: () => !replayViewer.active, game });
+if (touch && phoneChat) {
+  if (mp) phoneChat.startPhoneChat({ touch, input, chat: mp.chat, where: "room", open: () => mp!.onAction("chat"), room: mp.phone });
+  else if (soloChat) phoneChat.startPhoneChat({ touch, input, chat: soloChat.chat, where: "solo", open: () => soloChat.open(), room: null });
+}
 session.multiplayer = mp !== null;
 // Copy start on this map's leaderboard rows (copy-start-request.ts): the answer is a toast over the menu, like Race's.
 if (!tutorial)
@@ -1396,12 +1551,23 @@ input.onAction = (a, code) => {
     return;
   }
   if (tutorial?.onAction(a)) return;
+  // The TAS keys (binds.ts) act in the TAS style only; elsewhere they are what they were before it (V: the last run).
+  if (isTasAction(a)) return void (tasPlaying() ? tasAction(a) : input.onKey?.(code));
   if (a === "mute" || a === "nextTrack") return; // audio/index.ts handles these everywhere (menus, viewer too)
   if (mp?.onAction(a)) return;
   // Long run guard (run-guard.ts): a key that would end or taint a long timed run is held first.
   if (restartGuard.press(a, code)) return;
   runAction(a, code);
 };
+/** Your own TAS run, not one you watch. */
+const tasPlaying = () => session.tasRun && !mp?.isSpectating && !freecam.active;
+function tasAction(a: string): void {
+  if (a === "tasStrafer") {
+    const next = STRAFER_MODES[(STRAFER_MODES.indexOf(prefs.get().tas.strafer) + 1) % STRAFER_MODES.length];
+    prefs.update((p) => (p.tas.strafer = next));
+    whisper(`Strafer: ${STRAFER_NAMES[next]}`, { key: "toggle" });
+  } else tas.key(a);
+}
 /** A bound action past the long run guard: run now, or when its hold completes (restartGuard fire). */
 function runAction(a: BindAction, code: string): void {
   if (practiceMode.onAction(a, code)) return;
@@ -1478,16 +1644,18 @@ input.onKey = (code) => {
 const tickMs = DEFAULT_SETTINGS.tickInterval * 1000;
 // Slow frames for a while: Potato mode suggested once, in a menu (potato-hint.ts).
 const potatoHint = new PotatoHint();
+let phoneAt = "";
 let accumulator = 0;
 let last = performance.now();
 function timescaleContext(): TimescaleContext {
   return {
     // Rooms allow it since 0.0.46 (net/slow-clock.ts stretches what the others see), never while spectating or racing.
     practiceMode: session.practiceMode, spectating: !!mp?.isSpectating, racing: !!mp?.racing, tutorial: mapName === TUTORIAL_MAP,
-    gauntlet: !!gauntletStart || !!session.modeLock, segmented: isSegmented(session.runStyle), experiment: inputExperiment,
+    gauntlet: !!gauntletStart || !!session.modeLock, segmented: isSegmented(session.runStyle), experiment: inputExperiment, speed: styleSpeed(session.runStyle),
   };
 }
-registerTimescaleCommand(timescale, timescaleContext);
+registerTimescaleCommand(timescale, timescaleContext, () => (session.tasRun ? tas : null));
+registerTasCommands();
 
 let lastCmd = { forward: 0, side: 0 };
 /** cl_showpos in game (the replay viewer has its own): one state object reused every frame. */
@@ -1528,6 +1696,7 @@ function wReleasePolicy(): WReleaseContext | undefined {
 /** One tick; `at`: its boundary on the frame clock (timed input takes the input stamped up to it), none for a debug tick. */
 function tick(at?: number) {
   if (inputExperiment) throw new Error("Manual/debug ticks are unsupported while experimental input is enabled");
+  touch?.beforeTick(curr, practiceMode.noclipping || session.flightOn);
   weaponsBeforeTick(); // a gun kept over a restart goes into this command, like a typed !usp
   // Freecam: the body's command is neutral (no keys, buttons, turn binds or Release W; the view as the sim left it).
   const sample = freecam.active ? freecamSample(input, { tickInterval: session.settings.tickInterval, at }) : input.sample({ ...bindPolicy(), wRelease: wReleasePolicy(), tickInterval: session.settings.tickInterval, at });
@@ -1576,12 +1745,16 @@ function applyTick(sample: UserCmd, diagnostic?: SampledInput, generatedGive = 0
   // Your third-person bunny's kick / reload gestures; others see the reload too (protocol.ts SF_STAB with a gun).
   if (thirdPerson.weaponTick(weaponNow, attackNow, session.settings.tickInterval)) mp?.onGunReload();
   arms.tick(curr, events); // weapon switches + EVENT_ATTACK: the swing / shot, its impact
+  touch?.weapon(weaponNow, arms.scoped);
   session.hud.setAmmo(gunView.ammo());
   tutorial?.tick(cmd, prev, curr, events);
   playerAudio.tick(session.settings.tickInterval, curr, events);
   mp?.afterTick(curr, cmd, events, weaponNow ? weaponNow.active : null, weaponNow?.silencer ?? false);
   lastCmd = { forward: cmd.forwardmove, side: cmd.sidemove };
-  if (!prev.grounded && curr.grounded) landVz = Math.min(landVz, prev.velocity[2]);
+  if (!prev.grounded && curr.grounded) {
+    landVz = Math.min(landVz, prev.velocity[2]);
+    if (touch) hapticLand(prev.velocity[2], performance.now());
+  }
   if (events & EVENT_JUMPED && !session.practicing) countJump(); // (practice doesn't count towards your stats)
   // Stair smoothing: this tick as drawn (a teleport is a cut; the brushes only read when the feet moved on the ground).
   stairs.tick(curr, (events & EVENT_TELEPORTED) !== 0, () => core.brushOrigins(), session.settings.tickInterval);
@@ -1659,7 +1832,14 @@ function frame(now: number) {
     return;
   }
   const frameDt = Math.min(0.1, Math.max(0, (now - last) / 1000));
-  potatoHint.frame(frameDt * 1000, input.locked);
+  if (!phonePicture.auto) potatoHint.frame(frameDt * 1000, input.locked);
+  else {
+    phonePicture.frame(frameDt * 1000, input.locked);
+    // A phone's picture changes size where nothing is going on: a try that starts over, a pause.
+    const at = input.locked ? session.timer.status : "paused";
+    if (at !== phoneAt && (at === "idle" || at === "paused") && phonePicture.moment()) resize();
+    phoneAt = at;
+  }
   if (inputExperiment) {
     accumulator = 0;
     const rejected = experimentRejection({ multiplayer: !!mp, tutorial: !!tutorial, practice: session.practicing || practiceMode.noclipping, editor: !!session.editor?.active, queue: !!readQueue(), gauntlet: !!gauntletStart || !!session.modeLock, nullBinds: prefs.get().nullBinds, wRelease: prefs.get().wRelease, thirdPerson: thirdPerson.active, debug: session.debug, autoRestart: prefs.get().autoRestart.when !== "off", tickInterval: session.settings.tickInterval });
@@ -1687,25 +1867,32 @@ function frame(now: number) {
     }
     last = now;
   } else {
-    // Practice timescale (practice-mode/timescale.ts): 1 unless practice mode chose another, checked every frame.
+    // The game's speed (practice-mode/timescale.ts): the style's own unless practice mode chose another, every frame.
     const scale = timescale.frame(timescaleContext());
     session.timescale = scale;
     const elapsed = now - last;
     last = now;
-    if (input.locked) {
+    if (input.locked && tasPlaying()) {
+      // TAS: its own clock runs the ticks, or stops them, or takes them back (tas/tools.ts).
+      session.timescale = tas.scale;
+      accumulator = tas.advance(accumulator, elapsed, now);
+      if (tas.stopped) input.simulationStopped();
+    } else if (input.locked) {
       // Each tick's boundary: where it fell between the last frame and this one (timed input, timed-input.ts).
       accumulator = runTicks(accumulator, elapsed, now, scale, tickMs, (at) => {
         session.practiceTicked(scale);
         tick(at);
       });
     } else {
-      accumulator = 0;
+      tas.idle();
+      accumulator = session.tasRun && tas.paused ? tickMs : 0;
       input.simulationStopped();
     }
+    session.hud.setTas(session.tasRun && !mp?.isSpectating ? { state: tas.state, speed: tas.speed, strafer: prefs.get().tas.strafer } : null);
   }
   // Auto restart (Settings -> Keys): a timed run past its target restarts like R, or beeps once (auto-restart.ts).
   const auto = prefs.get().autoRestart;
-  if (auto.when !== "off" && session.timer.status === "running") {
+  if (auto.when !== "off" && session.timer.status === "running" && !session.tasRun) { // (a TAS run goes back instead)
     const due = autoRestart.check(auto.when, auto.action, session.autoRestartRun(auto.when, !!tutorial));
     if (due === "restart") restartAction("restart");
     else if (due === "sound") runSounds.pastTarget();
@@ -1786,7 +1973,7 @@ function frame(now: number) {
   });
   arms.frame(frameDt, origins);
   // Sniper zoom (client FOV only), first person only.
-  const fov = verticalFov(thirdPerson.active || freecam.active ? p.fov : arms.fov(p.fov + eyeFeel.fov));
+  const fov = pushedFov(verticalFov(thirdPerson.active || freecam.active ? p.fov : arms.fov(p.fov + eyeFeel.fov)), now);
   if (camera.fov !== fov) {
     camera.fov = fov;
     camera.updateProjectionMatrix();
@@ -1836,6 +2023,7 @@ function frame(now: number) {
     gunView.render(renderer, camera);
     backdropRendered(renderer.domElement);
     if (frameLoop.uncappedActive || browserUncapped) gpuFence.mark();
+    else if (input.locked && !replayViewer.active) gpuQueue.mark();
     if (input.locked && !replayViewer.active) gpuLatency.frame();
     drawn(now);
   }
@@ -1859,9 +2047,10 @@ const frameLoop = new FrameLoop({
   limit: () => {
     const g = prefs.get().graphics;
     // A replay plays like the game: the menu limit would show its motion at an uneven cadence (60 on 144 Hz).
-    return !input.locked && !replayViewer.active && g.menuFps > 0 ? g.menuFps : g.fpsLimit;
+    return appLimit(!input.locked && !replayViewer.active && g.menuFps > 0 ? g.menuFps : g.fpsLimit);
   },
   gpuIdle: () => gpuFence.idle(),
   gateRaf: () => browserUncapped,
+  skip: (now) => (input.locked && !replayViewer.active && !browserUncapped ? gpuQueue.skip(now) : (gpuQueue.clear(), false)),
 });
 frameLoop.start();

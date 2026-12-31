@@ -4,6 +4,7 @@
 // 20 ms chunks; those are resampled to 48 kHz here and go to the encoder. Nothing is recorded or kept: each chunk is
 // encoded and dropped.
 
+import { micSound } from "../audio/session";
 import { VOICE_FRAME_SAMPLES, VOICE_SAMPLE_RATE } from "../net/voice-wire";
 import { resample } from "./codec";
 import workletUrl from "./mic-worklet.js?url&no-inline";
@@ -42,12 +43,14 @@ export class MicCapture {
   static async open(ctx: AudioContext, deviceId: string): Promise<MicCapture> {
     if (!navigator.mediaDevices?.getUserMedia || typeof AudioWorkletNode === "undefined") throw "unsupported" as MicProblem;
     let stream: MediaStream;
+    micSound(true);
     try {
       stream = await navigator.mediaDevices.getUserMedia({
         audio: { ...(deviceId ? { deviceId: { exact: deviceId } } : {}), channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true },
         video: false,
       });
     } catch (e) {
+      micSound(false);
       const name = (e as DOMException)?.name;
       // The chosen device is gone: fall back to the default once.
       if (deviceId && (name === "OverconstrainedError" || name === "NotFoundError")) return MicCapture.open(ctx, "");
@@ -67,6 +70,7 @@ export class MicCapture {
       return new MicCapture(stream, src, node, sink);
     } catch {
       for (const t of stream.getTracks()) t.stop();
+      micSound(false);
       throw "failed" as MicProblem;
     }
   }
@@ -94,6 +98,7 @@ export class MicCapture {
       /* already gone */
     }
     for (const t of this.stream.getTracks()) t.stop();
+    micSound(false);
   }
 }
 

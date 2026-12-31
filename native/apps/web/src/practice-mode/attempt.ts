@@ -28,8 +28,8 @@ export class PracticeAttempt {
   mode = false;
   /** Why this attempt is practice ("mode", a tick at another timescale, or the first tool used), or null for a clean attempt. */
   private why: "mode" | "timescale" | PracticeUse | null = null;
-  /** The slowest timescale (timescale.ts) a tick of this attempt ran at. */
-  private slowest = 1;
+  /** The slowest timescale (timescale.ts) a tick of this attempt ran at, other than its style's own; null: none did. */
+  private off: number | null = null;
   /** A tool or practice spawn moved the player outside the simulation this attempt, also in practice mode. */
   private moved = false;
   private lost: ReplayLoss | null = null;
@@ -46,18 +46,18 @@ export class PracticeAttempt {
     return this.why === "mode" || this.why === "timescale" ? null : this.why;
   }
 
-  /** The slowest timescale this attempt ran at (1: never slowed); practice replays are labelled with it. */
-  get timescale(): number {
-    return this.slowest;
+  /** The slowest timescale this attempt ran at, null when it never left its style's own speed; practice replays are labelled with it. */
+  get timescale(): number | null {
+    return this.off;
   }
 
   /**
-   * A tick ran at `scale`. Practice mode is the only place a scale other than 1 is allowed (timescale.ts); this is the
-   * second guard: such an attempt is practice whatever else happens, until the next reset.
+   * A tick ran at `scale`; `own`: the style's speed (0.5 in Slow-Mo). Practice mode is the only place another is allowed
+   * (timescale.ts); this is the second guard: such an attempt is practice whatever else happens, until the next reset.
    */
-  ticked(scale: number): void {
-    if (scale === 1) return;
-    this.slowest = Math.min(this.slowest, scale);
+  ticked(scale: number, own = 1): void {
+    if (scale === own) return;
+    this.off = Math.min(this.off ?? Infinity, scale);
     this.why ??= "timescale";
   }
 
@@ -114,7 +114,7 @@ export class PracticeAttempt {
    * to a real Segmented run (resume): its load throws away everything since the save, the noclip or teleport included.
    */
   get resumable(): boolean {
-    return (this.why === "noclip" || this.why === "teleport") && !this.mode && !this.spawned && this.slowest === 1;
+    return (this.why === "noclip" || this.why === "teleport") && !this.mode && !this.spawned && this.off === null;
   }
 
   /**
@@ -141,7 +141,7 @@ export class PracticeAttempt {
   reset(): boolean {
     const exited = this.why !== null && !this.mode;
     this.why = this.mode ? "mode" : null;
-    this.slowest = 1;
+    this.off = null;
     this.moved = false;
     this.lost = null;
     this.spawned = false;
@@ -205,15 +205,17 @@ export function finishRoute(o: { practice: boolean; unranked: boolean; ticks?: n
   return o.unranked ? "unranked" : "submit";
 }
 
-const restartHow = (key: string | null) => (key ? `Press ${key}` : "Type !r");
+/** `noKey`: what to do without one (a phone has a Restart button). */
+const restartHow = (key: string | null, noKey = "Type !r") => (key ? `Press ${key}` : noKey);
 
 /**
  * The line when a clean attempt turns into practice. `restartKey`: the restart bind's label, if it has one. `resumable`:
  * a Segmented run with checkpoints from before (a load of one makes it real again: session.ts segmentResumable).
  */
-export function practiceFlipLine(running: boolean, restartKey: string | null, tool: PracticeUse | null = null, resumable = false): string {
+export function practiceFlipLine(running: boolean, restartKey: string | null, tool: PracticeUse | null = null, resumable = false, noKey?: string): string {
   if (resumable) return `This run is practice now. Load a checkpoint from before to go on with it, or ${restartKey ? `press ${restartKey}` : "type !r"} to restart.`;
-  return running ? `This run is practice now. ${restartHow(restartKey)} to restart for a real run.` : `Practice until you restart. ${restartHow(restartKey)} for a real run.`;
+  const how = restartHow(restartKey, noKey);
+  return running ? `This run is practice now. ${how} to restart for a real run.` : `Practice until you restart. ${how} for a real run.`;
 }
 
 const clearHow = (key: string | null) => (key ? `Press ${key}` : "Type !clearstart");
@@ -232,6 +234,6 @@ export function practiceSpawnToast(clearKey: string | null): string {
 }
 
 /** The line when a practice attempt (a tool, not practice mode) comes back to a start zone. */
-export function practiceStartLine(restartKey: string | null, tool: PracticeUse | null = null): string {
-  return `Still practice. ${restartHow(restartKey)} to restart for a real run.`;
+export function practiceStartLine(restartKey: string | null, tool: PracticeUse | null = null, noKey?: string): string {
+  return `Still practice. ${restartHow(restartKey, noKey)} to restart for a real run.`;
 }

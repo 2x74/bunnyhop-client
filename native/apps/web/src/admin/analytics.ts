@@ -161,6 +161,7 @@ const FORM: Readonly<Record<string, "donut" | "radial">> = {
   client: "donut",
   browser: "donut",
   os: "donut",
+  device: "donut",
   gpu_vendor: "donut",
   gpu_family: "donut",
   version: "donut",
@@ -590,6 +591,7 @@ function paintClients(view: Charts): Child {
   const s = view.since;
   const overall = view.charts.fps_overall?.total;
   const sens = view.charts.sens?.total;
+  const phoneFps = view.charts.phone_fps?.total;
   return [
     h(
       "p",
@@ -614,6 +616,12 @@ function paintClients(view: Charts): Child {
       fpsTile(view, "fps_client", "client", "FPS by client", "Client"),
       fpsTile(view, "fps_os", "os", "FPS by OS", "OS"),
       fpsTile(view, "fps_vendor", "gpu_vendor", "FPS by graphics vendor", "Vendor"),
+      partsTile(view, "device", "device", "Phones and computers", "Device", "By operating system. An iPad counts as a phone or tablet when it played with touch."),
+      partsTile(view, "phone_browser", "browser", "Browsers on phones", "Browser", "A link tapped in an app opens in that app's own browser."),
+      ringsTile(view, "phone_fps", "fps_bucket", "FPS on phones", "Average FPS", {
+        cover: `Median ${phoneFps?.values.median_fps ?? "–"}, average ${phoneFps?.values.avg_fps ?? "–"}. ${view.charts.phone_fps?.coveragePct.fps ?? 0}% of runs report it`,
+      }),
+      partsTile(view, "phone_gpu", "gpu_family", "Graphics on phones", "Family", "iPhones hide the model."),
       partsTile(view, "poll", "poll_hz", "Polling rate", "Rate", `Slow movement can only read low, so each player counts at the highest rate they reported. Recorded since ${date(s.polling)}.`),
       ringsTile(view, "sens", "sens_bucket", "Sensitivity", "Sensitivity", {
         cover: `Median ${sens?.values.median_sens ?? "–"}, average ${sens?.values.avg_sens ?? "–"}. ${view.charts.sens?.dimensionPct ?? 0}% of runs report it`,

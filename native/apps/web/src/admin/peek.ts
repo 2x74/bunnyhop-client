@@ -8,7 +8,8 @@
 
 import { act, adminBlobUrl, ago, api, glyph, h, NotAdmin, playerLink, showAuth, when, fill, type Child } from "./core";
 import { caseProps, loadThread, reportStage, ticketItems, timeline, type CaseKind, type ThreadData, type TimelineEl } from "./thread";
-import { fbCategory, refreshFeedbackBadge, ticketReplyMode, type FeedbackDetail } from "./inbox";
+import { fbCategory, ticketReplyMode, type FeedbackDetail } from "./inbox";
+import { refreshFeedbackBadge } from "./badges";
 import { markSeen } from "./seen";
 import { onLive } from "./watch";
 import { mapLine } from "./art";

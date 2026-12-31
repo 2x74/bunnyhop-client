@@ -1,8 +1,8 @@
 diff --git a/apps/web/src/api.ts b/apps/web/src/api.ts
-index 8c1b61c..412a760 100644
+index 163344c..a731e8b 100644
 --- a/apps/web/src/api.ts
 +++ b/apps/web/src/api.ts
-@@ -1128,13 +1128,25 @@ const countWrite = (init: RequestInit) => {
+@@ -1238,13 +1238,25 @@ const countWrite = (init: RequestInit) => {
    if (m !== "GET" && m !== "HEAD") writes++;
  };
  
@@ -10,8 +10,8 @@ index 8c1b61c..412a760 100644
 +/** Optional ownership fence around the actual fetch, after asynchronous headers. */
 +export type RequestDispatch = ((send: () => Promise<Response>) => Promise<Response>) & {current?:()=>boolean};
 +/** Recheck ownership after a streamed body, before any API cache effects. */
-+export async function readOwnedJson(res:Response,dispatch?:RequestDispatch):Promise<unknown> {
-+  const body=await res.json().catch(()=>null);
++export async function readOwnedJson(res:Response,dispatch?:RequestDispatch,init?:ApiRequestInit):Promise<unknown> {
++  const body=await (init?readBody(res,init):res.json().catch(()=>null));
 +  if(dispatch?.current&&!dispatch.current())throw new Error("Account changed. Reopen this profile.");
 +  return body;
 +}
@@ -30,16 +30,16 @@ index 8c1b61c..412a760 100644
    } catch (e) {
      if (e instanceof ApiUnavailable) throw e;
      throw new ApiUnavailable();
-@@ -1145,24 +1157,26 @@ async function request(path: string, init: ApiRequestInit = {}): Promise<Respons
-   return res;
+@@ -1270,24 +1282,26 @@ async function readBody(res: Response, init: ApiRequestInit): Promise<unknown> {
+   }
  }
  
 -async function json<T>(path: string, init: ApiRequestInit = {}): Promise<T> {
 -  const res = await request(path, init);
--  const body = (await res.json().catch(() => null)) as (T & { error?: string; message?: string }) | null;
+-  const body = (await readBody(res, init)) as (T & { error?: string; message?: string }) | null;
 +async function json<T>(path: string, init: ApiRequestInit = {}, dispatch?: RequestDispatch): Promise<T> {
 +  const res = await request(path, init, dispatch);
-+  const body = (await readOwnedJson(res,dispatch)) as (T & { error?: string; message?: string }) | null;
++  const body = (await readOwnedJson(res, dispatch, init)) as (T & { error?: string; message?: string }) | null;
    if (!res.ok) throw new ApiError(res.status, body?.error ?? "error", body?.message ?? `HTTP ${res.status}`, (body ?? {}) as Record<string, unknown>);
    return body as T;
  }
@@ -58,12 +58,12 @@ index 8c1b61c..412a760 100644
      if (e instanceof ApiUnavailable) throw e;
      throw new ApiUnavailable();
    }
--  const body = (await res.json().catch(() => null)) as (T & { error?: string; message?: string }) | null;
-+  const body = (await readOwnedJson(res,dispatch)) as (T & { error?: string; message?: string }) | null;
+-  const body = (await readBody(res, init)) as (T & { error?: string; message?: string }) | null;
++  const body = (await readOwnedJson(res, dispatch, init)) as (T & { error?: string; message?: string }) | null;
    if (!res.ok) {
      if (!body?.error) throw new ApiUnavailable();
      throw new ApiError(res.status, body.error, body.message ?? `HTTP ${res.status}`, body as Record<string, unknown>);
-@@ -1335,19 +1349,19 @@ export const api = {
+@@ -1468,19 +1482,19 @@ export const api = {
     * reserved, ...), 409 "taken" / "held" (body.suggestion; registered players), 429 "rename_limit". Guests asking for a
     * taken name get a numbered variant: the result has nameAdjusted. oldNameHeld: the name left behind is kept for them.
     */
@@ -89,7 +89,7 @@ index 8c1b61c..412a760 100644
      setMe(user);
      return user;
    },
-@@ -1371,12 +1385,12 @@ export const api = {
+@@ -1504,12 +1518,12 @@ export const api = {
      return json("/me/links", { cache: "no-cache" });
    },
    /** Strict: 400 bad_links names the platform (`body.platform`) and what's wrong. */
@@ -106,7 +106,7 @@ index 8c1b61c..412a760 100644
    },
    /** Your support (Settings → Account, the Support page). 401 without a session. */
    async mySupport(): Promise<MySupport> {
-@@ -1385,17 +1399,17 @@ export const api = {
+@@ -1518,17 +1532,17 @@ export const api = {
    async giftWallet(): Promise<GiftWallet> {
      return json("/me/gifts", { cache: "no-store" });
    },
@@ -130,7 +130,7 @@ index 8c1b61c..412a760 100644
    },
    /** May this player send stage zones for `map` (Contributors and zones.review staff; apps/api/src/zone-proposals.ts). */
    async zoneAccess(map: string): Promise<{ allowed: boolean; reason?: string; sha256?: string; base?: string }> {
-@@ -1406,16 +1420,16 @@ export const api = {
+@@ -1539,16 +1553,16 @@ export const api = {
      return json("/zones/proposals", post(p));
    },
    /** A supporter's name look, badge switch, About listing (403 not_supporter for everyone else). */
@@ -151,7 +151,7 @@ index 8c1b61c..412a760 100644
    },
    /** The About page's thank-you list (names of supporters who opted in). */
    async supporters(): Promise<{ names: string[]; top: TopSupporter[] }> {
-@@ -1426,8 +1440,8 @@ export const api = {
+@@ -1559,8 +1573,8 @@ export const api = {
      return json<AccountView>("/me/account", { cache: "no-store" });
    },
    /** Removes a sign-in method (refused for the last one: ApiError 400 "last_method"). A password needs `current` (or the recovery window). */
@@ -162,7 +162,7 @@ index 8c1b61c..412a760 100644
      setMe(v.user);
      return v;
    },
-@@ -1480,23 +1494,28 @@ export const api = {
+@@ -1613,23 +1627,28 @@ export const api = {
      return json<OnboardingState>("/me/onboarding", post(o));
    },
    /** Discord-linked players: show (or hide) their Discord avatar publicly. Off by default; there are no uploads. */
@@ -197,7 +197,7 @@ index 8c1b61c..412a760 100644
    /**
     * `sync`: the player's average sync over their Normal PB runs, sent for your own stats and for a player who shows it
     * on their profile (else null). `syncPublic`: your own stats only, the "Show average sync on my profile" switch.
-@@ -1552,7 +1571,7 @@ export const api = {
+@@ -1692,7 +1711,7 @@ export const api = {
     * Uploads the server refuses outright (unranked map, zone/build mismatch, rate limit, ...) resolve to
     * { id: "", status: "rejected", reason, code } rather than throwing.
     */
@@ -206,8 +206,8 @@ index 8c1b61c..412a760 100644
      // ?room=<id>: played in a multiplayer room, so the room announces the verified result (PB / top 10 / SR / WR).
      // &race=<id>: a run for the room's race you're in (net/race.ts): the room ties it to the race.
      // ?gauntlet=<attemptId>: a run in a gauntlet attempt (gauntlet/): the reply says whether it became the next split.
-@@ -1573,7 +1592,7 @@ export const api = {
-       if (opts.mouse) form.append("mouse", JSON.stringify(opts.mouse));
+@@ -1715,7 +1734,7 @@ export const api = {
+       if (TOUCH_PLAY) form.append("phone", JSON.stringify(phoneReport()));
        init = { method: "POST", body: form };
      }
 -    const res = await request(path, { ...init, device: true, answerMs: uploadLimitMs(replay.byteLength) });
@@ -215,7 +215,7 @@ index 8c1b61c..412a760 100644
      const body = (await res.json().catch(() => null)) as (Submission & { error?: string; message?: string }) | null;
      // A 429 without our JSON (the edge's own limit) is still "not yet", not a verdict on the run (uploads.ts holds).
      if (!res.ok || !body) return { id: "", status: "rejected", reason: body?.message ?? `HTTP ${res.status}`, code: body?.error ?? (res.status === 429 ? "rate_limited" : "error") };
-@@ -1581,8 +1600,8 @@ export const api = {
+@@ -1723,8 +1742,8 @@ export const api = {
      return body;
    },
    /** A run-session heartbeat (run-clock.ts): the server signs what was recorded so far. */
@@ -226,7 +226,7 @@ index 8c1b61c..412a760 100644
    },
    // --- the Daily Challenge
    async daily(): Promise<DailyView> {
-@@ -1727,20 +1746,20 @@ export const api = {
+@@ -1871,20 +1890,20 @@ export const api = {
      return json("/me/cosmetics", { cache: "no-cache" });
    },
    /** Partial update; throws ApiError(400, "bad_cosmetic") naming the slot when an item is locked or unknown. */
@@ -256,7 +256,7 @@ index 8c1b61c..412a760 100644
    /** Public URL of a verified run's replay (watch links: ?replay=<url>). */
    replayUrl(runId: string): string {
 diff --git a/apps/web/src/assets/audio/manifest.json b/apps/web/src/assets/audio/manifest.json
-index d1b2c6d..ae71d5f 100644
+index a358230..afe1ca8 100644
 --- a/apps/web/src/assets/audio/manifest.json
 +++ b/apps/web/src/assets/audio/manifest.json
 @@ -740,24 +740,6 @@
@@ -284,7 +284,7 @@ index d1b2c6d..ae71d5f 100644
      "ui_press": {
        "variants": 1,
        "durations": [
-@@ -1204,9 +1186,16 @@
+@@ -1303,9 +1285,16 @@
    "credits": [
      "Sound effects: original, generated with ElevenLabs Sound Effects for bunnyhop.lol",
      "Music: original, generated with ElevenLabs Music for bunnyhop.lol",
@@ -304,7 +304,7 @@ index d1b2c6d..ae71d5f 100644
      "jump": {
        "variants": 5,
 diff --git a/apps/web/src/core.ts b/apps/web/src/core.ts
-index 0bd1007..e0791f7 100644
+index 564bfe8..01e7a0c 100644
 --- a/apps/web/src/core.ts
 +++ b/apps/web/src/core.ts
 @@ -1,5 +1,6 @@
@@ -323,7 +323,7 @@ index 0bd1007..e0791f7 100644
    alloc(len: number): number;
    load_map(ptr: number, len: number): number;
    load_map_physics?: (ptr: number, len: number) => number;
-@@ -599,6 +602,27 @@ const wasmLoaders = WebAssembly as unknown as WasmLoaders;
+@@ -612,6 +615,27 @@ export interface CoreFollower {
  
  export class Core {
    private constructor(private x: Exports) {}
@@ -349,9 +349,9 @@ index 0bd1007..e0791f7 100644
 +
 +  dispose(): void { this.nativeDispose?.(); this.nativeDispose = undefined; }
  
-   /** From wasm bytes, a fetch Response, or an already compiled module (Workers can't compile bytes at runtime). */
-   static async create(source: BufferSource | WebAssembly.Module | Response | Promise<Response>): Promise<Core> {
-@@ -628,21 +652,21 @@ export class Core {
+   /** Follows this core's simulation (null on nearly every map). */
+   follower: CoreFollower | null = null;
+@@ -644,21 +668,21 @@ export class Core {
    }
  
    private str(ptr: number, len: number): string {
@@ -377,7 +377,7 @@ index 0bd1007..e0791f7 100644
      if (!this.x.load_map(ptr, bsp.length)) throw new Error(this.lastError());
    }
  
-@@ -653,7 +677,7 @@ export class Core {
+@@ -669,7 +693,7 @@ export class Core {
    loadMapPhysics(bsp: Uint8Array): void {
      this.addPhysicsContent();
      const ptr = this.x.alloc(bsp.length);
@@ -386,7 +386,7 @@ index 0bd1007..e0791f7 100644
      this.commitPhysics(ptr, bsp.length);
    }
  
-@@ -669,7 +693,7 @@ export class Core {
+@@ -685,7 +709,7 @@ export class Core {
          if (done) break;
          if (off + value.length > len) throw new Error(`map stream longer than ${len} bytes`);
          // Re-take the view each chunk: memory.buffer is detached if the wasm memory grew.
@@ -395,7 +395,7 @@ index 0bd1007..e0791f7 100644
          off += value.length;
        }
        if (off !== len) throw new Error(`map stream ended at ${off} of ${len} bytes`);
-@@ -957,7 +981,7 @@ export class Core {
+@@ -973,7 +997,7 @@ export class Core {
      const levels: TextureLevel[] = [];
      for (let i = 0; i < h[1]; i++) {
        const [width, height, offset, size] = h.subarray(2 + i * 4, 6 + i * 4);
@@ -404,7 +404,7 @@ index 0bd1007..e0791f7 100644
      }
      return { format: h[0] as TextureFormat, levels };
    }
-@@ -966,7 +990,7 @@ export class Core {
+@@ -982,7 +1006,7 @@ export class Core {
    lightmap(): Lightmap {
      const len = this.x.lightmap_size();
      const [width, height, hdr] = this.u32(this.x.scratch_u32_ptr(), len);
@@ -413,7 +413,7 @@ index 0bd1007..e0791f7 100644
      return { width, height, data, scale: this.x.lightmap_scale(), hdr: hdr === 1 };
    }
  
-@@ -996,12 +1020,12 @@ export class Core {
+@@ -1012,12 +1036,12 @@ export class Core {
    /** The BSP pakfile lump (a store-only zip of embedded content). */
    pakfile(): Uint8Array {
      const len = this.x.pak_len();
@@ -428,7 +428,7 @@ index 0bd1007..e0791f7 100644
    }
  
    /**
-@@ -1242,7 +1266,7 @@ export class Core {
+@@ -1269,7 +1293,7 @@ export class Core {
    /** Copies bytes into a fresh wasm allocation (ownership passes to the callee). */
    private give(bytes: Uint8Array): [number, number] {
      const ptr = this.x.alloc(bytes.length);
@@ -437,7 +437,7 @@ index 0bd1007..e0791f7 100644
      return [ptr, bytes.length];
    }
  
-@@ -1279,7 +1303,7 @@ export class Core {
+@@ -1306,7 +1330,7 @@ export class Core {
    /** Bytes of a file fetched via `contentProvide`/`contentAddFile` (assembled, CRC-checked), or null. */
    contentFile(path: string): Uint8Array | null {
      const len = this.cx.content_file(...this.giveStr(path));
@@ -446,7 +446,7 @@ index 0bd1007..e0791f7 100644
    }
  
    /** Supplies bytes for a pending request (archive chunk for VPKs, whole file for listings). */
-@@ -1327,7 +1351,7 @@ export class Core {
+@@ -1354,7 +1378,7 @@ export class Core {
    /** Reads a file through the current VFS (pakfile → fetched → mounts), or null (a mount hit becomes pending). */
    contentRead(path: string): Uint8Array | null {
      if (!this.cx.content_read(...this.giveStr(path))) return null;
@@ -455,7 +455,7 @@ index 0bd1007..e0791f7 100644
    }
  
    /** Pending requests of the current VFS (materials and anything read since the last `contentResolve`). */
-@@ -1547,7 +1571,7 @@ export class Core {
+@@ -1574,7 +1598,7 @@ export class Core {
      const levels: TextureLevel[] = [];
      for (let i = 0; i < h[1]; i++) {
        const [width, height, offset, size] = h.subarray(2 + i * 4, 6 + i * 4);
@@ -464,7 +464,7 @@ index 0bd1007..e0791f7 100644
      }
      return { format: h[0] as TextureFormat, levels };
    }
-@@ -1631,6 +1655,8 @@ interface ContentExports {
+@@ -1658,6 +1682,8 @@ interface ContentExports {
  
  interface RestartExports {
    memory: WebAssembly.Memory;
@@ -473,7 +473,7 @@ index 0bd1007..e0791f7 100644
    scratch_f32_ptr(): number;
    set_position?: (x: number, y: number, z: number, yaw: number) => void;
    restart_point?: () => number;
-@@ -1679,9 +1705,10 @@ export function setRestartNames(core: Core, targetname: string, classname: strin
+@@ -1707,9 +1733,10 @@ export function setRestartNames(core: Core, targetname: string, classname: strin
    const name = new TextEncoder().encode(targetname);
    const cls = new TextEncoder().encode(classname);
    const ptr = e.alloc(name.length + cls.length);
@@ -485,7 +485,7 @@ index 0bd1007..e0791f7 100644
    e.set_restart_names(ptr, name.length, cls.length);
    RESTART_NAMES.set(core, { targetname, classname });
  }
-@@ -1698,7 +1725,7 @@ export function restartPoint(core: Core): RestartPoint | null {
+@@ -1726,7 +1753,7 @@ export function restartPoint(core: Core): RestartPoint | null {
    if (!e.restart_point) return null;
    const len = e.restart_point();
    if (len < 4) return null;
@@ -494,7 +494,7 @@ index 0bd1007..e0791f7 100644
    const names = RESTART_NAMES.get(core);
    const p: RestartPoint = { position: [s[0], s[1], s[2]], yaw: s[3] };
    if (names?.targetname) p.targetname = names.targetname;
-@@ -1726,7 +1753,7 @@ export function propCollisionMesh(core: Core): Float32Array {
+@@ -1754,7 +1781,7 @@ export function propCollisionMesh(core: Core): Float32Array {
    const e = restartExports(core);
    if (!e.prop_collision_mesh) return new Float32Array(0);
    const len = e.prop_collision_mesh();
@@ -503,7 +503,7 @@ index 0bd1007..e0791f7 100644
  }
  
  // ---- replay viewer wrappers (appended; exports at the end of crates/core/src/wasm.rs) ----
-@@ -1894,7 +1921,7 @@ export function attackReport(core: Core): AttackReport | null {
+@@ -1927,7 +1954,7 @@ export function attackReport(core: Core): AttackReport | null {
    if (!x.attack_report) return null;
    const len = x.attack_report();
    if (len < 13) return null;
@@ -512,7 +512,7 @@ index 0bd1007..e0791f7 100644
    return {
      weapon: s[0],
      mode: s[1] === 2 ? 2 : 1,
-@@ -1999,7 +2026,7 @@ export function weaponReport(core: Core): WeaponReport | null {
+@@ -2032,7 +2059,7 @@ export function weaponReport(core: Core): WeaponReport | null {
    if (!x.weapon_report) return null;
    const len = x.weapon_report();
    if (len < 9) return null;
@@ -521,7 +521,7 @@ index 0bd1007..e0791f7 100644
    return { flags: s[0], active: s[1], primary: s[2], secondary: s[3], knife: s[4] !== 0, clip: s[5], clipSize: s[6], reloadTicks: s[7], burst: s[8] !== 0, floorChanged: len > 9 && s[9] !== 0, silencer: len > 10 && s[10] !== 0, silencerTicks: len > 11 ? s[11] : 0 };
  }
  
-@@ -2026,6 +2053,7 @@ export function floorWeapons(core: Core): Float32Array {
+@@ -2059,6 +2086,7 @@ export function floorWeapons(core: Core): Float32Array {
    const len = x.floor_weapons ? x.floor_weapons() : 0;
    if (len === 0) return EMPTY_F32;
    const ptr = x.scratch_f32_ptr();
@@ -530,7 +530,7 @@ index 0bd1007..e0791f7 100644
    if (!v || v.buffer !== x.memory.buffer || v.byteOffset !== ptr || v.length !== len) floorViews.set(core, (v = new Float32Array(x.memory.buffer, ptr, len)));
    return v;
 diff --git a/apps/web/src/feedback/modal.ts b/apps/web/src/feedback/modal.ts
-index f867e48..0931257 100644
+index 612c4b3..f51f234 100644
 --- a/apps/web/src/feedback/modal.ts
 +++ b/apps/web/src/feedback/modal.ts
 @@ -115,8 +115,28 @@ export function gameContext(fps: number | null): Record<string, unknown> {
@@ -582,7 +582,7 @@ index 1937ab7..cb115d7 100644
      push({ at: Date.now(), kind: "rejection", msg: describe(e.reason), stack: e.reason instanceof Error ? e.reason.stack : undefined });
    });
    const orig = console.error;
-diff --git a/apps/web/src/native-input.ts b/apps/web/src/native-input.ts
+diff --git b/apps/web/src/native-input.ts b/apps/web/src/native-input.ts
 new file mode 100644
 index 0000000..85be589
 --- /dev/null
@@ -663,7 +663,7 @@ index 0000000..85be589
 +    }
 +  }
 +}
-diff --git a/apps/web/src/native-runtime.ts b/apps/web/src/native-runtime.ts
+diff --git b/apps/web/src/native-runtime.ts b/apps/web/src/native-runtime.ts
 new file mode 100644
 index 0000000..d8c4428
 --- /dev/null
@@ -709,7 +709,7 @@ index 0000000..d8c4428
 +  const bytes = coreBytes(x, ptr, length * 4);
 +  return new Uint32Array(bytes.buffer, bytes.byteOffset, length);
 +}
-diff --git a/apps/web/src/net/scoreboard.ts b/apps/web/src/net/scoreboard.ts
+diff --git b/apps/web/src/net/scoreboard.ts b/apps/web/src/net/scoreboard.ts
 new file mode 100644
 index 0000000..782ca90
 --- /dev/null
@@ -821,7 +821,7 @@ index 0000000..782ca90
 +    );
 +  }
 +}
-diff --git a/apps/web/src/player/model.d.ts b/apps/web/src/player/model.d.ts
+diff --git b/apps/web/src/player/model.d.ts b/apps/web/src/player/model.d.ts
 new file mode 100644
 index 0000000..b8e4e12
 --- /dev/null
@@ -866,10 +866,10 @@ index 0000000..b8e4e12
 +  inspectHeld?: boolean;
 +}
 diff --git a/apps/web/src/social/dock.ts b/apps/web/src/social/dock.ts
-index 71585fb..eb262ab 100644
+index 7838407..705b075 100644
 --- a/apps/web/src/social/dock.ts
 +++ b/apps/web/src/social/dock.ts
-@@ -746,7 +746,7 @@ export function initDock(): void {
+@@ -750,7 +750,7 @@ export function initDock(): void {
    new MutationObserver(sync).observe(document.body, { attributes: true, attributeFilter: ["class", "data-screen"] });
    sync();
    // Esc closes the panel before the menu sees it.
@@ -910,10 +910,10 @@ index c80ff8e..2b9f869 100644
          input.value = u.name;
          const kept = u.oldNameHeld ? ` ${u.oldNameHeld.name} stays yours until ${new Date(u.oldNameHeld.until).toLocaleDateString()} if you want it back.` : "";
 diff --git a/apps/web/src/ui/account-state.ts b/apps/web/src/ui/account-state.ts
-index 6096588..e991496 100644
+index 607b3e0..053c4fe 100644
 --- a/apps/web/src/ui/account-state.ts
 +++ b/apps/web/src/ui/account-state.ts
-@@ -55,8 +55,7 @@ export function me(): Promise<User | null> {
+@@ -58,8 +58,7 @@ export function me(): Promise<User | null> {
      if (epoch !== accountEpoch) return;
      setPBAccount(u);
      if (!api.meStale()) void syncPBs();
@@ -1299,7 +1299,7 @@ index d7b3460..e4ab93c 100644
          (s) => {
            if (generation !== accountGeneration() || seq !== glowSeq || !o.root().isConnected) return;
            savedGlow = { ...s.playerGlow };
-diff --git a/apps/web/src/ui/profile-write.ts b/apps/web/src/ui/profile-write.ts
+diff --git b/apps/web/src/ui/profile-write.ts b/apps/web/src/ui/profile-write.ts
 new file mode 100644
 index 0000000..dfd1a56
 --- /dev/null
@@ -1315,7 +1315,7 @@ index 0000000..dfd1a56
 + * API can apply response side effects. Native keeps its document across logins. */
 +export function profileWriteGuard(owner:string):RequestDispatch&{current():boolean} {return captureProfileWrite(owner,{generation:accountGeneration,owner:()=>lastKnownMe()?.id??null});}
 diff --git a/apps/web/src/ui/profile.ts b/apps/web/src/ui/profile.ts
-index 0e94d40..6e2b62d 100644
+index 088a272..bc8fab8 100644
 --- a/apps/web/src/ui/profile.ts
 +++ b/apps/web/src/ui/profile.ts
 @@ -1,3 +1,4 @@
@@ -1323,16 +1323,16 @@ index 0e94d40..6e2b62d 100644
  import { whisper } from "../notify";
  import { playerGlowControls } from "./player-glow-controls";
  import { DOTS, openFriendChat } from "../social/dock";
-@@ -49,7 +50,7 @@ import { pagePart, runsPart } from "./card-arrange";
- import { MAX_PINS, togglePinned } from "./card-history";
+@@ -53,7 +54,7 @@ import { MAX_PINS, togglePinned } from "./card-history";
+ import { gainsPanel } from "./gains-panel";
  import { hoverCardBody } from "./hover-card";
  import { favouriteMap } from "./profile-map";
 -import { profileFor, refreshMyProfile } from "./account-state";
 +import { accountGeneration, profileFor, refreshMyProfile } from "./account-state";
  import { countryPicker } from "./country-picker";
- import { api, ApiError, ApiUnavailable, lastKnownMe, type PlayerGauntlets, type PointsPage, type Profile, type RunCard } from "../api";
+ import { api, ApiError, ApiUnavailable, lastKnownMe, type PlayerGauntlets, type PlayerRuns, type PointsPage, type Profile, type RunCard } from "../api";
  import { COSMETICS, supporterItem, type CosmeticChoice } from "../progression";
-@@ -194,12 +195,15 @@ export function profileScreen(id: string, a: ProfileActions, open: ProfileOpen =
+@@ -200,12 +201,15 @@ export function profileScreen(id: string, a: ProfileActions, open: ProfileOpen =
      root.removeAttribute("aria-busy");
      return root;
    }
@@ -1348,7 +1348,7 @@ index 0e94d40..6e2b62d 100644
          render(root, p, a, open, tabs, p.player.id === early.id ? early : { id: p.player.id });
          if (ownTabs) root.prepend(tabs);
        })
-@@ -227,6 +231,7 @@ export function profileScreen(id: string, a: ProfileActions, open: ProfileOpen =
+@@ -233,6 +237,7 @@ export function profileScreen(id: string, a: ProfileActions, open: ProfileOpen =
  // ---------------------------------------------------------------------------------------------
  
  function render(root: HTMLElement, p: Profile, a: ProfileActions, open: ProfileOpen, tabsHost: HTMLElement, early: EarlyReads): void {
@@ -1356,7 +1356,7 @@ index 0e94d40..6e2b62d 100644
    const lo = new Loadout(p);
    const news = NewTracker.forProfile(p);
    let featuredIds = p.featuredAuto ? [] : p.featured.map((r) => r.runId);
-@@ -624,9 +629,11 @@ function render(root: HTMLElement, p: Profile, a: ProfileActions, open: ProfileO
+@@ -644,9 +649,11 @@ function render(root: HTMLElement, p: Profile, a: ProfileActions, open: ProfileO
    /** The card's automatic runs, once known (the profile's own when nothing was pinned). */
    let autoRuns: RunCard[] | null = p.featuredAuto ? p.featured : null;
    async function savePins(ids: string[]): Promise<void> {
@@ -1477,7 +1477,7 @@ index 7e5b205..7a9a8c3 100644
        blend34(this.D2, this.D, pz.mix, this.D);
      }
      p *= w;
-diff --git a/apps/web/src/wasm/.gitignore b/apps/web/src/wasm/.gitignore
+diff --git b/apps/web/src/wasm/.gitignore b/apps/web/src/wasm/.gitignore
 new file mode 100644
 index 0000000..f3fae4a
 --- /dev/null

@@ -11,6 +11,7 @@ import { mapTile } from "./map-tile";
 import { loadNextMaps, onlineMaps } from "./maps";
 import { prefs } from "./settings";
 import { observeThumbs } from "./thumbs";
+import { openMyTimes } from "./run-history";
 import { fullLink, yourPlace } from "./your-place";
 import "./pause-map.css";
 
@@ -45,6 +46,7 @@ function place(o: PauseMapOptions): HTMLElement {
         track: o.track,
         ranked: online?.get(o.map)?.ranked ?? null,
         onFull: o.onFull,
+        onTimes: () => openMyTimes(o.map, o.style, o.track),
         race: (e) => requestRace({ kind: "run", runId: e.runId, name: rowTitle(e), track: o.track, time: e.time }),
       }),
     ),
@@ -59,7 +61,7 @@ function next(o: PauseMapOptions): HTMLElement {
   void loadNextMaps(3, { style: o.style, skip: o.map }).then((n) => {
     if (!n.maps.length) return root.remove();
     sub.textContent = n.short ?? "";
-    tiles.replaceChildren(...n.maps.map((m) => mapTile(m, { players: false, onPick: () => o.onPick(m.name) })));
+    tiles.replaceChildren(...n.maps.map((m) => mapTile(m, { players: false, style: o.style, onPick: () => o.onPick(m.name) })));
     observeThumbs(tiles);
   });
   return root;

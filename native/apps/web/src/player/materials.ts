@@ -18,6 +18,7 @@
 // one material and one draw call; without a look the program is exactly the plain one.
 
 import * as THREE from "three";
+import { smallPrograms } from "../graphics/small-programs";
 import { HAIR_DEFAULT } from "../loadout";
 import { HAT_FX_FRAGMENT_GHOST, HAT_FX_FRAGMENT_PARS, HAT_FX_FRAGMENT_SOLID, HAT_FX_VERTEX_NORMAL, HAT_FX_VERTEX_PARS, HAT_FX_VERTEX_POSITION } from "./hat-fx";
 import { FABRIC_FRAGMENT_PARS, FABRIC_VERTEX_MAIN, FABRIC_VERTEX_PARS, garmentPatternUniforms, type GarmentPatternUniforms } from "./fabric";
@@ -175,24 +176,29 @@ varying vec3 vWorldPos;
 ${DEPTH_FOG_VERTEX_PARS}
 ${VERTEX_PARS}
 ${FABRIC_VERTEX_PARS}
+#ifndef BARE
 ${HAT_FX_VERTEX_PARS}
 ${BACK_FX_VERTEX_PARS}
 ${HAIR_FX_VERTEX_PARS}
 ${ROBE_FX_VERTEX_PARS}
 varying float vHw;
+#endif
 #include <common>
 #include <skinning_pars_vertex>
 void main() {
   #include <beginnormal_vertex>
+#ifndef BARE
 ${HAT_FX_VERTEX_NORMAL}
 ${BACK_FX_VERTEX_NORMAL}
 ${HAIR_FX_VERTEX_NORMAL}
 ${ROBE_FX_VERTEX_NORMAL}
   // (A back item carries hat materials in headwear, but no head fit: backfx > 0.)
   if (headwear > .5 && backfx.x < .5) objectNormal = normalize(objectNormal / (headwear > 1.5 ? uHeadwearFaceScale : uHeadwearScale));
+#endif
   #include <skinbase_vertex>
   #include <skinnormal_vertex>
   #include <begin_vertex>
+#ifndef BARE
 ${HAT_FX_VERTEX_POSITION}
 ${BACK_FX_VERTEX_POSITION}
 ${HAIR_FX_VERTEX_POSITION}
@@ -201,12 +207,17 @@ ${ROBE_FX_VERTEX_POSITION}
     if (headwear > 1.5) transformed = transformed * uHeadwearFaceScale + uHeadwearFaceOffset;
     else if (headwear > .5) transformed = transformed * uHeadwearScale + uHeadwearOffset;
   }
+#endif
   #include <skinning_vertex>
+#ifndef BARE
 ${BACK_FX_VERTEX_SKINNED}
 ${ROBE_FX_VERTEX_SKINNED}
+#endif
   #include <project_vertex>
   vFabricPos = position;
+#ifndef BARE
   vHw = headwear; // hat material (player/hat-detail.ts)
+#endif
   #ifdef VM_DETAIL
     // Plush flecks stay on the garment, even with palette-coloured knit gloves.
     vFabricMask = finishUV.z >= 7.5 ? 1.0 : 0.0;
@@ -222,11 +233,13 @@ ${ROBE_FX_VERTEX_SKINNED}
   // A palette slot code with a fraction (3 + k + f, f < 0.5) is that slot darkened by 2f: shadowed cloth, like the inside
   // of the lowered hood (mesh.ts), in the outfit's own colour.
   if (accent > 2.5 && accent < 10.5) vColor *= 1.0 - 2.0 * max(0.0, accent - floor(accent + 0.5));
+#ifndef BARE
   // Hair (hat-fx.ts codes -9..-11): the player's hair colour, at the face's tone (partColor.r: 0.5 = the colour itself,
   // under = shade toward the roots / underside, over = a sheen on top), with the highlight colour's share (hair-fx.ts).
 ${HAIR_FX_VERTEX_COLOUR}
   // The Cape's faces take its owner's colours by their role (back-fx.ts capeTones).
   if (backfx.w > 0.5) vColor = uCapeTones[int(backfx.w - 0.5)];
+#endif
   vGlow = accent > 1.5 && accent < 2.5 ? 1.0 : 0.0;
 ${FABRIC_VERTEX_MAIN}
 ${VERTEX_MAIN}
@@ -263,10 +276,10 @@ vec3 frostTint(vec3 c, float lit) {
   return vec3(0.8, 0.9, 1.0) * max(dot(c, vec3(0.2126, 0.7152, 0.0722)) * 1.05, lit);
 }
 float bayer4(vec2 p) {
+  // 0 8 2 10 / 12 4 14 6 / 3 11 1 9 / 15 7 13 5, from the bits: no array constructors (test/shader-arrays.test.ts).
   ivec2 i = ivec2(mod(p, 4.0));
-  int idx = i.x + i.y * 4;
-  float m[16] = float[16](0., 8., 2., 10., 12., 4., 14., 6., 3., 11., 1., 9., 15., 7., 13., 5.);
-  return (m[idx] + 0.5) / 16.0;
+  int x = i.x ^ i.y;
+  return (float(((x & 1) << 3) | ((i.y & 1) << 2) | (x & 2) | (i.y >> 1)) + 0.5) / 16.0;
 }`;
 
 const solidFragment = /* glsl */ `
@@ -280,11 +293,13 @@ varying vec3 vNormalW;
 varying vec3 vWorldPos;
 ${FRAGMENT_PARS}
 ${FABRIC_FRAGMENT_PARS}
+#ifndef BARE
 ${HAT_FX_FRAGMENT_PARS}
 ${HAT_DETAIL_FRAGMENT_PARS}
 ${BACK_FX_FRAGMENT_PARS}
 ${HAIR_FX_FRAGMENT_PARS}
 ${ROBE_FX_FRAGMENT_PARS}
+#endif
 ${common}
 uniform float uGlowEdge;
 uniform float uSolidFade;
@@ -352,11 +367,13 @@ ${GLOVE_FRAGMENT_LIGHT}
 ${HILT_FRAGMENT_LIGHT}
   col = mix(col * 0.38, col, back); // inside of the hood
   col = mix(col, vColor * 1.6 + 0.15, vGlow);
+#ifndef BARE
 ${HAT_FX_FRAGMENT_SOLID}
 ${HAT_DETAIL_FRAGMENT_SOLID}
 ${BACK_FX_FRAGMENT_SOLID}
 ${HAIR_FX_FRAGMENT_SOLID}
 ${ROBE_FX_FRAGMENT_SOLID}
+#endif
 #ifdef FINISH
   if (${FRAGMENT_IS_BLADE}) col = finishShade(n, V, L, ambient, key);
 #endif
@@ -369,7 +386,11 @@ ${ROBE_FX_FRAGMENT_SOLID}
   }
   gl_FragColor = vec4(col, 1.0);
   // The map's light on the studio light (uMapLight). Self-lit parts keep their glow: accent strips, the lit hats.
+#ifndef BARE
   gl_FragColor.rgb *= mix(vec3(1.0) + uMapLight, vec3(1.0), max(max(vGlow, step(3.5, vFx)), bkFlame() ? 1.0 : 0.0));
+#else
+  gl_FragColor.rgb *= mix(vec3(1.0) + uMapLight, vec3(1.0), vGlow);
+#endif
   #include <tonemapping_fragment>
   #include <colorspace_fragment>
 ${depthFogFragment()}
@@ -449,6 +470,16 @@ void main() {
   if (uOpacity * nearFade() < 0.02) discard;
   gl_FragColor = vec4(0.0);
 }`;
+
+/**
+ * solidMaterial for the first-person hands and for guns: meshes without the head's and the back's attributes (headwear,
+ * backfx, hair accents). On phones their program leaves out the code for those (`#define BARE`, small-programs.ts).
+ */
+export function heldMaterial(u: PlayerUniforms, look: MaterialLook = NO_LOOK): THREE.ShaderMaterial {
+  const m = solidMaterial(u, look);
+  if (smallPrograms.on) m.defines = { ...m.defines, BARE: 1 };
+  return m;
+}
 
 /**
  * Solid (opaque) player material. `look` compiles the equipped finish / glove style in (viewmodel/finishes/shader.ts:

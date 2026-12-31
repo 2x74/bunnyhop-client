@@ -12,6 +12,8 @@ export type WeaponAction = "slot1" | "slot2" | "slot3" | "lastWeapon" | "nextWea
 export const WEAPON_ACTIONS: readonly WeaponAction[] = ["slot1", "slot2", "slot3", "lastWeapon", "nextWeapon", "prevWeapon", "drop", "reload"];
 export type BindAction = Action | WeaponAction;
 export const isWeaponAction = (a: string): a is WeaponAction => (WEAPON_ACTIONS as readonly string[]).includes(a);
+/** The TAS style's tools (tas/tools.ts): in every other style their keys do nothing. */
+export const isTasAction = (a: string): boolean => a.startsWith("tas");
 
 /**
  * Mouse button codes are Source's names: Mouse1 left, Mouse2 right, Mouse3 middle, Mouse4 / Mouse5 the side buttons,
@@ -116,6 +118,15 @@ export const DEFAULT_BINDS: Record<BindAction, string[]> = {
   cpTeleport: ["KeyX"],
   cpPrev: [],
   cpNext: [],
+  // The TAS style (tas/tools.ts), the replay viewer's keys where it has one: K pauses, comma and dot step, the brackets
+  // change the speed. V rewinds while it's held; outside TAS (and tapped after a finish) it still opens the last run.
+  tasRewind: ["KeyV"],
+  tasPause: ["KeyK", "Mouse3"],
+  tasBack: ["Comma"],
+  tasStep: ["Period"],
+  tasSlower: ["BracketLeft"],
+  tasFaster: ["BracketRight"],
+  tasStrafer: ["KeyJ"],
   turnLeft: ["ArrowLeft"],
   turnRight: ["ArrowRight"],
   // Fast turn (CS:S +speed with cl_anglespeedkey): up arrow, between the turn keys. Shift stays free for a crouch bind.

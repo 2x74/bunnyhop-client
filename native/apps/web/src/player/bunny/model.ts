@@ -19,6 +19,8 @@ import type { PlayerGlow } from "../glow-config";
 // model space under a yaw group (feet yaw) and a Z-up -> Y-up group, like the CS:S models.
 
 import * as THREE from "three";
+import { lightModels } from "../../graphics/light-models";
+import { PlainBody } from "./plain-body";
 import { depthMaterial, ghostMaterial, playerUniforms, silhouetteMaterial, solidMaterial, type PlayerUniforms } from "../materials";
 import type { PlayerModelImpl, PlayerModelOptions, PlayerPose, PlayerStyle } from "../model";
 import { CsAnimState } from "../studio/animstate";
@@ -253,6 +255,9 @@ export class BunnyModel implements PlayerModelImpl {
   private mesh: THREE.SkinnedMesh;
   private glow: PlayerGlowShell;
   private depthMesh: THREE.SkinnedMesh;
+  /** The stand-in on phones that can't draw the real body (graphics/light-models.ts): then the meshes here are never in the scene. */
+  private plain: PlainBody | null = null;
+  private offLight: (() => void) | null = null;
   private skeleton: DirectSkeleton;
   private r = rig();
   private inv = inverseBind(this.r);
@@ -420,11 +425,13 @@ export class BunnyModel implements PlayerModelImpl {
       m.bindMode = THREE.DetachedBindMode;
       m.bind(this.skeleton, identity);
       m.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, 0, 38), 58);
-      this.yawG.add(m);
+      this.hang(m);
     }
     (this.depthMesh.material as THREE.Material).forceSinglePass = true;
     this.src.rotation.x = -Math.PI / 2;
     this.src.add(this.yawG);
+    if (lightModels.on) this.goPlain();
+    else this.offLight = lightModels.watch(() => this.goPlain());
     this.root.add(this.src);
     this.root.name = "player-model:bunny";
     this.glow = new PlayerGlowShell(this.yawG, this.uniforms);
@@ -728,12 +735,12 @@ export class BunnyModel implements PlayerModelImpl {
     this.gunSkel ??= new DirectSkeleton(2);
     const dressed = dressedGunGeometry(def, this.loadout?.camo);
     this.gun = this.handMesh(dressed.gun, this.gunSkel);
-    this.yawG.add(this.gun);
+    this.hang(this.gun);
     const sil = dressed.silencer;
     if (sil) {
       this.silencer = this.handMesh(sil, this.gunSkel);
       this.silencer.visible = this.silencerOn;
-      this.yawG.add(this.silencer);
+      this.hang(this.silencer);
     }
   }
 
@@ -744,6 +751,21 @@ export class BunnyModel implements PlayerModelImpl {
   setGunSilencer(on: boolean): void {
     this.silencerOn = on;
     if (this.silencer) this.silencer.visible = on;
+  }
+
+  /** Every mesh of the bunny is hung here, or stands behind its plain one. */
+  private hang(m: THREE.SkinnedMesh): void {
+    if (!this.plain) this.yawG.add(m);
+  }
+
+  private goPlain(): void {
+    if (this.plain) return;
+    this.plain = new PlainBody(this.yawG, this.uniforms, () => ({
+      from: [this.mesh, this.gun, this.silencer, this.crown, this.back, this.wear].filter((m) => m !== null),
+      style: this.silhouette ? "silhouette" : this.style,
+      order: this.mesh.renderOrder,
+    }));
+    for (const m of [this.mesh, this.depthMesh, this.gun, this.silencer, this.crown, this.back, this.wear]) m?.removeFromParent();
   }
 
   private handMesh(geo: THREE.BufferGeometry, skeleton: THREE.Skeleton = this.skeleton): THREE.SkinnedMesh {
@@ -773,7 +795,7 @@ export class BunnyModel implements PlayerModelImpl {
     m.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, 0, 38), 58);
     m.renderOrder = this.mesh.renderOrder;
     this.crown = m;
-    this.yawG.add(m);
+    this.hang(m);
   }
 
   /** The back item for the loadout, fitted to the build and the hood (backs.ts backFit). */
@@ -797,7 +819,7 @@ export class BunnyModel implements PlayerModelImpl {
     m.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, 0, 45), 62);
     m.renderOrder = this.mesh.renderOrder;
     this.back = m;
-    this.yawG.add(m);
+    this.hang(m);
   }
 
   private syncWear(): void {
@@ -810,7 +832,7 @@ export class BunnyModel implements PlayerModelImpl {
     if (!w) return;
     this.wear = this.handMesh(w.geo, new DirectSkeleton(this.r.names.length + w.bones.length));
     this.wearMotion = new WearMotion(w.bones, this.r.names.length);
-    this.yawG.add(this.wear);
+    this.hang(this.wear);
   }
 
   private applyLook(): void {
@@ -1024,7 +1046,7 @@ export class BunnyModel implements PlayerModelImpl {
   setPlayerGlow(config: PlayerGlow | null, shown: boolean, auraEnabled = true): void { this.glow.set(config, shown, auraEnabled); }
 
   update(dt: number): void {
-    this.glow.sync([this.mesh, ...(this.crown ? [this.crown] : []), ...(this.back ? [this.back] : []), ...(this.wear ? [this.wear] : [])], this.style === "solid" && !this.silhouette, this.mesh.renderOrder);
+    this.glow.sync([this.mesh, ...(this.crown ? [this.crown] : []), ...(this.back ? [this.back] : []), ...(this.wear ? [this.wear] : [])], this.style === "solid" && !this.silhouette && !this.plain, this.mesh.renderOrder);
     // Glow separation on the body while its glow shows (materials.ts uGlowEdge); 0 otherwise: the plain look.
     this.uniforms.uGlowEdge.value = this.glow.drawn ? 1 : 0;
     const s = this.pose;
@@ -1196,6 +1218,7 @@ export class BunnyModel implements PlayerModelImpl {
       extra.material = this.mesh.material;
       extra.renderOrder = this.mesh.renderOrder;
     }
+    if (!this.ticks) this.plain?.pose(); // (else present() does)
     if (this.ticks) this.keepTick(snap);
     this.lastUpdateMs = performance.now() - t0;
   }
@@ -1264,6 +1287,7 @@ export class BunnyModel implements PlayerModelImpl {
     if (!this.ticks) {
       this.ticks = [];
       this.keepTick(false);
+      this.plain?.pose();
       return;
     }
     const [p, c] = this.ticks;
@@ -1277,6 +1301,17 @@ export class BunnyModel implements PlayerModelImpl {
     this.yawG.position.lerpVectors(p.p, c.p, a);
     this.yawG.quaternion.slerpQuaternions(p.q, c.q, a);
     this.root.position.lerpVectors(p.root, c.root, a);
+    this.moveAxis();
+    this.plain?.pose();
+  }
+
+  /** After present(): the feet exactly at `p` (Source units), when ticks were stepped over (tick-stepper.ts ghostPose). */
+  standAt(p: ArrayLike<number>): void {
+    this.root.position.set(p[0], p[2], -p[1]);
+    this.moveAxis();
+  }
+
+  private moveAxis(): void {
     this.uniforms.uAxisA.value.copy(this.root.position).y += 8;
     this.uniforms.uAxisB.value.copy(this.root.position).y += 60;
   }
@@ -1482,6 +1517,8 @@ export class BunnyModel implements PlayerModelImpl {
   }
 
   dispose(): void {
+    this.offLight?.();
+    this.plain?.dispose();
     this.gunFx?.dispose();
     this.glow.dispose();
     this.root.removeFromParent();

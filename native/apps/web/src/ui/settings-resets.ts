@@ -21,7 +21,7 @@ const STATS_ELEMENTS: HudElId[] = ["jumpStats", "jhud", "strafeTrainer", "strafe
 export const RESETS = {
   mouse: (p) => put(p, "sensitivity", "styleSens", "mYaw", "mPitch", "verticalSensitivityEnabled", "verticalSensitivity", "dpi", "dpiConfirmed", "dpiHidden", "invertY", "rawInput", "spikeFilter", "timedInput", "inputStats", "fov"),
   keys: (p) => {
-    put(p, "binds", "holdRestart", "holdRestartAfter", "autoRestart", "landfix", "nullBinds", "wRelease", "yawSpeed", "angleSpeedKey");
+    put(p, "binds", "holdRestart", "holdRestartAfter", "autoRestart", "landfix", "nullBinds", "wRelease", "yawSpeed", "angleSpeedKey", "tas");
     p.voice.key = D.voice.key;
     // A command on a key that has its default job back would share the key with it.
     for (const codes of Object.values(p.binds)) for (const c of codes) uncommand(p, c);

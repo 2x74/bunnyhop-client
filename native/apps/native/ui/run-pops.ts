@@ -1,9 +1,8 @@
 // What runs earned beside their medals, waiting for the small popups the game draws in a corner (src/result_pops.hpp).
 // The game decides when one may show and says so (onPop); this keeps what is still to be told, joins things of one kind
-// in one popup however many runs they came from, and has the words, as web hud/earned-plan.ts PopQueue and popsOf do.
-import { type AchievementBeat, type Beat, type ItemBeat, type LevelBeat } from "../../web/src/hud/earned-plan";
+// in one popup however many runs they came from, as web hud/earned-plan.ts PopQueue does.
+import { type Beat, type Pop as WebPop, popsOf as webPopsOf } from "../../web/src/hud/earned-plan";
 import { equipKeyFor } from "../../web/src/hud/equip-key";
-import type { StandingChange } from "../../web/src/overall";
 import { RARITY, type CosmeticDef } from "../../web/src/progression";
 import { itemKind } from "../../web/src/ui/unlocks";
 import { clipUtf8 } from "./host-text";
@@ -41,89 +40,32 @@ interface Pop {
 }
 export type Binds = { binds: Record<string, string[]>; cmdBinds?: Record<string, string> };
 
-const number = (value: number): string => value.toLocaleString("en-US");
-const place = (value: number): string => `#${number(value)}`;
-const some = (names: string[], most: number): string =>
-  names.length > most ? `${names.slice(0, most).join(", ")} and ${names.length - most} more` : names.join(", ");
-const uniqueById = <T extends { id: string }>(list: T[]): T[] => [...new Map(list.map((x) => [x.id, x])).values()];
-
-function rankPop(beats: { kind: "overall" | "title"; change: StandingChange }[]): Pop {
-  const title = beats.filter((beat) => beat.kind === "title").at(-1)?.change;
-  const moves = beats.filter((beat) => beat.kind === "overall").map((beat) => beat.change.places!);
-  const change = title ?? beats.at(-1)!.change;
-  // Two runs' places are one way up.
-  const from = moves[0]?.from ?? null;
-  const to = moves.at(-1)?.to ?? title?.places?.to ?? null;
-  const color = change.title?.to.color ?? change.group.color;
-  if (title?.title) {
-    const sub = to === null ? "New rank" : `New rank, ${place(to)}`;
-    return { beats, row: { kind: "rank", ms: 2400, name: title.title.to.name, sub, color } };
-  }
-  const up = from !== null && to !== null ? from - to : 0;
-  const sub = from === null ? "Your first place overall" : `Up ${number(up)} ${up === 1 ? "place" : "places"}`;
-  return { beats, row: { kind: "rank", ms: 1900, name: `${place(to!)} overall`, sub, color } };
-}
-
-function levelPop(beats: LevelBeat[]): Pop {
-  const top = beats.reduce((a, b) => (b.to > a.to ? b : a));
-  const extras = beats.flatMap((beat) => beat.extras.map((item) => item.name));
-  const left = top.left > 0 ? `${number(top.left)} XP to level ${top.to + 1}` : "Level up";
-  const sub = extras.length ? `New: ${some(extras, 2)}` : left;
-  const row = { kind: "level" as const, ms: extras.length ? 2300 : 1800, name: `Level ${top.to}`, sub };
-  return { beats, row: { ...row, number: String(top.to) } };
-}
-
-function achievementPop(beats: AchievementBeat[]): Pop {
-  const list = uniqueById(beats.flatMap((beat) => beat.list));
-  const [first] = list;
-  const color = RING_COLORS[first.ring];
-  if (list.length === 1) {
-    const sub = first.desc.replace(/\.$/, "");
-    return { beats, row: { kind: "achievement", ms: 2100, name: first.name, sub, color } };
-  }
-  const sub = some(
-    list.map((x) => x.name),
-    3,
-  );
-  return { beats, row: { kind: "achievement", ms: 2800, name: `${list.length} achievements`, sub, color } };
-}
-
-function itemPop(beats: ItemBeat[], binds: Binds, keyLabel: (code: string) => string): Pop {
-  const items = uniqueById(beats.flatMap((beat) => beat.items)).sort((a, b) => (b.rarity ?? 0) - (a.rarity ?? 0));
-  const [item] = items;
-  const words = [itemKind(item), items.length > 1 ? `and ${items.length - 1} more` : ""].filter(Boolean).join(" ");
+/** The item's own words: what it is, and the key that puts it on. */
+function itemRow(pop: WebPop, item: CosmeticDef, binds: Binds, keyLabel: (code: string) => string): Partial<PopRow> {
+  const words = [itemKind(item), pop.sub].filter(Boolean).join(" ");
   const withKey = (code: string | null): string => (code ? `${words}, ${keyLabel(code)} to equip` : words);
   // Over the result the run is over and "use" doesn't matter; back at the start that key is the game's again.
   const code = equipKeyFor(binds);
-  const idleCode = equipKeyFor({ ...binds, binds: { ...binds.binds, useInPlay: binds.binds.use ?? [] } });
-  return {
-    beats,
-    item,
-    row: {
-      kind: "item",
-      ms: 4500,
-      name: item.name,
-      sub: withKey(code),
-      color: item.color ?? (item.rarity ? RARITY[item.rarity].color : AMBER),
-      ...(code ? { code, idleSub: withKey(idleCode), ...(idleCode ? { idleCode } : {}) } : {}),
-    },
-  };
+  const idleCode = equipKeyFor(binds, false);
+  const color = item.color ?? (item.rarity ? RARITY[item.rarity].color : AMBER);
+  if (!code) return { sub: withKey(null), color };
+  return { sub: withKey(code), color, code, idleSub: withKey(idleCode), ...(idleCode ? { idleCode } : {}) };
 }
 
-/** Everything that waits, as popups in the order they come. */
+function markOf(pop: WebPop): Partial<PopRow> {
+  if (pop.kind === "rank") return { color: pop.change?.title?.to.color ?? pop.change?.group.color };
+  if (pop.kind === "achievement" && pop.achievements) return { color: RING_COLORS[pop.achievements[0].ring] };
+  if (pop.kind !== "level") return {};
+  return { number: String(Math.max(...pop.beats.map((beat) => (beat.kind === "level" ? beat.to : 0)))) };
+}
+
+/** Everything that waits, as popups in the order they come, with the website's words. */
 function popsOf(beats: readonly Beat[], binds: Binds, keyLabel: (code: string) => string): Pop[] {
-  const of = <K extends Beat["kind"]>(...kinds: K[]) =>
-    beats.filter((beat): beat is Extract<Beat, { kind: K }> => (kinds as string[]).includes(beat.kind));
-  const rank = of("overall", "title");
-  const levels = of("level");
-  const achievements = of("achievement");
-  const items = of("item");
-  return [
-    ...(rank.length ? [rankPop(rank)] : []),
-    ...(levels.length ? [levelPop(levels)] : []),
-    ...(achievements.length ? [achievementPop(achievements)] : []),
-    ...(items.length ? [itemPop(items, binds, keyLabel)] : []),
-  ];
+  return webPopsOf(beats).map((pop) => {
+    const item = pop.items?.[0];
+    const extra = item ? itemRow(pop, item, binds, keyLabel) : markOf(pop);
+    return { beats: pop.beats, item, row: { kind: pop.kind, ms: pop.ms, name: pop.name, sub: pop.sub, ...extra } };
+  });
 }
 
 export interface RunPopsDependencies {

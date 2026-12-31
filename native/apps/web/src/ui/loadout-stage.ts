@@ -34,6 +34,10 @@
 // few seconds after each change, so the trail and the effect are on the frame they stop on.
 
 import * as THREE from "three";
+import { reportFault } from "../client-errors";
+import { contextGpu, gpuLabel } from "../gpu-info";
+import { notePhoneLoss } from "../graphics/light-models";
+import { TOUCH_PLAY } from "../touch/mode";
 import { DragVelocity } from "./drag-velocity";
 import { Viewmodel } from "../viewmodel/viewmodel";
 import { KnifeShowcase, prewarmShowcase } from "../viewmodel/knives/showcase";
@@ -271,6 +275,13 @@ export class LoadoutStage {
       this.renderer.forceContextLoss();
       throw new Error("software WebGL");
     }
+    // A phone whose graphics stop here draws light from now on (graphics/light-models.ts), and says so.
+    const gpu = TOUCH_PLAY ? contextGpu(this.renderer.getContext()) : "";
+    if (TOUCH_PLAY) this.canvas.addEventListener("webglcontextlost", () => {
+      if (this.disposed) return;
+      notePhoneLoss();
+      reportFault(`WebGL context lost in the Loadout on ${gpuLabel(gpu)}, view ${this.viewMode}`);
+    });
     // No shader info logs: each program's first use then asks the GPU process once instead of four times, and every one
     // of those waits for what it has queued (the same shaders are checked in game).
     this.renderer.debug.checkShaderErrors = false;

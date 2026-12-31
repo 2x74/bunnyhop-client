@@ -32,16 +32,18 @@ import { formatTime } from "../timer";
 import { IN_WEAPON_COMMAND_MASK } from "../weapon-rules";
 import { ATTACK_STAB } from "../viewmodel/events";
 import { strafeKeys, styleDef, styleLabel, type StyleId } from "../styles";
-import { practiceTag, watchedPractice } from "../hud/practice-line";
+import { practiceTag, remoteSpeed, watchedPractice } from "../hud/practice-line";
 import { rankText } from "../hud/rank-change";
 import { copyRunStart, playerRunOn } from "../copy-start-request";
 import { tierLabel } from "../tiers";
 import { trackName } from "../zones";
 import { FREE_SPEED, freeSpeedStep, SpectatorCamera, type SpectatorMode, type SpectatorTarget } from "../viewer/cameras";
 import { StairSamples, type StairSample } from "../viewer/stair-smooth";
-import { Banner, ChatBox, localLine, NumberMenu, releaseCursorOnClose, Scoreboard, SpecBar, type ScoreRow } from "./hud";
+import { Banner, ChatBox, localLine, NumberMenu, releaseCursorOnClose, Scoreboard, SpecBar, type ScoreHead, type ScoreRow } from "./hud";
+import { TOUCH_PLAY } from "../touch/mode";
+import type { PhoneRoom, Watching } from "../phone/chat/room";
 import { forgetHoverCard } from "../ui/hover-card";
-import { RemotePlayers, remoteTime, slotColor } from "./players";
+import { RemotePlayers, slotColor } from "./players";
 import { registerRoomActions, roomLineShown, roomUrl, setRoomPresence } from "./presence";
 import { chatKeyHintDue, chatKeyKnown, chatKeyLine } from "./chat-key-hint";
 import { connectedLine, dayAt, roomTimeLeft } from "./daily-room";
@@ -58,6 +60,7 @@ import { voicePeople } from "../voice/people";
 import { friendsView } from "../social/state";
 import {
   CLOSE,
+  IR_ITEMS,
   IR_START_PRE,
   SF_CROUCHED,
   SF_SLASH,
@@ -90,7 +93,7 @@ import {
 import { RoomConnection, type RoomStatus } from "./room";
 import { heldByRace } from "./room-race";
 import { RaceUi } from "./race";
-import { NetClock, practiceMessage } from "./slow-clock";
+import { NetClock, practiceMessage, remoteTime } from "./slow-clock";
 import type { GunImpacts } from "../viewmodel/guns/impacts";
 import { announce, keySounds, sfx } from "../audio";
 import { knownShares } from "../overall";
@@ -132,7 +135,7 @@ const HOST_COMMANDS = "!map <map>, !mapvote, !extend, !kick <player>";
 export class Multiplayer {
   readonly conn: RoomConnection;
   private players: RemotePlayers;
-  private chat: ChatBox;
+  readonly chat: ChatBox;
   private menu: NumberMenu;
   private board: Scoreboard;
   private banner: Banner;
@@ -158,7 +161,7 @@ export class Multiplayer {
   private nominations: Nomination[] = [];
   private pool: PoolEntry[] = [];
   // Local sampling
-  /** The net clock of your samples: stretched while practice timescale slows you (net/slow-clock.ts). */
+  /** The net clock of your samples: stretched while practice timescale or Slow-Mo slows you (net/slow-clock.ts). */
   private clock = new NetClock();
   private jumped = false;
   /** SF_SLASH / SF_STAB since the last sample. */
@@ -226,6 +229,20 @@ export class Multiplayer {
   /** The watched player's buttons on the last tick played (their key sounds: the keys that go down); -1 before one. */
   private watchButtons = -1;
 
+  /** What the phone's chat, player list and spectate bar use (phone/chat; they set `on`). Unused on a computer. */
+  readonly phone: PhoneRoom = {
+    rows: () => this.scoreRows(performance.now()),
+    head: () => this.scoreHead(),
+    others: () => this.roster().filter((p) => p.slot !== this.you).map((p) => p.name),
+    maps: () => this.pool.filter((p) => p.name !== this.map?.name).map((p) => ({ name: p.name, note: p.tier ? tierLabel(p.tier) : undefined })),
+    watch: (slot) => this.startSpectate(slot),
+    next: (dir) => this.cycleSpectate(dir),
+    stopWatching: () => this.stopSpectating(),
+    camera: () => this.setSpecMode(this.specMode === "eye" ? "chase" : "eye"),
+    race: (slot) => this.race.command(`#${slot}`),
+    on: null,
+  };
+
   /**
    * The knife and finish you hold (the knife pool's pick) when the room shows another one for you: the room checks the
    * pair against your saved pool and patches your roster entry (rooms/room.ts holdKnife).
@@ -245,7 +262,10 @@ export class Multiplayer {
       this.knifeTimer = window.setTimeout(() => this.sendHeldKnife(), 1500);
     });
     const hud = o.session.hud;
-    hud.tap = { tick: (cmd, state, events, t) => this.inputs.hudTick(cmd, state, events, t), reset: () => this.inputs.hudReset() };
+    hud.tap = { tick: (cmd, state, events, t) => {
+      this.inputs.hudTick(cmd, state, events, t);
+      if (o.session.items) this.inputs.itemsTick(o.session.items);
+    }, reset: () => this.inputs.hudReset() };
     o.session.jumpStatsRelay = (r) => this.inputs.report(r);
     o.session.gainLogRelay = (r) => {
       if (this.roomLogs !== null) this.pendingLog = r;
@@ -336,7 +356,7 @@ export class Multiplayer {
     });
     document.addEventListener("mousedown", (e) => {
       if (cursorHeld() && this.menu.open && !(e.target instanceof Element && e.target.closest("#mp-menu"))) this.menu.hide();
-      if (this.spectating === null || !o.input.pointerLocked) return;
+      if (this.spectating === null || !o.input.pointerLocked || TOUCH_PLAY) return;
       if (e.button === 0) this.cycleSpectate(1);
       else if (e.button === 2) this.cycleSpectate(-1);
     });
@@ -367,7 +387,7 @@ export class Multiplayer {
       changeMap: () => this.openNominateMenu(0, true),
       rtv: () => this.conn.send({ t: "rtv" }),
       leave: () => this.leave(),
-      scoreboard: () => this.board.show(true),
+      scoreboard: () => this.showScores(true),
       self: () => this.roster().find((p) => p.slot === this.you) ?? null,
     });
   }
@@ -390,8 +410,8 @@ export class Multiplayer {
     this.silenced = silenced;
     // (A reload still waiting when the gun went away is dropped: SF_STAB with the knife would be a stab.)
     if (weapon === null || weapon < 2) this.gunReload = false;
-    // Practice timescale (0.0.46): the net clock keeps the wall clock's pace, so the others see you move slowly and
-    // smoothly (net/slow-clock.ts). 1 outside practice mode, and then the clock is the one before.
+    // Slowed (practice timescale since 0.0.46, Slow-Mo): the net clock keeps the wall clock's pace, so the others see you
+    // move slowly and smoothly (net/slow-clock.ts). At 1x the clock is the one before.
     const scale = this.o.session.timescale;
     const step = this.clock.step(scale);
     const netTick = step.tick;
@@ -498,7 +518,8 @@ export class Multiplayer {
       const p = this.players.players.get(this.spectating);
       const rt = p ? remoteTime(p, now) : null;
       this.o.session.hud.setSpectated({
-        speed: st ? Math.hypot(st.vel[0], st.vel[1]) : 0,
+        // (Game speed, as their own HUD reads: a slowed player's velocity comes in real seconds, afterTick.)
+        speed: st ? Math.hypot(st.vel[0], st.vel[1]) / (p ? remoteSpeed(p) : 1) : 0,
         status: rt?.status === TIMER_RUNNING ? "running" : rt?.status === TIMER_FINISHED ? "finished" : "idle",
         time: rt?.seconds ?? 0,
         inStart: rt?.status === TIMER_START,
@@ -540,6 +561,9 @@ export class Multiplayer {
       this.watchButtons = b;
     }, (r) => {
       if (r.kind === IR_START_PRE) return hud.setStartPre(r.speed);
+      // (Same map as yours, so your own count says what the things are.)
+      const kind = this.o.session.items?.map.kind;
+      if (r.kind === IR_ITEMS) return kind && hud.setWatchedItems(r.of ? { kind, have: r.have, of: r.of } : null, r.landed);
       const ssj = shownSsj(r, prefs.get().hud.ssj.mode);
       if (ssj) {
         hud.setJumpStats(ssj);
@@ -602,9 +626,16 @@ export class Multiplayer {
     this.refreshSpecBar();
   }
 
+  /** The scoreboard; a phone has the players in its chat panel (from the pause menu too: back into the game first). */
+  private showScores(on: boolean): void {
+    if (!TOUCH_PLAY) return this.board.show(on);
+    if (this.o.input.locked) return this.phone.on?.players();
+    void resumePlay().then(() => setTimeout(() => this.phone.on?.players()));
+  }
+
   /** "Press Y to chat" (chat-key-hint.ts), following the player's bind. */
   private syncKeyHint(): void {
-    this.chat.setKeyLine(this.keyHint ? chatKeyLine(bindLabel("chat")) : null);
+    this.chat.setKeyLine(this.keyHint && !TOUCH_PLAY ? chatKeyLine(bindLabel("chat")) : null);
   }
 
   onAction(a: Action): boolean {
@@ -685,7 +716,8 @@ export class Multiplayer {
     }
     else if (s === "closed") {
       setRoomPresence(null);
-      if (!this.navigating) this.banner.set("Disconnected", detail ? `${detail} · Esc → Servers` : "Esc → Servers to rejoin");
+      if (!this.navigating && TOUCH_PLAY) this.gone(detail);
+      else if (!this.navigating) this.banner.set("Disconnected", detail ? `${detail} · Esc → Servers` : "Esc → Servers to rejoin");
     } else if (s === "open") {
       this.lostSeq = null;
       if (!this.change) this.banner.set(null);
@@ -753,7 +785,7 @@ export class Multiplayer {
         this.race.room.onState(m.roomRace ?? null);
         this.race.connected();
         this.setChange(m.change);
-        if (!resumed) this.chat.add({ kind: "local", text: connectedLine({ room: m.room.name, players: m.players.length, max: m.room.maxPlayers, map: m.map.name, chat: bindLabel("chat") ?? "Settings → Keys →", daily: this.daily() }) });
+        if (!resumed) this.chat.add({ kind: "local", text: connectedLine({ room: m.room.name, players: m.players.length, max: m.room.maxPlayers, map: m.map.name, chat: bindLabel("chat") ?? "Settings → Keys →", phone: TOUCH_PLAY, daily: this.daily() }) });
         this.keyHint = !this.chat.isOpen && chatKeyHintDue(m.room.id);
         this.syncKeyHint();
         this.prefetchNext();
@@ -817,7 +849,8 @@ export class Multiplayer {
         const role = m.role !== undefined ? m.role : m.slot !== undefined ? this.roleOf(m.slot) : null;
         this.chat.add({
           kind: m.kind,
-          text: m.text,
+          // (The room names the number keys and the Esc menu; a phone has buttons for both.)
+          text: TOUCH_PLAY && m.slot === undefined ? m.text.replace(/ \((?:keys 1[^)]*|or Esc [^)]*)\)/, "") : m.text,
           name: m.name,
           slotColor: m.slot !== undefined ? slotColor(m.slot) : undefined,
           rank: m.rank ?? null,
@@ -888,14 +921,31 @@ export class Multiplayer {
         break;
       case "kicked":
         this.chat.add({ kind: "admin", text: `Disconnected: ${m.reason}` });
+        this.goneWhy = m.reason;
         this.banner.set("Disconnected", m.reason);
         break;
       case "error":
         this.chat.add({ kind: "private", text: m.message });
+        this.goneWhy = m.message;
         this.banner.set(m.code === "full" ? "Server full" : m.code === "banned" ? "Banned" : m.code === "lobby_closed" ? "Lobby closed" : "Can't join", m.message);
         break;
     }
   }
+
+  /** A phone out of the room for good (kicked, full, closed): why, and the two ways on, as rows to tap. */
+  private gone(why?: string): void {
+    this.banner.set(null);
+    this.menu.show("gone", {
+      title: this.goneWhy ?? why ?? "Disconnected",
+      items: [{ label: "Join again" }, { label: "Play on alone" }],
+      onPick: (i) => {
+        if (i) return this.leave();
+        this.navigating = true;
+        void this.navigate(location.href);
+      },
+    });
+  }
+  private goneWhy: string | null = null;
 
   /** Staff / Verified / Creator / Server Booster / Supporter marks and the name colour of a slot from the roster (set by the room). */
   private marksOf(slot: number): PlayerMarks {
@@ -1011,7 +1061,7 @@ export class Multiplayer {
         prefs.update((p) => (p.showPlayers = toggle ? !p.showPlayers : true));
         this.chat.add({ kind: "local", text: this.players.hidden ? "Other players hidden (!hide to show)." : "Other players visible." });
       },
-      toggleScores: () => this.board.show(!this.board.open),
+      toggleScores: () => this.showScores(!this.board.open),
       openNominateMenu: () => this.openNominateMenu(),
       invite: () => void this.invite(),
       race: (arg) => this.race.command(arg),
@@ -1149,13 +1199,13 @@ export class Multiplayer {
     return [...this.players.players.values()].map((p) => p.info);
   }
 
-  private others(): { slot: number; name: string; detail: string }[] {
+  private others(): { slot: number; name: string; detail: string; style: string }[] {
     const now = performance.now();
     return [...this.players.players.values()]
       .filter((p) => p.slot !== this.you && p.info.spec === null)
       .map((p) => {
         const rt = remoteTime(p, now);
-        return { slot: p.slot, name: p.info.name, detail: rt && (rt.status === TIMER_RUNNING || rt.status === TIMER_FINISHED) ? formatTime(rt.seconds) : "" };
+        return { slot: p.slot, name: p.info.name, detail: rt && (rt.status === TIMER_RUNNING || rt.status === TIMER_FINISHED) ? formatTime(rt.seconds) : "", style: styleAt(p.meta?.style ?? -1) ?? p.info.style };
       });
   }
 
@@ -1170,7 +1220,7 @@ export class Multiplayer {
     this.menu.show("spec", {
       title: "Spectate",
       items,
-      footer: "Mouse 1 and 2 switch players. Space changes the camera.",
+      footer: TOUCH_PLAY ? undefined : "Mouse 1 and 2 switch players. Space changes the camera.",
       onPick: (i) => {
         this.menu.hide();
         if (i < list.length) this.startSpectate(list[i].slot);
@@ -1237,7 +1287,7 @@ export class Multiplayer {
     const key = `bunnyhop:lobby-intro:${id}`;
     if (sessionStorage.getItem(key)) return;
     sessionStorage.setItem(key, "1");
-    if (this.host === this.you) this.chat.add({ kind: "local", text: `Your private lobby. Invite friends with !invite (copies the link) or Esc → Server. As host: ${HOST_COMMANDS}.` });
+    if (this.host === this.you) this.chat.add({ kind: "local", text: `Your private lobby. Invite friends with !invite (copies the link) or ${TOUCH_PLAY ? "the pause menu" : "Esc → Server"}. As host: ${HOST_COMMANDS}.` });
     else this.chat.add({ kind: "local", text: "Private lobby. !invite copies the invite link." });
   }
 
@@ -1251,7 +1301,8 @@ export class Multiplayer {
   private openNominateMenu(page = 0, host = false): void {
     const recentlyBlocked = new Set(host ? [this.map?.name] : [this.map?.name, ...this.nominations.map((n) => n.map)]);
     const pool = this.pool.filter((p) => !recentlyBlocked.has(p.name));
-    const per = 7;
+    // (Seven a page for the number keys; a phone's rows scroll.)
+    const per = TOUCH_PLAY ? 30 : 7;
     const pages = Math.max(1, Math.ceil(pool.length / per));
     const slice = pool.slice(page * per, page * per + per);
     const items = slice.map((p) => ({ label: p.name, detail: p.tier ? tierLabel(p.tier) : "" }));
@@ -1295,7 +1346,7 @@ export class Multiplayer {
       this.o.restart(0);
       this.o.input.releaseAll();
     } else this.o.session.hud.resetTicks(); // the speed graph starts on the new player
-    this.chat.add({ kind: "local", text: `Spectating ${this.name(slot)}. Mouse 1 and 2 switch players, Space changes the camera, ${this.stopKey()} stops watching.` });
+    if (!TOUCH_PLAY) this.chat.add({ kind: "local", text: `Spectating ${this.name(slot)}. Mouse 1 and 2 switch players, Space changes the camera, ${this.stopKey()} stops watching.` });
   }
 
   private cycleSpectate(dir: number, forced = false): void {
@@ -1316,7 +1367,7 @@ export class Multiplayer {
     this.setSpecMode("eye");
     this.spectating = null;
     document.body.classList.remove("mp-spectating");
-    this.specBar.set(null);
+    this.refreshSpecBar();
     this.o.session.hud.setSpectated(null);
     this.endWatchFeed();
   }
@@ -1331,11 +1382,11 @@ export class Multiplayer {
     this.conn.send({ t: "spec", target: null });
     this.teleported = true;
     this.lastSample = null;
-    this.specBar.set(null);
+    this.refreshSpecBar();
     this.o.session.hud.setSpectated(null);
     this.endWatchFeed();
     this.o.restart(0);
-    this.chat.add({ kind: "local", text: "Back in the run. N or !spec to watch again." });
+    if (!TOUCH_PLAY) this.chat.add({ kind: "local", text: "Back in the run. N or !spec to watch again." });
   }
 
   /** How to stop watching: the restart key (R), else !r. */
@@ -1343,8 +1394,18 @@ export class Multiplayer {
     return bindLabel("restart") ?? "!r";
   }
 
+  /** Whom you watch, for the phone's bar. */
+  private watching(): Watching | null {
+    const slot = this.spectating;
+    if (slot === null) return null;
+    const p = this.players.players.get(slot);
+    const { nameColor, nameEffect, nameColor2, nameFont, nameStyle } = p?.info ?? ({} as Partial<RosterPlayer>);
+    return { slot, name: this.name(slot), color: slotColor(slot), look: { nameColor, nameEffect, nameColor2, nameFont, nameStyle }, waiting: !p?.has, talking: voice.isTalking(slot), behind: this.specMode !== "eye" };
+  }
+
   /** The spectator bar: whom you watch, and one line on the camera and the way out. */
   private refreshSpecBar(): void {
+    if (TOUCH_PLAY) return this.phone.on?.watching(this.watching());
     if (this.spectating === null) return this.specBar.set(null);
     const p = this.players.players.get(this.spectating);
     const st = p?.has ? p.state : null;
@@ -1403,7 +1464,7 @@ export class Multiplayer {
     if (this.board.open) this.renderBoard(now);
   }
 
-  private renderBoard(now: number): void {
+  private scoreRows(now: number): ScoreRow[] {
     const rows: ScoreRow[] = [];
     const sess = this.o.session;
     for (const p of this.players.players.values()) {
@@ -1450,11 +1511,15 @@ export class Multiplayer {
       });
     }
     // Equal PBs: who set theirs first, as on the boards.
-    rows.sort(scoreOrder);
-    this.board.render(
-      { room: this.room?.name ?? this.o.serverId, map: this.map?.name ?? this.o.map, tier: this.map?.tier ?? null, timeLeft: this.timeLeft(), players: this.players.players.size, max: this.room?.maxPlayers ?? 0, nextMap: this.change?.map ?? this.nextMap ?? this.daily()?.nextMap ?? null, spectating: this.spectating !== null },
-      rows,
-    );
+    return rows.sort(scoreOrder);
+  }
+
+  private scoreHead(): ScoreHead {
+    return { room: this.room?.name ?? this.o.serverId, map: this.map?.name ?? this.o.map, tier: this.map?.tier ?? null, timeLeft: this.timeLeft(), players: this.players.players.size, max: this.room?.maxPlayers ?? 0, nextMap: this.change?.map ?? this.nextMap ?? this.daily()?.nextMap ?? null, spectating: this.spectating !== null };
+  }
+
+  private renderBoard(now: number): void {
+    this.board.render(this.scoreHead(), this.scoreRows(now));
   }
 }
 

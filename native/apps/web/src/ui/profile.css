@@ -294,6 +294,7 @@ body.potato .pc-glint { display: none; }
 .tk.r0 { --ring: #c98a50; } .tk.r1 { --ring: #b9c3d6; } .tk.r2 { --ring: #f2b628; } .tk.r3 { --ring: #b98cff; }
 .tk.r3.got { background: linear-gradient(135deg, rgba(255, 122, 154, 0.22), rgba(121, 210, 255, 0.22), rgba(185, 140, 255, 0.28)), #12151c; }
 .tk.got.t1, .tk.got.t2, .tk.got.t3, .tk.got.t4, .tk.got.t5, .tk.got.t6, .tk.got.t7, .tk.got.t8, .tk.got.t9, .tk.got.t10 { color: var(--tc); }
+.tk:not(.got) .carrot { filter: grayscale(1); opacity: 0.4; }
 .tk-sm { width: 1.6rem; height: 1.6rem; }
 .tk-lg { width: 3.4rem; height: 3.4rem; }
 .tk-prog { position: absolute; left: 12%; right: 12%; bottom: 8%; height: 3px; border-radius: 3px; background: rgba(255, 255, 255, 0.1); overflow: hidden; }
@@ -382,11 +383,11 @@ button.pf-count:focus-visible { outline: none; box-shadow: var(--ring); border-r
 .pf-cmp .pf-seg { align-self: flex-start; }
 .pf-cmp-list { flex: 1; min-height: 0; overflow: auto; scrollbar-width: thin; padding-right: 0.4rem; }
 .pf-cmp-row {
-  --cols: minmax(0, 1fr) 5.6rem 5.6rem 4.6rem 7rem; position: relative; display: grid; grid-template-columns: var(--cols); align-items: center; gap: var(--sp-3);
+  --cols: minmax(0, 1fr) 6.7rem 6.7rem 4.6rem 7rem; position: relative; display: grid; grid-template-columns: var(--cols); align-items: center; gap: var(--sp-3);
   min-height: 2.6rem; box-sizing: border-box; padding: 0.2rem 0.3rem 0.2rem 0.85rem; border-bottom: 1px solid var(--ink-3);
   font-size: var(--fs-sm); font-variant-numeric: tabular-nums; transition: background var(--t-step);
 }
-.pf-cmp-list:not([data-view="both"]) .pf-cmp-row { --cols: minmax(0, 1fr) 5.6rem 5.6rem 7rem; }
+.pf-cmp-list:not([data-view="both"]) .pf-cmp-row { --cols: minmax(0, 1fr) 6.7rem 6.7rem 7rem; }
 .pf-cmp-row:not(.pf-cmp-head)::before { content: ""; position: absolute; left: 0; top: 0.45rem; bottom: 0.45rem; width: 3px; border-radius: 2px; background: var(--tc, var(--tier-x)); }
 .pf-cmp-row:not(.pf-cmp-head):hover { background: var(--ink-2); }
 .pf-cmp-acts { display: flex; justify-content: flex-end; gap: 0.9rem; }
@@ -457,11 +458,11 @@ button.pf-count:focus-visible { outline: none; box-shadow: var(--ring); border-r
    Watch / Race show on the hovered or focused row (always on touch screens). */
 .pf-rows { display: flex; flex-direction: column; }
 /* The place column fits "#2123/3710" (a new player's place on a big board). */
-.pf-run { --cols: minmax(0, 1fr) 5.4rem 5rem 3.4rem 4.2rem 9.4rem; position: relative; display: grid; grid-template-columns: var(--cols); align-items: center; gap: var(--sp-3); height: var(--row, 2.6rem); box-sizing: border-box; padding: 0 0.3rem 0 0.85rem; border-bottom: 1px solid var(--ink-3); font-size: var(--fs-sm); font-variant-numeric: tabular-nums; transition: background var(--t-step); }
+.pf-run { --cols: minmax(0, 1fr) 6.7rem 5rem 3.4rem 4.2rem 12.2rem; position: relative; display: grid; grid-template-columns: var(--cols); align-items: center; gap: var(--sp-3); height: var(--row, 2.6rem); box-sizing: border-box; padding: 0 0.3rem 0 0.85rem; border-bottom: 1px solid var(--ink-3); font-size: var(--fs-sm); font-variant-numeric: tabular-nums; transition: background var(--t-step); }
 .pf-run::before { content: ""; position: absolute; left: 0; top: 0.45rem; bottom: 0.45rem; width: 3px; border-radius: 2px; background: var(--tc, var(--tier-x)); }
 .pf-run.pf-mapper-row { --cols: minmax(0, 1fr) auto; color: inherit; text-decoration: none; }
 .pf-mapper-row .pf-run-pts { display: block; }
-.pf-run.mini { --cols: minmax(0, 1fr) 5.4rem 2.6rem auto; }
+.pf-run.mini { --cols: minmax(0, 1fr) 6.7rem 2.6rem auto; }
 .pf-run:hover, .pf-run:focus-within { background: var(--ink-2); }
 .pf-run.found { animation: pf-found 1.2s ease-out; }
 @keyframes pf-found { from { background: var(--amber-wash); } }
@@ -772,7 +773,7 @@ button.pf-count:focus-visible { outline: none; box-shadow: var(--ring); border-r
 @container (max-width: 44rem) {
   /* A fixed actions column, not auto: the head has no buttons and Featured and Recent have different ones, so auto put
      every list's Time and Place at a different x. */
-  .pf-run, .pf-run.mini { --cols: minmax(0, 1fr) 5rem 5rem 9.4rem; }
+  .pf-run, .pf-run.mini { --cols: minmax(0, 1fr) 5rem 5rem 12.2rem; }
   .pf-run-pts, .pf-run-when { display: none; }
   .pf-ov-row { grid-template-columns: 1fr; }
 }
@@ -847,7 +848,7 @@ button.pf-count:focus-visible { outline: none; box-shadow: var(--ring); border-r
 .ce-showcase-heading h4 { margin: 0; font-size: var(--fs-sm); }
 .ce-showcase-heading p { margin: 0.2rem 0 0; font-size: var(--fs-xs); }
 
-@container (max-width: 34rem) { .pf-run, .pf-run.mini { --cols: minmax(0, 1fr) 5rem 5rem auto; } }
+@container (max-width: 34rem) { .pf-run, .pf-run.mini { --cols: minmax(0, 1fr) 6.3rem 5rem auto; } }
 .pf-pts-more { display: block; margin: 0.5rem auto 0; font-size: var(--fs-sm); }
 .pf-pts-more[hidden] { display: none; }
 
@@ -855,8 +856,8 @@ button.pf-count:focus-visible { outline: none; box-shadow: var(--ring); border-r
    column's right edge and line up with the Ranks values below (UI audit, 11-05). The Runs tab keeps its own columns.
    The rows share the list's columns (subgrid), so the place column is as wide as the longest place in the list
    ("#2123/3710" was cut to "#2123/37" in a 3rem column) and every time still ends at the same x. */
-.pf-recent .pf-rows { display: grid; grid-template-columns: minmax(0, 1fr) auto 5.4rem minmax(3rem, auto); }
-.pf-run.mini { --cols: minmax(0, 1fr) auto 5.4rem minmax(3rem, max-content); grid-column: 1 / -1; }
+.pf-recent .pf-rows { display: grid; grid-template-columns: minmax(0, 1fr) auto 6.7rem minmax(3rem, auto); }
+.pf-run.mini { --cols: minmax(0, 1fr) auto 6.7rem minmax(3rem, max-content); grid-column: 1 / -1; }
 @supports (grid-template-columns: subgrid) { .pf-run.mini { grid-template-columns: subgrid; } }
 .pf-run.mini .pf-run-place { white-space: nowrap; }
 .pf-run.mini .pf-run-acts { order: 1; }

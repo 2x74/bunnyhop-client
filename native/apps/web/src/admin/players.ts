@@ -11,6 +11,7 @@ import { banDialog, KIND_LABEL, kickDialog, messageDialog, muteDialog, networkBa
 import { notesBlock } from "./notes";
 import { figEl } from "./pulse";
 import { modTable, staffButtons } from "./staff";
+import { moreButton } from "./menu";
 import { chatRow } from "./live";
 import { mapLine } from "./art";
 import { clientTag, fmtTime } from "./core";
@@ -137,21 +138,11 @@ export const playerView: View = async (root, _params, [id]) => {
     if (await act(path, body, done, undo ? { run: async () => (await undoCall(path, undo)) && reroute() } : undefined)) reroute();
   };
   const after = (p: Promise<boolean>) => void p.then((ok) => ok && reroute());
-  // The toolbar in three groups: talk, name, moderate; then the role buttons. Only on players the viewer outranks.
-  const actions = h(
-    "div",
-    { class: "toolbar" },
-    h(
-      "div",
-      { class: "group" },
-      may("player.message") ? h("button", { onclick: () => void messageDialog(u.id, u.name) }, glyph("message"), "Message…") : null,
-      canAct && may("player.warn") && !u.merged_into ? h("button", { onclick: () => after(warnDialog(target, { canRename: may("names.rename"), actions: d.actions })) }, glyph("warn"), "Warn…") : null,
-      h("a", { class: "btn ghost", href: `/u/${encodeURIComponent(u.id)}`, target: "_blank", rel: "noopener" }, "Public profile", glyph("ext")),
-    ),
-    canAct &&
-      h(
-        "div",
-        { class: "group" },
+  // On the bar: talk to them, moderate them. Under More: their name, trust and staff role (rarely the next thing to
+  // press). Only on players the viewer outranks.
+  const rare = [
+    ...(canAct
+      ? [
         h("button", {
           onclick: async () => {
             const v = await ask({ title: `Rename ${u.name}`, fields: [{ name: "name", label: "New name", kind: "text", value: u.name, required: true }, { name: "reason", label: "Reason", kind: "text" }], confirm: "Rename" });
@@ -170,20 +161,9 @@ export const playerView: View = async (root, _params, [id]) => {
             if (v) await post({ action: "ban-name", reason: v.reason || null }, "Name banned");
           },
         }, "Ban name"),
-      ),
-    canAct &&
-      h(
-        "div",
-        { class: "group" },
-        h("button", { onclick: () => after(muteDialog(target, { actions: d.actions })) }, glyph("mute"), "Mute…"),
-        d.rooms.some((r) => r.muted !== null) ? h("button", { onclick: async () => (await ask({ title: `Unmute ${u.name} everywhere?`, confirm: "Unmute" })) && (await post({ action: "unmute" }, "Unmuted")) }, "Unmute") : null,
-        online.length ? h("button", { class: "danger", onclick: () => after(kickDialog(target)) }, glyph("kick"), `Kick from ${online.map((r) => r.id).join(", ")}`) : null,
-        ban ? h("button", { class: "danger", onclick: async () => (await ask({ title: `Unban ${u.name}?`, confirm: "Unban" })) && (await post({ action: "unban" }, "Unbanned")) }, "Unban") : h("button", { class: "danger", onclick: () => after(banDialog(target, { actions: d.actions })) }, glyph("ban"), "Ban…"),
-        mayShadow(!!u.shadow_at, u.shadow_source) ? h("button", { class: u.shadow_at ? "" : "danger", onclick: () => after(shadowDialog({ ...target, shadow_at: u.shadow_at })) }, u.shadow_at ? "Lift shadowban" : "Shadowban…") : null,
-        // Trusted: the anticheat never shadows them by itself; its flags still wait for staff (apps/api src/ac-rule-clears.ts).
         may("integrity.ban")
           ? d.trusted
-            ? h("button", { title: `Trusted by ${d.trusted.set_by_name ?? "staff"}: ${d.trusted.note}`, onclick: async () => (await ask({ title: `Stop trusting ${u.name}?`, text: "The anticheat can shadowban them by itself again.", confirm: "Stop trusting" })) && (await act("/admin/integrity", { action: "rule-unclear", user: u.id, rule: "trusted" }, "No longer trusted")) && reroute() }, "Trusted ✓")
+            ? h("button", { title: `Trusted by ${d.trusted.set_by_name ?? "staff"}: ${d.trusted.note}`, onclick: async () => (await ask({ title: `Stop trusting ${u.name}?`, text: "The anticheat can shadowban them by itself again.", confirm: "Stop trusting" })) && (await act("/admin/integrity", { action: "rule-unclear", user: u.id, rule: "trusted" }, "No longer trusted")) && reroute() }, "Stop trusting…")
             : h("button", {
                 onclick: async () => {
                   const v = await ask({
@@ -196,8 +176,24 @@ export const playerView: View = async (root, _params, [id]) => {
                 },
               }, "Trust…")
           : null,
-      ),
-    h("div", { class: "group" }, ...staffButtons(u.id, u.name, role, d.configAdmin, (b, done) => post(b, done))),
+        ]
+      : []),
+    ...staffButtons(u.id, u.name, role, d.configAdmin, (b, done) => post(b, done)),
+  ].filter((x): x is HTMLButtonElement => !!x);
+  const actions = h(
+    "div",
+    { class: "tools" },
+    h("a", { class: "btn ghost", href: `/u/${encodeURIComponent(u.id)}`, target: "_blank", rel: "noopener" }, "Profile", glyph("ext")),
+    may("player.message") ? h("button", { onclick: () => void messageDialog(u.id, u.name) }, glyph("message"), "Message…") : null,
+    canAct && may("player.warn") && !u.merged_into ? h("button", { onclick: () => after(warnDialog(target, { canRename: may("names.rename"), actions: d.actions })) }, glyph("warn"), "Warn…") : null,
+    canAct && [
+        h("button", { onclick: () => after(muteDialog(target, { actions: d.actions })) }, glyph("mute"), "Mute…"),
+        d.rooms.some((r) => r.muted !== null) ? h("button", { onclick: async () => (await ask({ title: `Unmute ${u.name} everywhere?`, confirm: "Unmute" })) && (await post({ action: "unmute" }, "Unmuted")) }, "Unmute") : null,
+        online.length ? h("button", { class: "danger", onclick: () => after(kickDialog(target)) }, glyph("kick"), `Kick from ${online.map((r) => r.id).join(", ")}`) : null,
+        ban ? h("button", { class: "danger", onclick: async () => (await ask({ title: `Unban ${u.name}?`, confirm: "Unban" })) && (await post({ action: "unban" }, "Unbanned")) }, "Unban") : h("button", { class: "danger", onclick: () => after(banDialog(target, { actions: d.actions })) }, glyph("ban"), "Ban…"),
+        mayShadow(!!u.shadow_at, u.shadow_source) ? h("button", { class: u.shadow_at ? "" : "danger", onclick: () => after(shadowDialog({ ...target, shadow_at: u.shadow_at })) }, u.shadow_at ? "Lift shadowban" : "Shadowban…") : null,
+    ],
+    moreButton(rare),
   );
 
   // Badges: a shelf of the real marks, lit when they have it. A press gives or takes it at once, with Undo for 10 s.
@@ -406,23 +402,35 @@ export const playerView: View = async (root, _params, [id]) => {
     ].map((x) => figEl(x as Parameters<typeof figEl>[0], "small").el),
     h("div", { class: "fig small" }, h("span", { class: "fig-top" }, h("span", { class: "fig-v fig-text" }, d.sessions.last_seen ? ago(d.sessions.last_seen) : "never"), h("span", { class: "fig-l" }, "last seen")), h("span", { class: "fig-f" }, `${d.sessions.sessions} live session${d.sessions.sessions === 1 ? "" : "s"}`)),
   );
-  fill(root, 
+  // Two columns read on their own: what they did (flags, runs, chat, how staff acted) and who they are.
+  fill(root,
     h(
       "div",
-      { class: "head player-head" },
+      { class: "page-head player-head" },
       h("a", { href: "#/players", class: "back-link" }, glyph("back"), "Players"),
-      u.avatar_url ? h("img", { class: "av av-lg", src: u.avatar_url, alt: "", width: 52, height: 52, referrerpolicy: "no-referrer" }) : h("span", { class: "av av-lg", "aria-hidden": "true" }, (u.name[0] ?? "?").toUpperCase()),
-      h("div", { class: "ph-id" }, h("h1", null, ...nameWithShield(d), u.verified ? h("span", { class: "verified-mark", title: "Verified" }, glyph("verified")) : null), h("div", { class: "ph-state" }, stateWords(d), d.supporter ? badge("supporter", "acc") : null, d.booster?.shown ? badge("booster", "acc") : null, u.creator ? badge(`${u.creator} creator`, "acc") : null)),
+      u.avatar_url ? h("img", { class: "av", src: u.avatar_url, alt: "", width: 34, height: 34, referrerpolicy: "no-referrer" }) : h("span", { class: "av", "aria-hidden": "true" }, (u.name[0] ?? "?").toUpperCase()),
+      h("h1", null, ...nameWithShield(d), u.verified ? h("span", { class: "verified-mark", title: "Verified" }, glyph("verified")) : null),
+      h("div", { class: "ph-state" }, stateWords(d), d.supporter ? badge("supporter", "acc") : null, d.booster?.shown ? badge("booster", "acc") : null, u.creator ? badge(`${u.creator} creator`, "acc") : null, d.trusted ? h("span", { title: `Trusted by ${d.trusted.set_by_name ?? "staff"}: ${d.trusted.note}` }, badge("trusted", "acc")) : null),
+      actions,
     ),
     facts,
-    actions,
-    may("player.notes") ? h("section", { class: "card notes-card" }, h("h2", null, "Notes", d.notes?.length ? h("small", null, String(d.notes.length)) : null, help("What staff already know about this player, so nobody reviews the same thing twice. The pinned note shows on their board cards, cases and tickets. Players never see notes.")), notesBlock(u.id, d.notes ?? [])) : null,
-    flags.length || d.tickets?.length || d.reports?.length
-      ? h(
-          "div",
-          { class: "cols" },
-          h("section", { class: "card" }, h("h2", null, "Anticheat flags", flags.length ? h("small", null, String(flags.length)) : null, flags.length ? h("a", { class: "go-link", href: `#/suspicious?case=${encodeURIComponent(u.id)}` }, "Open the case", glyph("arrow")) : null), flags.length ? h("div", { class: "ctx-rows" }, flagRows(flags, 12)) : emptyLine("No flags.")),
-          h(
+    h(
+      "div",
+      { class: "player-cols" },
+      h("div", null,
+        flags.length ? h("section", { class: "card" }, h("h2", null, "Anticheat flags", flags.length ? h("small", null, String(flags.length)) : null, flags.length ? h("a", { class: "go-link", href: `#/suspicious?case=${encodeURIComponent(u.id)}` }, "Open the case", glyph("arrow")) : null), flags.length ? h("div", { class: "ctx-rows" }, flagRows(flags, 12)) : emptyLine("No flags.")) : null,
+        h(
+        "section",
+        { class: "card p-runs" },
+        h("h2", null, "Runs", may("runs.read") ? h("a", { href: `#/runs?user=${encodeURIComponent(u.id)}`, class: "go-link" }, "All runs", glyph("arrow")) : null),
+        table(["When", "Map", "Style", ["Time", "num"], "", "Client"], d.runs.map((r) => h("tr", null, timeCell(r.created_at), h("td", null, mapLine(r.map, { track: r.track })), h("td", null, r.style), h("td", { class: "num" }, h("span", { class: "t-run" }, fmtTime(r.time))), h("td", null, badge(r.status, r.status === "verified" ? "ok" : r.status === "rejected" || r.status === "error" ? "bad" : ""), r.pb ? badge("PB", "acc") : null, r.reason ? h("div", { class: "faint" }, r.reason) : null), h("td", null, clientTag(r.client)))), "No runs."),
+      ),
+        h("section", { class: "card" }, h("h2", null, "Chat", h("a", { href: `#/chat?user=${encodeURIComponent(u.id)}`, class: "go-link" }, "All of it", glyph("arrow"))), table(["When", "Room", "Message", "", ""], d.chat.map((m) => chatRow(m, false)), "No chat.")),
+        h("section", { class: "card" }, h("h2", null, "Moderation"), modTable(d.actions, false)),
+      ),
+      h("div", null,
+        may("player.notes") ? h("section", { class: "card notes-card" }, h("h2", null, "Notes", d.notes?.length ? h("small", null, String(d.notes.length)) : null, help("What staff already know about this player, so nobody reviews the same thing twice. The pinned note shows on their board cards, cases and tickets. Players never see notes.")), notesBlock(u.id, d.notes ?? [])) : null,
+        d.tickets?.length || d.reports?.length ? h(
             "section",
             { class: "card" },
             h("h2", null, "Feedback", d.tickets?.length ? h("small", null, String(d.tickets.length)) : null),
@@ -433,13 +441,8 @@ export const playerView: View = async (root, _params, [id]) => {
                   h("div", { class: "ctx-rows" }, d.reports.map((t) => h("a", { class: "ctx-row", href: `#/feedback/${encodeURIComponent(t.id)}` }, badge(t.status, t.status === "new" ? "warn" : ""), h("span", { class: "ctx-msg" }, `${t.user_name ?? "someone"}: ${t.message.replace(/^Reported: .* for /, "").replace(/\s*\n+\s*/g, " · ")}`), h("span", { class: "faint ctx-when" }, ago(t.created_at))))),
                 ]
               : null,
-          ),
-        )
-      : null,
-    h(
-      "div",
-      { class: "cols" },
-      h(
+          ) : null,
+        h(
         "section",
         { class: "card" },
         h("h2", null, "Account"),
@@ -456,32 +459,17 @@ export const playerView: View = async (root, _params, [id]) => {
           h("dt", null, "Runs"), h("dd", null, d.runStats.length ? d.runStats.map((x) => `${n(x.n)} ${x.status}`).join(", ") : "none"),
         ),
       ),
-      marks,
-    ),
-    h(
-      "div",
-      { class: "cols" },
-      h("section", { class: "card" }, h("h2", null, "Bans", d.bans.length ? h("small", null, String(d.bans.length)) : null), table(["Where", "Until", "Reason", "When"], d.bans.map((b) => h("tr", null, h("td", null, b.room_id === "*" ? "everywhere" : b.room_id), h("td", null, b.until ? when(b.until) : "for good", b.until && b.until < Date.now() ? badge("over") : null), h("td", null, b.reason ?? ""), timeCell(b.created_at))), "No bans.")),
-      h("section", { class: "card" }, h("h2", null, "Other accounts"), (() => {
+        h("section", { class: "card" }, h("h2", null, "Bans", d.bans.length ? h("small", null, String(d.bans.length)) : null), !d.bans.length ? h("p", { class: "faint" }, "Never banned.") : table(["Where", "Until", "Reason", "When"], d.bans.map((b) => h("tr", null, h("td", null, b.room_id === "*" ? "everywhere" : b.room_id), h("td", null, b.until ? when(b.until) : "for good", b.until && b.until < Date.now() ? badge("over") : null), h("td", null, b.reason ?? ""), timeCell(b.created_at))), "No bans.")),
+        h("section", { class: "card" }, h("h2", null, "Other accounts"), (() => {
         const rows = altRows(d);
         return rows.length ? h("div", { class: "ctx-rows" }, rows) : emptyLine("None seen.");
       })()),
+        h("section", { class: "card" }, h("h2", null, "Names"), table(["When", "From", "To", "By", "Reason"], d.names.map((x) => h("tr", null, timeCell(x.created_at), h("td", null, x.old_name ?? "—"), h("td", null, x.new_name), h("td", null, x.source === "player" ? "them" : x.source), h("td", null, x.reason ?? ""))), "No changes.")),
+      ),
     ),
+    marks,
     // The hashes and ids behind the links, and banning them: admins. Moderators have the accounts in Other accounts.
     ...(d.network && may("players.alts") ? [networkCard(u.id, d.network)] : []),
-    h("section", { class: "card" }, h("h2", null, "Chat", h("a", { href: `#/chat?user=${encodeURIComponent(u.id)}`, class: "go-link" }, "All of it", glyph("arrow"))), table(["When", "Room", "Message", "", ""], d.chat.map((m) => chatRow(m, false)), "No chat.")),
-    h(
-      "div",
-      { class: "cols" },
-      h(
-        "section",
-        { class: "card" },
-        h("h2", null, "Runs", may("runs.read") ? h("a", { href: `#/runs?user=${encodeURIComponent(u.id)}`, class: "go-link" }, "All runs", glyph("arrow")) : null),
-        table(["When", "Map", "Style", ["Time", "num"], "", "Client"], d.runs.map((r) => h("tr", null, timeCell(r.created_at), h("td", null, mapLine(r.map, { track: r.track })), h("td", null, r.style), h("td", { class: "num" }, h("span", { class: "t-run" }, fmtTime(r.time))), h("td", null, badge(r.status, r.status === "verified" ? "ok" : r.status === "rejected" || r.status === "error" ? "bad" : ""), r.pb ? badge("PB", "acc") : null, r.reason ? h("div", { class: "faint" }, r.reason) : null), h("td", null, clientTag(r.client)))), "No runs."),
-      ),
-      h("section", { class: "card" }, h("h2", null, "Names"), table(["When", "From", "To", "By", "Reason"], d.names.map((x) => h("tr", null, timeCell(x.created_at), h("td", null, x.old_name ?? "—"), h("td", null, x.new_name), h("td", null, x.source === "player" ? "them" : x.source), h("td", null, x.reason ?? ""))), "No changes.")),
-    ),
-    h("section", { class: "card" }, h("h2", null, "Moderation"), modTable(d.actions, false)),
   );
 };
 

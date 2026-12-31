@@ -7,9 +7,10 @@ import { clampTier, TIERS, tierNum, type Tier } from "./tiers";
 
 /**
  * The first maps in the order a new player should meet them: the share of first visits that finish it (research, two
- * weeks to 2026-12-21: 35, 22, 17, 17 and 17 %). The same maps as ui/first-map.ts FIRST_MAPS.
+ * weeks to 2026-12-21: 35, 22, 17, 17 and 17 %). bhop_lol_aria, bhop_lol_canyon and
+ * bhop_lol_updraft (2026-12-23) have no numbers yet, so they come last. The same maps as ui/first-map.ts FIRST_MAPS.
  */
-export const STARTERS = ["bhop_lol_meadow", "bhop_easyhop", "bhop_ambience", "bhop_2_easy", "bh_aztec"] as const;
+export const STARTERS = ["bhop_lol_meadow", "bhop_easyhop", "bhop_ambience", "bhop_2_easy", "bh_aztec", "bhop_lol_aria", "bhop_lol_canyon", "bhop_lol_updraft"] as const;
 
 const doneIn = (maps: SuggestMap[], cleared: ReadonlySet<string>, tier: Tier) => {
   const pool = maps.filter((m) => clampTier(m.tier) === tier);

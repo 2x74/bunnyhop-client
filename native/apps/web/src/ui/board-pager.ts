@@ -30,6 +30,8 @@ export interface BoardPage<E> {
   pinned: E[];
   /** The row just above entries[0], if the source knows it (ranks: for the gap to the next place). */
   above: E | null;
+  /** When it was asked for (ms): set here. A page may be kept a while. */
+  at?: number;
 }
 
 export interface BoardSource<E> {
@@ -48,6 +50,8 @@ export interface RowContext<E> {
   /** Just jumped to (search pick / jump to me): flashes once. */
   found: boolean;
   pinned: boolean;
+  /** When the page was asked for (ms): what its hearts are as of (ui/like.ts). */
+  at?: number;
 }
 
 export interface BoardView<E> {
@@ -155,12 +159,16 @@ export function pagedBoard<E>(view: BoardView<E>): PagedBoard<E> {
   const offsetOf = (page: number) => view.base + (page - 1) * per;
   const pageOf = (offset: number) => (offset < view.base ? 1 : Math.floor((offset - view.base) / per) + 1);
 
+  const ask = (s: BoardSource<E>, o: { offset: number; limit: number; around?: string }, signal?: AbortSignal): Promise<BoardPage<E>> => {
+    const at = Date.now();
+    return s.load(o, signal).then((p) => ({ ...p, at }));
+  };
   function fetchPage(page: number, signal?: AbortSignal): Promise<BoardPage<E>> {
     const s = src!;
     const k = `${s.key}|${per}|${page}`;
     const hit = cache.get(k);
     if (hit && performance.now() - hit.at < CACHE_MS) return hit.p;
-    const p = s.load({ offset: offsetOf(page), limit: per }, signal);
+    const p = ask(s, { offset: offsetOf(page), limit: per }, signal);
     cache.set(k, { at: performance.now(), p });
     p.catch(() => cache.delete(k));
     return p;
@@ -197,7 +205,7 @@ export function pagedBoard<E>(view: BoardView<E>): PagedBoard<E> {
     table.classList.remove("is-empty");
     const myId = p.me ? view.idOf(p.me) : null;
     const first = p.pinned[0] ?? (p.offset === 0 ? p.entries[0] : null) ?? null;
-    const pinRows = p.pinned.map((e, i) => tag(view.row(e, { prev: p.pinned[i - 1] ?? null, first, mine: view.idOf(e) === myId, found: view.idOf(e) === found, pinned: true }), e));
+    const pinRows = p.pinned.map((e, i) => tag(view.row(e, { prev: p.pinned[i - 1] ?? null, first, mine: view.idOf(e) === myId, found: view.idOf(e) === found, pinned: true, at: p.at }), e));
     pins.replaceChildren(...pinRows);
     const lastPinned = p.pinned[p.pinned.length - 1] ?? null;
     // A pinned row is never drawn twice (a server that answers the first page from offset 0 includes the WR again).
@@ -205,7 +213,7 @@ export function pagedBoard<E>(view: BoardView<E>): PagedBoard<E> {
     const entries = p.entries.filter((e) => !pinnedIds.has(view.idOf(e)));
     const bodyRows = entries.map((e, i) => {
       const prev = i ? entries[i - 1] : (p.above ?? (p.offset === view.base ? lastPinned : null));
-      return tag(view.row(e, { prev, first, mine: view.idOf(e) === myId, found: view.idOf(e) === found, pinned: false }), e);
+      return tag(view.row(e, { prev, first, mine: view.idOf(e) === myId, found: view.idOf(e) === found, pinned: false, at: p.at }), e);
     });
     rows.replaceChildren(...bodyRows);
     // A board's first paint lands row by row; page flips slide instead.
@@ -218,7 +226,7 @@ export function pagedBoard<E>(view: BoardView<E>): PagedBoard<E> {
     const onPage = !!myId && (p.entries.some((e) => view.idOf(e) === myId) || p.pinned.some((e) => view.idOf(e) === myId));
     let you: Node | null;
     if (p.me && !onPage) {
-      you = tag(view.row(p.me, { prev: null, first, mine: true, found: found === myId, pinned: true }), p.me);
+      you = tag(view.row(p.me, { prev: null, first, mine: true, found: found === myId, pinned: true, at: p.at }), p.me);
       (you as HTMLElement).classList.add("rb-you-row");
     } else {
       const s = view.you(p, onPage);
@@ -277,7 +285,7 @@ export function pagedBoard<E>(view: BoardView<E>): PagedBoard<E> {
     try {
       let p: BoardPage<E>;
       if (o.around) {
-        p = await s.load({ offset: view.base, limit: per, around: o.around }, ctl.signal);
+        p = await ask(s, { offset: view.base, limit: per, around: o.around }, ctl.signal);
         cache.set(`${s.key}|${per}|${pageOf(p.offset)}`, { at: performance.now(), p: Promise.resolve(p) });
       } else p = await fetchPage(page, ctl.signal);
       if (my !== seq || s !== src) return;

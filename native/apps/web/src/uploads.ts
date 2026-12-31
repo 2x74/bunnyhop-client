@@ -9,6 +9,7 @@
 //   interrupted  the tab closed mid-upload (still "uploading" on the next load),
 //   guest_limit  no account yet, and the network had made too many new players lately (a shared network; v0.0.10),
 //   rate_limited the player's submissions claim more run time than the last hour had (runs.ts enforceRunTimeGuard).
+//   phones_off   the server has the Mobile beta off (apps/api src/phone-beta.ts).
 // The last two only mean "not yet": the run waits, with nothing used up, until the server can take it (holds), or until
 // KEEP_MS has passed. A session is what guest_limit waits for, and online.ts retryStoredUploads sends nothing until it
 // has one. network and interrupted get MAX_SEND_ATTEMPTS sends close together, then one every SLOW_RETRY_MS up to
@@ -23,7 +24,7 @@
 import type { ReplayHeader } from "./replay";
 import { TOO_LONG_CODE } from "./run-limits";
 
-export type UploadFailure = "too_large" | "network" | "interrupted" | "guest_limit" | "rate_limited";
+export type UploadFailure = "too_large" | "network" | "interrupted" | "guest_limit" | "rate_limited" | "phones_off";
 
 export interface StoredUpload {
   /** sha256 of the bytes (the key; the server dedups a player's uploads by it too). */
@@ -90,6 +91,7 @@ export function failureOf(result: "network" | { id: string; code?: string }): Up
   if (!result.id && result.code === "too_large") return "too_large";
   if (!result.id && result.code === "guest_limit") return "guest_limit";
   if (!result.id && result.code === "rate_limited") return "rate_limited";
+  if (!result.id && result.code === "phones_off") return "phones_off";
   return null;
 }
 
@@ -103,7 +105,7 @@ export const outdatedRefusal = (code: string | undefined): boolean => !!code && 
 
 /** The server can't take this run yet, and will: waiting for it uses up nothing. */
 export function holds(f: UploadFailure | null | undefined): boolean {
-  return f === "guest_limit" || f === "rate_limited";
+  return f === "guest_limit" || f === "rate_limited" || f === "phones_off";
 }
 
 /** The failure of a record as of now: an "uploading" record from an earlier page was interrupted. */
@@ -165,5 +167,6 @@ export function legacyCandidate(size: number, h: Pick<ReplayHeader, "player" | "
 export function failureText(f: UploadFailure): string {
   if (f === "guest_limit") return "too many new players have started on your network lately (shared connections like schools reach this; signing in to your account avoids it)";
   if (f === "rate_limited") return "more runs than real time allows in the last hour";
+  if (f === "phones_off") return "Mobile is off for now";
   return f === "too_large" ? "the replay is too large for the server" : f === "network" ? "no connection to the leaderboard" : "the upload was interrupted";
 }

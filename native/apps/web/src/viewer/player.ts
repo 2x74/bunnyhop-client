@@ -12,6 +12,7 @@
 // JS-side timer and style filter — and stepping at most one keyframe interval. Restore + step is bit-exact
 // (crates/core/tests/snapshot.rs); every stepped tick is also checked against the cache.
 
+import { collectingOn, type ItemCount } from "../collectibles";
 import { freeState, hasStateSnapshots, restoreState, snapshotBytes, snapshotState, type Core, type PlayerState } from "../core";
 import { BrushHeights, EVENT_JUMPED, EVENT_LANDED, EVENT_TELEPORTED, type BrushTransform } from "../core";
 import type { Replay } from "../replay";
@@ -87,6 +88,26 @@ export interface RunData {
   maxSpeed: number;
   desyncTick: number | null;
   styleViolations: number;
+  /** The map's items (collectibles.ts): every change of the count, in tick order; empty on a map without any. */
+  items: ItemChange[];
+}
+
+/** The count from `tick` on (null: none shown); `landed`: an item was picked up on that tick. */
+export interface ItemChange {
+  tick: number;
+  count: ItemCount | null;
+  landed: boolean;
+}
+
+/** The last item change at or before tick `i`: its place in the list, or -1. */
+export function itemChangeAt(list: readonly ItemChange[], i: number): number {
+  let lo = 0, hi = list.length;
+  while (lo < hi) {
+    const m = (lo + hi) >> 1;
+    if (list[m].tick <= i) lo = m + 1;
+    else hi = m;
+  }
+  return lo - 1;
 }
 
 interface Keyframe {
@@ -165,8 +186,19 @@ export class ReplayPlayer {
       maxSpeed: 0,
       desyncTick: null,
       styleViolations: 0,
+      items: [],
     };
     this.data = d;
+    // Followed through the initial pass only: playback and seeks read the list.
+    const items = (core.follower = collectingOn(core, h.map));
+    let picks = 0;
+    const itemsAt = (t: number) => {
+      if (!items) return;
+      const count = items.count();
+      const last = d.items[d.items.length - 1]?.count ?? null;
+      if (count?.have !== last?.have) d.items.push({ tick: t, count, landed: items.picks !== picks });
+      picks = items.picks;
+    };
     const snapshots = hasStateSnapshots(core);
     let kfBytes = 0;
     // Keyframe interval: doubled as soon as the kept keyframes pass the budget, during the pass (a multi-hour replay
@@ -232,6 +264,7 @@ export class ReplayPlayer {
     const zero = simulate(core, replay, h.zones, { untilTick: 0 });
     put(0, zero.final, 0, zero.timer);
     rideAt(0);
+    itemsAt(0);
     d.view[0] = n > 0 ? replay.yaw[0] : zero.final.teleportAngles[1];
     d.view[1] = n > 0 ? replay.pitch[0] : zero.final.teleportAngles[0];
 
@@ -249,6 +282,7 @@ export class ReplayPlayer {
         if (ctx.update.started) (d.starts.push(t), (runSplits = []));
         if (ctx.update.restarted) (d.flags[t] |= F_RESTARTED), (runSplits = []);
         rideAt(t);
+        itemsAt(t);
         if (ctx.update.split) runSplits.push({ ...ctx.update.split, tick: t });
         if (snapshots && t % every === 0 && t < n) {
           const handle = snapshotState(core);
@@ -260,6 +294,7 @@ export class ReplayPlayer {
         }
       },
     });
+    core.follower = null;
     d.splits = runSplits;
     d.startTick = sim.startTick;
     d.endTick = sim.endTick;

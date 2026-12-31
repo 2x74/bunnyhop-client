@@ -4,6 +4,8 @@
 .sec-sub { min-width: 0; font-size: var(--fs-sm); color: var(--dim); font-variant-numeric: tabular-nums; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .sec-note { margin: var(--sp-2) 0 0; font-size: var(--fs-sm); color: var(--dim); line-height: 1.45; }
 .more-link { flex: none; margin-left: auto; display: inline-flex; align-items: center; gap: 0.15rem; padding: 0; font-size: var(--fs-sm); font-weight: 600; color: var(--dim); }
+.more-link[hidden] { display: none; }
+.more-link:not([hidden]) + .more-link { margin-left: var(--sp-2); }
 .more-link:hover { color: var(--text); text-decoration: none; }
 .more-link .icon { transition: transform var(--t-fast) var(--ease); }
 .more-link:hover .icon { transform: translateX(2px); }
@@ -15,8 +17,8 @@
 .pr-table tr.rb-row:hover td { background: var(--raise); }
 .rb-table.pr-table td.rb-rank { box-sizing: border-box; width: 2.9rem; padding: 0 0.3rem 0 0.4rem; font-weight: 600; }
 .pr-table .rb-av { width: 1.35rem; height: 1.35rem; }
-.pr-table .pr-time, .pr-table tr.rb-skel td:last-child { box-sizing: border-box; width: 6.3rem; }
-.pr-table .pr-time { font-size: var(--fs-md); font-weight: 700; }
+.pr-table .pr-time, .pr-table tr.rb-skel td:last-child { box-sizing: border-box; width: 7.1rem; }
+.pr-table .pr-time { padding-left: 0; font-size: var(--fs-md); font-weight: 700; }
 .pr-table .pr-gap { box-sizing: border-box; width: 4.7rem; color: var(--faint); }
 .pr-table .rb-acts { box-sizing: border-box; width: 3.9rem; }
 .pr-table .rb-acts:has(.link-btn + .link-btn) { width: 6.8rem; }
@@ -29,6 +31,6 @@
 .mbd-board, .your-place { container: place / inline-size; }
 @container place (max-width: 24rem) {
   .rb-table.pr-table .rb-acts { display: none; }
-  .pr-table .pr-time { width: 5.4rem; }
+  .pr-table .pr-time { width: 6.7rem; }
   .pr-table .pr-gap { width: 4.1rem; padding-left: 0; }
 }

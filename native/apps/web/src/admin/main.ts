@@ -7,36 +7,21 @@
 // A player with the Contributor badge and no staff role gets the same shell with Analytics alone (/admin/me perms).
 //
 // This file is the shell: the rail of nine sections (Queue, Live, Anticheat, Players, Inbox, Boards, Pulse, Analytics,
-// Staff) and Back to game (the desktop client has no address bar),
-// each section's tabs under its title, the router, loading and error states, and the boot (the rail paints at once from
-// the last /admin/me in this tab). The views live in their own modules.
+// Staff) and Back to game (the desktop client has no address bar), one bar on top with the section's title, its tabs and
+// the page's own tools, the router, loading and error states, and the boot (the rail paints at once from the last
+// /admin/me in this tab). The views live in their own modules, loaded when first opened (the daily ones just after the
+// first page is up). A page opened before paints from its last answers and is checked behind you (core.ts recalling).
 
 import { glyph } from "./glyphs";
 import { installPress, hopArc } from "./ui";
-import { $, api, avatar, cachedMe, clearKeys, h, may, me, NotAdmin, ROLE_WORD, setMe, setRouter, setToken, signedOut, staffShield, toast, token, append, type Me, type View } from "./core";
+import { $, api, avatar, cachedMe, clearKeys, forgetAnswers, h, leftScroll, may, me, moved, NotAdmin, onPlace, recalling, ROLE_WORD, setMe, setRouter, setToken, signedOut, staffShield, toast, token, append, type Me, type View } from "./core";
 import { GOTO_KEYS, installPalette } from "./palette";
 import type { Permission } from "../moderation/staff";
-import { closeDrawer, installDrawer, openDrawer } from "./drawer";
 import { loadMapIndex } from "./art";
-import { hopIndicator } from "../ui/hop";
-import { queueView, refreshQueueBadge } from "./queue";
-import { chatView, lobbiesView, roomsView } from "./live";
-import { casesView } from "./cases";
-import { acBoardView, reportBoardView } from "./board";
-import { closeMenu } from "./thread";
-import { runsView, signalsView } from "./runs";
-import { namesView, networkView, playerView, playersView } from "./players";
-import { announceView, feedbackView, setFeedbackBadge } from "./inbox";
-import { mapsView, recordsView2, supportersView } from "./boards";
-import { gauntletsView } from "./gauntlets";
-import { dailyView } from "./daily";
-import { mappersView } from "./mappers";
-import { zonesView } from "./zones";
-import { pulseView } from "./pulse";
-import { clientsView, queryView, retentionView } from "./analytics";
-import { logView, teamView } from "./staff";
-import { closePeek } from "./peek";
+import { refreshQueueBadge, setFeedbackBadge, setZonesBadge } from "./badges";
+import { closeMenu } from "./menu";
 import { showShortcuts } from "./shortcuts";
+import { dropKeylessEvents } from "../browser-keys";
 import { onLive, startLive } from "./watch";
 
 // ---------------------------------------------------------------------------------------------
@@ -62,6 +47,8 @@ interface Section {
 
 // Moderators see Queue, Live (rooms, chat), Anticheat (cases), Players (search, names), Inbox (feedback) and Staff
 // (the log): what src/moderation/staff.ts lets them act on.
+dropKeylessEvents(window); // (autofill in the sign-in field: before anything here listens for keys)
+
 const SECTIONS: Section[] = [
   { id: "queue", label: "Queue", key: "q", glyph: "queue", tabs: [{ id: "queue", label: "Queue", perm: "overview" }] },
   {
@@ -151,36 +138,59 @@ const SECTIONS: Section[] = [
   },
 ];
 
+const queue = () => import("./queue");
+const live = () => import("./live");
+const cases = () => import("./cases");
+const board = () => import("./board");
+const runs = () => import("./runs");
+const players = () => import("./players");
+const inbox = () => import("./inbox");
+const boards = () => import("./boards");
+const analytics = () => import("./analytics");
+const staffPages = () => import("./staff");
+const page =
+  <M,>(load: () => Promise<M>, pick: (m: M) => View): View =>
+  async (...a) =>
+    pick(await load())(...a);
+
 const VIEWS: Record<string, View> = {
-  queue: queueView,
-  rooms: roomsView,
-  lobbies: lobbiesView,
-  chat: chatView,
-  acboard: acBoardView,
-  suspicious: casesView,
-  runs: runsView,
-  signals: signalsView,
-  players: playersView,
-  player: playerView,
-  names: namesView,
-  network: networkView,
-  fbboard: reportBoardView,
-  feedback: feedbackView,
-  announce: announceView,
-  records: recordsView2,
-  maps: mapsView,
-  gauntlets: gauntletsView,
-  daily: dailyView,
-  mappers: mappersView,
-  zones: zonesView,
-  supporters: supportersView,
-  overview: pulseView,
-  analytics: retentionView,
-  anclients: clientsView,
-  anquery: queryView,
-  admins: teamView,
-  log: logView,
+  queue: page(queue, (m) => m.queueView),
+  rooms: page(live, (m) => m.roomsView),
+  lobbies: page(live, (m) => m.lobbiesView),
+  chat: page(live, (m) => m.chatView),
+  acboard: page(board, (m) => m.acBoardView),
+  suspicious: page(cases, (m) => m.casesView),
+  runs: page(runs, (m) => m.runsView),
+  signals: page(runs, (m) => m.signalsView),
+  players: page(players, (m) => m.playersView),
+  player: page(players, (m) => m.playerView),
+  names: page(players, (m) => m.namesView),
+  network: page(players, (m) => m.networkView),
+  fbboard: page(board, (m) => m.reportBoardView),
+  feedback: page(inbox, (m) => m.feedbackView),
+  announce: page(inbox, (m) => m.announceView),
+  records: page(boards, (m) => m.recordsView2),
+  maps: page(boards, (m) => m.mapsView),
+  gauntlets: page(() => import("./gauntlets"), (m) => m.gauntletsView),
+  daily: page(() => import("./daily"), (m) => m.dailyView),
+  mappers: page(() => import("./mappers"), (m) => m.mappersView),
+  zones: page(() => import("./zones"), (m) => m.zonesView),
+  supporters: page(boards, (m) => m.supportersView),
+  overview: page(() => import("./pulse"), (m) => m.pulseView),
+  analytics: page(analytics, (m) => m.retentionView),
+  anclients: page(analytics, (m) => m.clientsView),
+  anquery: page(analytics, (m) => m.queryView),
+  admins: page(staffPages, (m) => m.teamView),
+  log: page(staffPages, (m) => m.logView),
 };
+/** Pages that keep themselves fresh (they show what is kept, then patch): the shell leaves their answers alone. */
+const FRESH_THEMSELVES = new Set(["queue", "suspicious", "feedback", "rooms", "lobbies", "acboard", "fbboard"]);
+/** The code behind a section, asked for when the pointer or the focus is on its link. */
+const CODE: Record<string, () => Promise<unknown>> = { queue, live, anticheat: cases, players, inbox, boards, pulse: () => import("./pulse"), analytics, staff: staffPages };
+
+// The player drawer and the thread pane come in right behind the first page.
+let drawer: typeof import("./drawer") | null = null;
+let peek: typeof import("./peek") | null = null;
 
 /** The tab a route belongs to (a player page is the Players section's; a ticket is the Feedback tab's). */
 const tabOf = (view: string) => (view === "player" ? "players" : view);
@@ -208,14 +218,6 @@ let baseTitle = document.title;
 let waitingCount = 0;
 /** start() runs again after a pasted token: the live listener is wired once. */
 let liveWired = false;
-/** Boards' number: stage zones Contributors sent that wait on zones.review (Boards → Stage zones). */
-function setZonesBadge(count: number): void {
-  const b = document.getElementById("zones-badge");
-  if (!b) return;
-  b.textContent = count > 99 ? "99+" : String(count);
-  b.hidden = count <= 0;
-  b.title = `${count} stage zone proposal${count === 1 ? "" : "s"} waiting`;
-}
 const paintTitle = () => (document.title = `${waitingCount ? `(${waitingCount > 99 ? "99+" : waitingCount}) ` : ""}${baseTitle}`);
 
 /** Slides the rail's raised marker to the active section (on a phone: under it, in the strip). */
@@ -268,10 +270,8 @@ function paintRail(m: Me): void {
       h("kbd", { class: "nav-key", "aria-hidden": "true" }, s.key),
     ),
   );
-  // One raised marker for the rail that slides to the active section, and the landing dot that hops to it.
+  // One raised marker for the rail that slides to the active section.
   tabs.replaceChildren(h("span", { class: "nav-ind", "aria-hidden": "true" }), ...links);
-  tabs.classList.add("hop-host");
-  hopIndicator(tabs, "a.nav-link", { axis: "y", selected: ".on", inset: 7 });
   const sb = $("search-btn");
   sb.replaceChildren(glyph("search"), h("span", null, "Search"), h("kbd", null, "/"));
   sb.hidden = !may("overview");
@@ -285,7 +285,7 @@ function paintRail(m: Me): void {
 function skeleton(view: string, detail: boolean): HTMLElement {
   const i = (cls: string) => h("i", { class: cls });
   const rows = (k: number) => Array.from({ length: k }, () => h("div", { class: "sk-row" }, i("w1"), i("w2"), i("w3"), i("w4")));
-  const kind = detail ? "detail" : view === "overview" || view === "analytics" || view === "anclients" ? "overview" : view === "suspicious" ? "split" : view === "acboard" || view === "fbboard" ? "board" : "table";
+  const kind = detail ? "detail" : view === "overview" || view === "analytics" || view === "anclients" ? "overview" : view === "suspicious" || view === "queue" || view === "feedback" ? "split" : view === "acboard" || view === "fbboard" ? "board" : "table";
   return h(
     "div",
     { class: `skel-page sk-${kind}`, "aria-label": "Loading", role: "status" },
@@ -317,6 +317,7 @@ function showAuthPage(error?: string, retry?: () => void): void {
   cleanup?.();
   cleanup = undefined;
   setMe(null);
+  forgetAnswers();
   $("tabs").hidden = true;
   $("search-btn").hidden = true;
   $("who").replaceChildren();
@@ -373,10 +374,12 @@ function install(): void {
       return s && GOTO_KEYS.includes(key) ? homeOf(s) : null;
     },
     help: showShortcuts,
-    openPlayer: (id) => void openDrawer(id, document.querySelector<HTMLElement>(`a.pl[data-player="${CSS.escape(id)}"]`)),
+    openPlayer: (id) => (drawer ? void drawer.openDrawer(id, document.querySelector<HTMLElement>(`a.pl[data-player="${CSS.escape(id)}"]`)) : void (location.hash = `#/player/${encodeURIComponent(id)}`)),
   });
   installPress();
-  installDrawer();
+  void import("./drawer").then((m) => ((drawer = m), m.installDrawer()));
+  $("tabs").addEventListener("pointerover", ahead);
+  $("tabs").addEventListener("focusin", ahead);
   void loadMapIndex();
   // Rows that open something (tr.go[data-href]): a click anywhere on the row that isn't on a control or a link.
   document.addEventListener("click", (e) => {
@@ -389,6 +392,23 @@ function install(): void {
   // The rail's layout can shift under the marker (fonts, a badge, a resize): it follows without sliding.
   new ResizeObserver(() => moveIndicator(false)).observe($("tabs"));
   window.addEventListener("hashchange", () => void route());
+}
+
+const ahead = (e: Event) => {
+  const id = (e.target as Element).closest<HTMLElement>("a.nav-link")?.dataset.section;
+  if (id) void CODE[id]?.().catch(() => undefined);
+};
+
+/** The daily pages' code, one at a time, once nothing else is going on. */
+function warm(): void {
+  const list = [queue, cases, inbox, board, players, live].filter((_, i) => may(i === 1 || i === 3 ? "integrity.read" : i === 2 ? "feedback.read" : "overview"));
+  const idle = (fn: () => void) => ("requestIdleCallback" in window ? requestIdleCallback(fn, { timeout: 4000 }) : setTimeout(fn, 800));
+  const next = () => {
+    const load = list.shift();
+    if (load) void load().then(() => idle(next), () => undefined);
+  };
+  idle(next);
+  void import("./peek").then((m) => (peek = m), () => undefined);
 }
 
 async function start(): Promise<void> {
@@ -438,6 +458,7 @@ async function start(): Promise<void> {
   const staff = may("overview");
   if (staff) startLive();
   await shown;
+  warm();
   if (staff && !location.hash.startsWith("#/queue")) setTimeout(() => void refreshQueueBadge(true), 1500);
 }
 
@@ -457,8 +478,11 @@ function markRoute(): { view: string; rest: string[]; qs: string } {
   return { view, rest, qs: qs ?? "" };
 }
 
-/** The section's title and its tabs, above the view (detail pages bring their own heading). */
-function pageHead(view: string, detail: boolean): HTMLElement | null {
+/**
+ * The bar on top: the section's title, its tabs, and the page's own line (its count and its tools: the .view-bar the view
+ * made, moved up here so the list starts right under it). Detail pages bring their own heading.
+ */
+function pageHead(view: string, detail: boolean, body?: HTMLElement): HTMLElement | null {
   if (detail) return null;
   const sec = sectionOf(view);
   const tabs = railTabs(sec);
@@ -466,56 +490,82 @@ function pageHead(view: string, detail: boolean): HTMLElement | null {
     tabs.length > 1 || (tabs.length === 1 && tabs[0].id !== view && !tabs.some((t) => t.id === tabOf(view)))
       ? h(
           "nav",
-          { class: "subtabs hop-host", "aria-label": `${sec.label} tabs` },
+          { class: "subtabs", "aria-label": `${sec.label} tabs` },
           tabs.map((t) => h("a", { href: `#/${t.id}`, class: `subtab${t.id === tabOf(view) ? " on" : ""}`, "aria-current": t.id === tabOf(view) ? "page" : undefined }, t.label)),
         )
       : null;
-  const head = h("header", { class: "page-head" }, h("h1", null, sec.label), strip);
-  if (strip) requestAnimationFrame(() => strip.isConnected && hopIndicator(strip, "a.subtab", { axis: "x", selected: ".on", side: "end", inset: -6 }));
-  return head;
+  return h("header", { class: "page-head" }, h("h1", null, sec.label), strip, body?.querySelector<HTMLElement>(":scope > .view-bar") ?? null);
 }
 
 let routeSeq = 0;
+/** Where a list was when one of its items was opened, so Back lands on the same rows. */
+let leftAt: { hash: string; y: number } | null = null;
+let shownHash = "";
+
+/** Back to where the list was. A list that is still drawing is too short for it: again as it grows, until you scroll. */
+function scrollBack(y: number): void {
+  scrollTo(0, y);
+  if (scrollY >= y - 2) return;
+  const grow = new ResizeObserver(() => (scrollTo(0, y), scrollY >= y - 2 && stop()));
+  const stop = () => {
+    grow.disconnect();
+    clearTimeout(end);
+    for (const t of ["wheel", "touchstart", "keydown"]) removeEventListener(t, stop);
+  };
+  const end = window.setTimeout(stop, 3000);
+  for (const t of ["wheel", "touchstart", "keydown"]) addEventListener(t, stop, { passive: true });
+  grow.observe($("app"));
+}
 
 async function route(): Promise<void> {
   if (!me) return;
   const my = ++routeSeq;
+  const root = $("app");
   cleanup?.();
   cleanup = undefined;
   clearKeys();
-  closeDrawer();
-  closePeek();
+  drawer?.closeDrawer();
+  peek?.closePeek();
   closeMenu();
   const { view, rest, qs } = markRoute();
   const detail = view === "player" || (view === "feedback" && rest.length > 0);
-  const root = $("app");
+  if (detail && root.dataset.detail !== "1" && shownHash) leftAt = { hash: shownHash, y: scrollY };
+  const back = !detail && root.dataset.detail === "1" && leftAt?.hash === location.hash ? leftAt.y : leftScroll(location.hash);
+  const again = shownHash === location.hash;
+  shownHash = location.hash;
   if (!canOpen(view)) {
     root.replaceChildren(pageHead(view, false) ?? h("span"), h("section", { class: "state" }, h("h2", null, "Not for your role"), h("p", null, "Your role can't open this section.")));
     return;
   }
-  // Loading: the first time (or from another section), a skeleton; within a section the old view stays, dimmed, and the
-  // hop arc draws in the head until the new one replaces it, which then settles in once.
+  // Loading: what was there stays, dimmed, for a moment (most pages answer from memory within it); then, coming from
+  // another section, a page shaped like the one that is coming.
   const sameSection = root.dataset.section === sectionOf(view).id && !detail && root.dataset.detail !== "1";
   const body = h("div", { class: "view", id: "view" });
-  if (sameSection && root.querySelector(":scope > .view")) {
+  const wait = () => root.replaceChildren(...[pageHead(view, detail), skeleton(view, detail)].filter((x): x is HTMLElement => !!x));
+  let late = 0;
+  if (root.querySelector(":scope > .view")) {
     root.classList.add("busy");
     root.querySelector(":scope > .page-head")?.replaceWith(pageHead(view, detail) ?? h("span"));
-  } else {
-    root.replaceChildren(...[pageHead(view, detail), skeleton(view, detail)].filter((x): x is HTMLElement => !!x));
-  }
+    if (!sameSection) late = window.setTimeout(() => my === routeSeq && (root.classList.remove("busy"), wait()), 120);
+  } else wait();
   root.dataset.section = sectionOf(view).id;
   root.dataset.detail = detail ? "1" : "";
   baseTitle = `${detail ? (view === "player" ? "Player" : "Ticket") : sectionOf(view).label} · bunnyhop.lol admin`;
   paintTitle();
-  root.classList.remove("enter");
+  root.classList.remove("enter", "quiet");
   try {
-    const c = await VIEWS[view](body, new URLSearchParams(qs), rest);
-    if (my !== routeSeq) return void (typeof c === "function" && c());
-    cleanup = c;
-    root.replaceChildren(...[pageHead(view, detail), body].filter((x): x is HTMLElement => !!x));
-    root.classList.add("enter");
-    setTimeout(() => root.classList.remove("enter"), 420);
+    const open = () => VIEWS[view](body, new URLSearchParams(qs), rest);
+    const { result, used } = FRESH_THEMSELVES.has(view) ? { result: await open(), used: null } : await recalling(open);
+    clearTimeout(late);
+    if (my !== routeSeq) return void (typeof result === "function" && result());
+    cleanup = result;
+    root.replaceChildren(...[pageHead(view, detail, body), body].filter((x): x is HTMLElement => !!x));
+    if (!again) root.classList.add("enter");
+    if (back !== null) scrollBack(back);
+    else if (!again) scrollTo(0, 0);
+    if (used?.size) void freshen(my, view, detail, body, used);
   } catch (e) {
+    clearTimeout(late);
     if (my !== routeSeq) return;
     if (e instanceof NotAdmin && (await signedOut())) return my === routeSeq ? showAuthPage() : undefined;
     if (my !== routeSeq) return;
@@ -538,5 +588,40 @@ async function route(): Promise<void> {
   }
 }
 
+/**
+ * The page was put together from kept answers: ask the server, and when something moved put a new page in its place,
+ * where it was scrolled. Someone already typing, choosing or acting on it is left alone and offered the new one.
+ */
+async function freshen(my: number, view: string, detail: boolean, body: HTMLElement, used: Map<string, string>): Promise<void> {
+  let touched = false;
+  const touch = () => (touched = true);
+  for (const t of ["pointerdown", "keydown", "input"]) body.addEventListener(t, touch, { capture: true, once: true });
+  try {
+    if (!(await moved(used)) || my !== routeSeq) return;
+    const root = $("app");
+    if (touched || document.querySelector("dialog[open], .menu")) {
+      const btn = h("button", { type: "button", class: "small newer", onclick: () => void route() }, glyph("refresh"), "Newer data");
+      return void (root.querySelector(":scope > .page-head, :scope > .view > :is(.page-head, .head), .wb-head") ?? body).append(btn);
+    }
+    const next = h("div", { class: "view", id: "view" });
+    const old = cleanup;
+    const [, qs] = location.hash.split("?");
+    const rest = location.hash.replace(/^#\/?/, "").split("?")[0].split("/").slice(1).map(decodeURIComponent);
+    const { result } = await recalling(() => VIEWS[view](next, new URLSearchParams(qs ?? ""), rest));
+    if (my !== routeSeq) return void (typeof result === "function" && result());
+    old?.();
+    cleanup = result;
+    const y = scrollY;
+    root.classList.remove("enter");
+    root.classList.add("quiet");
+    root.replaceChildren(...[pageHead(view, detail, next), next].filter((x): x is HTMLElement => !!x));
+    scrollTo(0, y);
+  } catch (e) {
+    if (e instanceof NotAdmin && my === routeSeq) return void lostAuth();
+    /* what is on screen stays; the page's own polling or the next visit asks again */
+  }
+}
+
 setRouter(() => void route(), () => void lostAuth());
+onPlace(() => (shownHash = location.hash));
 void start();

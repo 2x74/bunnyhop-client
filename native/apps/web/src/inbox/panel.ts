@@ -10,12 +10,13 @@
 // feedback form (the "Send feedback" button here), and every report shows up below with its status.
 //
 // Runs and challenges from other players (social/cards.ts) sit in the same list by date, answered on the row itself;
-// opening the inbox is what reads them.
+// opening the inbox is what reads them. So do your runs that people like, one row a run (social/like-rows.ts).
 //
 // All text from the server is set with textContent (h() children), never as HTML.
 
-import { api, ApiError, type InboxThread, type RunCardMsg } from "../api";
+import { api, ApiError, type InboxThread, type LikedRun, type RunCardMsg } from "../api";
 import { cardRow } from "../social/cards";
+import { likedRow } from "../social/like-rows";
 import { noteChallenges } from "../social/open-challenges";
 import { myPlayerId } from "../social/state";
 import { modal } from "../ui/account-panel";
@@ -124,6 +125,7 @@ export function showInbox(): void {
   if (current) return;
   let rows: Row[] = [];
   let cards: RunCardMsg[] = [];
+  let liked: LikedRun[] = [];
   let open: Row | null = null;
   let seq = 0;
   /** Unsent replies by ticket id, kept while the inbox is open. */
@@ -145,7 +147,7 @@ export function showInbox(): void {
     h(
       "div.ib-foot",
       null,
-      h("small.dim", null, "Runs, challenges and replies to your feedback show up here."),
+      h("small.dim", null, "Runs, challenges, likes and replies to your feedback show up here."),
       h("button.btn.btn-sm", { type: "button", onclick: () => (d.close(), openFeedback()) }, "Send feedback"),
     ),
   );
@@ -177,12 +179,14 @@ export function showInbox(): void {
 
   const drawCount = () => {
     const n = rows.reduce((a, r) => a + r.unread.length, 0);
-    count.textContent = n === 0 ? "All read" : n === 1 ? "1 unread" : `${n} unread`;
+    // (Opening the inbox reads runs and likes, but their rows still show what came since last time.)
+    const fresh = [...cards, ...liked].filter((x) => x.unread).length;
+    count.textContent = n ? `${n} unread` : fresh ? `${fresh} new` : "All read";
     allBtn.hidden = n === 0;
   };
 
   const drawList = () => {
-    if (!rows.length && !cards.length) return status("Nothing here yet.", undefined, "sleepy");
+    if (!rows.length && !cards.length && !liked.length) return status("Nothing here yet.", undefined, "sleepy");
     const now = Date.now();
     const letters = rows.map((r) => ({
       at: r.at,
@@ -207,7 +211,8 @@ export function showInbox(): void {
         ),
     }));
     const runs = cards.map((c) => ({ at: c.at, el: () => cardRow(c, { when: ago(c.at, now), remove: () => ((cards = cards.filter((x) => x !== c)), drawList()), close: () => d.close() }) }));
-    list.replaceChildren(...[...letters, ...runs].sort((a, b) => b.at - a.at).map((x) => x.el()));
+    const hearts = liked.map((l) => ({ at: l.at, el: () => likedRow(l, { when: ago(l.at, now), close: () => d.close() }) }));
+    list.replaceChildren(...[...letters, ...runs, ...hearts].sort((a, b) => b.at - a.at).map((x) => x.el()));
     drawCount();
   };
 
@@ -362,13 +367,14 @@ export function showInbox(): void {
     try {
       const v = await api.inbox();
       if (s !== seq || !d.isConnected) return;
-      setInboxUnread(v.unread);
+      liked = v.likes ?? [];
+      setInboxUnread(v.unread, liked.filter((l) => l.unread).length);
       if (!v.signedIn) return status("Play a run and your inbox opens.", undefined, "waving");
       rows = v.threads.map(rowOf);
       cards = v.cards ?? [];
       if (myPlayerId()) noteChallenges(myPlayerId()!, cards);
-      const fresh = cards.filter((c) => c.unread).length;
-      if (fresh) void api.cardsSeen().then(() => setInboxUnread(rows.reduce((a, r) => a + r.unread.length, 0)), () => {});
+      const seen = [cards.some((c) => c.unread) ? api.cardsSeen() : null, liked.some((l) => l.unread) ? api.likesSeen() : null].filter((x) => x !== null);
+      if (seen.length) void Promise.all(seen).then(() => setInboxUnread(rows.reduce((a, r) => a + r.unread.length, 0)), () => {});
       if (open) {
         const again = rows.find((r) => r.key === open!.key);
         if (again) return openRow(again);

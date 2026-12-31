@@ -87,9 +87,81 @@ export function burst(o: BurstOpts): void {
   }
 }
 
+/** A shard: what flies off a medal as it lands (hud/medal.ts). Sizes and speeds go by `unit`, px (twice the card's width). */
+interface Shard {
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  rot: number;
+  vr: number;
+  size: number;
+  g: number;
+  color: string;
+  life: number;
+  age: number;
+}
+let chips: Shard[] = [];
+
+export interface ShardOpts {
+  x: number;
+  y: number;
+  count: number;
+  colors: readonly string[];
+  /** Launch speed, units a second. */
+  power: number;
+  /** Half a shard's length, units. */
+  size: number;
+  unit: number;
+  gravity?: number;
+}
+
+/** A ring of thin shards, slowed by the air and falling. Fewer on Potato and phones; none with reduced motion. */
+export function shards(o: ShardOpts): void {
+  if (typeof window === "undefined" || matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+  ensureCanvas();
+  const n = Math.round(o.count * (document.body.classList.contains("potato") ? 0.35 : document.body.classList.contains("touch-play") ? 0.5 : 1));
+  for (let i = 0; i < n; i++) {
+    const a = (i / n) * Math.PI * 2 + Math.random() * 0.35, v = o.unit * o.power * (0.45 + Math.random() * 0.75);
+    chips.push({
+      x: o.x, y: o.y, vx: Math.cos(a) * v, vy: Math.sin(a) * v - o.unit * o.power * 0.25,
+      rot: Math.random() * 6, vr: (Math.random() - 0.5) * 16, size: o.unit * o.size * (0.6 + Math.random() * 0.8),
+      g: 1.05 * o.unit * (o.gravity ?? 1), color: o.colors[i % o.colors.length], life: 0.65 + Math.random() * 0.6, age: 0,
+    });
+  }
+  if (!raf) {
+    last = performance.now();
+    raf = requestAnimationFrame(frame);
+  }
+}
+
+function drawShards(c: CanvasRenderingContext2D, dt: number, dpr: number): void {
+  const drag = Math.exp(-3.2 * dt);
+  chips = chips.filter((p) => (p.age += dt) < p.life);
+  for (const p of chips) {
+    p.vx *= drag;
+    p.vy = p.vy * drag + p.g * dt;
+    p.x += p.vx * dt;
+    p.y += p.vy * dt;
+    p.rot += p.vr * dt;
+    const left = 1 - p.age / p.life, z = p.size * (0.4 + 0.6 * left);
+    const cos = Math.cos(p.rot) * dpr, sin = Math.sin(p.rot) * dpr;
+    c.setTransform(cos, sin, -sin, cos, p.x * dpr, p.y * dpr);
+    c.globalAlpha = Math.min(1, left * 2.2);
+    c.fillStyle = p.color;
+    c.beginPath();
+    c.moveTo(-z, 0);
+    c.lineTo(0, -z * 0.42);
+    c.lineTo(z, 0);
+    c.lineTo(0, z * 0.42);
+    c.fill();
+  }
+}
+
 /** Drops every particle at once (a run started). */
 export function stopConfetti(): void {
   bits = [];
+  chips = [];
   teardown();
 }
 
@@ -157,10 +229,11 @@ function frame(now: number): void {
     } else c.fillRect(-b.w / 2, (-b.h / 2) * sy, b.w, b.h * sy || 0.5);
     keep.push(b);
   }
+  if (chips.length) drawShards(c, dt, dpr);
   c.setTransform(dpr, 0, 0, dpr, 0, 0);
   c.globalAlpha = 1;
   bits = keep;
-  if (bits.length) raf = requestAnimationFrame(frame);
+  if (bits.length || chips.length) raf = requestAnimationFrame(frame);
   else teardown();
 }
 

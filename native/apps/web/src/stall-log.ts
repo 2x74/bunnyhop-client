@@ -82,6 +82,16 @@ export class StallLog {
     this.noted.set(tag, at);
   }
 
+  /** What was noted in the last `ms`, the newest first: what a lost picture came after (main.ts). */
+  latest(ms = 15_000, at = now()): StallTag[] {
+    return [...this.noted].filter(([, t]) => at - t <= ms).sort((a, b) => b[1] - a[1]).map(([tag]) => tag);
+  }
+
+  /** `latest` with how long ago each was, for a loss report: "ghost-show 0.3s < ghost-load 1.2s". */
+  latestAges(at = now()): string {
+    return this.latest(15_000, at).map((tag) => `${tag} ${((at - this.noted.get(tag)!) / 1000).toFixed(1)}s`).join(" < ") || "nothing noted";
+  }
+
   /** Every rendered frame: `at` its time, `dur` since the previous one (ms); only a `playing` (pointer-locked) frame counts. */
   frame(at: number, dur: number, playing: boolean): void {
     let made = 0;

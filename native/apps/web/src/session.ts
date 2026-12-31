@@ -1,6 +1,8 @@
 import { appLocation } from "./platform/navigation";
 import { me, accountGeneration } from "./ui/account-state";
 import { keepRunOffer } from "./ui/keep-run";
+import { medalResult } from "./map-medals";
+import type { MedalResult } from "./medals";
 // Run session: glues timer, zones, replay recording, PB + ghost, HUD and zone editor onto the
 // fixed-tick loop in main.ts (replays open in the replay viewer: viewer/viewer.ts). main.ts calls:
 //   command(sample) -> step -> afterStep(cmd, events)   every tick
@@ -12,6 +14,7 @@ import { keepRunOffer } from "./ui/keep-run";
 import * as THREE from "three";
 import { clientResultSettled, saveClientRun, type ClientRunSummary } from "./client-bridge";
 import { EVENT_FLIGHT, EVENT_FLIGHT_LANDED, EVENT_JUMPED, EVENT_TELEPORTED, IN_FLIGHT, IN_NO_LANDFIX, applyRestartPoint, restartPoint, withRestoredState, type Core, type PlayerState, type RestartPoint, type Settings } from "./core";
+import { collectingOn, type Collecting } from "./collectibles";
 import { GhostManager } from "./ghost";
 import { formatDelta, Hud, type SubmissionView } from "./hud";
 import type { UserCmd, Input } from "./input";
@@ -23,7 +26,7 @@ import { RunMouseSettings, mouseFromPrefs, styleSensitivity, type MouseSettings 
 import { DEFAULT_TURN_SPEED, sameTurnSpeed, TURN_HOLD_BITS, turnSpeedOf, type TurnSpeed } from "./turn-binds";
 import { decodeReplay, encodeReplay, grownLength, ReplayRecorder, replayFileName, replayStyle, sha256Hex, type Replay } from "./replay";
 import { PAST_RANKED_LINE, pastRanked, RANKED_MAX_HOURS, RANKED_MAX_TICKS, RECORDING_CAP_HOURS, RECORDING_CAP_TICKS, TOO_SHORT_LINE, tooShort } from "./run-limits";
-import { isSegmented, nextStyle, StyleFilter, strafeKeys, styleDef, styleForTrack, styleLabel, stylePrespeedCap, styleSettings, styleStartReentryCap, trackStyleProblem, type StyleDef, type StyleId } from "./styles";
+import { isAssisted, isFunStyle, isSegmented, nextStyle, StyleFilter, strafeKeys, styleDef, styleDeviceProblem, styleForTrack, styleLabel, stylePrespeedCap, styleSettings, styleSpeed, styleStartReentryCap, trackStyleProblem, type StyleDef, type StyleId } from "./styles";
 import { onStyleChange, setSelectedStyle } from "./ui/style-picker";
 import { afterStep, beforeStep, checkpointMatches, FRAME_STRIDE, frameFlags, makeTimer, quantize, simulate, type SimResult } from "./sim";
 import { blocksPrehops, EVENT_RESPAWNED, formatTime, RunTimer, type Split, type TickCmd } from "./timer";
@@ -57,9 +60,14 @@ import { mapTime, type MapTimes } from "./map-time";
 import { holdReload, runEnded } from "./update";
 import { TUTORIAL_MAP } from "./tutorial/data";
 import { practiceReason } from "./practice";
+import { HudPace } from "./hud/pace";
+import { ghostPose } from "./player/tick-stepper";
+import { TOUCH_PLAY } from "./touch/mode";
 import { timescaleLabel } from "./practice-mode/timescale";
 import { finishRoute, PracticeAttempt, practiceFlipLine, practiceSpawnLine, practiceSpawnToast, practiceStartLine, submitSegmentedProblem, type PracticeUse } from "./practice-mode/attempt";
 import { loadTimer, type TimerSnapshot } from "./practice-mode/checkpoints";
+import { toolStrafed } from "./tas/modes";
+import { tasRunFor, type TasRun } from "./tas/run";
 import { asSegmented, seedRecording, SegmentLog, type SegmentMark } from "./practice-mode/segments";
 import { practiceReplays, withFinalCheckpoint, type PracticeReplayMeta } from "./practice-mode/replays";
 import { gainLogs, LiveSsj, ssjChat } from "./ssj";
@@ -157,7 +165,7 @@ export class RunSession {
   private gainLog(r: GainLogReport): void {
     const practice = this.practicing;
     const toRoom = !practice && GAIN_LOG_STYLES.has(this.runStyle);
-    gainLogs.own(r, { practice, autostrafe: this.runStyle === "autostrafe" }, toRoom);
+    gainLogs.own(r, { practice, assisted: isAssisted(this.runStyle) ? styleLabel(this.runStyle) : undefined }, toRoom);
     if (toRoom) this.gainLogRelay?.(r);
   }
   readonly view = new ZoneView();
@@ -281,6 +289,7 @@ export class RunSession {
     this.runDef = styleDef(o.style);
     this.settings = styleSettings(o.style);
     this.styleFilter = new StyleFilter(this.runDef, this.settings.physics);
+    this.tas = tasRunFor(o.style, o.core, this.settings.physics);
     this.timer = makeTimer([], this.settings, stylePrespeedCap(o.style), this.runDef, undefined, o.map);
     o.scene.add(this.view.root);
   }
@@ -302,6 +311,7 @@ export class RunSession {
     }
     o.core.setSettings(s.settings);
     o.core.reset();
+    o.core.follower = s.items = collectingOn(o.core, o.map);
     const sp = o.core.state();
     s.spawn = { position: [...sp.position], yaw: sp.teleportAngles[1] };
     await withTimeout(me().then(() => syncPBs()), 2000, undefined);
@@ -450,6 +460,9 @@ export class RunSession {
         // command's, so the key computed from the two leads the view by a tick. The camera keeps the live mouse.
         // The turn-bind bits and the counted-yaw sample that explain a yaw travel with it (StyleFilter.lagView).
         if (this.styleFilter.lead) ({ cmd: c, look, nextYaw } = this.styleFilter.lagView(c, look));
+        // TAS: the strafer's push goes into the command, which is then recorded and replayed like any other. (Freecam: the
+        // body gets nothing.)
+        if (this.tas && this.freecam === null) ({ cmd: c, look } = this.tas.command(prefs.get().tas, c, look, this.o.core.state()));
       }
       c = this.styleFilter.apply(c, this.o.core.state(), this.timer.started, nextYaw);
       this.timer.leadYaw = this.styleFilter.lead ? nextYaw : NaN;
@@ -464,6 +477,9 @@ export class RunSession {
 
   /** Style a run on `track` uses: the selected style (styles.ts styleForTrack). */
   styleFor(track: number): StyleId {
+    // A phone plays Mobile everywhere, the tutorial's final course too: the lessons before it taught the swipe that
+    // style strafes with. That course's board is Normal only, so a phone's finish there stays on the phone (practice.ts).
+    if (TOUCH_PLAY) return this.selectedStyle;
     return styleForTrack(this.selectedStyle, track, this.o.map);
   }
 
@@ -493,19 +509,24 @@ export class RunSession {
     return mouseFromPrefs({ sensitivity: this.o.input.settings.sensitivity, mYaw, dpi, dpiConfirmed, dpiHidden });
   }
 
+  /** The TAS style's strafer and way back (tas/run.ts): only while the run style is TAS, null in every other. */
+  private tas: TasRun | null = null;
+
   private setRunStyle(style: StyleId): void {
     if (style === this.runStyle) return;
     this.runStyle = style;
     this.runDef = styleDef(style);
     this.settings = styleSettings(style);
     this.styleFilter = new StyleFilter(this.runDef, this.settings.physics);
+    this.tas?.end();
+    this.tas = tasRunFor(style, this.o.core, this.settings.physics);
     this.applySensitivity();
     this.timer.options = { ...this.timer.options, prespeedCap: stylePrespeedCap(style), blockPrehops: blocksPrehops(style, this.o.map, this.timer.rules), strafeKeys: strafeKeys(this.runDef), startReentryCap: styleStartReentryCap(style) };
   }
 
   /** The sim's view runs a tick behind the mouse (v28+ Auto-strafe, StyleFilter.lead): the command's yaw is not the live one. */
   get viewLags(): boolean {
-    return this.styleFilter.lead;
+    return this.styleFilter.lead || !!this.tas?.strafer.lags(prefs.get().tas.strafer);
   }
 
   /** HUD map line: "map · W-Only · 100 tick", or "map · Bonus 1 · Normal" on a bonus track. */
@@ -683,6 +704,9 @@ export class RunSession {
       this.hud.toast(this.modeLock, 2500, "mode-lock");
       return;
     }
+    // A phone runs in Mobile and a computer in anything else (styles.ts playableStyles); every board stays open to both.
+    const device = styleDeviceProblem(id, TOUCH_PLAY);
+    if (device) return void this.hud.toast(device, 4000, "style-device");
     this.selectedStyle = id;
     setSelectedStyle(id);
     this.ghosts.setStyle(id);
@@ -752,6 +776,7 @@ export class RunSession {
       const o = state.tick * FRAME_STRIDE;
       this.segLog.push({ forward: cmd.forward, side: cmd.side, yaw: cmd.yaw, pitch: cmd.pitch, buttons: cmd.buttons, look: u.look ?? null, frame: this.liveFrames, frameAt: o, frameEvents: this.liveFrameEvents[state.tick] });
       if (state.tick % this.recorder.checkpointInterval === 0) this.segLog.checkpoint(state.position, state.velocity);
+      if (!this.prac.replayLoss) this.tas?.keep(this.live);
       this.watchLength();
     }
     // A practice attempt (practice mode, third person, a lesson, scripted commands, the debug hook) is never submitted,
@@ -770,7 +795,7 @@ export class RunSession {
       if (!atStart) this.practiceStartHint = "armed";
       else if (this.practiceStartHint === "armed") {
         this.practiceStartHint = "said";
-        this.hud.toast(practiceStartLine(restartKey(), this.prac.tool), 4000, "practice");
+        this.hud.toast(practiceStartLine(restartKey(), this.prac.tool, NO_RESTART_KEY), 4000, "practice");
       }
     }
     if (update.started) {
@@ -791,6 +816,7 @@ export class RunSession {
       }
       this.ghosts.onRunStart();
       runSounds.start();
+      if (this.medalOf(0)) runSounds.needMedals();
       this.loadWorldRecord();
       this.view.startRun(this.timer.track); // the start zone's curtain drops
     }
@@ -800,7 +826,8 @@ export class RunSession {
       // (A finish under the minimum length is never a PB or a record: finishTooShort.)
       const pb = getPB(this.o.map, this.runStyle, this.timer.track);
       const counts = !this.unranked && !tooShort(this.timer.endTick - this.timer.startTick);
-      runSounds.finish(counts && (!pb || this.timer.timeMs() < pbMs(pb)) ? "pb" : "normal");
+      const medal = counts ? this.medalOf(this.timer.timeMs()) : null;
+      runSounds.finish(medal && medal.now !== medal.before ? "medal" : counts && (!pb || this.timer.timeMs() < pbMs(pb)) ? "pb" : "normal", !!medal);
       this.view.finish(this.timer.track, counts && this.hud.beatsRecord(this.timer.time())); // the end zone flares
       noteStall("run-finish");
       void this.finish(state);
@@ -837,6 +864,14 @@ export class RunSession {
   // --- the world record of the board being run, for the provisional WR at the finish (hud/result.ts). Read once per
   // map / style / track per session (a one-row board read), when a run on it first starts, or at a restart onto it
   // while the HUD's World record element is on.
+  /**
+   * What a finish in `ms` does for your medal here (map-medals.ts), from what the page already read: the result shows it
+   * at once and the verdict only confirms it. Null: this run can't earn one.
+   */
+  private medalOf(ms: number): MedalResult | null {
+    return this.unranked ? null : medalResult(this.o.map, this.runStyle, this.timer.track, ms);
+  }
+
   private wrKey = "";
   /** That world record (seconds; null: none known yet), for auto restart. */
   private wrTime: number | null = null;
@@ -991,6 +1026,8 @@ export class RunSession {
     // does one no checkpoint holds a path in.
     if (this.segLog.full || !this.segLog.holding) this.segLog.clear();
     this.segLog.begin(this.liveFrames.subarray(s.tick * FRAME_STRIDE, (s.tick + 1) * FRAME_STRIDE), this.liveFrameEvents[s.tick]);
+    this.tas?.restarted(this.live);
+    this.rewoundFrom = null;
   }
 
   private pushFrame(s: PlayerState, c: TickCmd, events = 0): void {
@@ -1058,7 +1095,7 @@ export class RunSession {
     const watched = this.watch.stop();
     const beats = this.clock.finish();
     const t = this.timer;
-    const mouse = this.runMouse.snapshot();
+    const mouse = TOUCH_PLAY ? null : this.runMouse.snapshot(); // (a finger has no DPI or mouse sensitivity)
     const replay = this.buildReplay(t.endTick);
     const frames = this.liveFrames.slice(0, (state.tick + 1) * FRAME_STRIDE);
     const frameEvents = this.liveFrameEvents.slice(0, state.tick + 1);
@@ -1080,7 +1117,8 @@ export class RunSession {
     // --- UI: end-of-run card (submission status: this.hud.setSubmission(...)) ---
     this.hud.runFinished({
       time, previousPB: pb?.time ?? null, newPB, jumps: done.jumps, strafes: done.strafes, sync: done.sync,
-      style: styleLabel(style), track: track ? trackName(track) : null, onMap: this.onMap(),
+      style: styleLabel(style), fun: isFunStyle(style), toolStrafed: toolStrafed(style, done.strafes), track: track ? trackName(track) : null, onMap: this.onMap(),
+      medal: route === "unranked" ? null : this.medalOf(Math.round(time * 1000)),
     });
     const clientResult = ++this.clientResult;
     const archive = (verified = false) => this.experimentalInput ? Promise.resolve() : saveClientRun({ ...summary, verified }).then((id) =>
@@ -1159,7 +1197,7 @@ export class RunSession {
       ...(cap ? { frameCap: cap } : {}),
       ...(turned ? { turn: { yawSpeed: t.yawSpeed, angleSpeedKey: t.angleSpeedKey } } : {}),
       ...(pollHz ? { pollHz } : {}),
-      ...pitchPlay(this.o.input.settings),
+      ...(TOUCH_PLAY ? { touch: true as const } : pitchPlay(this.o.input.settings)),
       ...(gfx ? { gfx } : {}),
     };
   }
@@ -1232,10 +1270,15 @@ export class RunSession {
       replayLoss: this.practiceReplayLoss(),
       tainted: this.segLog.tainted,
       spawn: this.prac.spawnUsed,
-      slowed: this.prac.timescale < 1,
+      slowed: this.prac.timescale !== null,
       other: this.otherPracticeReason,
       tooLong: pastRanked(this.recorder.length),
     });
+  }
+
+  /** A phone on a track whose board takes one computer style (the tutorial's final course): the run has no board to go to. */
+  private get offBoard(): boolean {
+    return TOUCH_PLAY && trackStyleProblem(this.o.map, this.timer.track, this.runStyle) !== null;
   }
 
   /**
@@ -1244,7 +1287,7 @@ export class RunSession {
    */
   private get otherPracticeReason(): string | null {
     if (this.experimentalInput) return "experimental input";
-    return practiceReason({ propsMissing: this.o.propsMissing, debug: this.debug, thirdPerson: this.practice, scripted: this.scripted, lesson: this.lessonPractice, freeGun: this.freeGun });
+    return practiceReason({ touch: TOUCH_PLAY, style: this.runStyle, propsMissing: this.o.propsMissing, debug: this.debug, thirdPerson: this.practice, scripted: this.scripted, lesson: this.lessonPractice, freeGun: this.freeGun, offBoard: this.offBoard });
   }
 
   /** The last practice finish, when it was actual segments: what !submitseg sends. Used once; any finish replaces it. */
@@ -1436,7 +1479,7 @@ export class RunSession {
   private async keepPracticeReplay(replay: Replay, bytes: Uint8Array, when: { time: number | null; at: number | null }): Promise<PracticeReplayMeta | null> {
     const h = replay.header;
     const scale = this.prac.timescale;
-    const kept = await practiceReplays.keep(bytes, { map: h.map, style: replayStyle(h), track: h.track ?? 0, ...when, teleports: replay.segments?.length ?? 0, ...(scale < 1 ? { scale } : {}) });
+    const kept = await practiceReplays.keep(bytes, { map: h.map, style: replayStyle(h), track: h.track ?? 0, ...when, teleports: replay.segments?.length ?? 0, ...(scale !== null ? { scale } : {}) });
     await this.refreshMenu();
     return kept;
   }
@@ -1454,9 +1497,9 @@ export class RunSession {
     return this.prac.practice;
   }
 
-  /** A tick is about to run at `scale` (main.ts): one at another scale than 1 makes the attempt practice (attempt.ts ticked). */
+  /** A tick is about to run at `scale` (main.ts): any but the style's own speed makes the attempt practice (attempt.ts ticked). */
   practiceTicked(scale: number): void {
-    this.prac.ticked(scale);
+    this.prac.ticked(scale, styleSpeed(this.runStyle));
   }
 
   /** Turns practice mode on (this attempt becomes practice) or off (the caller restarts right after). */
@@ -1473,7 +1516,7 @@ export class RunSession {
   practiceUse(tool: PracticeUse): void {
     const flipped = this.prac.use(tool);
     this.clock.stop();
-    if (flipped && this.o.map !== TUTORIAL_MAP) this.hud.toast(practiceFlipLine(this.timer.status === "running", restartKey(), tool, this.segmentResumable && this.segLog.holding > 0), 5000, "practice");
+    if (flipped && this.o.map !== TUTORIAL_MAP) this.hud.toast(practiceFlipLine(this.timer.status === "running", restartKey(), tool, this.segmentResumable && this.segLog.holding > 0, NO_RESTART_KEY), 5000, "practice");
   }
 
   /**
@@ -1504,10 +1547,12 @@ export class RunSession {
     loadTimer(this.timer, timer);
     const at = this.o.core.state();
     if (path && !this.experimentalInput && at.tick === path.mark.ticks && this.segLog.usable(path.mark)) {
+      const shared = this.segLog.shared(path.mark);
       this.styleFilter = Object.assign(Object.create(Object.getPrototypeOf(path.filter)), path.filter) as StyleFilter;
       this.segLog.load(path.mark, at, this.recorder, (tick, frame, events) => this.putFrame(tick, frame, events));
       this.turnSpeedLoaded();
       this.prac.rejoined();
+      this.tas?.loaded(this.live, shared);
     } else {
       this.styleFilter.reset();
       this.newRecording();
@@ -1515,6 +1560,7 @@ export class RunSession {
       // A teleport the recording can't follow (no playable path: a kept checkpoint from an earlier visit, a speed reset,
       // one saved after noclip): what's recorded from here never goes to Segmented, until a load of a clean path.
       this.segLog.tainted = true;
+      this.tas?.restarted(this.live, false);
     }
     this.hud.resetTicks();
     const s = this.o.core.state();
@@ -1583,8 +1629,9 @@ export class RunSession {
     const n = this.recorder.length;
     if (this.experimentalInput || this.prac.replayLoss || this.segLog.length !== n || this.o.core.state().tick !== n) return null;
     // An attempt that can't count (third person, a practice spawn, a slowed tick, ...) taints the path for good: a later
-    // attempt that loads it can't submit it to Segmented either (attempt.ts submitSegmentedProblem).
-    const tainted = this.otherPracticeReason !== null || this.prac.spawnUsed || this.prac.timescale < 1;
+    // attempt that loads it can't submit it to Segmented either (attempt.ts submitSegmentedProblem). So does Slow-Mo:
+    // its commands were played at half speed.
+    const tainted = this.otherPracticeReason !== null || this.prac.spawnUsed || this.prac.timescale !== null || styleSpeed(this.runStyle) !== 1;
     return this.segLog.mark({ nullBinds: this.recorder.nullBinds, timedInput: this.recorder.timedInput, timedPresses: this.recorder.timedPresses, wRelease: this.recorder.wRelease, turnSpeed: this.recorder.turnSpeed, tainted });
   }
 
@@ -1622,21 +1669,73 @@ export class RunSession {
     const was = this.timer.status;
     loadTimer(this.timer, timer);
     this.styleFilter = Object.assign(Object.create(Object.getPrototypeOf(filter)), filter) as StyleFilter;
+    const shared = this.segLog.shared(m);
     this.segLog.load(m, s, this.recorder, (tick, frame, events) => this.putFrame(tick, frame, events));
     this.turnSpeedLoaded();
+    this.tas?.loaded(this.live, shared);
+    this.wentBack(s, was);
+    return true;
+  }
+
+  /** The run is at an earlier point of itself now, `s` (a Segmented load, a TAS rewind): what reads it tick by tick follows. */
+  private wentBack(s: PlayerState, was: RunTimer["status"]): void {
     this.clientResult++; // a finished run's pending archive no longer describes the run on screen (as onReset)
     this.hud.resetTicks();
     this.ssj.moved(s); // (a checkpoint load is a teleport: jump stats carry on, as in CS:S)
     this.movementStats.reset(s);
     this.ghosts.onReset();
-    // A load into a running run from a stopped timer (back from the start zone, or a checkpoint of an attempt before a
-    // restart): the run's frame watch (selfcheck.ts) and the start zone's curtain follow, as on a timer start.
+    // Into a running run from a stopped timer (back from the start zone or the finish, or a checkpoint of an attempt
+    // before a restart): the run's frame watch (selfcheck.ts) and the start zone's curtain follow, as on a timer start.
     if (this.timer.status === "running" && was !== "running") {
       this.watch.start((now, windowMs) => this.o.input.filter.stats.pollHz(now, windowMs));
       this.view.startRun(this.timer.track);
     } else if (this.timer.status === "idle") this.view.reset();
     this.updateInfo(this.timer.track);
-    return true;
+  }
+
+  // -------------------------------------------------------------------------------------------
+  // TAS (styles.ts "tas", tas/)
+
+  /** The attempt runs in the TAS style: its tools work (tas/tools.ts). */
+  get tasRun(): boolean {
+    return this.tas !== null;
+  }
+
+  /** The attempt as tas/ sees it. */
+  private get live() {
+    return { core: this.o.core, timer: this.timer, filter: this.styleFilter, recorder: this.recorder, log: this.segLog };
+  }
+
+  /** The ticks a rewind can go between, or null: the recording doesn't lead here (noclip, a checkpoint from another visit). */
+  tasRange(): { from: number; to: number } | null {
+    if (!this.tas || this.experimentalInput || this.prac.replayLoss) return null;
+    const from = this.tas.from(this.live);
+    return from === null ? null : { from, to: this.recorder.length };
+  }
+
+  /**
+   * The TAS run goes back to its first `tick` commands: core, timer, recording and history. The states to draw between and
+   * the view the player had (yaw and pitch of the last two commands), or null when it can't. tasRewound() once it stops.
+   */
+  tasRewind(tick: number): { prev: PlayerState; curr: PlayerState; view: { yaw: number; pitch: number }[] } | null {
+    if (!this.tasRange()) return null;
+    const live = this.live;
+    this.rewoundFrom ??= this.timer.status;
+    const s = this.tas!.rewind(live, tick);
+    if (!s) return null;
+    this.styleFilter = live.filter;
+    if (this.timer.status === "idle") this.view.reset();
+    const n = this.recorder.length;
+    const view = [n - 2, n - 1].map((i) => (i >= 0 ? this.recorder.command(i) : null)).filter((c) => c !== null);
+    return { ...s, view: view.map(({ yaw, pitch }) => ({ yaw, pitch })) };
+  }
+  private rewoundFrom: RunTimer["status"] | null = null;
+
+  /** The rewind stopped here: the run carries on from this tick. */
+  tasRewound(): void {
+    const was = this.rewoundFrom;
+    this.rewoundFrom = null;
+    if (was !== null) this.wentBack(this.o.core.state(), was);
   }
 
   // -------------------------------------------------------------------------------------------
@@ -1669,7 +1768,12 @@ export class RunSession {
     this.hudFrames++;
     if (!this.uncappedFrames()) {
       this.hudArgs = null;
-      this.drawHud(alpha, prev, curr);
+      if (this.hudPace?.due(now ?? performance.now(), `${t.status}${t.splits.length}`) ?? true) this.drawHud(alpha, prev, curr);
+      if (this.hudPace) {
+        const weak = this.hudPace.slow || prefs.get().graphics.potato;
+        ghostPose.ticks = weak ? 3 : 2;
+        ghostPose.frames = weak ? 2 : 1;
+      }
       return;
     }
     // Past the display's rate, the HUD is drawn just before the display's next frame, with the latest frame's state.
@@ -1680,7 +1784,13 @@ export class RunSession {
       this.hudArgs = null;
     });
   }
+  /** The map's items, counted as you play (collectibles.ts); null on nearly every map. */
+  items: Collecting | null = null;
+  /** `items.picks` as the HUD last showed it. */
+  private itemsLanded = 0;
   private hudFrames = 0;
+  /** A phone behind on its frames draws the HUD's numbers on some of them (hud/pace.ts). */
+  private hudPace = TOUCH_PLAY ? new HudPace() : null;
   private hudArgs: [number, PlayerState, PlayerState] | null = null;
   private hudRaf = 0;
 
@@ -1696,7 +1806,8 @@ export class RunSession {
     const loads = this.segmentLoads;
     // Freecam takes the line while it's on; a run that counts keeps a quiet line (no yellow timer).
     if (this.freecam !== null) this.hud.setPractice(this.freecam, !(this.unranked && this.o.map !== TUTORIAL_MAP));
-    else if (this.segmenting) this.hud.setPractice(`Segmented${loads ? ` · ${loads} load${loads === 1 ? "" : "s"}` : ""}`, true);
+    // (TAS says so in its own panel and the map line: here only its loads.)
+    else if (this.segmenting) this.hud.setPractice(this.tasRun && !loads ? null : `${styleLabel(this.runStyle)}${loads ? ` · ${loads} load${loads === 1 ? "" : "s"}` : ""}`, true);
     // Infinite's noclip counts (the flight is recorded and simulated): a quiet line while flying.
     else if (this.flying && !this.unranked) this.hud.setPractice("Noclip", true);
     else {
@@ -1704,6 +1815,10 @@ export class RunSession {
       // No slide (practice-mode/rules.ts noSlideLanding): only ever in practice mode, and said on the line.
       const noSlide = this.practiceMode && prefs.get().practice.noSlide ? " · no slide" : "";
       this.hud.setPractice(this.unranked && this.o.map !== TUTORIAL_MAP ? (this.practiceNoclip || this.flying ? "Practice · noclip" : "Practice") + noSlide + slow : null, false, this.onPracticeSpawn ? practiceSpawnLine(clearStartKey()) : null);
+    }
+    if (this.items) {
+      this.hud.setItems(this.items.count(), this.items.picks !== this.itemsLanded);
+      this.itemsLanded = this.items.picks;
     }
     const pb = getPB(this.o.map, this.styleFor(t.track), t.track);
     const splitTotal = t.splitTotal();
@@ -1863,7 +1978,7 @@ export class RunSession {
   /** Why this attempt is practice (the end card's line), or null for a normal run. */
   get practiceReason(): string | null {
     if (this.experimentalInput) return "experimental input · permanently unranked session · local diagnostics only";
-    return practiceReason({ propsMissing: this.o.propsMissing, debug: this.debug, thirdPerson: this.practice, scripted: this.scripted, lesson: this.lessonPractice, mode: this.prac.practice && !this.prac.tool, tool: this.prac.tool, freeGun: this.freeGun });
+    return practiceReason({ touch: TOUCH_PLAY, style: this.runStyle, propsMissing: this.o.propsMissing, debug: this.debug, thirdPerson: this.practice, scripted: this.scripted, lesson: this.lessonPractice, mode: this.prac.practice && !this.prac.tool, tool: this.prac.tool, freeGun: this.freeGun, offBoard: this.offBoard });
   }
 
   /**
@@ -1960,14 +2075,18 @@ export class RunSession {
   }
 }
 
+const NO_RESTART_KEY = TOUCH_PLAY ? "Tap Restart" : undefined;
+
 /** The restart bind's label ("R"), or null when it's unbound. */
 function restartKey(): string | null {
+  if (TOUCH_PLAY) return null;
   const c = prefs.get().binds.restart[0];
   return c ? keyLabel(c) : null;
 }
 
 /** The clear start point bind's label, or null when it's unbound (it is by default). */
 function clearStartKey(): string | null {
+  if (TOUCH_PLAY) return null;
   const c = prefs.get().binds.clearStart[0];
   return c ? keyLabel(c) : null;
 }

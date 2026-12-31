@@ -19,6 +19,8 @@ export interface CommunityConfig {
   invite: string | null;
   /** The community server rewards (In the Burrow, Burrow Booster) can be earned: the API's Discord bot grants them. */
   membership: boolean;
+  /** Phones can play (the Mobile beta's off switch); offline, or an older API: yes. */
+  phones: boolean;
 }
 
 let config: Promise<CommunityConfig> | null = null;
@@ -26,13 +28,13 @@ let known: CommunityConfig | null = null;
 
 /** GET /config, once per page load (offline: asked again next time). */
 export function communityConfig(): Promise<CommunityConfig> {
-  if (!api.available()) return Promise.resolve({ invite: null, membership: false });
+  if (!api.available()) return Promise.resolve({ invite: null, membership: false, phones: true });
   config ??= api
     .config()
-    .then((c) => (known = { invite: cleanInvite(c.discordInvite), membership: c.discordMembership === true }))
+    .then((c) => (known = { invite: cleanInvite(c.discordInvite), membership: c.discordMembership === true, phones: c.phones !== false }))
     .catch(() => {
       config = null;
-      return { invite: null, membership: false };
+      return { invite: null, membership: false, phones: true };
     });
   return config;
 }

@@ -105,7 +105,9 @@ export function hasNoclip(core: Core): boolean {
 /** One world tick with the player held at the noclip position. Returns the core's event bits. */
 export function noclipTick(core: Core, s: NoclipState): number {
   const p = s.position, v = s.velocity;
-  return exportsOf(core).practice_noclip_tick?.(p[0], p[1], p[2], v[0], v[1], v[2]) ?? 0;
+  const events = exportsOf(core).practice_noclip_tick?.(p[0], p[1], p[2], v[0], v[1], v[2]) ?? 0;
+  core.follower?.stepped(events); // (outputs still on their way arrive while you fly)
+  return events;
 }
 
 /**

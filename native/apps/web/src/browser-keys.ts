@@ -23,6 +23,20 @@ export function browserShortcut(e: KeyLike): boolean {
 }
 
 /**
+ * Autofill (Chrome's, Edge's, Safari's) and some password managers fire "keydown" and "keyup" as plain events, with no
+ * `code` and no `key`: there is no key in them, and any handler that looks at it throws. Stopped here, before every
+ * handler of the page: call it before anything else listens for keys on window. (A phone keyboard's keys have both, as
+ * empty text or "Unidentified", and go on.)
+ */
+export function dropKeylessEvents(target: EventTarget): void {
+  const drop = (ev: Event) => {
+    const e = ev as Partial<KeyboardEvent>;
+    if (typeof e.code !== "string" || typeof e.key !== "string") ev.stopImmediatePropagation();
+  };
+  for (const type of ["keydown", "keyup", "keypress"]) target.addEventListener(type, drop, true);
+}
+
+/**
  * Cancels them while `playing()`. Bubble phase on window, so every handler of the game's own has had the key first and
  * none finds it already handled. `typing()`: a text field has the keyboard (the chat, also one this very press opened).
  */

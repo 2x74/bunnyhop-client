@@ -8,6 +8,7 @@ import { formatTime } from "../timer";
 import { openReplayViewer } from "../viewer/request";
 import { gapTime, playerCell } from "./board-pager";
 import { h } from "./dom";
+import { medalMark } from "./medal";
 import { navigate } from "./nav";
 import { runPointsAttr } from "./run-stats";
 
@@ -51,7 +52,7 @@ export function playerRow(e: LeaderboardEntry, o: PlayerRowOptions = {}): HTMLTa
     rowAttrs(e, o),
     h("td.rb-rank", null, e.rank.toLocaleString("en-US")),
     playerCell(e.player, () => navigate({ screen: "profile", id: e.player.id })),
-    h("td.num.pr-time", null, formatTime(e.time)),
+    h("td.num.pr-time", null, medalMark(e.medal, { crown: e.rank === 1 }), formatTime(e.time)),
     h("td.num.pr-gap", { title }, gap),
     o.watch === false ? null : h("td.rb-acts", null, watchButton(e), o.race ? raceButton(e, o.race) : null),
   ) as HTMLTableRowElement;

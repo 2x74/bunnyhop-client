@@ -6,3 +6,6 @@ export function gpuInfo(_fallback = false): null {
 export function glCaps(): string {
   return "";
 }
+export function glExtensions(): string[] {
+  return [];
+}

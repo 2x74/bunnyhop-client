@@ -3,28 +3,36 @@
 // The style is not a setting: it decides the physics + key rules of a run and keys PBs, ghosts and leaderboards.
 // It is remembered across maps (localStorage) and applies to the main track and every bonus (styles.ts styleForTrack).
 
-import { getPB } from "../pb";
 import { withMenu, type MenuItem } from "../social/menu";
-import { DEFAULT_STYLE, isStyleId, STYLE_DEFS, styleDef, type StyleId } from "../styles";
+import { DEFAULT_STYLE, isStyleId, OPEN_STYLES, styleDef, styleDeviceProblem, type StyleId } from "../styles";
 import { formatTime } from "../timer";
+import { PHONE_STYLE, TOUCH_PLAY } from "../touch/mode";
 import { h } from "./dom";
+import { stylePlaces, styleStanding, type StylePlaces } from "./style-places";
 import "./style-picker.css";
 
 const KEY = "bunnyhop:style";
+/** Until one is picked. A phone has one style and picks nothing. */
+const FIRST_STYLE: StyleId = TOUCH_PLAY ? PHONE_STYLE : DEFAULT_STYLE;
 const listeners = new Set<(id: StyleId) => void>();
 
-/** The player's chosen style. */
+/**
+ * The player's chosen style: always one this device can run (styles.ts playableStyles), whatever a link, an old choice
+ * or a browser used with both ?touch=1 and a mouse has stored. Boards and replays of the other styles don't ask this.
+ */
 export function selectedStyle(): StyleId {
+  if (TOUCH_PLAY) return PHONE_STYLE;
   try {
     const v = localStorage.getItem(KEY);
-    return isStyleId(v) ? v : DEFAULT_STYLE;
+    return isStyleId(v) && !styleDeviceProblem(v, TOUCH_PLAY) ? v : FIRST_STYLE;
   } catch {
-    return DEFAULT_STYLE;
+    return FIRST_STYLE;
   }
 }
 
+/** Picks the style to play. One this device can't run is left alone (a board can show it all the same). */
 export function setSelectedStyle(id: StyleId): void {
-  if (id === selectedStyle()) return;
+  if (id === selectedStyle() || styleDeviceProblem(id, TOUCH_PLAY)) return;
   try {
     localStorage.setItem(KEY, id);
   } catch {
@@ -49,7 +57,7 @@ export function pickWord(text: string, items: () => MenuItem[], o: { label: stri
 export interface StylePickerOptions {
   value: StyleId;
   onPick: (id: StyleId) => void;
-  /** Your time beside each style, on this map (and bonus). */
+  /** Your place and time beside each style, on this map (and bonus). */
   map?: string;
   track?: number;
   align?: "left" | "right";
@@ -57,16 +65,34 @@ export interface StylePickerOptions {
   title?: string;
 }
 
-const styleItems = (ids: StyleId[], value: string, o: Pick<StylePickerOptions, "onPick" | "map" | "track">): MenuItem[] =>
-  ids.map((id) => {
-    const pb = o.map ? getPB(o.map, id, o.track ?? 0) : null;
-    return { label: styleDef(id)?.name ?? id, hint: pb ? formatTime(pb.time) : undefined, title: styleDef(id)?.rule, checked: id === value, run: () => void (id !== value && o.onPick(id)) };
+const styleItems = (ids: StyleId[], value: string, o: Pick<StylePickerOptions, "onPick" | "map" | "track">): MenuItem[] => {
+  const yours = new Map<StyleId, HTMLElement>();
+  const paint = (places: StylePlaces | null) => {
+    for (const [id, el] of yours) {
+      const s = styleStanding(o.map!, id, o.track ?? 0, places);
+      const wr = s?.rank === 1;
+      el.classList.toggle("wr", wr);
+      el.replaceChildren(...(s ? [h("b", null, wr ? "WR" : s.rank ? `#${s.rank.toLocaleString("en-US")}` : ""), h("span", null, formatTime(s.time))] : []));
+    }
+  };
+  const items = ids.map((id): MenuItem => {
+    const hint = o.map ? h("span.style-yours") : undefined;
+    if (hint) yours.set(id, hint);
+    return { label: styleDef(id)?.name ?? id, hint, title: styleDef(id)?.rule, checked: id === value, run: () => void (id !== value && o.onPick(id)) };
   });
+  if (o.map) {
+    paint(null); // your times straight away, the places as they come in
+    void stylePlaces(o.map, o.track ?? 0).then((p) => p && paint(p));
+  }
+  return items;
+};
 
 /** The style as a word with its menu of all of them. */
 export const stylePicker = (o: StylePickerOptions): HTMLButtonElement => {
-  const b = pickWord(styleDef(o.value)?.name ?? o.value, () => styleItems(STYLE_DEFS.map((d) => d.id), o.value, o), { label: "Style", cls: ".style-pick", align: o.align });
+  const b = pickWord(styleDef(o.value)?.name ?? o.value, () => styleItems(OPEN_STYLES.map((d) => d.id), o.value, o), { label: "Style", cls: ".style-pick", align: o.align });
   if (o.title) b.title = o.title;
+  // Asked for on the way to the menu, so it opens with your places in.
+  if (o.map) for (const t of ["pointerenter", "focus"]) b.addEventListener(t, () => void stylePlaces(o.map!, o.track ?? 0));
   b.dataset.key = "style"; // the board keeps focus on it across a redraw (ui/leaderboard.ts)
   return b;
 };

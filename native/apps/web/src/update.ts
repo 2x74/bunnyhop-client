@@ -17,6 +17,8 @@ import { api } from "./api";
 import { toast } from "./notify";
 import { allowLeave } from "./play-lock";
 import { CHUNK_ERROR } from "./start-error";
+import { TOUCH_PLAY } from "./touch/mode";
+import { inGameUpdateLine } from "./ui/update-line";
 import { selectedStyle } from "./ui/style-picker";
 import { compareVersions, STAGE, VERSION } from "./version";
 
@@ -80,7 +82,7 @@ async function check(): Promise<void> {
 
 const label = () => (S.latest ? `v${S.latest.version} ${STAGE}` : "reload to update");
 const stale = () => S.chunkMissing || isStale(S.latest);
-const readyText = () => `${S.latest ? label() : "A new version"} is ready. Press Esc to reload.`;
+const readyText = () => inGameUpdateLine(S.latest ? label() : null, TOUCH_PLAY);
 
 /** In menus: the notice with Reload, at most every RESHOW_MS. */
 function offer(): void {

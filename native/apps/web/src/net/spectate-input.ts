@@ -9,6 +9,7 @@ import { IN_BACK, IN_DUCK, IN_FORWARD, IN_JUMP, IN_MOVELEFT, IN_MOVERIGHT } from
 import { barBand, barGain, type TrainerSample } from "../hud/strafe-trainer";
 import type { SsjMode, SsjReport } from "../ssj/stats";
 import type { JhudReport } from "../ssj/jhud";
+import type { Collecting } from "../collectibles";
 import { EVENT_RESPAWNED, type TickCmd } from "../timer";
 import {
   IG_GOOD,
@@ -23,6 +24,7 @@ import {
   IK_JUMP,
   IK_LEFT,
   IK_RIGHT,
+  IR_ITEMS,
   IR_SSJ_EVERY,
   IR_SSJ_SIXTH,
   IR_START_PRE,
@@ -81,6 +83,9 @@ export function watchedSample(t: NetInputTick, s: InputSettings): { cmd: TickCmd
   };
 }
 
+/** How often the items count is sent again unchanged (ticks). */
+const ITEMS_EVERY = 100;
+
 /**
  * Sender side: what the HUD is fed each tick (hud.ts tap) becomes a record at the tick's net tick (commit, from
  * net/mp.ts afterTick), and the jump stats reports (ssj/index.ts LiveSsj relay) go with the tick they came on. take()
@@ -123,10 +128,34 @@ export class InputRecorder {
   }
 
   /** A jump stats report of the coming tick (LiveSsj runs before the HUD's tick). */
-  report(r: { kind: typeof IR_SSJ_EVERY | typeof IR_SSJ_SIXTH; ssj: NetSsjReport } | { kind: typeof IR_START_PRE; speed: number | null }): void {
+  report(
+    r:
+      | { kind: typeof IR_SSJ_EVERY | typeof IR_SSJ_SIXTH; ssj: NetSsjReport }
+      | { kind: typeof IR_START_PRE; speed: number | null }
+      | { kind: typeof IR_ITEMS; have: number; of: number; landed: boolean },
+  ): void {
     if (!this.on) return;
     this.waiting.push({ ...r, tick: 0 } as NetInputReport);
     if (this.waiting.length > MAX_INPUT_REPORTS) this.waiting.shift();
+  }
+
+  /** What itemsTick last sent, and the ticks since. */
+  private items = { key: "", picks: 0, since: 0 };
+
+  /**
+   * The map's items after a tick (collectibles.ts; only on the maps that have them): sent when the count changes, and
+   * every ITEMS_EVERY ticks while there is one, for a spectator who comes later.
+   */
+  itemsTick(c: Pick<Collecting, "count" | "picks">): void {
+    if (!this.on) return void (this.items.key = "");
+    const n = c.count();
+    const key = n ? `${n.have}/${n.of}` : "";
+    const landed = !!n && key !== this.items.key && c.picks > this.items.picks && this.items.key !== "";
+    this.items.picks = c.picks;
+    if (key === this.items.key && (!n || ++this.items.since < ITEMS_EVERY)) return;
+    this.items.key = key;
+    this.items.since = 0;
+    this.report({ kind: IR_ITEMS, have: n?.have ?? 0, of: n?.of ?? 0, landed });
   }
 
   /** The tick at net tick `tick` is done: its record (none if the HUD wasn't fed: a tick that restarted). */
@@ -171,7 +200,7 @@ export class InputRecorder {
 
 /** The jump stats report your Jumps setting shows, from a watched player's reports (6th jump: jump 6 of every 6th). */
 export function shownSsj(r: NetInputReport, mode: SsjMode): SsjReport | null {
-  if (r.kind === IR_START_PRE) return null;
+  if (r.kind === IR_START_PRE || r.kind === IR_ITEMS) return null;
   const ok = mode === "every" ? r.kind === IR_SSJ_EVERY : r.kind === IR_SSJ_SIXTH && (mode === "everySixth" || r.ssj.jump === 6);
   if (!ok) return null;
   const { jss: _jss, ...ssj } = r.ssj;

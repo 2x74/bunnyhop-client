@@ -28,7 +28,8 @@ import { probeFromTrace } from "../player/bunny/legs";
 import { LadderGuess, waterLevelAt } from "../player/map-volumes";
 import { uiHidden } from "../ui/hide-ui";
 import { formatTime } from "../timer";
-import { practiceSlow, practiceTag } from "../hud/practice-line";
+import { practiceTag } from "../hud/practice-line";
+import { metaRate, remoteTime } from "./slow-clock";
 import { styleDef } from "../styles";
 import { blankState, RemoteTrack, type InterpState } from "./interp";
 import { SpatialMover } from "../audio";
@@ -50,6 +51,8 @@ export interface RemotePlayer {
   meta: NetMeta | null;
   /** performance.now() when meta arrived (running timers extrapolate from it). */
   metaAt: number;
+  /** A TAS player's own pace, from their last two metas (slow-clock.ts metaRate). */
+  rate?: number;
   model: PlayerModel | null;
   tag: NameTag | null;
   /** Seconds since the tag text was last set (redrawn at most 10x a second, like ghost tags). */
@@ -85,18 +88,6 @@ const POSE_MARGIN = 0.18;
 const D2R = Math.PI / 180;
 /** Tracer length when nothing is hit (the rifles' range, research/WEAPONS.md). */
 const SHOT_RANGE = 8192;
-
-/** Current run time of a remote player from their latest meta (display only; never trusted for records). */
-export function remoteTime(p: Pick<RemotePlayer, "meta" | "metaAt"> & { info?: { practice?: boolean; slow?: number | null } }, now: number): { status: number; seconds: number } | null {
-  const m = p.meta;
-  if (!m) return null;
-  // Their timer shows game time: a slowed player's (roster `slow`, 0.0.46) runs at their scale between metas, so a
-  // spectator's clock doesn't run ahead and jump back at each meta.
-  const rate = p.info ? (practiceSlow(p.info) ?? 1) : 1;
-  if (m.timer === TIMER_RUNNING) return { status: m.timer, seconds: m.timerTicks / 100 + Math.max(0, ((now - p.metaAt) / 1000) * rate) };
-  if (m.timer === TIMER_FINISHED) return { status: m.timer, seconds: m.timerTicks / 100 };
-  return { status: m.timer, seconds: 0 };
-}
 
 export class RemotePlayers {
   readonly players = new Map<number, RemotePlayer>();
@@ -165,10 +156,7 @@ export class RemotePlayers {
   feed(slot: number, meta: NetMeta | null, samples: NetSample[], now: number, weapon?: number, silenced = false): void {
     const p = this.players.get(slot);
     if (!p) return;
-    if (meta) {
-      p.meta = meta;
-      p.metaAt = now;
-    }
+    if (meta) this.setMeta(slot, meta, now);
     p.track.push(samples, now);
     if (weapon !== undefined && samples.length) {
       p.track.pushWeapon(weapon, samples[samples.length - 1].tick, silenced);
@@ -191,6 +179,7 @@ export class RemotePlayers {
   setMeta(slot: number, meta: NetMeta, now: number): void {
     const p = this.players.get(slot);
     if (p) {
+      p.rate = metaRate(p.meta, p.metaAt, meta, now);
       p.meta = meta;
       p.metaAt = now;
     }
@@ -382,7 +371,9 @@ export class RemotePlayers {
         p.tagAge = 0;
         const rt = remoteTime(p, now);
         const style = styleAt(p.meta?.style ?? -1) ?? p.info.style;
-        const styleTag = style !== "autohop" ? `${styleDef(style)?.short ?? style} · ` : "";
+        const def = styleDef(style);
+        // (A phone's in full: a new thing to meet in a room, and its short name says nothing.)
+        const styleTag = style !== "autohop" ? `${(def?.touch ? def.name : def?.short) ?? style} · ` : "";
         // A practice attempt (roster `practice`, 0.0.36): its time isn't a run, so the tag says practice instead, with
         // the timescale while slowed ("practice · 0.5x", roster `slow`, 0.0.46).
         const time = p.info.practice ? styleTag + practiceTag(p.info) : !rt ? "" : rt.status === TIMER_RUNNING || rt.status === TIMER_FINISHED ? styleTag + formatTime(rt.seconds) : rt.status === TIMER_START ? `${styleTag}start` : styleTag.replace(/ · $/, "");

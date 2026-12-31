@@ -4,11 +4,14 @@ import { playerGlowControls } from "./player-glow-controls";
 import { DOTS, openFriendChat } from "../social/dock";
 import { withMenu, type MenuItem } from "../social/menu";
 import { rowMenu } from "./row-menu";
+import { openRunHistory } from "./run-history";
+import { TOUCH_PLAY } from "../touch/mode";
 import { profileSocial } from "./profile-social";
 import { openFeedback } from "../feedback/state";
 import { profileGauntlets } from "./profile-gauntlets";
 import { profileDaily } from "./profile-daily";
 import { RECAP_MIN_RUNS, recapOfferedYear } from "../recap";
+import { profileMedals } from "./profile-medals";
 import { profileMapper } from "./profile-mapper";
 import { playerStatsSection } from "./stats-screen";
 import { openChallenges } from "../social/open-challenges";
@@ -29,7 +32,7 @@ import { SIGN_IN_HELP } from "./account-copy";
 //                   the maps you both finished, their best runs, recent PBs. (The card's three tiles play their replays.)
 //       Loadout     owner only, the whole width (no hero): every in-game look (ui/loadout-view.ts). The menus'
 //                   Loadout shortcuts (pause menu, Settings → Viewmodel, unlock cards) open the profile here.
-//       Runs        personal bests / every verified replay (virtualised, paged from the API)
+//       Runs        personal bests / every verified replay, with search, sort and styles (ui/profile-runs.ts)
 //       Compare     someone else's: you against them, every map (ui/profile-compare.ts)
 //       Stats       time played, the last 30 days, styles, most played maps (ui/stats-screen.ts playerStatsSection)
 // 0.0.13's Collection tab is gone: the Loadout has every in-game item (owned and locked, how each was earned), Edit card
@@ -48,11 +51,12 @@ import { verifiedPBs } from "../pb";
 import { fullOrder, statusName, type PageSection } from "../profile-page";
 import { pagePart, runsPart } from "./card-arrange";
 import { MAX_PINS, togglePinned } from "./card-history";
+import { gainsPanel } from "./gains-panel";
 import { hoverCardBody } from "./hover-card";
 import { favouriteMap } from "./profile-map";
 import { accountGeneration, profileFor, refreshMyProfile } from "./account-state";
 import { countryPicker } from "./country-picker";
-import { api, ApiError, ApiUnavailable, lastKnownMe, type PlayerGauntlets, type PointsPage, type Profile, type RunCard } from "../api";
+import { api, ApiError, ApiUnavailable, lastKnownMe, type PlayerGauntlets, type PlayerRuns, type PointsPage, type Profile, type RunCard } from "../api";
 import { COSMETICS, supporterItem, type CosmeticChoice } from "../progression";
 import { supporterSinceText } from "../supporter-extras";
 import { fmtPoints, rankGroupById } from "../ranking";
@@ -61,12 +65,13 @@ import { formatTime } from "../timer";
 import { trackName } from "../zones";
 import { focusEquipped, localModel, loadoutView, profileModel } from "./loadout-view";
 import { cardEditor, Loadout, NewTracker, type CardEditor } from "./card-editor";
-import { achievementsPanel, achievementsSection } from "./achievements";
+import { achievementsPanel, achievementsSection, showAchievement } from "./achievements";
 import { nextStepsList } from "./next-steps";
 import { isCardPart, isLoadoutCategory, profileTarget, type CardPart, type ProfileTab } from "./cosmetic-slots";
 import { communityConfig } from "./community";
-import { playerCard, updatePlayerCard, viewsLabel, type SupporterLook } from "./card";
+import { playerCard, updatePlayerCard, viewsLabel, likesLabel, type SupporterLook } from "./card";
 import { bestRuns } from "./profile-points";
+import { profileRuns, RUNS_PAGE, type RunsTab } from "./profile-runs";
 import { profileCompare } from "./profile-compare";
 import { profileRankHistory } from "./profile-rank-history";
 import { h } from "./dom";
@@ -75,6 +80,7 @@ import { scrollCue } from "./scroll-cue";
 import { loadNextMaps, tierBadge } from "./maps";
 import { mapTile } from "./map-tile";
 import { observeThumbs } from "./thumbs";
+import { medalMark } from "./medal";
 import { navigate, profileUrl } from "./nav";
 import { share } from "./share";
 import { newDot } from "./unlocks";
@@ -172,15 +178,15 @@ interface EarlyReads {
   id: string;
   points?: Promise<PointsPage>;
   gauntlets?: Promise<PlayerGauntlets>;
-  runs?: Promise<{ total: number; runs: RunCard[] }>;
+  runs?: Promise<PlayerRuns>;
 }
 function earlyReads(id: string, tab: ProfileTab): EarlyReads {
   // (A fresh player's overview has none of these sections: nothing may be waiting on a failed read.)
   const quiet = <T>(p: Promise<T>) => (p.catch(() => {}), p);
   // Overview: Best runs opens on every style (bestRuns; a player with only style points then reads their style's).
   if (tab === "overview") return { id, points: quiet(api.playerPoints(id, "all")), gauntlets: quiet(api.playerGauntlets(id)) };
-  // Runs: its first page, personal bests (runsTab).
-  if (tab === "runs") return { id, runs: quiet(api.playerRuns(id, { offset: 0, limit: PAGE, pbOnly: true })) };
+  // Runs: its first page, personal bests (profileRuns).
+  if (tab === "runs") return { id, runs: quiet(api.playerRuns(id, { offset: 0, limit: RUNS_PAGE, pbOnly: true })) };
   return { id };
 }
 
@@ -283,7 +289,18 @@ function render(root: HTMLElement, p: Profile, a: ProfileActions, open: ProfileO
       tile.setAttribute("aria-label", `Watch ${run.map}, ${formatTime(run.time)}`);
     }
     entered = true;
+    gains?.dress();
   };
+  // Your own points: where a better time would gain you the most (ui/gains-panel.ts), off while the card is edited.
+  const gains =
+    p.mine && p.rank.points > 0 && api.available()
+      ? gainsPanel(cardSlot, {
+          points: p.rank.points,
+          number: () => (editing ? null : cardSlot.querySelector<HTMLElement>(".pc-points")),
+          // (A phone can't play the styles that give points: there it opens the map.)
+          play: (g) => (TOUCH_PLAY ? navigate({ screen: "maps", focus: g.map }) : a.play(g.map, g.style)),
+        })
+      : null;
   drawCard();
   // A save reports several times in a row (saving, saved, the echo): one redraw per frame is enough.
   lo.on(() => {
@@ -428,6 +445,7 @@ function render(root: HTMLElement, p: Profile, a: ProfileActions, open: ProfileO
     if (on && editor) return void (part && editor.select(part));
     if (!on && !editor) return;
     if (!on) editor?.close();
+    gains?.close();
     cardPreview = null;
     namePreview = undefined;
     flagPreview = undefined;
@@ -593,8 +611,9 @@ function render(root: HTMLElement, p: Profile, a: ProfileActions, open: ProfileO
 
   // --- run rows: tier as a coloured left edge, map, time (gold when it's the world record); Watch / Race show on the
   // hovered or focused row (always on touch).
+  const times = (run: RunCard) => openRunHistory({ player: p.player, mine: p.mine, map: run.map, style: run.style, track: run.track });
   const runRow = (run: RunCard, o: { mini?: boolean } = {}) => {
-    const tags = [run.track ? trackName(run.track) : null, styleLabel(run.style), viewsLabel(run.views)].filter(Boolean).join(", ");
+    const tags = [run.track ? trackName(run.track) : null, styleLabel(run.style), viewsLabel(run.views), likesLabel(run.likes)].filter(Boolean).join(", ");
     const wr = run.pb && run.rank === 1;
     const t = run.tier ?? null;
     return h(
@@ -604,9 +623,9 @@ function render(root: HTMLElement, p: Profile, a: ProfileActions, open: ProfileO
         "span.pf-run-map",
         null,
         h("button.link-btn", { type: "button", onclick: () => a.play(run.map, run.style), title: `Play ${run.map} (tier ${t ?? "?"})` }, run.map),
-        h("small", null, o.mini ? ago(run.date) : tags),
+        o.mini ? h("small", null, ago(run.date)) : h("small", null, t ? h("b", null, `T${t}`) : null, tags),
       ),
-      h("span.pf-run-time", { title: wr ? "World record" : undefined }, formatTime(run.time)),
+      h("span.pf-run-time", { title: wr ? "World record" : undefined }, medalMark(run.medal, { crown: wr }), formatTime(run.time)),
       h("span.pf-run-place", null, run.pb ? placeLabel(run) : h("span.dim", { title: "No longer the current PB on this board" }, "old")),
       o.mini ? null : h("span.pf-run-pts", null, run.points ? `${fmtPoints(run.points)}` : ""),
       o.mini ? null : h("span.pf-run-when", null, ago(run.date)),
@@ -615,6 +634,7 @@ function render(root: HTMLElement, p: Profile, a: ProfileActions, open: ProfileO
         null,
         withReplayViews(h("button.link-btn", { type: "button", onclick: () => a.watch(run, p.player.name), title: "Watch this replay" }, "Watch"), run.runId),
         o.mini ? null : h("button.link-btn", { type: "button", onclick: () => a.race(run, p.player.name), title: "Race this run as a ghost" }, "Race"),
+        o.mini ? null : h("button.link-btn.pf-run-times", { type: "button", onclick: () => times(run), title: `${p.mine ? "Your" : "Their"} times on ${run.map}` }, "Times"),
         // Pin (yours), Copy start, Copy link, Report (ui/row-menu.ts).
         o.mini
           ? null
@@ -712,54 +732,17 @@ function render(root: HTMLElement, p: Profile, a: ProfileActions, open: ProfileO
     // Their order when they set one, else ours (your own page leads with what's recent).
     const order = fullOrder(p.page?.order, p.mine ? ["map", "recent", "best", "achievements", "mapper", "gauntlets", "daily"] : undefined);
     const first = p.mine ? [openChallenges(p.player.id), next] : [canCompare && verifiedPBs().length ? profileCommon(p.player, () => select("compare")) : null];
-    const ov = h("div.pf-ov", null, ...first, ...order.map((s) => sections[s]), recap);
+    const ov = h("div.pf-ov", null, ...first, profileMedals(p, (id) => (select("achievements"), showAchievement(panel, id))), ...order.map((s) => sections[s]), recap);
     scrollCue(ov);
     return ov;
   }
 
-  // --- runs (virtualised)
-  let runs: { el: HTMLElement; refresh: () => void } | null = null;
-  let runsPbOnly = true;
-  /** One style's runs (null: every style). */
-  let runsStyle: string | null = null;
+  // --- runs (ui/profile-runs.ts)
+  let runs: RunsTab | null = null;
   function runsTab(): HTMLElement {
-    const seg = h("div.pf-seg", { role: "group", "aria-label": "Which runs" });
-    // The styles the player has records in, in the menu's order (Best runs' menu lists the same ones).
-    const styles = STYLE_DEFS.filter((d) => p.styles.some((s) => s.scope === d.id && s.records > 0)).map((d) => d.id);
-    const styleSeg = styles.length > 1 ? h("div.pf-seg", { role: "group", "aria-label": "Style" }) : null;
-    const listHost = h("div.pf-runs-list");
-    const drawSeg = () => {
-      // The counts are every style's; with one style picked they'd be wrong, so they go.
-      const n = (v: number) => (runsStyle ? null : h("small", null, ` ${v}`));
-      seg.replaceChildren(
-        h(`button${runsPbOnly ? ".on" : ""}`, { type: "button", "aria-pressed": String(runsPbOnly), onclick: () => switchTo(true, runsStyle) }, "Personal bests", n(p.stats.pbs)),
-        h(`button${!runsPbOnly ? ".on" : ""}`, { type: "button", "aria-pressed": String(!runsPbOnly), onclick: () => switchTo(false, runsStyle) }, "All replays", n(p.stats.runs)),
-      );
-      styleSeg?.replaceChildren(
-        ...[null, ...styles].map((s) => h(`button${s === runsStyle ? ".on" : ""}`, { type: "button", "aria-pressed": String(s === runsStyle), onclick: () => switchTo(runsPbOnly, s) }, s ? styleLabel(s) : "All styles")),
-      );
-    };
-    let list = virtualRuns(p.player.id, runsPbOnly, runRow, runsPbOnly && !runsStyle ? early.runs : undefined, runsStyle);
+    runs = profileRuns(p, runRow, early.runs);
     early.runs = undefined;
-    const switchTo = (pb: boolean, style: string | null) => {
-      if (pb === runsPbOnly && style === runsStyle) return;
-      runsPbOnly = pb;
-      runsStyle = style;
-      list = virtualRuns(p.player.id, pb, runRow, undefined, style);
-      listHost.replaceChildren(list.el);
-      drawSeg();
-      if (runs) runs.refresh = list.refresh;
-    };
-    drawSeg();
-    listHost.append(list.el);
-    const el = h(
-      "section.pf-runs",
-      null,
-      h("div.pf-runs-bar", null, seg, styleSeg, h("span.pf-runs-note", null, p.mine ? "Pin up to 3 runs to your card." : `Race any run as a ghost.`)),
-      listHost,
-    );
-    runs = { el, refresh: list.refresh };
-    return el;
+    return runs.el;
   }
 
   // --- stats: the activity numbers (yours used to be a screen of their own, /stats)
@@ -859,93 +842,4 @@ function render(root: HTMLElement, p: Profile, a: ProfileActions, open: ProfileO
     if (first === "loadout") requestAnimationFrame(() => focusEquipped(panel));
     else focusTab();
   }
-}
-
-// ---------------------------------------------------------------------------------------------
-// Virtual run list: fixed-height rows, pages of 40 fetched as they scroll into view, skeleton rows meanwhile.
-
-const PAGE = 40;
-
-const runHead = () =>
-  h("div.pf-run.pf-run-head", { "aria-hidden": "true" }, h("span", null, "Map"), h("span.pf-run-time", null, "Time"), h("span.pf-run-place", null, "Place"), h("span.pf-run-pts", null, "Points"), h("span.pf-run-when", null, "When"), h("span"));
-
-/** `first`: page 0, already asked (earlyReads). */
-function virtualRuns(id: string, pbOnly: boolean, row: (r: RunCard) => HTMLElement, first?: Promise<{ total: number; runs: RunCard[] }>, style: string | null = null): { el: HTMLElement; refresh: () => void } {
-  const pages = new Map<number, RunCard[] | null>();
-  const cache = new Map<number, HTMLElement>();
-  let total = -1;
-  let failed = false;
-  const space = h("div.pf-vspace");
-  // The column head sits inside the scroller (sticky) so its columns line up with the rows despite the scrollbar.
-  const scroller = h("div.pf-vlist", { tabindex: "-1" }, runHead(), space);
-  const rowH = () => parseFloat(getComputedStyle(scroller).getPropertyValue("--row-n")) * parseFloat(getComputedStyle(document.documentElement).fontSize) || 36;
-
-  function load(pg: number): void {
-    if (pages.has(pg)) return;
-    pages.set(pg, null);
-    const read = pg === 0 && first ? first : api.playerRuns(id, { offset: pg * PAGE, limit: PAGE, pbOnly, style });
-    first = undefined;
-    read.then(
-      (res) => {
-        pages.set(pg, res.runs);
-        total = res.total;
-        paint();
-      },
-      () => {
-        pages.delete(pg);
-        failed = true;
-        paint();
-      },
-    );
-  }
-
-  let queued = false;
-  function paint(): void {
-    queued = false;
-    if (total === 0 || (failed && total < 0)) {
-      scroller.replaceChildren(h("p.pf-empty", null, failed ? "Couldn't load runs." : style ? `No ${pbOnly ? "personal bests" : "verified runs"} in ${styleLabel(style)} yet.` : pbOnly ? "No personal bests yet." : "No verified runs yet."));
-      return;
-    }
-    const H = rowH();
-    const n = total < 0 ? 8 : total;
-    space.style.height = `${n * H}px`;
-    const top = scroller.scrollTop;
-    const first = Math.max(0, Math.floor(top / H) - 4);
-    const last = Math.min(n, Math.ceil((top + (scroller.clientHeight || 400)) / H) + 4);
-    if (total < 0) load(0);
-    else for (let pg = Math.floor(first / PAGE); pg <= Math.floor((last - 1) / PAGE); pg++) load(pg);
-    const rows: HTMLElement[] = [];
-    for (let i = first; i < last; i++) {
-      let el = cache.get(i);
-      if (!el) {
-        const run = pages.get(Math.floor(i / PAGE))?.[i % PAGE];
-        el = run ? row(run) : h("div.pf-run.pf-sk-run", { "aria-hidden": "true" }, h("span.sk"), h("span.sk"), h("span.sk"));
-        if (run) cache.set(i, el);
-      }
-      el.style.top = `${i * H}px`;
-      rows.push(el);
-    }
-    // Keep a focused row in the DOM even when it scrolls out of the window (keyboard users don't lose their place).
-    const focused = document.activeElement?.closest(".pf-run") as HTMLElement | null;
-    if (focused && space.contains(focused) && !rows.includes(focused)) rows.push(focused);
-    space.replaceChildren(...rows);
-  }
-  const schedule = () => {
-    if (queued) return;
-    queued = true;
-    requestAnimationFrame(paint);
-  };
-  scroller.addEventListener("scroll", schedule, { passive: true });
-  new ResizeObserver(() => {
-    cache.forEach((el, i) => (el.style.top = `${i * rowH()}px`));
-    schedule();
-  }).observe(scroller);
-  paint();
-  return {
-    el: scroller,
-    refresh: () => {
-      cache.clear();
-      paint();
-    },
-  };
 }

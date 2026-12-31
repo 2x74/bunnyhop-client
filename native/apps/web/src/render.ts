@@ -8,6 +8,7 @@ import { prepareTextureOverrides } from "./texture-packs/textures";
 import { tryTexturePath } from "./texture-packs/manifest";
 import { sha256Hex } from "./content";
 import { Flashlight } from "./flashlight";
+import { smallPrograms } from "./graphics/small-programs";
 import { Fullbright } from "./fullbright";
 import * as THREE from "three";
 import { boundGeometry, boundObject, CELL_MIN_TRIANGLES, CellCuller } from "./cull";
@@ -867,8 +868,9 @@ export async function buildWorld(
     };
     // Maps carry separate downward-facing "beneath" faces ($bottommaterial); without them the top face draws both sides.
     const hasBeneath = descs.some((d, i) => d.kind === MaterialKind.Water && water[i]?.aboveWater === false);
-    const hasWater = core.waterVolumes().length > 0;
-    const fogged = <M extends THREE.Material>(m: M): M => (hasWater ? withWaterFog(m) : m);
+    const waters = core.waterVolumes().length, hasWater = waters > 0;
+    const waterMax = smallPrograms.on ? waters : undefined;
+    const fogged = <M extends THREE.Material>(m: M): M => (hasWater ? withWaterFog(m, { max: waterMax }) : m);
     /**
      * World material `i`. `waterFog`: the water volumes' fog (built-in materials; the water and glass shaders carry
      * their own). `haze`: the view's linear fog, the world's or the 3D skybox's (depth-fog.ts), over all of them.
@@ -923,7 +925,7 @@ export async function buildWorld(
     // A sky whose faces are WindowImposter materials is their cube map, seen around the camera.
     const skyCube = imposterOn && skyDescs.length ? imposters.sky(content.extra, skyDescs.map((d) => d.shader)) : null;
     const sky = skyCube ? skyCube.mesh : skyFaces.length && skyFaces.slice(0, 4).every(Boolean) ? skyBox(skyFaces) : skyDome();
-    if (hasWater && sky.name === "skybox") for (const m of sky.material as THREE.Material[]) withWaterFog(m, { sky: true });
+    if (hasWater && sky.name === "skybox") for (const m of sky.material as THREE.Material[]) withWaterFog(m, { sky: true, max: waterMax });
     // Static prop materials follow the sky faces.
     const propMaterialAt = (k: number, waterFog: boolean, haze: DepthFogUniforms | null): THREE.Material => {
       const desc = descs[materials.length + extraCount + k];
@@ -1633,7 +1635,7 @@ export async function buildWorld(
       ` lightmap ${lm.width}x${lm.height}${styles?.faces ? ` (+light styles on ${styles.faces} faces)` : ""}, built in ${(performance.now() - t0).toFixed(0)} ms`,
   );
 
-  flashlight.apply(container);
+  if (!smallPrograms.on) flashlight.apply(container);
   fullbright.apply(container);
 
   // The brush and prop meshes move only in `update` (which recomposes one whose transform changed), the rest of the
@@ -1736,7 +1738,7 @@ export async function buildWorld(
       const at = sample(time);
       trails.update(at.transforms, time, at.states);
     },
-    setFlashlight(on) { flashlight.set(on); },
+    setFlashlight(on) { if (on && smallPrograms.on) flashlight.apply(container); flashlight.set(on); },
     setFullbright(on) {
       fullbright.set(on);
       fullbrightOn = on;
@@ -1798,7 +1800,7 @@ export async function buildWorld(
       applyFog();
       applyModelLighting();
       applyFrost();
-      flashlight.apply(container);
+      if (!smallPrograms.on || flashlight.on) flashlight.apply(container);
       fullbright.apply(container);
     },
   };

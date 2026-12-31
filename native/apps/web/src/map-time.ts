@@ -80,6 +80,14 @@ export class MapTime {
     return { attempts: a + (p?.[0] ?? 0), seconds: s + (p?.[1] ?? 0) };
   }
 
+  /** Attempts on every map together. */
+  attempts(): number {
+    let n = 0;
+    for (const e of Object.values(this.read())) n += stored(e)[0];
+    for (const [a] of this.pending.values()) n += a;
+    return n;
+  }
+
   /** Writes what was counted, on top of what's stored now. */
   flush(): void {
     if (this.timer !== null) clearTimeout(this.timer);

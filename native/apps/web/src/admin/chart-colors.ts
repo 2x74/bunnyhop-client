@@ -24,12 +24,18 @@ const shade = (n: number, step: number) => `var(--s-${n}-${step})`;
 const FIXED: Readonly<Record<string, Readonly<Record<string, number>>>> = {
   client: { browser: 1, desktop: 2, native: 3, wavedash: 4 },
   browser: { Chrome: 1, Edge: 2, Firefox: 3, Safari: 4, Opera: 5, "Opera GX": 6, Brave: 7, Vivaldi: 8 },
+  device: { computer: 1, phone: 2 },
   os: { Windows: 1, macOS: 2, Linux: 3, ChromeOS: 4, Android: 5, iOS: 6 },
   gpu_vendor: { NVIDIA: 1, AMD: 2, Intel: 3, Apple: 4, Qualcomm: 5, Arm: 6, Imagination: 7, Software: 8 },
   raw_input: { raw: 1, os: 2 },
   track: { main: 1, bonus: 2 },
   // Segmented would be a ninth: it reads as a grey beside these.
   style: { autohop: 1, autostrafe: 2, legit: 3, lowgrav: 4, hsw: 5, scroll: 6, wonly: 7, sideways: 8 },
+};
+
+/** Past the eight hues: a shade of the browser it is built on (Chrome's, Safari's). */
+const BORROWED: Readonly<Record<string, Readonly<Record<string, string>>>> = {
+  browser: { "Samsung Internet": shade(1, 5), "TikTok app": shade(4, 5) },
 };
 
 /** Dimensions whose values have an order: a ramp, kept in that order, not a set of hues. */
@@ -93,7 +99,7 @@ function fold<T extends Part>(parts: T[], max: number): T[] {
 
 /** Greys after the hues: what has no colour of its own, then Other. */
 function greys<T extends Part>(dim: string, parts: T[]): Coloured<T>[] {
-  return [...parts.filter((p) => p.key !== null && slotOf(dim, p.key, p.label) === null).map((p) => ({ ...p, color: NONE })), ...parts.filter((p) => p.key === null).map((p) => ({ ...p, color: OTHER }))];
+  return [...parts.filter((p) => p.key !== null && slotOf(dim, p.key, p.label) === null).map((p) => ({ ...p, color: BORROWED[dim]?.[String(p.key)] ?? NONE })), ...parts.filter((p) => p.key === null).map((p) => ({ ...p, color: OTHER }))];
 }
 
 /** Steps spread over the five shades, light to dark, so neighbours stay apart. */

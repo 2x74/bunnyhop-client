@@ -7,8 +7,12 @@
 // - A Daily podium beats a top 10 because the tile already shows the place ("#4"), so a silver "Top 10" rim only repeats
 //   it, while the day's medal is something the tile can't otherwise say. It is also frozen: it never downgrades.
 // Drawn by web ui/card.ts featTile (profile.css .pc-feat-edge) and the OG player card (apps/api src/og/cards.ts).
+//
+// v0.1.2: the rim is the run's map medal (featRim). What the server calls the edge stays as it was, for clients that
+// still draw it: here it only says whether a run without a medal is a held record, and the Daily line (featDaily).
 
 import { DAILY_METALS, type DailyMetal } from "./creators";
+import { MEDAL_LOOK, type Medal } from "./medals";
 
 export type FeatEdge =
   | { kind: "wr" }
@@ -38,6 +42,17 @@ export const featEdgeMetal = (e: FeatEdge): DailyMetal => (e.kind === "wr" ? "go
 
 /** The rim's three stops (light, mid, dark), the Daily marks' medal colours. */
 export const featEdgeColors = (e: FeatEdge): { light: string; mid: string; dark: string } => DAILY_METALS[featEdgeMetal(e)];
+
+/**
+ * The rim round a featured run: its medal's metal, or gold for a held record without one (another style, a bonus, a map
+ * that has no medals yet). Null: no rim.
+ */
+export function featRim(r: { medal?: Medal; edge?: unknown }): { light: string; mid: string; dark: string } | null {
+  if (r.medal && MEDAL_LOOK[r.medal]) return MEDAL_LOOK[r.medal];
+  return isFeatEdge(r.edge) && r.edge.kind === "wr" ? DAILY_METALS.gold : null;
+}
+/** The tile's small line for a run that placed in a Daily: "Daily gold, Nov 24". */
+export const featDaily = (edge: unknown): string | null => (isFeatEdge(edge) && edge.kind === "daily" ? featEdgeLabel(edge) : null);
 
 /** Hover text: "World record", "Top 10", "Daily gold, Nov 24". */
 export function featEdgeLabel(e: FeatEdge): string {

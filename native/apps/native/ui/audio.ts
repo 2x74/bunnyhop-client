@@ -1,6 +1,6 @@
 // Menu events use the host mixer, sharing the same buses and custom sound pack.
 import { send, state } from "./bridge";
-import { SFX, type SfxId, type SoundSet } from "../../web/src/audio/catalog";
+import { SFX, type SetPart, type SfxId, type SoundSet } from "../../web/src/audio/catalog";
 export type { SfxId };
 import { setNotifySound } from "../../web/src/notify";
 import { prefs } from "../../web/src/ui/settings";
@@ -89,15 +89,19 @@ export function installNativeUiAudio(): void {
 export const engine = {
   unlocked: true,
   loaded: Promise.resolve(),
-  get sounds(): SoundSet {
-    return prefs.get().audio.sounds === "old" ? "old" : "new";
+  get sounds(): Record<SetPart, SoundSet> {
+    const { moves, sounds } = prefs.get().audio;
+    return { moves: moves === "new" ? "new" : "old", rest: sounds === "old" ? "old" : "new" };
   },
 };
 const SPEED_NOTES_FROM = 400;
 /** Semitones over the first note, one per 100 u/s (web audio/index.ts SPEED_STEPS). */
 const SPEED_STEPS = [0, 2, 4, 7, 9, 12, 14, 16];
-/** Speed notes' preview in the website's Audio section. In a run the host plays them (run_cues.hpp). */
+/** Previews in the website's Audio section. In a run the host plays these (run_cues.hpp). */
 export const runSounds = {
+  split(delta: number | null): void {
+    sfx(delta === null ? "split" : delta <= 0 ? "split_ahead" : "split_behind");
+  },
   speed(speed: number): void {
     const semitones = SPEED_STEPS[Math.round((speed - SPEED_NOTES_FROM) / 100)];
     if (semitones !== undefined) sfx("speed_up", 1, 2 ** (semitones / 12));

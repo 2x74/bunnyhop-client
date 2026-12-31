@@ -24,9 +24,21 @@ export const ACHIEVEMENT_GROUPS: { id: string; label: string; lines: LineIds[] }
   },
   {
     id: "speed",
-    label: "Speed and times",
-    lines: [n("chain", 10, 25, 50), n("speed", 700, 1000, 1500), ["sync_90"], ["time_bhop_eazy_30"], ["time_bhop_lol_meadow_16"], ["time_bhop_lol_aero_35"], ["time_bhop_ambience_xmas_22"]],
+    label: "Speed",
+    lines: [n("chain", 10, 25, 50), n("speed", 700, 1000, 1500), ["sync_90"]],
   },
+  {
+    id: "goals",
+    label: "Time goals",
+    lines: [
+      n("time_bh_aztec", 25, 15, 12, "10_5"), n("time_bhop_ambience", 32, 25, 21), n("time_bhop_2_easy", 17, 9), ["time_bhop_easyhop_22"], ["time_bhop_16384_20"], n("time_bhop_eazy", 30, 40),
+      n("time_bhop_lol_meadow", 16, "14_5"), ["time_bhop_lol_aero_35"], ["time_bhop_lol_updraft_30"], ["time_bhop_lol_aria_30"], ["time_bhop_lol_canyon_22"], ["time_bhop_ambience_xmas_22"],
+      ["time_bhop_adventure_final_75"], ["time_bhop_arcane_v2_900"],
+      ["time_bh_aztec_13_legit"], ["time_bh_aztec_16_scroll"], ["time_bhop_16384_25_wonly"], ["time_bhop_bfur_11_sideways"], ["time_bh_aztec_12_hsw"], ["time_bhop_16384_25_adonly"], ["time_bhop_16384_20_backwards"],
+      ["time_bhop_bfur_13_autohop_sideways_hsw"], ["time_bh_aztec_16_autohop_legit_scroll"], ["time_bhop_16384_30_4styles", "time_bhop_16384_25_5styles"],
+    ],
+  },
+  { id: "medals", label: "Medals", lines: [n("medal", 1, 25, 100, 250), n("silver", 1, 50, 100), n("gold", 1, 24, 100), n("diamond", 1, 5, 10, 20, 50)] },
   { id: "records", label: "Records", lines: [n("pbs", 10, 50), n("top10", 1, 10, 25), n("wr", 1, 5, 10), ["beat_mapper"]] },
   {
     id: "styles",
@@ -50,11 +62,12 @@ export const ACHIEVEMENT_GROUPS: { id: string; label: string; lines: LineIds[] }
     label: "With others",
     lines: [["room_1"], n("race", 1, 10), ["play_with_owner"], ["views_100"], ["bug_fixed"], ["zones_1"], ["discord_booster"], ["supporter"], n("gift", 1, 5, 25, 100), ["early_hopper"]],
   },
+  { id: "phone", label: "On a phone", lines: [n("phone", 1, 5, 25, 100), ["phone_pb"], ["phone_room"], ["phone_both"], ["phone_days_10"]] },
   { id: "seasons", label: "Seasons", lines: [n("halloween", 5, 10), n("winter", 5, 10)] },
 ];
 
 const HOME: Record<AchievementGroup, string> = {
-  start: "start", tier: "tiers", sweep: "tiers", maps: "maps", records: "records", style: "styles", time: "speed", lifetime: "time", level: "time", social: "others", gauntlet: "daily", event: "seasons",
+  start: "start", tier: "tiers", sweep: "tiers", maps: "maps", records: "records", style: "styles", time: "speed", lifetime: "time", level: "time", social: "others", phone: "phone", gauntlet: "daily", event: "seasons", medals: "medals",
 };
 const HIDDEN = { id: "hidden", label: "Hidden" };
 

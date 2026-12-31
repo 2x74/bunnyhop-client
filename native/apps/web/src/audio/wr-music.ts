@@ -1,7 +1,7 @@
 // World record music (Settings → Audio → World record music, snd_wrmusic; on by default). On your own verified world
 // record one short tune (a goal jingle of 7-9 s: a burst on the first beat, a hook, a final hit) plays in place of the
-// finish_wr sting, at the sting's level (engine.ts wrSongGain), over the game music, which ducks for the tune's length
-// and comes back after. The tunes (tools/audio/prompts.ts WR_MUSIC, manifest "wr") take turns in a fixed order that
+// finish_wr sting, at the sting's level (engine.ts wrSongGain), once the game music has faded out; it stays silent
+// for the tune's length and comes back after (the sting waits for the same fade). The tunes (tools/audio/prompts.ts WR_MUSIC, manifest "wr") take turns in a fixed order that
 // never plays the same one twice in a row and carries on across sessions (localStorage). In code a tune is a "song".
 //
 // Only the strict world record the server announces (announcer "wr": faster than every board time, so never a tie)
@@ -35,10 +35,12 @@ export function wrMusicOn(p: Prefs): boolean {
   return a.wrMusic && music && effects && !a.muted && p.volume > 0;
 }
 
-/** How far the game music goes down under a world record song (gain; the finish_wr sting uses 0.25 for 3 s). */
-export const WR_DUCK_DEPTH = 0.12;
-/** The sting's own duck, kept for the fallback. */
-export const STING_DUCK: [depth: number, hold: number] = [0.25, 3];
+/** The game music is silent under a world record song, not just lower (owner, 2026-12-22). */
+export const WR_DUCK_DEPTH = 0;
+/** Seconds the music gets to fade out before the song or the sting starts (engine.duck is under 1% by then). */
+export const WR_FADE = 0.35;
+/** The same for the sting, the fallback: its 3 s after the fade. */
+export const STING_DUCK: [depth: number, hold: number] = [WR_DUCK_DEPTH, WR_FADE + 3];
 
 /**
  * The songs in manifest order, round and round: the next one is always the one after the last played, so with two or
@@ -115,11 +117,11 @@ export interface WrMusicDeps {
   enabled(): boolean;
   /** Fetches + decodes a song (null when it can't). */
   load(id: string): Promise<WrSong | null>;
-  /** Starts a loaded song now; false when it can't (audio not running yet). */
-  play(song: WrSong): boolean;
+  /** Starts a loaded song `after` seconds from now; false when it can't (audio not running yet). */
+  play(song: WrSong, after: number): boolean;
   duck(depth: number, hold: number): void;
-  /** The finish_wr sting. */
-  sting(): void;
+  /** The finish_wr sting, `after` seconds from now. */
+  sting(after: number): void;
 }
 
 export class WrMusic {
@@ -159,15 +161,15 @@ export class WrMusic {
   worldRecord(strict: boolean): WrSong | null {
     const id = strict && this.deps.enabled() ? this.rotation.peek() : null;
     const song = id ? this.loaded.get(id) : undefined;
-    if (!song || !this.deps.play(song)) {
-      this.deps.sting();
+    if (!song || !this.deps.play(song, WR_FADE)) {
+      this.deps.sting(WR_FADE);
       this.deps.duck(...STING_DUCK);
       // Not downloaded in time: the next record has it.
       if (id) void this.prefetch();
       return null;
     }
     this.rotation.next();
-    this.deps.duck(WR_DUCK_DEPTH, song.duration);
+    this.deps.duck(WR_DUCK_DEPTH, WR_FADE + song.duration);
     return song;
   }
 }

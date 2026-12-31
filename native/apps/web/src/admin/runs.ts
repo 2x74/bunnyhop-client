@@ -80,6 +80,7 @@ function clientCell(d: RunDiagnostics | null | undefined, client: RunClient | un
   const i = d.input ?? {};
   const v = d.visibility;
   const rows: [string, string | null][] = [
+    ["Self-check", verdict.textContent],
     ["Problems", d.problems?.length ? d.problems.join(", ") : null],
     ["Check", d.checkMs !== undefined ? `${d.checkMs} ms` : null],
     ["Browser", d.ua ? browserName(d.ua) : null],
@@ -94,12 +95,10 @@ function clientCell(d: RunDiagnostics | null | undefined, client: RunClient | un
     ["Mouse", i.lock !== undefined ? `${i.lock}, ${i.pollHz ?? "?"} Hz, ${i.spikes ?? 0} spikes, ${i.discards ?? 0} discards${i.filter === false ? ", filter off" : ""}` : null],
     ["Tab", v ? `hidden ${v.hidden}× (${(v.hiddenMs / 1000).toFixed(1)} s), ${v.blurs} blurs` : null],
   ];
-  return h(
-    "td",
-    null,
-    verdict,
-    h("details", { class: "client-more" }, h("summary", { class: "faint", title: client?.title }, client?.label ?? browserName(d.ua)), h("dl", { class: "kv tight" }, rows.filter(([, x]) => x).flatMap(([k, x]) => [h("dt", null, k), h("dd", null, x!)]))),
-  );
+  // The numbers are built when they are opened; a self-check that found something wrong is on the row itself.
+  const more = h("details", { class: "client-more" }, h("summary", { title: client?.title }, client?.label ?? browserName(d.ua)));
+  more.addEventListener("toggle", () => more.open && more.childElementCount === 1 && more.append(h("dl", { class: "kv tight" }, rows.filter(([, x]) => x).flatMap(([k, x]) => [h("dt", null, k), h("dd", null, x!)]))));
+  return h("td", null, d.selfCheck === "mismatch" || d.selfCheck === "error" ? verdict : null, more);
 }
 
 interface Preview {
@@ -257,7 +256,11 @@ export const runsView: View = async (root, params) => {
   const all = h("input", { type: "checkbox", title: "Pick every run shown", "aria-label": "Pick every run shown" });
   let next: string | null = null;
   let shown: RunRow[] = [];
-  const refreshSel = () => (selInfo.textContent = `${selected.size} picked`);
+  const picked = h("div", { class: "pick-bar", hidden: true });
+  const refreshSel = () => {
+    selInfo.textContent = `${selected.size} picked`;
+    picked.hidden = !selected.size;
+  };
   const query = (before: string | null) => {
     const q = new URLSearchParams();
     for (const k of ["status", "map", "user", "reason", "id", "selfCheck"] as const) if (f[k].value.trim()) q.set(k, f[k].value.trim());
@@ -271,6 +274,7 @@ export const runsView: View = async (root, params) => {
       manage && (r.status === "rejected" || r.status === "error")
         ? h("button", {
             class: "small ghost",
+            title: r.status === "rejected" ? "Restore" : "Re-verify",
             onclick: async (e: Event) => {
               const tr = (e.currentTarget as HTMLElement).closest("tr") as HTMLElement;
               if (r.status === "rejected" && !(await ask({ title: `Restore this run of ${r.user_name}?`, text: "It goes back through verification and counts again if it passes.", confirm: "Restore" }))) return;
@@ -290,11 +294,11 @@ export const runsView: View = async (root, params) => {
       h("td", { class: "r-style" }, styleWord(r.style)),
       h("td", { class: "num r-time" }, h("a", { class: "t-run", href: r.status === "verified" ? `/replay/${encodeURIComponent(r.id)}?stats=1` : `/?replay=run:${encodeURIComponent(r.id)}&stats=1`, target: "_blank", rel: "noopener", title: "Watch" }, fmtTime(r.time))),
       h("td", { class: "nowrap r-status" }, statusBadge(r.status), r.pb ? badge("PB", "acc") : null, r.physics === 1 ? badge("physics 1") : null),
-      h("td", { class: "msg r-why" }, r.reason ?? "", r.room_id ? h("div", { class: "faint" }, `in ${r.room_id}`) : null),
-      h("td", { class: "num r-try", title: attemptText(r.session) ?? "No attempt counter (an older client)" }, r.session ? `#${r.session.attempt}` : "—", h("div", null, h("a", { href: `#/suspicious?run=${encodeURIComponent(r.id)}`, class: "faint" }, "analysis"))),
-      h("td", { class: "time r-sent", title: when(r.created_at) }, ago(r.created_at), r.attempts > 1 ? h("div", { class: "faint" }, `${r.attempts} tries`) : null),
+      h("td", { class: "msg r-why", title: r.reason ?? undefined }, r.reason || r.room_id ? h("span", { class: "why-clip" }, r.reason ?? "", r.room_id ? h("span", { class: "faint" }, `${r.reason ? " " : ""}in ${r.room_id}`) : null) : null),
+      h("td", { class: "num r-try", title: attemptText(r.session) ?? "No attempt counter (an older client)" }, h("a", { href: `#/suspicious?run=${encodeURIComponent(r.id)}`, title: "Its anticheat analysis" }, r.session ? `#${r.session.attempt}` : "analysis")),
+      h("td", { class: "time r-sent", title: when(r.created_at) }, ago(r.created_at).replace(" ago", ""), r.attempts > 1 ? h("span", { class: "faint" }, `, ${r.attempts} tries`) : null),
       client,
-      h("td", { class: "acts r-acts" }, restore, h("span", { class: "mono faint id", title: `${r.id}\nverifier ${r.verifier_build ?? "—"}, physics ${r.physics ?? 1}` }, short(r.id))),
+      h("td", { class: "acts r-acts" }, restore, h("button", { type: "button", class: "small ghost id", "aria-label": "Copy the run id", title: `Copy ${r.id}\nverifier ${r.verifier_build ?? "—"}, physics ${r.physics ?? 1}`, onclick: () => void navigator.clipboard?.writeText(r.id).then(() => toast("Copied id"), () => toast("Couldn't copy: the browser refused", true)) }, glyph("copy"))),
     );
   };
   const load = async (reset: boolean) => {
@@ -357,7 +361,7 @@ export const runsView: View = async (root, params) => {
     paste,
     h(
       "form",
-      { class: "filters", onsubmit: (e: Event) => (e.preventDefault(), history.replaceState(null, "", `#/runs?${query(null)}`), paintQuick(), void load(true)) },
+      { class: "filters runs-form", onsubmit: (e: Event) => (e.preventDefault(), history.replaceState(null, "", `#/runs?${query(null)}`), paintQuick(), void load(true)) },
       h("label", null, "Status", f.status),
       h("label", null, "Map", f.map),
       h("label", null, "Player", f.user),
@@ -366,19 +370,20 @@ export const runsView: View = async (root, params) => {
       h("label", null, "Client", f.selfCheck),
       h("button", { type: "submit", class: "primary" }, "Filter"),
     ),
-    manage ? h("div", { class: "filters picked" }, selInfo, h("button", { type: "button", onclick: reverify }, glyph("refresh"), "Re-verify"), h("button", { type: "button", class: "danger", onclick: invalidate }, glyph("ban"), "Invalidate…")) : null,
     h(
       "div",
       { class: "tablewrap" },
       h(
         "table",
         { class: "runs-table cards" },
-        h("thead", null, h("tr", null, manage ? h("th", null, all) : null, ["Player", "Map", "Style", "Time", "Status", "Reason", "Attempt", "Sent", "Client", ""].map((t) => h("th", { class: t === "Time" || t === "Attempt" ? "num" : undefined }, t)))),
+        h("thead", null, h("tr", null, manage ? h("th", null, all) : null, ["Player", "Map", "Style", "Time", "Status", "Reason", "Attempt", "Sent", "Client", ""].map((t) => h("th", { class: `${t === "Time" || t === "Attempt" ? "num " : ""}w-${{ Player: "who", Client: "client" }[t] ?? t.toLowerCase()}` }, t)))),
         body,
       ),
     ),
     h("div", { class: "more" }, moreBtn),
+    picked,
   );
+  if (manage) fill(picked, selInfo, h("button", { type: "button", onclick: reverify }, glyph("refresh"), "Re-verify"), h("button", { type: "button", class: "danger", onclick: invalidate }, glyph("ban"), "Invalidate…"), h("button", { type: "button", class: "ghost", onclick: () => ((all.checked = false), all.dispatchEvent(new Event("change"))) }, "Pick none"));
   await load(true);
   const rows = () => [...body.querySelectorAll<HTMLElement>("tr[data-id]")];
   setKeys({
@@ -388,7 +393,7 @@ export const runsView: View = async (root, params) => {
       const cb = body.querySelector<HTMLInputElement>("tr.cur input[type=checkbox]");
       if (cb) (cb.checked = !cb.checked), cb.dispatchEvent(new Event("change"));
     },
-  });
+  }, [["j / k", "Next and previous run"], ...(manage ? [["x", "Pick the run"] as [string, string]] : [])]);
 };
 
 // ---------------------------------------------------------------------------------------------

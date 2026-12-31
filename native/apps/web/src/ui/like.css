@@ -1,0 +1,45 @@
+/* The heart on a run (ui/like.ts; custom CSS: [data-part="like"], its colour --like). */
+.like-btn {
+  --lk: 1.1em; display: inline-flex; align-items: center; gap: 0.3em; padding: 0; border: 0; background: none; color: var(--faint);
+  font: inherit; font-variant-numeric: tabular-nums; line-height: 1; white-space: nowrap; cursor: pointer; -webkit-tap-highlight-color: transparent; touch-action: manipulation;
+}
+.like-btn[hidden] { display: none; }
+.like-btn:hover, .like-btn.liked { color: var(--text); }
+.like-btn:focus-visible { outline: none; border-radius: var(--r-1); box-shadow: var(--ring); }
+.like-btn.own { cursor: default; }
+.heart-icon { position: relative; flex: none; width: var(--lk); height: var(--lk); }
+.heart-icon svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
+.heart-line { fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linejoin: round; }
+.like-btn.liked .heart-line { stroke: var(--like); }
+.heart-fill { fill: var(--like); transform: scale(0); }
+.like-btn.liked .heart-fill { transform: none; }
+/* (The heart sits a hair high in its box: it bounces from its point.) */
+.heart-icon { transform-origin: 50% 78%; }
+.heart-n { position: relative; display: inline-block; min-width: 1ch; text-align: left; }
+.heart-wheel { position: relative; display: inline-block; }
+.heart-old { position: absolute; left: 0; top: 115%; }
+.heart-old.up { top: -115%; }
+
+/* A map's: with the word ("Like", "12 likes"). */
+.map-like { flex: none; gap: 0.35em; --lk: 1.2em; font-size: var(--fs-sm); font-weight: 600; color: var(--dim); }
+.map-like.none .heart-n { display: none; }
+.map-like .heart-n { min-width: 0; }
+
+/* In the air: the ring, the small hearts, a double tap's big one. */
+.heart-air { position: fixed; inset: 0; z-index: 120; pointer-events: none; overflow: hidden; contain: strict; }
+.heart-air > * { position: absolute; will-change: transform, opacity; }
+.heart-ring { box-sizing: border-box; border: 2px solid var(--like); border-radius: 50%; }
+.heart-bit { fill: var(--like); overflow: visible; }
+.heart-bit.t1 { fill: color-mix(in srgb, var(--like) 62%, #fff); }
+.heart-bit.t2 { fill: color-mix(in srgb, var(--like) 78%, #7a0f2c); }
+.heart-big { fill: var(--like); overflow: visible; filter: drop-shadow(0 3px 10px rgba(0, 0, 0, 0.35)); }
+
+/* In the replay, on a computer and on a phone. */
+#rv .like-btn { gap: 0.4rem; --lk: 1.25em; }
+.pv-btn.pv-like { --lk: 22px; gap: 6px; padding: 0 12px; color: var(--cream); font-weight: 700; }
+
+/* On a board row: a place of its own width before Watch, so no row is wider for it. Empty until the row is looked at. */
+.rb-acts .like-btn { justify-content: flex-start; vertical-align: middle; width: 2.8rem; height: calc(var(--rb-row) - 0.4rem); font-size: var(--fs-sm); transition: opacity var(--t-fast), color var(--t-fast); }
+.rb-acts .like-btn.none:not(.liked) { opacity: 0; }
+.rb-row:is(:hover, :focus-within) .like-btn.none:not(.liked, .own) { opacity: 1; }
+@media (hover: none) { .rb-acts .like-btn.none:not(.liked, .own) { opacity: 0.6; } }
