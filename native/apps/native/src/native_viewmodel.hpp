@@ -26,17 +26,17 @@ class NativeViewmodel {
     using Entry = native_vm::PoseEntry;
 
     // Four-float attributes only some meshes carry (export-viewmodels.ts EXTRA_ATTRIBUTES), each in a buffer of its
-    // own: a back item's motion code (backfx) and a sprung lock's root (hairRoot). Every other mesh reads zeros.
-    static constexpr std::array<const char *, 2> extra_attributes = {"backfx", "hairRoot"};
-    static constexpr std::array<GLuint, 2> extra_locations = {11, 10};
+    // own: a back item's motion code (backfx), a sprung lock's root (hairRoot) and a weapon's edges.
+    static constexpr std::array<const char *, 3> extra_attributes = {"backfx", "hairRoot", "edgeDist"};
+    static constexpr std::array<GLuint, extra_attributes.size()> extra_locations = {11, 10, 12};
     static constexpr size_t no_extra = SIZE_MAX;
 
     struct Mesh {
         GLuint vao = 0, vbo = 0, ebo = 0;
         size_t vertices = 0, offset = 0, indices = 0, indexOffset = 0, glowOffset = 0;
         GLuint glowVbo = 0;
-        std::array<size_t, 2> extraOffsets{no_extra, no_extra};
-        std::array<GLuint, 2> extraVbos{};
+        std::array<size_t, extra_attributes.size()> extraOffsets{no_extra, no_extra, no_extra};
+        std::array<GLuint, extra_attributes.size()> extraVbos{};
         bool borrowed = false;
     };
 
@@ -134,6 +134,8 @@ class NativeViewmodel {
     uint32_t firstPersonWeapon = 0;
     std::vector<float> layerPose;
     std::optional<native_render::Glow> localGlow;
+    native_render::DesignClock designClock;
+    int rgbCamo = -1, rgbFinish = 0;
     bool showGlow = true, firstPersonGlow = true;
     Look equipped;
     std::string previewLoadout, previewContinuation;
@@ -184,8 +186,13 @@ class NativeViewmodel {
         if (look.wornItem) parts->names[parts->count++] = look.wornItem->mesh;
         const auto &gun = weapons[std::min(size_t(actor.frame.weapon), weapons.size() - 1)];
         if (actor.emptyHand) return {parts->names.data(), parts->count};
-        parts->names[parts->count++] = gun.empty() || gun == "knife" ? "tpknife:" + look.knife : "tpgun:" + gun;
-        if (actor.silenced && !gun.empty() && gun != "knife") parts->names[parts->count++] = "tpsilencer:" + gun;
+        if (gun.empty() || gun == "knife") {
+            parts->names[parts->count++] = "tpknife:" + look.knife;
+        } else {
+            const auto *suffix = look.camoKind == rgbCamo ? ":rgb" : "";
+            parts->names[parts->count++] = "tpgun:" + gun + suffix;
+            if (actor.silenced) parts->names[parts->count++] = "tpsilencer:" + gun + suffix;
+        }
         return {parts->names.data(), parts->count};
     }
 
@@ -583,14 +590,17 @@ class NativeViewmodel {
         }
     };
 
-    static ProgramSpec program_spec(const Look &look, PlayerMaterial material, bool detail) {
+    ProgramSpec program_spec(const Look &look, PlayerMaterial material, bool detail) const {
         const bool solid = material == PlayerMaterial::solid;
-        const int camo = material == PlayerMaterial::gun || solid ? look.camoKind : -1;
+        // A dressed gun already has the site's flat paint. Other third-person guns all take the same
+        // CAMO_TP program, regardless of the first-person stamp, sheen and pattern.
+        const bool paint = solid && !detail && look.camoKind >= 0 && look.camoKind != rgbCamo;
+        const int camo = material == PlayerMaterial::gun ? look.camoKind : paint ? 0 : -1;
         return {solid ? look.finish : 0,
                 camo,
-                camo >= 0 ? look.camoStamp : 0,
-                camo >= 0 ? look.camoSheen : 0,
-                look.glove != "knit",
+                material == PlayerMaterial::gun && camo >= 0 ? look.camoStamp : 0,
+                material == PlayerMaterial::gun && camo >= 0 ? look.camoSheen : 0,
+                !detail && look.glove != "knit",
                 detail,
                 solid && look.hiltOn,
                 material};
@@ -629,6 +639,7 @@ class NativeViewmodel {
         p.accent = at("uAccent");
         p.glove = at("uGlove");
         p.finTime = at("uFinTime");
+        p.chaseTime = at("uChT");
         p.finHalf = at("uFinHalf");
         p.cosTier = at("uCosTier");
         p.playerLook = at("uPlayerLook");
@@ -1263,6 +1274,7 @@ class NativeViewmodel {
         gl.Uniform1f(p.auraPass, 0);
         gl.Uniform1f(p.auraSize, 1);
         gl.Uniform1f(p.glowTime, float(seconds));
+        if (p.chaseTime >= 0) gl.Uniform1f(p.chaseTime, designClock.value(seconds));
         gl.Uniform1f(p.finTime, float(std::fmod(seconds, 3600.)));
         gl.Uniform1f(p.cosTier, float(cosmeticsTier));
         gl.Uniform1f(p.playerLook, float(playerLookTier));
@@ -1396,6 +1408,10 @@ public:
         : gl(g)
         , modelData(native_vm::ModelData::load(assetRoot))
         , metadata(modelData->metadata) {
+        const auto &designs = metadata.at("designs");
+        designClock = {designs.at("still").get<double>(), designs.at("period").get<double>()};
+        rgbCamo = designs.at("rgb").at("camo");
+        rgbFinish = designs.at("rgb").at("finish");
         hopAssetRoot = assetRoot;
         if (std::filesystem::exists(assetRoot / "hop-fx.json"))
             hopRecipes = native_hop::Recipes::load(assetRoot / "hop-fx.json");
@@ -1548,7 +1564,7 @@ public:
         struct Buffers {
             std::string name;
             GLuint vertices, glow, indices;
-            std::array<GLuint, 2> extras;
+            std::array<GLuint, extra_attributes.size()> extras;
         };
 
         std::vector<Buffers> meshes;
@@ -1700,10 +1716,30 @@ public:
         firstPersonGlow = firstPerson;
     }
 
+    // All guns can be selected without a map change, including pistols given by a key. Prepare the
+    // immutable buffers and initial poses together with the loadout, before the first switch.
+    void prepare_weapons() {
+        if (equipped.camoKind != rgbCamo && equipped.finish != rgbFinish) return;
+        program(equipped, PlayerMaterial::solid, true);
+        program(equipped, PlayerMaterial::gun, true);
+        const auto knife = "knife:" + equipped.knife + ":" + equipped.glove;
+        const auto glove = ":" + equipped.glove;
+        for (const auto &[name, entry] : entries) {
+            if (name != knife && !(name.starts_with("gun:") && name.ends_with(glove))) continue;
+            for (const auto &part : entry.meshes)
+                upload_mesh(part);
+            for (const auto &clip : entry.clips)
+                if (clip.name.starts_with("draw") || clip.name.starts_with("idle") || clip.name.starts_with("holster"))
+                    modelData->poses(clip.offset);
+        }
+    }
+
     // An outfit and a loadout: its packed text and its continuation (loadout.ts packLoadoutExt: the charm and its
     // options, and what else the bunny wears; empty for none).
     void cosmetics(const std::string &outfit, const std::string &packed, const std::string &continuation) {
+        const bool changed = packed != previewLoadout;
         equipped = look(outfit, packed, continuation);
+        if (changed && bones && !previewing) prepare_weapons();
         previewLoadout = packed;
         previewContinuation = continuation;
         if (firstPersonCharm) firstPersonCharm->set_options(continuation);
@@ -2207,6 +2243,10 @@ public:
         // The HDR look's exposure: the viewmodels are drawn after it.
         float exposure = 1;
     };
+
+    void design_time(double seconds, bool potato, bool reduced) {
+        designClock.set(seconds, potato, reduced);
+    }
 
     void world_look(const WorldLook &look) {
         worldLook = look;

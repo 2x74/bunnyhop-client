@@ -757,6 +757,9 @@ if(BUILD_TESTING)
             COMMAND "${BUN_EXECUTABLE}" apps/native/src/live-hilts-oracle.ts "${LIVE_HILTS_ORACLE}")
         set_tests_properties(native_live_hilts_oracle PROPERTIES
             WORKING_DIRECTORY "${BUNNYHOP_ROOT}" FIXTURES_SETUP live_hilts_oracle TIMEOUT 60)
+        add_test(NAME native_design_assets
+            COMMAND "${BUN_EXECUTABLE}" test apps/native/src/design-assets.test.ts)
+        set_tests_properties(native_design_assets PROPERTIES WORKING_DIRECTORY "${BUNNYHOP_ROOT}" TIMEOUT 60)
         add_test(NAME native_live_hilt_paths
             COMMAND "${BUN_EXECUTABLE}" test apps/native/src/live-hilt-modules.test.ts)
         set_tests_properties(native_live_hilt_paths PROPERTIES WORKING_DIRECTORY "${BUNNYHOP_ROOT}" TIMEOUT 60)

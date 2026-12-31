@@ -4047,6 +4047,7 @@ public:
         const double dt = lastSeconds < 0 ? 0 : std::max(0., seconds - lastSeconds);
         lastSeconds = seconds;
         prepare_map_motion(eye, seconds);
+        if (viewmodel) viewmodel->design_time(worldSeconds, graphics.potato, reducedMotion);
         const float aspect = float(width) / height;
         const auto vp = camera(eye, lastYaw, lastPitch, aspect);
         resolve_look_lighting();

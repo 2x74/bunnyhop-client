@@ -7,7 +7,7 @@ enum class PlayerMaterial { solid, ghost, gun, world_gun };
 // The player program cache packs every #define that tells two programs apart into one int. Each field has its own
 // bits, so two looks share a program only when they compile the same source. A camo code past its field would land
 // in the next one and draw with another look's program: export-viewmodels.ts refuses codes that don't fit.
-inline constexpr int program_finish_bits = 6, program_camo_bits = 4, program_stamp_bits = 3, program_sheen_bits = 2;
+inline constexpr int program_finish_bits = 6, program_camo_bits = 5, program_stamp_bits = 3, program_sheen_bits = 2;
 // Camo kinds are stored plus one (0: no camo).
 inline constexpr int program_camo_kinds = (1 << program_camo_bits) - 1;
 inline constexpr int program_camo_stamps = 1 << program_stamp_bits;

@@ -26,6 +26,7 @@ const ATTRIBUTE_LOCATIONS: Record<string, number> = {
   // reads the zero the renderer sets as their constant value.
   hairRoot: 10,
   backfx: 11,
+  edgeDist: 12,
 };
 
 export const VERTEX_PRELUDE = `
@@ -280,9 +281,14 @@ export async function writePlayerMaterials(directory: string): Promise<void> {
   const uniforms = playerUniforms();
   const solid = solidMaterial(uniforms, NO_LOOK);
   const ghost = ghostMaterial(uniforms, false);
-  const camo = Object.values(CAMO_STYLE)[0];
+  // Only the chase version includes the edge and block functions. Its final emissive pass belongs to
+  // chase camos alone, while the rest of the program also serves ordinary and unpainted guns.
+  const camo = CAMO_STYLE["camo-rgb"];
   if (!camo) throw new Error("Native camo shader catalogue is empty");
   const gun = gunMaterial(uniforms, NO_LOOK, { flash: true, camo });
+  const emissive = "  if (vCamo.x > 0.5) gl_FragColor.rgb = gl_FragColor.rgb * CHASE_BODY + camoGlow;";
+  if (!gun.fragmentShader.includes(emissive)) throw new Error("Missing chase camo lighting");
+  gun.fragmentShader = gun.fragmentShader.replace(emissive, `#ifdef CHASE_BODY\n${emissive}\n#endif`);
   const glow = await glowSources();
   const files: [string, string][] = [
     ["player-vertex.glsl", vertexShader(solid.vertexShader, glow.noise)],

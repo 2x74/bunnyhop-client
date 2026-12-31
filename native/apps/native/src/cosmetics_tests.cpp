@@ -4,6 +4,16 @@
 
 int main() {
     using namespace native_render;
+    DesignClock clock(2.15, 700);
+    assert(clock.value(702) == 2);
+    clock.set(701, false, false);
+    clock.set(703, false, true);
+    assert(clock.value(0) == 1);
+    clock.set(20, true, false);
+    assert(clock.value(0) == 2.15f);
+    clock.set(6, false, false);
+    clock.set(3, false, false);
+    assert(clock.value(0) == 3);
     assert(!parse_glow(nullptr));
     assert(!parse_glow("violet"));
     auto a = parse_glow({{"enabled", true}, {"aura", false}, {"color", "#12AB34"}, {"intensity", 4}});

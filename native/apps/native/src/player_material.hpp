@@ -19,6 +19,7 @@ struct PlayerProgram {
     GLuint id = 0;
     GLint projection = -1, model = -1, modelMatrix = -1, viewMatrix = -1, cameraPosition = -1, offset = -1, mirror = -1,
           auraPass = -1, auraSize = -1, glowTime = -1, boneMatrices = -1;
+    GLint chaseTime = -1;
     GLint palette = -1, accent = -1, glove = -1, finTime = -1, finHalf = -1, cosTier = -1, playerLook = -1, fabric = -1,
           sleeve = -1;
     GLint headwearScale = -1, headwearOffset = -1, headwearFaceScale = -1, headwearFaceOffset = -1, hairColor = -1;
