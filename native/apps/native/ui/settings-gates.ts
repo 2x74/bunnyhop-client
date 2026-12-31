@@ -160,6 +160,7 @@ const ROWS: Record<string, Gate> = {
   "stats/Longjump stats/Jump result": needs("hudMovementLj", "bind:lastLj"),
   "hud/More elements/Bonus / track": needs("hud:track"),
   "hud/More elements/Stage / CP": needs("hud:stage"),
+  "hud/More elements/Items collected": needs("hud:items"),
   "hud/More elements/Ghost keys": needs("hud:ghostKeys"),
   "hud/More elements/Voice list": needs("hud:voice"),
   "hud/More elements/Speed graph": needs("speedGraph", "hud:graph"),

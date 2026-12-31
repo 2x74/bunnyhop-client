@@ -53,7 +53,7 @@ inline bool hud_theme_element(const std::string &id) {
             "map",      "fps",        "timer",    "speed",  "runStats",   "jumpStats",     "strafeTrainer",
             "status",   "keys",       "health",   "splits", "speedGraph", "track",         "stage",
             "sync",     "ghostKeys",  "pb",       "chat",   "startPre",   "strafeOffsets", "firstJump",
-            "longJump", "spectators", "practice", "wr"
+            "longJump", "spectators", "practice", "wr",     "items"
     };
     for (const char *known : ids) {
         if (id == known) return true;

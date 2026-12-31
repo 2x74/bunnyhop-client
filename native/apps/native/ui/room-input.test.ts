@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { decodeInput, decodeSnapshot, encodeInput } from "../../web/src/net/protocol";
+import { decodeInput, decodeSnapshot, encodeInput, IR_ITEMS } from "../../web/src/net/protocol";
 import { poseInput, snapshotInputsValid } from "./room-input";
 import { validSnapshot } from "./room-service";
 
@@ -27,6 +27,15 @@ test("a snapshot's input block reaches the game as the website decodes it", () =
   const snapshot = decodeSnapshot(bytes(V3))!;
   expect(validSnapshot(snapshot)).toBe(true);
   expect(snapshot.inputs).toEqual([{ slot: 2, input: decodeInput(bytes(V1))! }]);
+});
+
+test("a watched player's count of the map's items crosses both ways", () => {
+  const v1 = decodeInput(bytes(V1))!;
+  const items = { tick: v1.ticks[0].tick, kind: IR_ITEMS, have: 4, of: 11, landed: true } as const;
+  const block = { ...v1, reports: [...v1.reports, items] };
+  expect(decodeInput(encodeInput(poseInput(block)!))!.reports).toContainEqual(items);
+  expect(snapshotInputsValid([{ slot: 2, input: block }])).toBe(true);
+  expect(poseInput({ ...v1, reports: [{ ...items, have: 300 }] })).toBeNull();
 });
 
 test("blocks the encoder can't write whole are refused", () => {

@@ -83,7 +83,16 @@ void HudFrame::draw_layout_editor() const {
     layout_editor.draw(hud, width, height, display_scale, layout_editor_key);
 }
 
+// Your own items or the replay's, or those of the player you watch, who is on the same map.
+void HudFrame::count_items() const {
+    const BhItems items = items_of(core);
+    auto &watched = hud.extras.watched;
+    if (!watched.on) return hud.items.follow(items, curr.tick, hud.movement.tick_interval);
+    hud.items.show({items.kind, watched.items_have, watched.items_of}, std::exchange(watched.item_landed, false));
+}
+
 void HudFrame::draw_status(const BhCmd &shown, const BhWeaponReport &weapon) const {
+    count_items();
     hud.set_result_up(prefs.hud && hud.result.visible(result_frame().now));
     hud.draw(
             width,

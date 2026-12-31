@@ -209,6 +209,10 @@ void VideoCapture::draw_overlays(const BhSnapshot &state) {
     targets_.bind_output();
     BhWeaponReport held{};
     bh_weapon_report(core_, &held);
+    // The count changes in a video without the landing, as on the website.
+    const BhItems items = items_of(core_);
+    hud_.items.show({items.kind, items.have, items.of}, false);
+    hud_.items.settle();
     hud_.draw(
             options_.width,
             options_.height,

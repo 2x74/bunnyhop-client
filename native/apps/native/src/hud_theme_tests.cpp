@@ -222,7 +222,7 @@ void test_defaults_and_saved_settings() {
     assert(defaults["crosshairColor"] == "#4dff6a" && defaults["crosshairGap"] == 4);
     assert(defaults["fpsLimit"] == 1000);
     assert(defaults["hudLayoutWeb"]["fps"]["on"] == false);
-    assert(defaults["hudLayoutWeb"].size() == 27);
+    assert(defaults["hudLayoutWeb"].size() == 28);
     assert(defaults["hudLayoutWeb"]["jhud"]["on"] == false && defaults["hudLayoutWeb"]["ghostSpeed"]["on"] == false);
     assert(defaults["ghostOpacity"] == .55 && defaults["strafeTrainerSmoothing"] == 8);
     assert(defaults["strafeTrainerHints"] == false);
@@ -1063,12 +1063,17 @@ void test_crosshair_pixels() {
 }
 
 // Layout codes made by the website's encodeLayout (hud/layout.ts): its Classic layout, and one with a moved timer,
-// the FPS counter on and a minimal keys overlay.
+// the FPS counter on, the items count in a corner and a minimal keys overlay.
 constexpr const char *web_classic_code =
-        "bhl1.C4cAAPXEMocAAPdoMocC0PdULYcAAPPkK4cAAPmOMocAAPiUMgcAAPq6MoQAAAR-MgQDUgR-KAYAlv7UMgQAAP2oMoAAeACgMoL"
+        "bhl1.DIcAAPXEMocAAPdoMocC0PdULYcAAPPkK4cAAPmOMocAAPiUMgcAAPq6MoQAAAR-MgQDUgR-KAYAlv7UMgQAAP2oMoAAeACgMoL"
         "_iACgMgAAeAHCMoYAePgwMoj_dP8kMgEAAAiYOQf9EvXEMgQAAPrsKwQAAPvwKwQAAPjGMoMAeP2oMoQAAAFAMgQAAP2oMgcC0PXELYY"
-        "AeP7UMgL_iAGQMgFkB____5qjsg";
+        "AeP7UMgL_iAGQMof84PdULQFkB____5qjsg";
 constexpr const char *web_custom_code =
+        "bhl1.DIcAAPXEMoEE0gH0RocC0PdULYcAAPPkK4cAAPmOMocAAPiUMgcAAPq6MoQAAAR-MgQDUgR-KAYAlv7UMgQAAP2oMoAAeACgMoL"
+        "_iACgMoAAeAHCMoYAePgwMoj_dP8kMgEAAAiYOQf9EvXEMgQAAPrsKwQAAPvwKwQAAPjGMoMAeP2oMoQAAAFAMgQAAP2oMgcC0PXELYY"
+        "AeP7UMgL_iAGQMgL-DAfQQQI8Bf-2PZqjsg";
+// The same custom layout from before the items count was an element (version 11).
+constexpr const char *web_version_11_code =
         "bhl1.C4cAAPXEMoEE0gH0RocC0PdULYcAAPPkK4cAAPmOMocAAPiUMgcAAPq6MoQAAAR-MgQDUgR-KAYAlv7UMgQAAP2oMoAAeACgMoL"
         "_iACgMoAAeAHCMoYAePgwMoj_dP8kMgEAAAiYOQf9EvXEMgQAAPrsKwQAAPvwKwQAAPjGMoMAeP2oMoQAAAFAMgQAAP2oMgcC0PXELYY"
         "AeP7UMgL_iAGQMgI8Bf-2PZqjsg";
@@ -1095,6 +1100,7 @@ void test_new_elements_in_old_layouts() {
     layout.erase("ghostSpeed");
     layout.erase("voice");
     layout.erase("wr");
+    layout.erase("items");
     native::save_settings(file, {{"hudLayoutWeb", layout}});
     const auto settings = native::load_settings(file);
     std::filesystem::remove(file);
@@ -1176,8 +1182,15 @@ void test_layout_codes() {
     assert(older && older->at("hudLayoutWeb").at("timer") == custom->at("hudLayoutWeb").at("timer"));
     assert(older->at("hudLayoutWeb").at("jhud") == defaults.at("hudLayoutWeb").at("jhud"));
     assert(older->at("hudLayoutWeb").at("ghostSpeed") == defaults.at("hudLayoutWeb").at("ghostSpeed"));
+    // The count goes beside the code's timer, at the website's own numbers for it.
+    const native::Json beside{{"on", true}, {"a", 1}, {"x", .0114}, {"y", .05}, {"s", 1.26}};
+    const auto version_11 = native::decode_hud_layout(web_version_11_code);
+    assert(version_11 && version_11->at("hudLayoutWeb").at("items") == beside);
+    auto same_but_items = version_11->at("hudLayoutWeb");
+    same_but_items["items"] = custom->at("hudLayoutWeb").at("items");
+    assert(same_but_items == custom->at("hudLayoutWeb"));
     const auto version_10 = native::decode_hud_layout(web_version_10_code);
-    assert(version_10 && version_10->at("hudLayoutWeb") == custom->at("hudLayoutWeb"));
+    assert(version_10 && version_10->at("hudLayoutWeb") == version_11->at("hudLayoutWeb"));
     const auto version_9 = native::decode_hud_layout(web_version_9_code);
     assert(version_9 && version_9->at("hudLayoutWeb").at("timer") == custom->at("hudLayoutWeb").at("timer"));
     assert(version_9->at("hudLayoutWeb").at("voice") == defaults.at("hudLayoutWeb").at("voice"));

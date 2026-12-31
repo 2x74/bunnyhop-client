@@ -123,6 +123,15 @@ struct HudPreferences {
     bool net_graph = false;
     // "C save · X load · Z noclip", or empty when it is off or none of the keys is bound.
     std::string practice_keys;
+    // The items count is at the place it comes with for this layout's timer, so it keeps clear of it.
+    bool items_beside_timer = false;
+
+    static bool items_kept_beside_timer(const Json &layout) {
+        const auto items = layout.find("items"), timer = layout.find("timer");
+        if (items == layout.end() || timer == layout.end()) return false;
+        const auto beside = items_place(*timer, default_hud_layout_web());
+        return !web_place_moved(*items, beside) && items->value("s", 1.) == beside.value("s", 1.);
+    }
 
     static std::string practice_keys_line(const Json &binds) {
         constexpr std::array<std::array<const char *, 2>, 3> actions = {
@@ -141,6 +150,7 @@ struct HudPreferences {
     static HudPreferences from(const Json &settings) {
         HudPreferences result;
         result.layout = read_hud_layout(settings);
+        result.items_beside_timer = items_kept_beside_timer(settings.at("hudLayoutWeb"));
         result.crosshair_style = settings.at("crosshairStyle");
         result.crosshair_color = name_color(settings.at("crosshairColor").get<std::string>());
         result.crosshair_color[3] = settings.at("crosshairAlpha");
@@ -646,6 +656,9 @@ struct HudExtras {
         bool on = false;
         bool practice = false;
         HudLabel<48> line;
+        // Their count of the map's items, and whether one landed since it was last drawn (hud_items.hpp).
+        unsigned items_have = 0, items_of = 0;
+        bool item_landed = false;
     } watched;
     // Infinite's noclip while the core flies, quiet in the practice slot for the same reason.
     HudLabel<32> flight_line;

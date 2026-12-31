@@ -85,6 +85,7 @@ struct HudFrame {
 private:
     ResultFrame result_frame() const;
     void draw_status(const BhCmd &shown, const BhWeaponReport &weapon) const;
+    void count_items() const;
     void draw_layout_editor() const;
     void draw_diagnostics() const;
     void draw_playback() const;

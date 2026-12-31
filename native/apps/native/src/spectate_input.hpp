@@ -20,7 +20,7 @@ inline constexpr unsigned key_forward = 1, key_back = 2, key_left = 4, key_right
 inline constexpr unsigned state_grounded = 1, state_ladder = 2, state_jumped = 4, state_interrupted = 8,
                           state_reset = 16;
 inline constexpr unsigned gain_none = 0, gain_zero = 1, gain_loss = 2, gain_ok = 3, gain_good = 4, gain_perfect = 5;
-inline constexpr unsigned report_every = 1, report_sixth = 2, report_start_pre = 3;
+inline constexpr unsigned report_every = 1, report_sixth = 2, report_start_pre = 3, report_items = 4;
 inline constexpr size_t max_ticks = 40, max_reports = 8;
 // Every keyboard move is 0 or this (input.ts MOVE_SPEED); the block carries only its sign.
 inline constexpr float move_speed = 450;
@@ -28,6 +28,9 @@ inline constexpr float move_speed = 450;
 inline constexpr double feed_live_seconds = 1;
 // The most records and reports a spectator keeps waiting: a few seconds of play.
 inline constexpr size_t feed_tick_limit = 400, feed_report_limit = 64;
+
+// How often the items count is sent again unchanged, for a spectator who comes later (ITEMS_EVERY).
+inline constexpr unsigned items_every_ticks = 100;
 
 // The core's IN_* buttons that have a key bit, in protocol order.
 inline constexpr std::array<std::pair<uint32_t, unsigned>, 6> key_buttons = {{
@@ -112,11 +115,18 @@ struct Jump {
     std::optional<double> jss;
 };
 
+// What they have picked up of the map's items (hud_items.hpp); `of` is 0 while they have no count to show.
+struct Items {
+    unsigned have = 0, of = 0;
+    bool landed = false;
+};
+
 struct Report {
     uint32_t tick = 0;
     unsigned kind = report_every;
     Jump jump;
     std::optional<int> start_pre;
+    Items items = {};
 };
 
 struct Block {
@@ -138,6 +148,24 @@ public:
         if (!on) return;
         waiting_.push_back(std::move(report));
         if (waiting_.size() > max_reports) waiting_.erase(waiting_.begin());
+    }
+
+    // The map's items after a tick (web itemsTick): sent when the count changes, and now and then while there is one.
+    // `picks` goes up with every item picked up (BhItems).
+    void items(unsigned have, unsigned of, uint32_t picks) {
+        if (!on) return;
+        const Items now{of ? have : 0, of};
+        const bool changed = !sent_items_ || sent_items_->have != now.have || sent_items_->of != now.of;
+        const bool landed = of && changed && sent_items_ && sent_items_->of && picks > item_picks_;
+        item_picks_ = picks;
+        if (!changed && (!of || ++ticks_since_items_ < items_every_ticks)) return;
+        if (!of && !sent_items_) return;
+        sent_items_ = now;
+        ticks_since_items_ = 0;
+        Report count;
+        count.kind = report_items;
+        count.items = {now.have, now.of, landed};
+        report(std::move(count));
     }
 
     // The tick at net tick `net_tick`, with its trainer settings.
@@ -176,10 +204,14 @@ public:
         ticks_.clear();
         reports_.clear();
         waiting_.clear();
+        sent_items_.reset();
     }
 
 private:
     Settings settings_;
+    std::optional<Items> sent_items_;
+    uint32_t item_picks_ = 0;
+    unsigned ticks_since_items_ = 0;
     std::vector<Tick> ticks_;
     std::vector<Report> reports_, waiting_;
     bool reset_next_ = false;
@@ -261,6 +293,17 @@ inline nlohmann::json to_json(const Block &block) {
             reports.push_back({{"tick", r.tick}, {"kind", r.kind}, {"speed", optional(r.start_pre)}});
             continue;
         }
+        if (r.kind == report_items) {
+            const auto &items = r.items;
+            reports.push_back(
+                    {{"tick", r.tick},
+                     {"kind", r.kind},
+                     {"have", items.have},
+                     {"of", items.of},
+                     {"landed", items.landed}}
+            );
+            continue;
+        }
         const auto &s = r.jump.ssj;
         reports.push_back(
                 {{"tick", r.tick},
@@ -324,6 +367,13 @@ inline std::optional<Report> read_report(const nlohmann::json &raw) {
         r.start_pre = number<int>(raw, "speed");
         return r;
     }
+    if (r.kind == report_items) {
+        const auto have = number<unsigned>(raw, "have"), of = number<unsigned>(raw, "of");
+        const auto landed = raw.find("landed");
+        if (!have || !of || landed == raw.end() || !landed->is_boolean()) return std::nullopt;
+        r.items = {*have, *of, landed->get<bool>()};
+        return r;
+    }
     const auto it = raw.find("ssj");
     if ((r.kind != report_every && r.kind != report_sixth) || it == raw.end() || !it->is_object()) return std::nullopt;
     const auto &s = *it;
@@ -371,7 +421,7 @@ inline std::optional<Block> from_json(const nlohmann::json &raw) {
 // The jump stats report your Jumps setting shows from a watched player's reports (web shownSsj): every jump from the
 // every-jump stream, the 6th or every Nth from the every-6th one.
 inline std::optional<SsjReport> shown_jump(const Report &report, SsjMode mode) {
-    if (report.kind == report_start_pre) return std::nullopt;
+    if (report.kind == report_start_pre || report.kind == report_items) return std::nullopt;
     const bool shown = mode == SsjMode::every ? report.kind == report_every
                                               : report.kind == report_sixth
                                                         && (mode == SsjMode::every_nth || report.jump.ssj.jump == 6);

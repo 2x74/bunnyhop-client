@@ -4259,7 +4259,8 @@ int run(const native::Options &opt) {
                         practice.noclip || flight_tick,
                         feed_settings,
                         step_dt,
-                        feed_reports
+                        feed_reports,
+                        native::items_of(core.get())
                 );
             }
             if (const auto pitch =

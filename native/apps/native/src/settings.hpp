@@ -11,6 +11,7 @@
 #include <string>
 #include "window_settings.hpp"
 #include "hud_geometry.hpp"
+#include "hud_items_place.hpp"
 #if __has_include("graphics_settings.hpp")
 #include "graphics_settings.hpp"
 #endif
@@ -79,7 +80,8 @@ inline Json default_hud_layout_web() {
             {"jhud", place(false, 4, 0, -.06)},
             {"ghostSpeed", place(false, 7, .072, -.262, .9)},
             {"voice", place(true, 6, .012, -.03)},
-            {"wr", place(false, 2, -.012, .04)}};
+            {"wr", place(false, 2, -.012, .04)},
+            {"items", place(true, 7, -.08, -.222, .9)}};
 }
 
 // Revision of the viewmodel defaults (viewmodel/defaults.ts VIEWMODEL_REV): 3 is v0.0.29's wider framing, with the
@@ -487,7 +489,7 @@ inline const std::set<std::string> hud_elements = {
         "health",    "notice",    "replay",        "split",     "track",      "stage",
         "stats",     "sync",      "ghostKeys",     "graph",     "pb",         "chat",
         "ammo",      "startPre",  "strafeOffsets", "firstJump", "longJump",   "spectators",
-        "practice",  "jhud",      "ghostSpeed",    "voice",     "wr"
+        "practice",  "jhud",      "ghostSpeed",    "voice",     "wr",         "items"
 };
 
 inline bool valid_bind_code(const std::string &code) {
@@ -806,9 +808,11 @@ inline Json patch_settings(const Json &current, const Json &patch, bool switch_l
 }
 
 // A layout saved before an element existed takes that element's default place and switch. Absent would mean "shown".
+// The items count goes beside the timer.
 inline void fill_new_hud_elements(Json &settings) {
     const auto defaults = default_hud_layout_web();
     auto &layout = settings["hudLayoutWeb"];
+    if (!layout.contains("items")) layout["items"] = items_place(layout.value("timer", Json()), defaults);
     for (const auto &[id, place] : defaults.items()) {
         if (!layout.contains(id)) layout[id] = place;
     }

@@ -105,6 +105,56 @@ void check_recorder() {
     check(block && block->ticks.size() == input::max_ticks && block->ticks.front().tick == 110, "newest 40 records");
 }
 
+std::vector<Report> reports_of(Recorder &recorder) {
+    auto block = recorder.take();
+    check(block.has_value(), "a block for the ticks");
+    return block ? block->reports : std::vector<Report>{};
+}
+
+// As the website's itemsTick: on a change, and now and then for a spectator who comes later.
+void check_items() {
+    Recorder recorder;
+    const Settings normal{.01, 250, 1000};
+    uint32_t net_tick = 100;
+    const auto tick = [&](unsigned have, unsigned of, uint32_t picks) {
+        recorder.items(have, of, picks);
+        recorder.record(held(1), net_tick++, normal);
+    };
+    recorder.on = true;
+    tick(0, 0, 0);
+    check(reports_of(recorder).empty(), "nothing to say before the room");
+    tick(4, 11, 4);
+    auto reports = reports_of(recorder);
+    check(reports.size() == 1 && reports[0].kind == input::report_items && reports[0].items.have == 4
+                  && reports[0].items.of == 11 && !reports[0].items.landed,
+          "the count someone starts watching at doesn't land");
+    tick(5, 11, 5);
+    reports = reports_of(recorder);
+    check(reports.size() == 1 && reports[0].items.landed, "an item picked up lands");
+    tick(4, 11, 5);
+    reports = reports_of(recorder);
+    check(reports.size() == 1 && !reports[0].items.landed, "a loaded checkpoint only counts");
+    size_t repeats = 0;
+    for (unsigned i = 0; i < 2 * input::items_every_ticks; ++i) {
+        tick(4, 11, 5);
+        repeats += reports_of(recorder).size();
+    }
+    check(repeats == 2, "unchanged, it is sent every hundred ticks");
+    tick(0, 0, 5);
+    reports = reports_of(recorder);
+    check(reports.size() == 1 && reports[0].items.of == 0, "behind the door it goes");
+    tick(0, 0, 5);
+    check(reports_of(recorder).empty(), "once");
+
+    tick(3, 3, 6);
+    const input::Block sent{normal, {held(1)}, reports_of(recorder)};
+    const auto back = input::from_json(input::to_json(sent));
+    check(back && back->reports.size() == 1 && back->reports[0].items.have == 3 && back->reports[0].items.of == 3,
+          "the count crosses as JSON");
+    check(!input::shown_jump(back->reports[0], native::SsjMode::every) && !input::jhud_of(back->reports[0]),
+          "and is no jump");
+}
+
 void check_feed() {
     Feed feed;
     const auto v1 = *input::from_json(nlohmann::json::parse(vector_v1));
@@ -132,6 +182,7 @@ int main() {
     check_refused_blocks();
     check_keys_and_bands();
     check_recorder();
+    check_items();
     check_feed();
     return 0;
 }

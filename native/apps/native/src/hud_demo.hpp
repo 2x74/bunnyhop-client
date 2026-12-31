@@ -8,6 +8,7 @@ struct HudDemoState {
     HudExtras extras;
     MovementHud movement;
     JhudReadout jhud;
+    ItemsReadout items;
     std::string split_line = "Split 3  16.731s";
     std::string delta_line;
     Chat chat;
@@ -35,6 +36,9 @@ struct HudDemoState {
         jump.sync = 90.5f;
         jump.jss = .98;
         jhud.show(jump, 0, demo_tick_interval);
+        constexpr ItemCount demo_coins{2, 2, 3};
+        items.show(demo_coins, false);
+        items.settle();
         movement.start_pre.assign("Start Pre 280");
         movement.offset.assign("Offset -1 (key early)");
         movement.first_jump.assign("FJT 0 ticks (0 ms)");

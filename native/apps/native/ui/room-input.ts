@@ -4,6 +4,7 @@
 import {
   encodeInput,
   inputShapeOk,
+  IR_ITEMS,
   IR_SSJ_EVERY,
   IR_SSJ_SIXTH,
   IR_START_PRE,
@@ -18,6 +19,7 @@ import {
 const finite = (value: unknown): value is number => typeof value === "number" && Number.isFinite(value);
 const tickNumber = (value: unknown): value is number =>
   finite(value) && Number.isInteger(value) && value >= 0 && value <= 0xffffffff;
+const byte = (value: unknown): value is number => tickNumber(value) && value <= 255;
 const nullableNumber = (value: unknown): boolean => value === null || finite(value);
 
 const SSJ_FIELDS = ["diff", "height", "gain", "sync", "eff", "strafes", "time", "jss"] as const;
@@ -34,6 +36,7 @@ function tickValid(t: NetInputTick): boolean {
 function reportValid(r: NetInputReport): boolean {
   if (!r || !tickNumber(r.tick)) return false;
   if (r.kind === IR_START_PRE) return nullableNumber(r.speed);
+  if (r.kind === IR_ITEMS) return byte(r.have) && byte(r.of) && typeof r.landed === "boolean";
   if (r.kind !== IR_SSJ_EVERY && r.kind !== IR_SSJ_SIXTH) return false;
   const ssj = r.ssj;
   return !!ssj && finite(ssj.jump) && finite(ssj.speed) && SSJ_FIELDS.every((field) => nullableNumber(ssj[field]));

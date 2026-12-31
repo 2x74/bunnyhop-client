@@ -27,6 +27,7 @@
 #include "result_view.hpp"
 #include "medal_sheet.hpp"
 #include "hud_readouts.hpp"
+#include "hud_items.hpp"
 #include "toasts.hpp"
 #include "toasts_view.hpp"
 #include "room_styles.hpp"
@@ -434,6 +435,7 @@ public:
     // A name every frame carries, for a video of a TAS run (draw_video_tag); empty in the game.
     native::HudLabel<16> video_tag;
     native::JhudReadout jhud;
+    native::ItemsReadout items;
 
 private:
     std::string context_map_;
@@ -710,6 +712,28 @@ public:
 
     void overlay_quad(const std::array<native::HudPoint, 4> &points, const std::array<Color, 4> &colors) {
         solid_quad(points, colors);
+    }
+
+    // One colour drawing of the glyph sheet, in element units.
+    void overlay_glyph(float x, float y, unsigned cell, float side, Color color) {
+        glyph(x, y, cell, side, side, color);
+    }
+
+    // `radius` is the ring's outer edge. In element units.
+    void overlay_element_ring(float x, float y, float radius, float thickness, Color color) {
+        if (!element_visible) return;
+        color[3] *= element_alpha;
+        const float by = element_scale;
+        overlay_ring(element_x(x), element_y(y), radius * by, thickness * by, color);
+    }
+
+    // A pose in the current element's own units, until overlay_pop().
+    void overlay_push_element(UiPose pose) {
+        pose.pivot_x = element_x(pose.pivot_x);
+        pose.pivot_y = element_y(pose.pivot_y);
+        pose.x *= element_scale;
+        pose.y *= element_scale;
+        overlay_push(pose);
     }
 
     // One screen pixel in the current element's units: how wide the Gauge's soft edges are.
@@ -1204,6 +1228,7 @@ public:
             draw_fps_and_pb(fps);
             // A tutorial lesson keeps the speed and the keys: no timer, run stats or splits (website v0.0.41).
             if (!lesson_) draw_timer(run, practising);
+            draw_items();
             draw_speed(s.player.tick, speed, run, style, practising);
             if (!lesson_) draw_run_stats(run, style);
             draw_jump_stats(jump_stats, jump_stats_gain);
@@ -1307,6 +1332,7 @@ public:
         std::swap(extras, demo.extras);
         std::swap(jhud, demo.jhud);
         std::swap(movement, demo.movement);
+        std::swap(items, demo.items);
         std::swap(split_line, demo.split_line);
         std::swap(delta_line, demo.delta_line);
         std::swap(chat_view_, demo.chat_view);
@@ -1332,6 +1358,9 @@ private:
     static constexpr float wr_below_pb = 20;
     static constexpr float timer_from_bottom = 154;
     static constexpr float status_above_timer = 32;
+    // Left of the timer, on the line over the stage.
+    static constexpr float items_beside_column = 175;
+    static constexpr float items_from_bottom = 168;
     static constexpr float speed_from_bottom = 105;
     static constexpr float run_stats_from_bottom = 68;
     static constexpr float jump_stats_from_bottom = 232;
@@ -1549,6 +1578,26 @@ private:
         const auto [status_x, status_y] = place("status", x, y);
         if (run.status != 2) text(status_x, status_y, run.in_start ? "IN START" : "READY", 13, amber, true);
         if (run.status == 2) text(status_x, status_y, "FINISHED", 15, amber, true);
+    }
+
+    void draw_items() {
+        items.step(frame_seconds_);
+        if (!items.visible()) return;
+        const auto [x, y] =
+                place("items", frame_width_ / 2 - items_beside_column, frame_height_ - items_from_bottom);
+        native::draw_items(*this, clear_of_timer(x), y, items, themed_text(cream), palette_);
+    }
+
+    // The website's clearOfTimer: the place the count comes with is a part of the screen's width and the timer's size
+    // isn't, so on a narrow screen, or with hours on the clock, they would meet. One the player placed stays put.
+    float clear_of_timer(float x) {
+        constexpr float gap = 8;
+        const auto &timer = drawn_[native::hud_index("timer")];
+        const auto &box = layout_boxes_[native::hud_index("items")];
+        const bool same_line = box.y < timer.y + timer.height && timer.y < box.y + box.height;
+        if (!prefs_.items_beside_timer || timer.width <= 0 || !same_line) return x;
+        const float right = element_x(x + native::items_width(*this, items) / 2);
+        return x - std::max(0.f, right + gap - timer.x / scale) / element_scale;
     }
 
     void draw_speed(uint32_t tick, float speed, const BhRunState &run, std::string_view style, bool practising) {
