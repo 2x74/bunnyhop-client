@@ -69,12 +69,16 @@ export function medalGlyph(m: Medal): string {
   return `<g class="carrot"><g fill="${c.mid}" stroke="${c.dark}" stroke-width=".9" stroke-linejoin="round"><path d="${LEAVES}" fill="${c.light}"/><path d="${ROOT}"/></g>${MARKS}${SHINE}</g>`;
 }
 
+/** The desktop client can be older than the server: a medal it can't draw counts as none, so the run is still listed. */
+export const knownMedal = (m: Medal): boolean => MEDAL_IDS.includes(m);
+
 let uid = 0;
 /**
  * The carrot, as SVG text (24 x 24). Null draws the empty one, a dashed outline. Each has its own gradient id: two
  * drawings sharing one lose their fill when the first is hidden.
  */
 export function medalSvg(m: Medal | null, o: { crown?: boolean } = {}): string {
+  if (m && !knownMedal(m)) m = null;
   const label = `${m ? MEDAL_LOOK[m].label : "No medal"}${o.crown ? ", world record" : ""}`;
   const open = `<svg class="medal${m ? ` medal-${m}` : " medal-none"}" viewBox="0 0 24 24" role="img" aria-label="${label}">`;
   const crown = o.crown ? `<path class="medal-crown" d="${CROWN}" transform="rotate(-14 9.8 4)" fill="#ffd45e" stroke="#8a5a10" stroke-width=".5" stroke-linejoin="round"/>` : "";

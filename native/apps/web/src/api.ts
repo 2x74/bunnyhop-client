@@ -934,7 +934,8 @@ export function noteMedals(m: MapSummary, style: string): void {
   let of = readMedalTimes.get(style);
   if (!of) readMedalTimes.set(style, (of = new Map()));
   const t = m.medals;
-  if (Array.isArray(t) && t.length === 4) of.set(m.name, { diamond: t[0], gold: t[1], silver: t[2], bronze: t[3] });
+  const isTime = (ms: unknown, i: number): boolean => Number.isFinite(ms) || (i === 0 && ms === null);
+  if (Array.isArray(t) && t.length === 4 && t.every(isTime)) of.set(m.name, { diamond: t[0], gold: t[1], silver: t[2], bronze: t[3] });
   else of.delete(m.name);
 }
 

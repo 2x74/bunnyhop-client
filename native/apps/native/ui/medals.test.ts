@@ -43,3 +43,16 @@ test.skipIf(!existsSync(web))("the drawings are the website's", async () => {
     for (const [colour] of svg.matchAll(/#[0-9a-f]{6}/g)) expect(ours).toContain(colour);
   }
 });
+
+test("a medal the website added after this build is drawn as none, and its map times are left out", async () => {
+  const { medalSvg } = await import("../../web/src/medals");
+  const { noteMedals, readMedalTimes } = await import("../../web/src/api");
+  expect(medalSvg("platinum" as never)).toBe(medalSvg(null));
+  const note = (medals: unknown) => noteMedals({ name: "bhop_eazy", medals } as never, "autohop");
+  note([null, 37_040, 51_860, 84_330]);
+  expect(readMedalTimes.get("autohop")?.get("bhop_eazy")?.gold).toBe(37_040);
+  for (const odd of [[1, 2, 3, 4, 5], [null, "37.04", 51_860, 84_330], "none", undefined]) {
+    note(odd);
+    expect(readMedalTimes.get("autohop")?.has("bhop_eazy")).toBe(false);
+  }
+});

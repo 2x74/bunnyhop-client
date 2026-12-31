@@ -1,7 +1,7 @@
 // Map medals in the UI (medals.ts): the small carrot right before a run's time, and what is left to the next one.
 
 import "./medal.css";
-import { MEDAL_LOOK, medalSvg, type Medal } from "../medals";
+import { knownMedal, MEDAL_LOOK, medalSvg, type Medal } from "../medals";
 import { h } from "./dom";
 
 /** The carrots as pictures, made once: a list can hold a thousand, and each inline drawing would bring its own gradient. */
@@ -22,7 +22,7 @@ export const medalLabel = (m: Medal, crown = false): string => `${MEDAL_LOOK[m].
  * live record. `empty`: a dashed outline instead of nothing (the maps screen, on a map you have no medal on).
  */
 export function medalMark(m: Medal | null | undefined, o: { crown?: boolean; empty?: boolean } = {}): HTMLElement | null {
-  if (m) return h("img.medal-mark", { src: picture(m, !!o.crown), alt: medalLabel(m, o.crown), title: medalLabel(m, o.crown), "data-medal": m, draggable: "false" });
+  if (m && knownMedal(m)) return h("img.medal-mark", { src: picture(m, !!o.crown), alt: medalLabel(m, o.crown), title: medalLabel(m, o.crown), "data-medal": m, draggable: "false" });
   return o.empty ? h("span.medal-mark", { title: "No medal yet", "data-medal": "none", html: medalSvg(null) }) : null;
 }
 

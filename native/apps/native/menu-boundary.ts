@@ -100,8 +100,8 @@ async function adaptedSource(path: string): Promise<string | null> {
   let source = await Bun.file(path).text();
   if (webFile === "social/state.ts") source = adaptSocialSource(source);
   if (webFile === "social/dock.ts") source += `\nwindow.addEventListener("bunnyhop:account",()=>close());`;
-  const navigation = JSON.stringify(resolve(native, "navigation.ts"));
-  return `import {nativeLocation as location} from ${navigation};\n${source}`;
+  const location = JSON.stringify(resolve(native, "native-location.ts"));
+  return `import {nativeLocation as location} from ${location};\n${source}`;
 }
 
 /** Bundler plugin for anything built into the native menu. `modules` collects every source file loaded. */
