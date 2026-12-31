@@ -253,25 +253,11 @@ function solidFragment(source: string, glow: string): string {
   }
 #endif`,
   );
-  const opening = main.indexOf("{");
-  let depth = 0,
-    end = -1;
-  for (let i = opening; i < main.length; i++) {
-    if (main[i] === "{") depth++;
-    else if (main[i] === "}" && --depth === 0) {
-      end = i + 1;
-      break;
-    }
-  }
-  if (end < 0) throw new Error("Native solid material main() is unbalanced");
-  const rewrittenMain = main
-    .slice(0, end)
-    .replace(/\bvColor\b/g, "nativePlayerColor")
-    .replace("NATIVE_COLOR_INPUT", "vColor");
-  return glsl330(
-    FRAGMENT_PRELUDE + fragment.slice(0, mainAt) + rewrittenMain + fragment.slice(mainAt + end),
-    "fragment",
-  );
+  // main is the final function. The metal gun's #if / #else opens the same block two ways,
+  // so counting braces before the GLSL preprocessor runs cannot locate its closing brace.
+  if (!main.trimEnd().endsWith("}")) throw new Error("Missing end of player material main()");
+  const rewrittenMain = main.replace(/\bvColor\b/g, "nativePlayerColor").replace("NATIVE_COLOR_INPUT", "vColor");
+  return glsl330(FRAGMENT_PRELUDE + fragment.slice(0, mainAt) + rewrittenMain, "fragment");
 }
 
 function ghostFragment(source: string): string {
