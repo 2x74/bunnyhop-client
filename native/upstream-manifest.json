@@ -17,7 +17,7 @@
   ],
   "patches": {
     "native-core.patch": "a4ef6c7668cd0eb4df0e1da091620f417f3ec00819f4c4e9749f1b2c864e2047",
-    "native-web.patch": "71d0361dd16a80b5853a9c07e7af2010be008554be8bd1eb5863111bf39fd2e0"
+    "native-web.patch": "7b2a8bfcbee43227a7fb4a9a15299a54b82ab60549263a565f6f324c2c4e5430"
   },
   "sourceTreeSha256": "f07e7be9319dc76f754ed7fff8aff3daafa091207f037d77edc43fd6d7bef9bc",
   "sources": {
@@ -3198,7 +3198,7 @@
     "apps/web/src/ui/fonts.ts": "dedb6ab5c6156eb81e5579dfd2dfa8d9ce447d9d97ea7b45946c0e4eb189d269",
     "apps/web/src/ui/fps-select.ts": "6110067be33de1f65d7c3d86652285d8e4c68a3cb26dfd453c7b242eb52a317d",
     "apps/web/src/ui/gains-panel.css": "adad6d9bfed364cf1fb2badf39d689044dcd263cf0b228638b426e90dd395d43",
-    "apps/web/src/ui/gains-panel.ts": "3d644f0c423bb72072aa7c766c65b250e0d82fe04e9b30a465a4d94e8512c1b1",
+    "apps/web/src/ui/gains-panel.ts": "8832c33d2ff0160cd9f973fbf09bc53155efa3c2a65b7089efb69bedce620889",
     "apps/web/src/ui/gamepad.ts": "fed726b57d4ea49369e485621d54cbad226d4e142c0602a583e59a4e9aa00c31",
     "apps/web/src/ui/gauntlets.css": "e4d563089b8f779ec438a290417545a75a434070528b4c58177956456253b473",
     "apps/web/src/ui/gauntlets.ts": "09c8cab4131ac50503240c58aeb401715670c700d344498b579bf32e17ead30d",
@@ -3251,7 +3251,7 @@
     "apps/web/src/ui/marks.ts": "26f24dc43d1cd0b1f8bea160b6449318e29f4b0d8fd523463ec0d7075f6bc5c1",
     "apps/web/src/ui/medal-board.ts": "baed281a0c6957c3a7c228a5979a37838974e1157f3a09d5b931980dbf4b5beb",
     "apps/web/src/ui/medal.css": "32dc6b091168fa6d82370146f868b977f0af4fb8121827d6ed00868724896df2",
-    "apps/web/src/ui/medal.ts": "1dd74fbdca0d2da5f85dd2dd533e30adc00ca9730fe90303329ac8de0ed9306c",
+    "apps/web/src/ui/medal.ts": "1d81fdc96a1905310530426f9e5c594762b0ed94fdb8872a14a66b32064522e2",
     "apps/web/src/ui/menu-map-picker.css": "c11b1ef338667eb1668776fd2a3093eeb575f34585033972892ab699a71f8437",
     "apps/web/src/ui/menu-map-picker.ts": "b7965e1697523314741b0c1ce6b3c82301e4160bf7c6926a6a49ff3463d94212",
     "apps/web/src/ui/menu-work.ts": "fbdeeefee5e0f27722ffab4a5af09ff1a0f8aac072a05839bb92434a1b085fab",

@@ -15,7 +15,7 @@ function picture(m: Medal, crown: boolean): string {
 }
 
 /** "Gold medal", "Diamond medal, world record". */
-export const medalLabel = (m: Medal, crown = false): string => `${MEDAL_LOOK[m].label} medal${crown ? ", world record" : ""}`;
+export const medalLabel = (m: Medal, crown = false): string => `${MEDAL_LOOK[m]?.label ?? "Map"} medal${crown ? ", world record" : ""}`;
 
 /**
  * The carrot of a run, to go right before its time; null when it has none, so nothing is drawn. `crown`: the run is the

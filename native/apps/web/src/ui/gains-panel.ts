@@ -7,7 +7,7 @@
 // through them, Esc closes and gives focus back to the number. It never lies over the number.
 
 import { api, lastKnownMe, type PointGain } from "../api";
-import { MEDAL_LOOK, medalSvg } from "../medals";
+import { knownMedal, MEDAL_LOOK, medalSvg } from "../medals";
 import { fmtPoints } from "../ranking";
 import { styleLabel } from "../styles";
 import { formatTime } from "../timer";
@@ -39,7 +39,7 @@ const place = (rank: number) => (rank === 1 ? h("small.wr-word", null, "WR") : h
 
 /** One run: the map, where you are, what to aim for, what it adds. (Exported for the tests.) */
 export function gainRow(g: PointGain, play: (g: PointGain) => void): HTMLElement {
-  const medal = g.to.medal;
+  const medal = g.to.medal && knownMedal(g.to.medal) ? g.to.medal : undefined;
   const aim = `${formatTime(g.to.ms / 1000)}, ${g.to.rank === 1 ? "the world record" : `place ${g.to.rank}`}${medal ? `, ${MEDAL_LOOK[medal].label}` : ""}`;
   return h(
     `button.gp-row.t${g.tier}`,

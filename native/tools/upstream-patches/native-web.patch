@@ -1190,6 +1190,28 @@ index 577fced..d76e5c7 100644
        saved(result.country);
      } catch (error) {
        status.textContent = error instanceof Error ? error.message : "Couldn't save your flag. Try again.";
+diff --git a/apps/web/src/ui/gains-panel.ts b/apps/web/src/ui/gains-panel.ts
+index 9b6838a..a9f4e65 100644
+--- a/apps/web/src/ui/gains-panel.ts
++++ b/apps/web/src/ui/gains-panel.ts
+@@ -7,7 +7,7 @@
+ // through them, Esc closes and gives focus back to the number. It never lies over the number.
+ 
+ import { api, lastKnownMe, type PointGain } from "../api";
+-import { MEDAL_LOOK, medalSvg } from "../medals";
++import { knownMedal, MEDAL_LOOK, medalSvg } from "../medals";
+ import { fmtPoints } from "../ranking";
+ import { styleLabel } from "../styles";
+ import { formatTime } from "../timer";
+@@ -39,7 +39,7 @@ const place = (rank: number) => (rank === 1 ? h("small.wr-word", null, "WR") : h
+ 
+ /** One run: the map, where you are, what to aim for, what it adds. (Exported for the tests.) */
+ export function gainRow(g: PointGain, play: (g: PointGain) => void): HTMLElement {
+-  const medal = g.to.medal;
++  const medal = g.to.medal && knownMedal(g.to.medal) ? g.to.medal : undefined;
+   const aim = `${formatTime(g.to.ms / 1000)}, ${g.to.rank === 1 ? "the world record" : `place ${g.to.rank}`}${medal ? `, ${MEDAL_LOOK[medal].label}` : ""}`;
+   return h(
+     `button.gp-row.t${g.tier}`,
 diff --git a/apps/web/src/ui/gifting.ts b/apps/web/src/ui/gifting.ts
 index 259bc05..af5bada 100644
 --- a/apps/web/src/ui/gifting.ts
@@ -1300,7 +1322,7 @@ index 259bc05..af5bada 100644
    return panel;
  }
 diff --git a/apps/web/src/ui/medal.ts b/apps/web/src/ui/medal.ts
-index b95149d..6ec2d86 100644
+index b95149d..9cc6e26 100644
 --- a/apps/web/src/ui/medal.ts
 +++ b/apps/web/src/ui/medal.ts
 @@ -1,7 +1,7 @@
@@ -1312,7 +1334,15 @@ index b95149d..6ec2d86 100644
  import { h } from "./dom";
  
  /** The carrots as pictures, made once: a list can hold a thousand, and each inline drawing would bring its own gradient. */
-@@ -22,7 +22,7 @@ export const medalLabel = (m: Medal, crown = false): string => `${MEDAL_LOOK[m].
+@@ -15,14 +15,14 @@ function picture(m: Medal, crown: boolean): string {
+ }
+ 
+ /** "Gold medal", "Diamond medal, world record". */
+-export const medalLabel = (m: Medal, crown = false): string => `${MEDAL_LOOK[m].label} medal${crown ? ", world record" : ""}`;
++export const medalLabel = (m: Medal, crown = false): string => `${MEDAL_LOOK[m]?.label ?? "Map"} medal${crown ? ", world record" : ""}`;
+ 
+ /**
+  * The carrot of a run, to go right before its time; null when it has none, so nothing is drawn. `crown`: the run is the
   * live record. `empty`: a dashed outline instead of nothing (the maps screen, on a map you have no medal on).
   */
  export function medalMark(m: Medal | null | undefined, o: { crown?: boolean; empty?: boolean } = {}): HTMLElement | null {
