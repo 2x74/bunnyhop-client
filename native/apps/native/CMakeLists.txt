@@ -1370,3 +1370,14 @@ if(BUILD_TESTING)
     target_link_libraries(bunnyhop-native-ghost-route-only-tests PRIVATE bunnyhop_core_native ZLIB::ZLIB)
     add_test(NAME native_ghost_route_only COMMAND bunnyhop-native-ghost-route-only-tests)
 endif()
+
+# hud_theme.hpp inflates gzip data and is included almost everywhere. Windows finds zlib.h only
+# through the vcpkg target, so every program links it; a new test can't break the Windows build.
+find_package(ZLIB REQUIRED)
+get_property(BUNNYHOP_ALL_TARGETS DIRECTORY PROPERTY BUILDSYSTEM_TARGETS)
+foreach(target IN LISTS BUNNYHOP_ALL_TARGETS)
+    get_target_property(target_type ${target} TYPE)
+    if(target_type STREQUAL "EXECUTABLE")
+        target_link_libraries(${target} PRIVATE ZLIB::ZLIB)
+    endif()
+endforeach()
