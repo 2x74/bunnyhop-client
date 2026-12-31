@@ -265,7 +265,9 @@ function ghostFragment(source: string): string {
 }
 
 async function glowSources(): Promise<{ noise: string; fragment: string }> {
-  const source = await readFile(resolve(import.meta.dir, "../../web/src/player/glow.ts"), "utf8");
+  const file = await readFile(resolve(import.meta.dir, "../../web/src/player/glow.ts"), "utf8");
+  // A Windows checkout ends its lines with CRLF; the shipped shaders are the same text everywhere.
+  const source = file.replaceAll("\r\n", "\n");
   const literal = (name: string) => {
     const found = source.match(new RegExp(`const ${name} = /\\* glsl \\*/ \x60([\\s\\S]*?)\x60;`))?.[1];
     if (!found) throw new Error(`Missing upstream glow shader ${name}`);
