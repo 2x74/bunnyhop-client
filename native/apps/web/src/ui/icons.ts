@@ -43,6 +43,10 @@ const DRAW = {
   audio: [p("M3 7.5H6L10 4V16L6 12.5H3Z"), p("M13 7.5A3.5 3.5 0 0 1 13 12.5M15.3 5A7 7 0 0 1 15.3 15")],
   /** The speaker crossed out: a player you muted (voice/). */
   audioOff: [p("M3 7.5H6L10 4V16L6 12.5H3Z"), p("M13 7.5L18 12.5M18 7.5L13 12.5")],
+  /** A pair of notes: the music. */
+  music: [p("M7.5 14.6V5L16 3.2V12.8"), c(5.3, 14.6, 2.2), c(13.8, 12.8, 2.2)],
+  /** The notes crossed out: music off. */
+  musicOff: [p("M7.5 14.6V5L16 3.2V12.8"), c(5.3, 14.6, 2.2), c(13.8, 12.8, 2.2), p("M2.5 2.5L17.5 17.5")],
   /** A microphone: talking (voice/). */
   mic: [p("M8 2.5H12V11H8Z"), p("M5 9V10A5 5 0 0 0 15 10V9"), p("M10 15V17.5M7 17.5H13")],
   /** A person: head over shoulders. */
@@ -105,6 +109,8 @@ const DRAW = {
   upload: [p("M10 12.5V2.5"), p("M6.25 6.25L10 2.5L13.75 6.25"), p("M3 12V17H17V12")],
   /** Arrow down into a tray: save a file (same drawing as `import`). */
   download: [p("M10 2.5V12.5"), p("M6.25 8.75L10 12.5L13.75 8.75"), p("M3 12V17H17V12")],
+  /** An iPhone's Share button, as its browsers draw it. */
+  shareIos: [p("M7 7.5H4.5V17.5H15.5V7.5H13"), p("M10 12.5V2.5M6.8 5.5L10 2.3L13.2 5.5")],
   /** An arrow leaving a box: share a link. */
   share: [p("M8.5 4H3.5V16.5H16V11.5"), p("M10 10L16.5 3.5"), p("M11.5 3.5H16.5V8.5")],
   /** Two opposed arrows: switch. */
@@ -122,6 +128,9 @@ const DRAW = {
   camera: [p("M2.5 6.5H6.5L8 4.5H12L13.5 6.5H17.5V16H2.5Z"), c(10, 11, 2.9)],
   /** A question mark in a circle: help. */
   help: [c(10, 10, 7.25), p("M7.75 8A2.4 2.4 0 1 1 11 10.2C10.4 10.6 10 11 10 12"), p("M10 14.25V14.75")],
+  /** Full screen: out to the corners, and back in. */
+  expand: [p("M3 7.5V3H7.5M12.5 3H17V7.5M17 12.5V17H12.5M7.5 17H3V12.5")],
+  shrink: [p("M7.5 3V7.5H3M17 7.5H12.5V3M12.5 17V12.5H17M3 12.5H7.5V17")],
   chevronLeft: [p("M12.5 4.5L7 10L12.5 15.5")],
 } satisfies Record<string, Shape[]>;
 

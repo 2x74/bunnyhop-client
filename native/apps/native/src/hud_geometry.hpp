@@ -105,15 +105,15 @@ struct HudPlace {
     }
 };
 
-inline constexpr std::array<std::string_view, 36> hud_ids = {
+inline constexpr std::array<std::string_view, 38> hud_ids = {
         "crosshair",     "map",        "fps",        "timer", "speed",  "runStats", "status",        "jumpStats",
         "strafeTrainer", "splits",     "speedGraph", "keys",  "health", "notice",   "replay",        "track",
         "stage",         "sync",       "ghostKeys",  "pb",    "chat",   "startPre", "strafeOffsets", "firstJump",
         "longJump",      "spectators", "practice",   "split", "stats",  "graph",    "ammo",          "result",
-        "jhud",          "ghostSpeed", "voice",      "wr"
+        "jhud",          "ghostSpeed", "voice",      "wr",    "items",  "tas"
 };
 
-inline std::string_view canonical_hud_id(std::string_view id) {
+constexpr std::string_view canonical_hud_id(std::string_view id) {
     if (id == "split") return "splits";
     if (id == "stats") return "runStats";
     if (id == "graph") return "speedGraph";
@@ -121,7 +121,7 @@ inline std::string_view canonical_hud_id(std::string_view id) {
     return id;
 }
 
-inline size_t hud_index(std::string_view id) {
+constexpr size_t hud_index(std::string_view id) {
     id = canonical_hud_id(id);
     for (size_t i = 0; i < hud_ids.size(); ++i) {
         if (hud_ids[i] == id) return i;
@@ -139,6 +139,8 @@ inline std::array<float, 2> hud_element_size(std::string_view id) {
     if (id == "timer") return {186, 46};
     if (id == "status") return {74, 20};
     if (id == "speed") return {124, 34};
+    if (id == "items") return {80, 24};
+    if (id == "tas") return {232, 198};
     if (id == "runStats") return {300, 19};
     if (id == "jumpStats") return {300, 38};
     if (id == "jhud") return {200, 44};
@@ -148,7 +150,7 @@ inline std::array<float, 2> hud_element_size(std::string_view id) {
     if (id == "strafeTrainer") return {240, 30};
     if (id == "splits") return {170, 40};
     if (id == "keys") return {292, 28};
-    if (id == "health") return {154, 19};
+    if (id == "health") return {166, 19};
     if (id == "speedGraph") return {260, 80};
     if (id == "notice") return {360, 21};
     if (id == "replay") return {288, 19};

@@ -1,6 +1,8 @@
 #pragma once
 #include "bunnyhop_native.h"
 #include "hud_scoreboard.hpp"
+#include "band_view.hpp"
+#include "menu_content.hpp"
 #include "room_styles.hpp"
 #include "spectate_input.hpp"
 #include "spectate_stairs.hpp"
@@ -26,57 +28,42 @@ struct VoteDisplay {
     size_t count = 0;
     double ends_at = 0;
     int choice = -1;
+    // Voted for by the room, not the end of the map's time.
+    bool rock_the_vote = false;
+    // Put away with 0 until the next vote.
+    bool hidden = false;
+
+    bool shown() const { return count != 0 && !hidden; }
 };
 
-template <class Hud>
-void draw_vote(Hud &hud, int width, int height, float percent, const VoteDisplay &vote, double epoch_ms) {
-    if (!vote.count) return;
-    const HudGeometry geometry(width, height, percent);
-    const float x = 24;
-    const float y = geometry.height * .32f;
-    const float panel_width = std::min(370.f, geometry.width - 48);
-    hud.overlay_begin(width, height, percent);
-    hud.overlay_rect(x, y, panel_width, 92 + float(vote.count) * 28, {.025f, .027f, .04f, .94f});
-    HudLabel<128> text;
-    const int seconds = int(std::clamp(std::ceil((vote.ends_at - epoch_ms) / 1000), 0., 999.));
-    text.format("Map vote | %ds", seconds);
-    hud.overlay_text(x + 14, y + 12, text.view(), 17, {1, .71f, .24f, 1});
+// The map vote (web net/ballot.ts): your pick is lit, and each row fills with its part of the votes. `voters`: how
+// many are in the room.
+inline bool fill_vote(MenuContent &content, const VoteDisplay &vote, size_t voters, double epoch_ms) {
+    if (!vote.shown()) return false;
+    content.begin(
+            MenuContent::Kind::vote, 0, vote.rock_the_vote ? "Rock the vote: next map" : "Vote for the next map", "Hide"
+    );
     unsigned total = 0;
     for (size_t i = 0; i < vote.count; ++i)
         total += vote.counts[i];
     for (size_t i = 0; i < vote.count; ++i) {
-        const float row_y = y + 46 + float(i) * 28;
-        const bool chosen = int(i) == vote.choice;
-        hud.overlay_rect(
-                x + 10,
-                row_y - 2,
-                (panel_width - 20) * float(vote.counts[i]) / std::max(1u, total),
-                25,
-                {.27f, .21f, .09f, chosen ? .9f : .45f}
-        );
+        auto &item = content.add(unsigned(i + 1), vote.options[i].view());
+        item.chosen = int(i) == vote.choice;
+        item.share = float(vote.counts[i]) / float(std::max(1u, total));
+        if (vote.needs[i]) {
+            item.detail.format("%u of %u needed", vote.counts[i], vote.needs[i]);
+            continue;
+        }
+        item.votes = vote.counts[i];
         HudLabel<8> tier;
         if (vote.tiers[i] > 0) format_tier_label(tier, vote.tiers[i]);
-        HudLabel<32> tally;
-        if (vote.needs[i])
-            tally.format("%u of %u needed", vote.counts[i], vote.needs[i]);
-        else
-            tally.format("%u", vote.counts[i]);
-        text.format(
-                "%zu. %.*s  [%s%s%s]%s",
-                i + 1,
-                int(vote.options[i].view().size()),
-                vote.options[i].view().data(),
-                tier.view().data(),
-                vote.tiers[i] > 0 ? " | " : "",
-                tally.view().data(),
-                chosen ? "  <" : ""
-        );
-        hud.overlay_text(
-                x + 14, row_y, text.view(), 13, chosen ? NameColor{1, .71f, .24f, 1} : NameColor{.94f, .91f, .86f, 1}
-        );
+        item.detail.assign(tier.view());
     }
-    hud.overlay_text(x + 14, y + 58 + float(vote.count) * 28, "Press 1-9 to vote", 12, {.64f, .66f, .70f, 1});
-    hud.overlay_end(width, height);
+    content.hint_leaves = true;
+    if (vote.choice < 0) content.hint.assign("Press a number to vote.");
+    const int seconds = int(std::clamp(std::ceil((vote.ends_at - epoch_ms) / 1000), 0., 999.));
+    content.add_footer("").format("%d s left, %u of %zu voted", seconds, total, std::max(voters, size_t(total)));
+    return true;
 }
 
 // " · 0.5x" after a slowed player's practice tag (web practice-mode/timescale.ts timescaleLabel: two decimals at most).
@@ -122,6 +109,10 @@ class RoomState {
         bool practice = false;
         // Their practice timescale while slowed (roster `slow`, web 0.0.46): "practice · 0.5x". 0 = 1x.
         double slow = 0;
+        // A TAS player's timer: how fast it went between their last two reports, and the newest tick that came with
+        // the last one.
+        std::optional<double> meta_rate;
+        std::optional<uint32_t> meta_tick;
         uint32_t rendered = 0;
         double rendered_at = -1;
         // The tick drawn, advanced at real time and eased toward the interpolation target (playback_tick).
@@ -132,10 +123,17 @@ class RoomState {
 
     std::unordered_map<unsigned, Peer> peers;
     bool closed_ = false;
+    std::optional<int64_t> hidden_vote_;
     HudScoreboard display_;
     bool decorated_display_ = false;
     std::string solo_tier_map_;
     int solo_tier_ = 0;
+
+    std::optional<int64_t> vote_id() const {
+        const auto id = vote.is_object() ? vote.find("id") : vote.end();
+        if (!vote.is_object() || id == vote.end() || !id->is_number_integer()) return std::nullopt;
+        return id->get<int64_t>();
+    }
 
     void player(const nlohmann::json &p, bool patch = false) {
         const unsigned slot = p.at("slot").get<unsigned>();
@@ -233,10 +231,24 @@ class RoomState {
     }
 
 public:
-    // Closing a replay of another map while still in this room: the room's map to load again (empty: stay on this map).
-    std::string map_after_replay(const std::string &map_id) const {
-        if (closed_ || id.empty() || status == "closed" || map.empty() || map == map_id) return "";
+    // Leaving a replay of another map (`watching` one) while still in this room: the room's map to load again. Empty:
+    // stay on this map.
+    std::string map_after_replay(const std::string &map_id, bool watching) const {
+        if (!watching || closed_ || id.empty() || status == "closed" || map.empty() || map == map_id) return "";
         return map;
+    }
+
+    // Every way out of a replay: closing it, a restart, another style or track. One of another map goes back to the
+    // room's map, which the room never left; anything else is a restart here. True: that map loads.
+    template <class Reset, class LoadMap>
+    bool restart_or_return(const std::string &map_id, bool watching, Reset &&reset, LoadMap &&load_map) const {
+        const auto room_map = map_after_replay(map_id, watching);
+        if (room_map.empty()) {
+            reset();
+            return false;
+        }
+        load_map(room_map);
+        return true;
     }
 
     NameAppearance appearance(unsigned slot) const {
@@ -263,6 +275,7 @@ public:
     VoteDisplay vote_display;
     HudLabel<128> changing_map;
     double changing_at = 0;
+    int changing_tier = 0;
 
     template <class Extras>
     void refresh_spectators(Extras &extras) const {
@@ -283,10 +296,7 @@ public:
             if (row.slot != target) continue;
             style = row.style;
             run.track = row.track;
-            run.seconds = row.seconds
-                          + (row.host_running ? std::max(0., (epoch_ms - row.running_at_ms) / 1000)
-                             : row.timer == 2 ? std::max(0., now - row.sampled_at)
-                                              : 0);
+            run.seconds = row.seconds_at(now, epoch_ms);
             run.status = row.timer == 3 ? 2 : row.timer == 2 ? 1 : 0;
             run.in_start = row.timer == 1;
             run.pending_start = 0;
@@ -294,19 +304,29 @@ public:
         }
     }
 
-    template <class Hud>
-    void draw_change(Hud &hud, int width, int height, float percent, double now) const {
-        if (changing_map.empty()) return;
-        HudLabel<192> label;
-        const int seconds = int(std::clamp(std::ceil((changing_at - now) / 1000), 0., 999.));
-        label.format("Changing to %.*s in %ds", int(changing_map.view().size()), changing_map.view().data(), seconds);
-        const HudGeometry geometry(width, height, percent);
-        hud.overlay_begin(width, height, percent);
-        hud.overlay_text(geometry.width / 2, 65, label.view(), 16, {1, .71f, .24f, 1}, true);
-        hud.overlay_end(width, height);
+    // The map change in the room's band, counting down at `now` (milliseconds).
+    bool fill_change(BandContent &band, double now) const {
+        if (changing_map.empty()) return false;
+        band.title.assign("Changing map to ");
+        band.title.append(changing_map.view());
+        band.title.append(" in ");
+        band.title.append_number(uint64_t(std::clamp(std::ceil((changing_at - now) / 1000), 0., 999.)));
+        band.title.append("s\u2026");
+        band.sub.assign(display_.head.room);
+        if (changing_tier) {
+            band.sub.assign("Tier ");
+            band.sub.append_number(uint64_t(changing_tier));
+        }
+        return true;
     }
 
     void voted(int index) { vote_display.choice = index; }
+
+    // Puts this vote away; the next one shows again.
+    void hide_vote() {
+        hidden_vote_ = vote_id();
+        vote_display.hidden = true;
+    }
 
     void refresh_vote() {
         const int choice = vote_display.choice;
@@ -317,6 +337,8 @@ public:
             return;
         }
         vote_display.ends_at = json_value(vote, "endsAt", 0.) - clock_offset_ms;
+        vote_display.rock_the_vote = json_text(vote, "kind") == "rtv";
+        vote_display.hidden = hidden_vote_ && hidden_vote_ == vote_id();
         const auto counts = vote.find("counts");
         for (const auto &option : vote["options"]) {
             if (vote_display.count == vote_display.options.size()) break;
@@ -325,7 +347,7 @@ public:
                 vote_display.options[index].assign(json_text(option, "map"));
                 vote_display.tiers[index] = json_value(option, "tier", 0);
             } else {
-                vote_display.options[index].format("Extend %u minutes", json_value(option, "minutes", 0u));
+                vote_display.options[index].format("Extend map (+%u min)", json_value(option, "minutes", 0u));
                 vote_display.needs[index] = json_value(option, "needs", 0u);
             }
             if (counts != vote.end() && counts->is_array() && index < counts->size()
@@ -358,6 +380,7 @@ public:
         display_.head.tier = solo_tier_map_ == map ? solo_tier_ : 0;
         display_.head.max = 1;
         display_.count = 1;
+        ++display_.revision;
         auto &row = display_.rows[0];
         row = {};
         row.name = name;
@@ -376,6 +399,7 @@ public:
             refresh_vote();
             changing_map.assign(change.is_object() ? json_text(change, "map") : "");
             changing_at = change.is_object() ? json_value(change, "at", 0.) - clock_offset_ms : 0;
+            changing_tier = change.is_object() ? json_value(change, "tier", 0) : 0;
             return;
         }
         const auto previous_head = display_.head;
@@ -384,6 +408,7 @@ public:
         refresh_vote();
         changing_map.assign(change.is_object() ? json_text(change, "map") : "");
         changing_at = change.is_object() ? json_value(change, "at", 0.) - clock_offset_ms : 0;
+        changing_tier = change.is_object() ? json_value(change, "tier", 0) : 0;
         display_.head.room = room_info.is_object() ? json_text(room_info, "name") : id;
         display_.head.map = map;
         if (room_info.is_object()) display_.head.max = json_value(room_info, "maxPlayers", 0u);
@@ -392,6 +417,7 @@ public:
             if (!peer.info.is_object()) continue;
             display_.add(peer.info, peer.meta, self, peer.meta_at > 0 ? peer.meta_at : now);
             auto &row = display_.rows[display_.count - 1];
+            row.speed = remote_speed(peer);
             if (room_info.is_object() && json_flag(room_info, "private"))
                 row.host = json_value(room_info, "host", 256u) == slot;
             if (peer.spectator) {
@@ -403,7 +429,7 @@ public:
                 }
             }
         }
-        display_.sort();
+        display_.sort_with_names();
     }
 
     uint64_t generation = 0;
@@ -587,9 +613,14 @@ public:
             if (slot == self || slot >= 256) continue;
             auto &p = peers[slot];
             if (block.contains("meta") && block["meta"].is_object()) {
+                const auto wire = wire_meta(block["meta"]);
+                const auto tick = newest_tick(block);
+                p.meta_rate = meta_rate(p, wire, json_value(block["meta"], "track", 0u), tick);
                 p.meta = block["meta"];
-                p.wire = wire_meta(p.meta);
+                p.wire = wire;
                 p.meta_at = now;
+                p.meta_tick = tick;
+                if (p.meta_rate) display_.follow_timer(slot, wire.timer_ticks * .01, *p.meta_rate, now);
             }
             p.actor.id = std::to_string(slot);
             p.actor.opacity = 1;
@@ -775,7 +806,7 @@ public:
     }
 
     // What a player's tag shows after the name (net/players.ts): their time while running or finished, "start" in the
-    // start zone or "practice" during a practice attempt, preceded by the style's short name unless it is Normal.
+    // start zone or "practice" during a practice attempt, preceded by the style unless it is Normal.
     void tag_detail(unsigned slot, double now, HudLabel<48> &out) const {
         constexpr unsigned timer_start = 1, timer_running = 2, timer_finished = 3;
         out.assign("");
@@ -784,8 +815,7 @@ public:
         const auto &peer = found->second;
         const auto &wire = peer.wire;
         if (!wire.known && !peer.practice) return;
-        const auto *style = wire.known && wire.style != 0 ? wire_style_at(wire.style) : nullptr;
-        if (style) out.assign(style->short_name);
+        out.assign(wire_style_tag(peer_style(peer)));
         const auto detail = [&out](std::string_view text) {
             if (!out.empty()) out.append(" · ");
             out.append(text);
@@ -794,14 +824,90 @@ public:
             detail("practice");
             if (peer.slow > 0) append_timescale(out, peer.slow);
         } else if (wire.timer == timer_running || wire.timer == timer_finished) {
-            const double running =
-                    wire.timer == timer_running && peer.meta_at > 0 ? std::max(0., now - peer.meta_at) : 0;
             HudLabel<48> time;
-            format_hud_time(time, wire.timer_ticks * .01 + running);
+            format_hud_time(time, peer_seconds(peer, wire.timer == timer_running, wire.timer_ticks * .01, now));
             detail(time.view());
         } else if (wire.timer == timer_start) {
             detail("start");
         }
+    }
+
+    // How fast their timer runs between two reports (web hud/practice-line.ts remoteSpeed): it shows game time, so a
+    // slowed player's runs at their speed instead of running ahead and jumping back.
+    static double remote_speed(const Peer &peer) {
+        return !peer.practice && peer.meta_rate ? *peer.meta_rate : own_speed(peer);
+    }
+
+    // The speed this player's game runs at (web hud/practice-line.ts remoteSpeed): their practice timescale, else their
+    // style's own. Never 0, unlike the pace of a TAS player who stopped time.
+    static double own_speed(const Peer &peer) {
+        if (peer.practice) return peer.slow > 0 ? peer.slow : 1;
+        return style_speed(peer_style(peer));
+    }
+
+    // The style of their latest report, else the roster's.
+    static std::string_view peer_style(const Peer &peer) {
+        if (const auto *style = peer.wire.known ? wire_style_at(peer.wire.style) : nullptr) return style->id;
+        const auto style = peer.info.is_object() ? peer.info.find("style") : peer.info.end();
+        if (!peer.info.is_object() || style == peer.info.end() || !style->is_string()) return {};
+        return style->get_ref<const std::string &>();
+    }
+
+    // How fast this player's game runs: 0.5 in Slow-Mo, or their practice timescale.
+    double game_speed(unsigned slot) const {
+        const auto it = peers.find(slot);
+        return it == peers.end() ? 1 : own_speed(it->second);
+    }
+
+    // The line under the crosshair while you watch them (web hud/practice-line.ts practiceLine): "Practice" with their
+    // timescale, or the name of a style that rewinds or runs slow. Returns whether they're practising (yellow timer).
+    bool watched_line(unsigned slot, HudLabel<48> &line) const {
+        line.assign("");
+        const auto it = peers.find(slot);
+        if (it == peers.end()) return false;
+        const auto &peer = it->second;
+        if (peer.practice) {
+            line.assign("Practice");
+            if (peer.slow > 0) append_timescale(line, peer.slow);
+            return true;
+        }
+        const auto style = peer_style(peer);
+        if (style == "segmented" || style == "tas" || style_speed(style) != 1) line.assign(wire_style_name(style));
+        return false;
+    }
+
+    bool in_tas(unsigned slot) const {
+        const auto it = peers.find(slot);
+        return it != peers.end() && peer_style(it->second) == "tas";
+    }
+
+    // Their timer, which read `seconds` in their last report.
+    static double peer_seconds(const Peer &peer, bool running, double seconds, double now) {
+        if (!running || !(peer.meta_at > 0)) return seconds;
+        return running_seconds(seconds, now - peer.meta_at, remote_speed(peer), peer.meta_rate.has_value());
+    }
+
+    static std::optional<uint32_t> newest_tick(const nlohmann::json &block) {
+        const auto samples = block.find("samples");
+        if (samples == block.end() || !samples->is_array() || samples->empty()) return std::nullopt;
+        const auto tick = json_value(samples->back(), "tick", int64_t(-1));
+        return tick >= 0 && tick <= int64_t(UINT32_MAX) ? std::optional(uint32_t(tick)) : std::nullopt;
+    }
+
+    // A TAS player stops time, slows it and goes back in it, and nothing says when: their timer goes on as it did
+    // between the last two reports, measured on their own clock (`tick`, the newest sample's) and never faster than it
+    // (web net/slow-clock.ts metaRate).
+    static std::optional<double>
+    meta_rate(const Peer &before, const WireMeta &next, unsigned track, std::optional<uint32_t> tick) {
+        constexpr unsigned running = 2;
+        const auto *style = wire_style_at(next.style);
+        const auto &last = before.wire;
+        const bool same_run = last.known && last.style == next.style && last.timer == running && next.timer == running
+                              && json_value(before.meta, "track", 0u) == track;
+        const bool later = tick && before.meta_tick && *tick > *before.meta_tick;
+        if (!style || style->id != "tas" || !same_run || !later) return std::nullopt;
+        const double ticks = double(*tick) - double(*before.meta_tick);
+        return std::clamp((next.timer_ticks - last.timer_ticks) / ticks, -fastest_rewind, 1.);
     }
 
     std::optional<std::pair<unsigned, double>> timer(unsigned slot, double now) const {
@@ -809,9 +915,8 @@ public:
         if (it == peers.end() || !it->second.meta.is_object()) return std::nullopt;
         const auto &p = it->second;
         const unsigned state = json_value(p.meta, "timer", 0u);
-        const double seconds = json_value(p.meta, "timerTicks", 0.) * .01
-                               + (state == 2 && p.meta_at > 0 ? std::max(0., now - p.meta_at) : 0.);
-        return std::pair<unsigned, double>{state, seconds};
+        const double seconds = json_value(p.meta, "timerTicks", 0.) * .01;
+        return std::pair<unsigned, double>{state, peer_seconds(p, state == 2, seconds, now)};
     }
 
     nlohmann::json scoreboard(double now) const {

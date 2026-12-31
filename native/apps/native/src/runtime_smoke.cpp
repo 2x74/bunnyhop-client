@@ -203,7 +203,6 @@ void RuntimeSmoke::draw_hud_fixture() {
                 nullptr,
                 percent,
                 &practice,
-                true,
                 "Gauntlet 1/3 | 00:01.000",
                 "-0.500s",
                 true,

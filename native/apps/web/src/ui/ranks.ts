@@ -8,7 +8,7 @@ import { appLocation } from "../platform/navigation";
 import { api, type RankBoard, type RankEntry } from "../api";
 import { fmtPoints, isRankedStyle, topPercent } from "../ranking";
 import { pointsGuide } from "./points-guide";
-import { STYLE_DEFS, styleLabel, type StyleId } from "../styles";
+import { OPEN_STYLES, styleLabel, type StyleId } from "../styles";
 import { styleWords } from "./style-picker";
 import { h } from "./dom";
 import { icon } from "./icons";
@@ -16,7 +16,7 @@ import { navigate } from "./nav";
 import { pagedBoard, playerCell, type BoardPage, type BoardSource } from "./board-pager";
 import { dismissOutside } from "./dismiss";
 
-const SCOPES = ["all", ...STYLE_DEFS.filter((s) => isRankedStyle(s.id)).map((s) => s.id)];
+const SCOPES = ["all", ...OPEN_STYLES.filter((s) => isRankedStyle(s.id)).map((s) => s.id)];
 const scopeName = (s: string) => (s === "all" ? "Overall" : styleLabel(s));
 
 /** Shareable address of a rank board page (also what the Worker renders for crawlers). */

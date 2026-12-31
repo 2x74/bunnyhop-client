@@ -32,11 +32,18 @@ const CHAIN = 0.025;
  */
 const CHAIN_JUMP = 0.7;
 const CHAIN_LAND = 0.7;
+/** The jump of a hop whose landing came in the same update, with the Old sounds. */
+const OLD_JUMP = 0.55;
 
 export class MoveSounds {
   /** CS:S behaviour (Classic CS:S sounds): jumps and landings play the surface's footstep, like the engine does. */
   classic = false;
   footsteps = true;
+  /**
+   * Whether a chained hop plays lighter (the New sounds). The Old ones play it as they did before 0.1.0: the landing, its
+   * footstep and the jump, each at full level. Asked at every landing and jump, so it changes with the files.
+   */
+  light: () => boolean = () => true;
   /** Overall level (ghosts are quieter). */
   gain = 1;
   private first = true;
@@ -136,19 +143,22 @@ export class MoveSounds {
       } else {
         // The landing starts now, whatever comes next: a jump on this update or the next ones turns it down.
         snd.play("land_soft", clamp(0.22 + fall / 700, 0.2, 0.75) * (jumped ? CHAIN_LAND : 1) * g0, 1, x, y, z);
-        this.sinceLand = 0;
-        this.heldStep = jumped ? -1 : surf;
+        if (this.light()) {
+          this.sinceLand = 0;
+          this.heldStep = jumped ? -1 : surf;
+        } else if (!jumped) this.step(surf, 0.25, x, y, z);
       }
       this.stepTimer = 0.28;
     }
     if (jumped && !swimming) {
       if (this.classic) { if (!landed) this.step(this.surfaceAt(x, y, z), 0.3, x, y, z); }
       else {
-        if (chained) {
+        const light = this.light();
+        if (chained && light) {
           snd.soften?.("land_soft", CHAIN_LAND);
           this.heldStep = -1;
         }
-        snd.play("jump", (landed || chained ? CHAIN_JUMP : 0.8) * g0, 1, x, y, z);
+        snd.play("jump", (light ? (landed || chained ? CHAIN_JUMP : 0.8) : landed ? OLD_JUMP : 0.8) * g0, 1, x, y, z);
       }
     }
     // No chained jump can come any more: the landing's footstep.

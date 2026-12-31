@@ -10,6 +10,7 @@ import { formatTime } from "../timer";
 import { openHeadToHead } from "../viewer/request";
 import { trackName } from "../zones";
 import { clear, h } from "./dom";
+import { medalMark } from "./medal";
 import { navigate } from "./nav";
 import { runArt } from "./run-art";
 import "./profile-runs.css";
@@ -26,8 +27,8 @@ export function profileCommon(them: { id: string; name: string }, all: () => voi
       null,
       runArt(b.map),
       h("span.pfb-map", null, h("button.link-btn", { type: "button", onclick: () => navigate({ screen: "maps", focus: b.map }), title: `Open ${b.map} (tier ${b.tier})` }, b.map), h("small", null, h("b", null, `T${b.tier}`), [b.track ? trackName(b.track) : null, styleLabel(b.style)].filter(Boolean).join(", "))),
-      h("span.pfb-num.pfc-you", null, h("b", null, formatTime(b.you.ms / 1000)), h("small", null, h(`span.pfc-gap${gap < 0 ? ".ahead" : gap > 0 ? ".behind" : ""}`, { title: gap < 0 ? "You're faster" : gap > 0 ? `${them.name} is faster` : "The same time" }, `You ${gap < 0 ? "−" : "+"}${(Math.abs(gap) / 1000).toFixed(3)}`))),
-      h("span.pfb-num.pfc-them", null, h("b", null, formatTime(b.them.ms / 1000)), h("small", null, them.name)),
+      h("span.pfb-num.pfc-you", null, h("b", null, medalMark(b.you.medal, { crown: b.you.rank === 1 }), formatTime(b.you.ms / 1000)), h("small", null, h(`span.pfc-gap${gap < 0 ? ".ahead" : gap > 0 ? ".behind" : ""}`, { title: gap < 0 ? "You're faster" : gap > 0 ? `${them.name} is faster` : "The same time" }, `You ${gap < 0 ? "−" : "+"}${(Math.abs(gap) / 1000).toFixed(3)}`))),
+      h("span.pfb-num.pfc-them", null, h("b", null, medalMark(b.them.medal, { crown: b.them.rank === 1 }), formatTime(b.them.ms / 1000)), h("small", null, them.name)),
       h(
         "span.pfb-acts",
         null,

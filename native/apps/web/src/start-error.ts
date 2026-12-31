@@ -26,6 +26,9 @@ export const CHUNK_ERROR = /Failed to fetch dynamically imported module|error lo
 export function startErrorText(e: unknown, app = !!nativeClient()): StartErrorText {
   const msg = e instanceof Error ? e.message : String(e);
   if (e instanceof WebGLUnavailable && app) return { kind: "webgl", title: "The game can't draw 3D right now", detail: APP_GPU_FIX };
+  // (After its graphics process died, Chrome refuses 3D until it is closed: nothing to turn on.)
+  if (e instanceof WebGLUnavailable && typeof navigator !== "undefined" && /Android|iPhone|iPad/.test(navigator.userAgent))
+    return { kind: "webgl", title: "Your browser can't draw 3D right now", detail: "Close the browser completely, then open the game again." };
   if (e instanceof WebGLUnavailable)
     return {
       kind: "webgl",

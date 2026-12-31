@@ -48,8 +48,9 @@ export function roomTimeLeft(now: number, endsAt: number, daily?: Pick<RoomDaily
 }
 
 /** The chat line on arriving in a room. `chat`: the chat key's label. */
-export function connectedLine(o: { room: string; players: number; max: number; map: string; chat: string; daily?: Pick<RoomDaily, "style"> | null }): string {
+export function connectedLine(o: { room: string; players: number; max: number; map: string; chat: string; daily?: Pick<RoomDaily, "style"> | null; /** No keys to name: the chat's own button is on screen. */ phone?: boolean }): string {
   const head = `Connected to ${o.room} (${o.players}/${o.max})`;
+  if (o.phone) return `${head}. ${o.daily ? "Today's Daily Challenge: " : ""}${o.map}${o.daily ? styleNote(o.daily.style) : ""}.`;
   const keys = `${o.chat} chat · Tab scores · N spectate`;
   if (o.daily) return `${head}. Today's Daily Challenge: ${o.map}${styleNote(o.daily.style)}. ${keys} · type timeleft`;
   return `${head} · ${o.map}. ${keys} · type rtv / nominate / timeleft`;

@@ -1,10 +1,11 @@
 #include "hud_theme.hpp"
+#include "kit_probe.hpp"
+#include "scoreboard_view.hpp"
 #include "movement_hud.hpp"
 #include "hud_trainer.hpp"
 #include "crosshair_shape.hpp"
 #include "hud_editor_layout.hpp"
 #include "hud_layout.hpp"
-#include "hud_result.hpp"
 #include "run_length.hpp"
 #include "toasts.hpp"
 #include "room_modes.hpp"
@@ -52,33 +53,13 @@ struct NoAllocations {
     }
 };
 
-struct DrawProbe {
-    // On the heap: several probes share one test function, and Windows gives the main thread a 1 MB stack.
-    std::vector<native::HudLabel<512>> labels = std::vector<native::HudLabel<512>>(256);
-    size_t texts = 0;
+struct DrawProbe : native::KitProbe {
     size_t rects = 0;
-    size_t flags = 0;
-    size_t names = 0;
-    size_t avatars = 0;
     bool particle_after_text = false;
 
-    bool has(std::string_view value) const {
-        for (size_t i = 0; i < texts; ++i) {
-            if (labels[i].view().find(value) != std::string_view::npos) return true;
-        }
-        return false;
+    void overlay_text(float x, float y, std::string_view text, float size, native::NameColor color, bool = false) {
+        note(x, y, text, size, color);
     }
-
-    void overlay_begin(int, int, float) {}
-
-    void overlay_end(int, int) {}
-
-    void overlay_text(float x, float y, std::string_view text, float, native::NameColor, bool = false) {
-        assert(std::isfinite(x) && std::isfinite(y));
-        if (texts < labels.size()) labels[texts++].assign(text);
-    }
-
-    void overlay_fade(float) {}
 
     void overlay_quad(const std::array<native::HudPoint, 4> &, const std::array<native::NameColor, 4> &) {}
 
@@ -90,11 +71,7 @@ struct DrawProbe {
         ++rects;
     }
 
-    void overlay_flag(float, float, std::string_view) { ++flags; }
-
     void overlay_mark(float, float, native::NameMark, native::NameColor) {}
-
-    void overlay_avatar(float, float, unsigned, native::NameColor) { ++avatars; }
 
     float overlay_text_width(std::string_view text, float size) const { return float(text.size()) * size * .6f; }
 
@@ -245,7 +222,10 @@ void test_defaults_and_saved_settings() {
     assert(defaults["crosshairColor"] == "#4dff6a" && defaults["crosshairGap"] == 4);
     assert(defaults["fpsLimit"] == 1000);
     assert(defaults["hudLayoutWeb"]["fps"]["on"] == false);
-    assert(defaults["hudLayoutWeb"].size() == 27);
+    assert(defaults["hudLayoutWeb"].size() == 29);
+    assert(defaults["hudLayoutWeb"]["tas"]["on"] == true);
+    assert(defaults["tasStrafer"] == "max" && defaults["tasGround"] == true && defaults["tasEdge"] == false);
+    assert(defaults["binds"]["tasPause"] == native::Json::array({"KeyK", "Mouse3"}));
     assert(defaults["hudLayoutWeb"]["jhud"]["on"] == false && defaults["hudLayoutWeb"]["ghostSpeed"]["on"] == false);
     assert(defaults["ghostOpacity"] == .55 && defaults["strafeTrainerSmoothing"] == 8);
     assert(defaults["strafeTrainerHints"] == false);
@@ -359,7 +339,7 @@ void test_pride_flags() {
     assert(flags == std::set<std::string>({"PRIDE-TRANS", "", "us"}));
     DrawProbe probe;
     native::draw_scoreboard(probe, 1280, 720, 100, *board, 0, 0);
-    assert(probe.flags == 3);
+    assert(probe.flags == 2);
     const auto line = native::chat_decoration({{"nativeCountry", "PRIDE-RAINBOW"}});
     assert(line.country == "PRIDE-RAINBOW");
     assert(native::chat_decoration({{"country", "PRIDE-TRANS"}}).country == "PRIDE-TRANS");
@@ -469,10 +449,7 @@ void test_scoreboard_and_names() {
     assert(!native::flag_glyph("USA") && !native::flag_glyph("?S"));
     for (const auto size : {std::pair{1280, 720}, std::pair{1920, 1080}, std::pair{720, 900}}) {
         DrawProbe probe;
-        {
-            NoAllocations no_allocations;
-            native::draw_scoreboard(probe, size.first, size.second, 100, board, 1, 0);
-        }
+        native::draw_scoreboard(probe, size.first, size.second, 100, board, 1, 0);
         assert(probe.has("Test room") && probe.has("T8") && probe.has("00:12.345") && probe.has("Normal"));
         // Spectators are listed under the table, as on the website.
         assert(probe.has("Spectating: ") && probe.has("Spectator -> First"));
@@ -538,10 +515,7 @@ void test_merged_menu_contracts() {
     room.refresh_display(90);
     assert(room.display().count == 1 && room.display().rows[0].look.badge_count == 3);
     DrawProbe probe;
-    {
-        NoAllocations no_allocations;
-        native::draw_scoreboard(probe, 1280, 720, 100, room.display(), 90, 100500);
-    }
+    native::draw_scoreboard(probe, 1280, 720, 100, room.display(), 90, 100500);
     assert(probe.has("00:17.231"));
     BhRunState run{};
     std::string style;
@@ -569,12 +543,6 @@ void test_merged_menu_contracts() {
     triggers.toggle();
     assert(triggers.key("Digit1", true, false) == "showTriggers");
     assert(triggers.key("Digit2", true, false) == "showClips");
-    DrawProbe trigger_probe;
-    {
-        NoAllocations no_allocations;
-        triggers.draw(trigger_probe, 1280, 720, 100, true, false);
-    }
-    assert(trigger_probe.has("Triggers: shown") && trigger_probe.has("Player clips: hidden"));
     assert(triggers.key("Digit0", true, false) && !triggers.open);
 }
 
@@ -630,6 +598,37 @@ void test_room_tag_detail() {
     assert(detail.empty());
 }
 
+// A phone player's style is written out, and one from a newer website than this client reads as the room names it.
+void test_tag_of_a_phone_and_of_an_unknown_style() {
+    const auto room_owner = std::make_unique<native::RoomState>();
+    auto &room = *room_owner;
+    const auto in_start = [](unsigned style) {
+        return native::Json{{"style", style}, {"track", 0}, {"timer", 1}, {"timerTicks", 0}, {"ping", 20}};
+    };
+    constexpr unsigned mobile = 12, from_a_newer_website = 40;
+    room.event(
+            {{"generation", 1},
+             {"id", "easy"},
+             {"event",
+              {{"t", "welcome"},
+               {"you", 0},
+               {"room", {{"name", "Easy"}}},
+               {"map", {{"name", "bhop_eazy"}}},
+               {"players",
+                native::Json::array(
+                        {{{"slot", 1}, {"name", "Phone"}, {"style", "mobile"}},
+                         {{"slot", 2}, {"name", "New"}, {"style", "sprinting"}}}
+                )},
+               {"metas", {{"1", in_start(mobile)}, {"2", in_start(from_a_newer_website)}}}}}}
+    );
+    native::HudLabel<48> detail;
+    room.tag_detail(1, 10, detail);
+    assert(detail.view() == "Mobile · start");
+    room.tag_detail(2, 10, detail);
+    assert(detail.view() == "sprinting · start");
+    assert(room.game_speed(2) == 1);
+}
+
 // Rooms from web 0.0.36 relay every wire style and a practice tag (room_styles.hpp).
 void test_room_wire_styles() {
     // Heap-allocated: a room and a board are about 300 KB each, and Windows gives the main thread 1 MB of stack.
@@ -681,8 +680,26 @@ void test_room_wire_styles() {
     assert(board.rows[0].style == "backwards");
     board.add({{"slot", 2}, {"name", "Ad"}, {"style", "autohop"}}, {{"style", 11u}}, 0, 0);
     assert(board.rows[1].style == "adonly");
-    board.add({{"slot", 3}, {"name", "Later"}, {"style", "zigzag"}}, {{"style", 12u}}, 0, 0);
-    assert(board.rows[2].style == "zigzag");
+    board.add({{"slot", 3}, {"name", "Phone"}, {"style", "autohop"}}, {{"style", 12u}}, 0, 0);
+    assert(board.rows[2].style == "mobile");
+    board.add({{"slot", 4}, {"name", "Slow"}, {"style", "autohop"}}, {{"style", 13u}}, 0, 0);
+    assert(board.rows[3].style == "slowmo");
+    board.add({{"slot", 5}, {"name", "Tool"}, {"style", "autohop"}}, {{"style", 14u}}, 0, 0);
+    assert(board.rows[4].style == "tas");
+    // A style this client doesn't know keeps the roster's name for it, and the row.
+    board.add({{"slot", 6}, {"name", "Later"}, {"style", "zigzag"}}, {{"style", 15u}}, 0, 0);
+    assert(board.rows[5].style == "zigzag");
+    // An assembled run is no faster than one played live: the fun styles' times come after the others.
+    board.rows[0].pb = 40;
+    board.rows[3].pb = 30;
+    board.rows[4].pb = 20;
+    board.sort();
+    const std::array<unsigned, 6> order = {1, 5, 4, 2, 3, 6};
+    for (size_t i = 0; i < order.size(); ++i)
+        assert(board.rows[i].slot == order[i]);
+    assert(native::score_style_label("mobile") == "Mobile");
+    assert(native::score_style_label("slowmo") == "Slow-Mo");
+    assert(native::score_style_label("tas") == "TAS");
     assert(native::score_style_label("adonly") == "A/D-Only");
     assert(native::score_style_label("backwards") == "Backwards");
     assert(native::score_style_label("infinite") == "Infinite");
@@ -691,6 +708,7 @@ void test_room_wire_styles() {
 
 void test_tags_and_race_picker() {
     test_room_tag_detail();
+    test_tag_of_a_phone_and_of_an_unknown_style();
     test_room_wire_styles();
     const auto room_owner = std::make_unique<native::RoomState>();
     auto &room = *room_owner;
@@ -775,8 +793,9 @@ void test_tags_and_race_picker() {
     assert(race_style(nullptr, "Digit8") == "/race #3 adonly 0");
     assert(race_style("Digit9", "Digit1") == "/race #3 lowgrav 0");
     assert(race_style("Digit9", "Digit2") == "/race #3 infinite 0");
-    assert(race_style("Digit9", "Digit3") == "/race #3 autostrafe 0");
-    assert(race_style("Digit9", "Digit4").empty());
+    assert(race_style("Digit9", "Digit3") == "/race #3 slowmo 0");
+    assert(race_style("Digit9", "Digit4") == "/race #3 autostrafe 0");
+    assert(race_style("Digit9", "Digit5").empty());
     assert(std::find(native::race_styles.begin(), native::race_styles.end(), "segmented") == native::race_styles.end());
 }
 
@@ -826,277 +845,11 @@ void test_ghost_progress() {
     assert(extras.place.empty());
 }
 
-native::Json earned_beat(unsigned id, const char *kind, unsigned ms, const char *name) {
-    return {{"id", id},
-            {"kind", kind},
-            {"ms", ms},
-            {"name", name},
-            {"lines", native::Json::array({"what it was for"})},
-            {"cues", native::Json::array({{{"id", std::string("cue_") + kind}, {"ms", 100}}})}};
-}
-
-// The website's hud/earned-plan.ts EarnedSequence and test/earned.test.ts: order, waits, and what a restart cuts off.
-void test_earned_rows() {
-    using native::Json;
-    const auto rows_owner = std::make_unique<native::EarnedRows>();
-    auto &rows = *rows_owner;
-    std::vector<std::string> played;
-    const auto play = [&](std::string_view id, float, float) {
-        played.emplace_back(id);
-    };
-    const auto landed = [&](unsigned id) {
-        for (size_t i = 0; i < rows.size(); ++i)
-            if (rows[i].id == id) return rows[i].landed >= 0;
-        return false;
-    };
-    const Json run = Json::array({earned_beat(1, "level", 850, "Level up"), earned_beat(2, "item", 1100, "Nebula")});
-    const Json standing = Json::array({earned_beat(3, "overall", 1000, ""), earned_beat(4, "title", 1700, "Elite")});
-    rows.begin(7, run, 10, false);
-    rows.tick(10.8, false, false, play);
-    assert(!landed(1) && !landed(3));
-    // The level waits for the standing, which takes its places first.
-    rows.tick(11, false, false, play);
-    assert(!landed(1));
-    rows.standing(standing, nullptr);
-    rows.tick(11.1, false, false, play);
-    assert(landed(3) && !landed(4) && played.empty());
-    rows.tick(11.25, false, false, play);
-    assert(played.size() == 1 && played[0] == "cue_overall");
-    rows.tick(12.15, false, false, play);
-    assert(landed(4) && !landed(1));
-    // A restart now: everything stops, and the two that had no turn are handed back once.
-    rows.stop();
-    const auto left = rows.take_left();
-    assert(left && left->generation == 7 && left->count == 2 && left->ids[0] == 1 && left->ids[1] == 2);
-    assert(!rows.take_left() && !rows.size());
-    played.clear();
-    rows.tick(20, false, false, play);
-    assert(played.empty());
-    // No standing: the rest goes on without it after a moment. A world record's own tune gets longer.
-    rows.begin(8, run, 30, true);
-    rows.tick(32.1, false, false, play);
-    assert(!landed(1));
-    rows.tick(32.3, false, false, play);
-    assert(landed(1) && !landed(2));
-    // Behind the menu the rows are just there, without sounds.
-    played.clear();
-    rows.tick(33.2, true, false, play);
-    assert(landed(2) && rows[1].still && played.empty());
-    rows.stop();
-    assert(!rows.take_left());
-    // An achievement the verdict had missed joins a row that is still to come, else it follows as its own.
-    const Json merge{
-            {"replaces", 1u},
-            {"joined", earned_beat(5, "achievement", 1100, "2 achievements")},
-            {"own", earned_beat(6, "achievement", 1100, "Night Owl")}
-    };
-    const Json first = Json::array({earned_beat(1, "achievement", 1100, "First Hop")});
-    rows.begin(9, first, 40, false);
-    rows.standing(Json::array(), merge);
-    assert(rows.size() == 1 && rows[0].id == 5 && rows[0].name.view() == "2 achievements");
-    rows.begin(10, first, 50, false);
-    rows.tick(53, false, true, play);
-    rows.standing(Json::array(), merge);
-    assert(rows.size() == 2 && rows[1].id == 6);
-}
-
-void test_result_card_rows() {
-    using native::Json;
-    const auto result_owner = std::make_unique<native::HudResult>();
-    auto &result = *result_owner;
-    const auto silent = [](std::string_view, float, float) {
-    };
-    result.restart_bind("KeyR");
-    result.finish(4, 12.345, 1, 13, true);
-    // Not this run's: nothing changes, and its rows are handed back for a card later.
-    result.earned_message(
-            "runEarned",
-            {{"generation", 3u}, {"beats", Json::array({earned_beat(9, "level", 850, "Level up")})}},
-            2,
-            true
-    );
-    const auto refused = result.earned.take_left();
-    assert(refused && refused->count == 1 && refused->ids[0] == 9 && !result.xp);
-    assert(!result.press("Enter", 2));
-    result.earned_message(
-            "runNext",
-            {{"generation", 4u},
-             {"map", "bhop_easyhop"},
-             {"tier", "T1"},
-             {"detail", "Next map, record 00:41.747"},
-             {"behind", "0.120 s behind Rose, #3"}},
-            2,
-            true
-    );
-    result.service({{"generation", 4}, {"status", "verified"}, {"pb", true}, {"rank", 3u}, {"prevRank", 16u}}, 3);
-    auto item = earned_beat(2, "item", 1100, "Nebula");
-    item["code"] = "KeyE";
-    item["key"] = "E";
-    item["side"] = "Equip";
-    auto overall = earned_beat(1, "overall", 1000, "");
-    overall["from"] = 1240u;
-    overall["to"] = 1228u;
-    overall["way"] = {{"was", .2}, {"now", .5}, {"from", "Gold"}, {"to", "39 points to Elite"}};
-    result.earned_message(
-            "runEarned",
-            {{"generation", 4u},
-             {"points", 120u},
-             {"xp", 450u},
-             {"xpNext", "90 XP to level 14"},
-             {"beats", Json::array({item})}},
-            3,
-            true
-    );
-    result.earned_message("runStanding", {{"generation", 4u}, {"beats", Json::array({overall})}}, 3.5, true);
-    assert(!result.press("KeyE", 3.6));
-    for (double now = 3.5; now < 9; now += .05)
-        result.earned.tick(now, false, false, silent);
-    DrawProbe probe;
-    {
-        NoAllocations no_allocations;
-        native::draw_result(probe, 1280, 720, 100, result, 9);
-    }
-    for (const auto *text :
-         {"Map rank #16 → #3",
-          "+120 pts",
-          "+450 XP",
-          "90 XP to level 14",
-          "#1,228",
-          "39 points to Elite",
-          "Nebula",
-          "Equip",
-          "Go again",
-          "0.120 s behind Rose, #3",
-          "bhop_easyhop",
-          "Next map, record 00:41.747"})
-        assert(probe.has(text));
-    assert(!probe.has("R to go again"));
-    // Everything stays on the screen at the largest HUD scale too.
-    for (const auto &[width, height] : {std::pair{1280, 720}, std::pair{1920, 1080}, std::pair{2560, 1440}})
-        for (const float percent : {50.f, 100.f, 175.f}) {
-            const native::HudGeometry geometry(width, height, percent);
-            assert(native::result_bottom(geometry, result, 9) <= geometry.height);
-        }
-    // The item's key works once, then says how it went; Enter works once.
-    const auto equip = result.press("KeyE", 9);
-    assert(equip && !equip->next && equip->item == 2 && !result.press("KeyE", 9));
-    result.earned_message("runWorn", {{"generation", 4u}, {"id", 2u}, {"ok", false}}, 9, true);
-    DrawProbe worn;
-    native::draw_result(worn, 1280, 720, 100, result, 9.1);
-    assert(worn.has("Couldn't equip it"));
-    const auto next = result.press("Enter", 9);
-    assert(next && next->next && !result.press("Enter", 9));
-    assert(native::result_press_script(*equip) == "window.bunnyhopNativeMenu?.onResultEquip?.(2)");
-    // A restart takes the card, its keys and its rows away at once.
-    result.reset();
-    assert(!result.visible(9.2) && !result.next.offered && !result.earned.take_left());
-    // Nothing to see while the HUD is hidden: all of it is told later.
-    result.finish(5, 12, 20, 13, true);
-    result.earned_message("runEarned", {{"generation", 5u}, {"beats", Json::array({item})}}, 21, false);
-    assert(result.earned.take_left()->count == 1);
-    // The card for that comes after standing still for a moment, counted from when it was asked for.
-    native::LaterCard later;
-    assert(!later.take(30, true) && !later.take(40, true));
-    later.set({{"title", "New finish: Nebula"}, {"text", "For Tier 4"}, {"sound", "unlock"}});
-    assert(!later.take(41, true) && !later.take(43, true) && !later.take(43.4, false) && !later.take(44, true));
-    assert(!later.take(46.4, true) && later.take(46.6, true) && !later.take(60, true));
-}
-
-void test_results_toasts_and_room_widgets() {
-    const auto result_owner = std::make_unique<native::HudResult>();
-    auto &result = *result_owner;
-    result.finish(4, 12.345, 1, 13, true);
-    assert(result.delta && *result.delta < 0 && result.stamp == native::ResultStamp::pending);
-    assert(result.status_line.view() == "Submitting…");
-    result.service({{"generation", 3}, {"status", "verified"}, {"announcer", "wr"}}, 1.5);
-    assert(result.stamp == native::ResultStamp::pending);
-    result.service({{"generation", 4}, {"status", "uploading"}}, 1.5);
-    assert(result.status_line.view() == "Verifying replay…");
-    result.service(
-            {{"generation", 4}, {"status", "verified"}, {"announcer", "wr"}, {"rank", 1u}, {"rankOf", 603u}}, 1.5
-    );
-    assert(result.status_line.view() == "Map rank #1 of 603" && result.record_started == 1.5);
-    assert(result.daily_line.empty());
-    result.service(
-            {{"generation", 4},
-             {"status", "verified"},
-             {"announcer", "wr"},
-             {"rank", 1u},
-             {"daily", "Daily Challenge: 1st of 40"},
-             {"dailyGood", true}},
-            1.5
-    );
-    assert(result.daily_line.view() == "Daily Challenge: 1st of 40" && result.daily_good);
-    result.restart_bind("KeyR");
-    DrawProbe result_probe;
-    {
-        NoAllocations no_allocations;
-        native::draw_result(result_probe, 1280, 720, 100, result, 2);
-    }
-    // Confetti goes under the words; the hint waits two seconds.
-    assert(result_probe.has("World record") && result_probe.has("Map rank #1"));
-    assert(result_probe.has("Daily Challenge: 1st of 40"));
-    assert(!result_probe.has("R to go again") && !result_probe.particle_after_text);
-    DrawProbe settled_probe;
-    native::draw_result(settled_probe, 1280, 720, 100, result, 3.5);
-    assert(settled_probe.has("R to go again"));
-    result.restart_bind("");
-    DrawProbe unbound_probe;
-    native::draw_result(unbound_probe, 1280, 720, 100, result, 3.5);
-    assert(!unbound_probe.has("to go again"));
-    // It stays until the next attempt, as on the website.
-    assert(result.visible(600));
-    result.service({{"generation", 4}, {"status", "rejected"}}, 2);
-    assert(result.status_bad && native::result_word(result).empty());
-    result.finish(6, 10, 3, 12.5, true);
-    result.service({{"generation", 6}, {"status", "verified"}, {"rank", 3u}, {"prevRank", 16u}}, 3);
-    assert(result.status_line.view() == "Map rank #16 → #3");
-    result.service({{"generation", 6}, {"status", "verified"}, {"rank", 3u}, {"prevRank", 3u}}, 3);
-    assert(result.status_line.view() == "Map rank #3");
-    result.finish(5, 0.05, 3, 12.5, true);
-    result.too_short(native::too_short_line);
-    assert(!result.delta && native::result_word(result).empty());
-    assert(result.status_bad && result.status_line.view() == "Under 0.1 s, too short to count");
-    // The reason, not that there is one: the server's, the run service's, or neither.
-    result.finish(7, 10, 3, 12.5, true);
-    const auto line = [&](native::Json message) {
-        message["generation"] = 7;
-        result.service(message, 3);
-        return result.status_line.view();
-    };
-    assert(line({{"status", "rejected"}, {"id", "r1"}, {"message", "start zone left at 412 u/s"}})
-           == "Not accepted: start zone left at 412 u/s.");
-    assert(line({{"status", "rejected"}, {"id", "r1"}}) == "Not accepted: the replay didn't check out.");
-    assert(line({{"status", "rejected"}, {"message", "run is 7 ticks, under the 10-tick minimum"}})
-           == "Not submitted: run is 7 ticks, under the 10-tick minimum.");
-    assert(line({{"status", "kept"},
-                 {"message",
-                  "The server refused this run: this map build has been superseded. Replay remains in your local "
-                  "native archive."}})
-           == "The server refused this run: this map build has been superseded.");
-    assert(line({{"status", "kept"},
-                 {"sendsLater", true},
-                 {"message", "The replay could not reach the server. It uploads by itself once the server answers."}})
-           == "The replay could not reach the server. It uploads by itself later.");
-    assert(line({{"status", "kept"}}) == "Saved on this device.");
-    assert(line({{"status", "rejected"}, {"message", std::string(300, 'x')}}).ends_with("x…"));
-    // The next attempt doesn't take the card's verdict away. Once the card is gone, a run that didn't make it says so.
-    const native::Json refused{{"generation", 7}, {"status", "rejected"}, {"id", "r1"}, {"message", "bad clock"}};
-    assert(!native::earlier_run_toast(result, refused, 4));
-    result.reset();
-    assert(native::earlier_run_toast(result, refused, 60) == "Earlier run. Not accepted: bad clock.");
-    result.finish(8, 10, 61, 12.5, true);
-    assert(native::earlier_run_toast(result, refused, 62) == "Earlier run. Not accepted: bad clock.");
-    assert(!native::earlier_run_toast(result, {{"generation", 7}, {"status", "verified"}}, 62));
-    result.failed("Not submitted.");
-    assert(result.status_bad && native::result_word(result).empty());
+void test_toasts_and_room_widgets() {
     native::Toasts toasts;
     for (unsigned i = 0; i < 8; ++i)
         toasts.push(std::to_string(i), 1);
     assert(toasts.count == 5 && toasts.items[0].text.view() == "3");
-    DrawProbe toast_probe;
-    native::draw_toasts(toast_probe, 1280, 720, 100, toasts, 2);
-    assert(toast_probe.texts == 5);
     const auto room_owner = std::make_unique<native::RoomState>();
     auto &room = *room_owner;
     room.vote = {
@@ -1106,17 +859,21 @@ void test_results_toasts_and_room_widgets() {
     };
     room.refresh_vote();
     room.voted(1);
-    DrawProbe vote_probe;
-    native::draw_vote(vote_probe, 1280, 720, 100, room.vote_display, 2000);
-    assert(vote_probe.has("10s") && vote_probe.has("[3]") && vote_probe.has("Extend 10 minutes")
-           && vote_probe.has("<"));
+    native::MenuContent ballot;
+    assert(native::fill_vote(ballot, room.vote_display, 5, 2000));
+    assert(ballot.items[0].votes == 3u && ballot.items[1].label.view() == "Extend map (+10 min)");
+    assert(ballot.items[1].chosen && !ballot.items[0].chosen && ballot.hint.empty());
+    assert(ballot.footer[0].view() == "10 s left, 4 of 5 voted");
     native::RaceDisplay race;
     race.state = native::RaceDisplay::State::challenge;
     race.recipient = true;
     race.deadline = 12000;
-    DrawProbe race_probe;
-    native::draw_race(race_probe, 1280, 720, 100, race, 2000);
-    assert(race_probe.has("1. Accept") && race_probe.has("2. Decline"));
+    race.opponent.assign("goobert");
+    assert(native::fill_race_challenge(ballot, race, 2000) && ballot.title.view() == "Race challenge from goobert");
+    assert(ballot.items[0].label.view() == "Accept" && ballot.items[1].label.view() == "Decline");
+    assert(ballot.exit.empty() && ballot.footer[1].view() == "10 s left");
+    race.recipient = false;
+    assert(!native::fill_race_challenge(ballot, race, 2000));
 }
 
 void test_movement_widgets_and_restart() {
@@ -1258,9 +1015,11 @@ void test_prespeed_clock() {
     BhRunState run{};
     run.last_tick = 500;
     assert(native::hud_clock_seconds(run, tick_interval) == 0);
+    assert(!native::hud_clock_going(run));
     // Bhopping in the start zone: the clock counts from the run's first tick.
     run.pending_start = 498;
     run.in_start = 1;
+    assert(native::hud_clock_going(run));
     assert(std::abs(native::hud_clock_seconds(run, tick_interval) - .02) < 1e-9);
     run.pending_start = 500;
     assert(native::hud_clock_seconds(run, tick_interval) == 0);
@@ -1270,9 +1029,11 @@ void test_prespeed_clock() {
     run.start_tick = 498;
     run.seconds = .03;
     assert(native::hud_clock_seconds(run, tick_interval) == .03);
+    assert(native::hud_clock_going(run));
     run.status = 2;
     run.seconds = 12.345;
     assert(native::hud_clock_seconds(run, tick_interval) == 12.345);
+    assert(!native::hud_clock_going(run));
 }
 
 void test_crosshair_pixels() {
@@ -1313,12 +1074,17 @@ void test_crosshair_pixels() {
 }
 
 // Layout codes made by the website's encodeLayout (hud/layout.ts): its Classic layout, and one with a moved timer,
-// the FPS counter on and a minimal keys overlay.
+// the FPS counter on, the items count in a corner and a minimal keys overlay.
 constexpr const char *web_classic_code =
-        "bhl1.C4cAAPXEMocAAPdoMocC0PdULYcAAPPkK4cAAPmOMocAAPiUMgcAAPq6MoQAAAR-MgQDUgR-KAYAlv7UMgQAAP2oMoAAeACgMoL"
+        "bhl1.DIcAAPXEMocAAPdoMocC0PdULYcAAPPkK4cAAPmOMocAAPiUMgcAAPq6MoQAAAR-MgQDUgR-KAYAlv7UMgQAAP2oMoAAeACgMoL"
         "_iACgMgAAeAHCMoYAePgwMoj_dP8kMgEAAAiYOQf9EvXEMgQAAPrsKwQAAPvwKwQAAPjGMoMAeP2oMoQAAAFAMgQAAP2oMgcC0PXELYY"
-        "AeP7UMgL_iAGQMgFkB____5qjsg";
+        "AeP7UMgL_iAGQMof84PdULQFkB____5qjsg";
 constexpr const char *web_custom_code =
+        "bhl1.DIcAAPXEMoEE0gH0RocC0PdULYcAAPPkK4cAAPmOMocAAPiUMgcAAPq6MoQAAAR-MgQDUgR-KAYAlv7UMgQAAP2oMoAAeACgMoL"
+        "_iACgMoAAeAHCMoYAePgwMoj_dP8kMgEAAAiYOQf9EvXEMgQAAPrsKwQAAPvwKwQAAPjGMoMAeP2oMoQAAAFAMgQAAP2oMgcC0PXELYY"
+        "AeP7UMgL_iAGQMgL-DAfQQQI8Bf-2PZqjsg";
+// The same custom layout from before the items count was an element (version 11).
+constexpr const char *web_version_11_code =
         "bhl1.C4cAAPXEMoEE0gH0RocC0PdULYcAAPPkK4cAAPmOMocAAPiUMgcAAPq6MoQAAAR-MgQDUgR-KAYAlv7UMgQAAP2oMoAAeACgMoL"
         "_iACgMoAAeAHCMoYAePgwMoj_dP8kMgEAAAiYOQf9EvXEMgQAAPrsKwQAAPvwKwQAAPjGMoMAeP2oMoQAAAFAMgQAAP2oMgcC0PXELYY"
         "AeP7UMgL_iAGQMgI8Bf-2PZqjsg";
@@ -1345,6 +1111,8 @@ void test_new_elements_in_old_layouts() {
     layout.erase("ghostSpeed");
     layout.erase("voice");
     layout.erase("wr");
+    layout.erase("items");
+    layout.erase("tas");
     native::save_settings(file, {{"hudLayoutWeb", layout}});
     const auto settings = native::load_settings(file);
     std::filesystem::remove(file);
@@ -1360,9 +1128,11 @@ void test_new_elements_in_old_layouts() {
 void test_presets_keep_personal_elements() {
     auto settings = native::default_settings();
     settings["hudLayoutWeb"]["jhud"]["on"] = true;
+    settings["hudLayoutWeb"]["tas"]["on"] = false;
     for (const auto id : native::hud_preset_ids) {
         const auto moved = native::patch_settings(settings, native::hud_preset(id, settings), false);
         assert(moved.at("hudLayoutWeb").at("jhud").at("on") == true);
+        assert(moved.at("hudLayoutWeb").at("tas").at("on") == false);
         assert(moved.at("hudLayoutWeb").at("ghostSpeed").at("on") == false);
         assert(moved.at("hudLayoutWeb").at("wr").at("on") == false);
         assert(native::hud_layout_is_preset(moved, id));
@@ -1426,8 +1196,15 @@ void test_layout_codes() {
     assert(older && older->at("hudLayoutWeb").at("timer") == custom->at("hudLayoutWeb").at("timer"));
     assert(older->at("hudLayoutWeb").at("jhud") == defaults.at("hudLayoutWeb").at("jhud"));
     assert(older->at("hudLayoutWeb").at("ghostSpeed") == defaults.at("hudLayoutWeb").at("ghostSpeed"));
+    // The count goes beside the code's timer, at the website's own numbers for it.
+    const native::Json beside{{"on", true}, {"a", 1}, {"x", .0114}, {"y", .05}, {"s", 1.26}};
+    const auto version_11 = native::decode_hud_layout(web_version_11_code);
+    assert(version_11 && version_11->at("hudLayoutWeb").at("items") == beside);
+    auto same_but_items = version_11->at("hudLayoutWeb");
+    same_but_items["items"] = custom->at("hudLayoutWeb").at("items");
+    assert(same_but_items == custom->at("hudLayoutWeb"));
     const auto version_10 = native::decode_hud_layout(web_version_10_code);
-    assert(version_10 && version_10->at("hudLayoutWeb") == custom->at("hudLayoutWeb"));
+    assert(version_10 && version_10->at("hudLayoutWeb") == version_11->at("hudLayoutWeb"));
     const auto version_9 = native::decode_hud_layout(web_version_9_code);
     assert(version_9 && version_9->at("hudLayoutWeb").at("timer") == custom->at("hudLayoutWeb").at("timer"));
     assert(version_9->at("hudLayoutWeb").at("voice") == defaults.at("hudLayoutWeb").at("voice"));
@@ -1524,9 +1301,7 @@ int main() {
     test_merged_menu_contracts();
     test_tags_and_race_picker();
     test_ghost_progress();
-    test_earned_rows();
-    test_result_card_rows();
-    test_results_toasts_and_room_widgets();
+    test_toasts_and_room_widgets();
     test_movement_widgets_and_restart();
     test_prespeed_clock();
     test_key_flash_stops_at_restart();

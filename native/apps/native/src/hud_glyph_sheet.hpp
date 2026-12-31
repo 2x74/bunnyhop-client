@@ -1,9 +1,10 @@
 #pragma once
-// Peak marks (the hardest tier a player has cleared: T7 to T10) and the pride flags a player can pick instead of
-// a country. Both are drawn from the vendored website's SVGs at build time (export-presentation.ts writes
-// hud-glyphs.json). This list fixes each one's cell in the HUD glyph atlas, after the marks and the country flags, so
-// a roster entry or chat line resolves its mark or flag once, when it is read. Ids the list doesn't have draw nothing.
-// ui/host-tables.test.ts checks the list against creators.ts PEAK_TIERS and countries.ts PRIDE_FLAGS.
+// Peak marks (the hardest tier a player has cleared: T7 to T10), the pride flags a player can pick instead of a
+// country, and the things some maps have to collect (hud_items.hpp). All are drawn from the vendored website's SVGs at
+// build time (export-presentation.ts writes hud-glyphs.json). This list fixes each one's cell in the HUD glyph atlas,
+// after the marks and the country flags, so a roster entry or chat line resolves its mark or flag once, when it is read.
+// Ids the list doesn't have draw nothing. ui/host-tables.test.ts checks the list against creators.ts PEAK_TIERS,
+// countries.ts PRIDE_FLAGS and hud/items.ts.
 #include "base64.hpp"
 #include <nlohmann/json.hpp>
 #include <array>
@@ -18,13 +19,18 @@
 
 namespace native {
 
-inline constexpr std::array<std::string_view, 6> sheet_glyph_ids = {
+inline constexpr std::array<std::string_view, 11> sheet_glyph_ids = {
         "peak-7",
         "peak-8",
         "peak-9",
         "peak-10",
         "PRIDE-RAINBOW",
         "PRIDE-TRANS",
+        "item-light",
+        "item-coin",
+        "item-key",
+        "item-bottle",
+        "item-ingredient",
 };
 
 // After the fifteen marks and the 26 × 26 regional-indicator flags (hud_theme.hpp).
@@ -33,7 +39,7 @@ inline constexpr unsigned sheet_glyph_cell = 32;
 inline constexpr size_t sheet_glyph_bytes = sheet_glyph_cell * sheet_glyph_cell * 4;
 inline constexpr std::string_view pride_flag_prefix = "PRIDE-";
 
-// The atlas cell of a peak mark or pride flag, or 0.
+// The atlas cell of a glyph in the list, or 0.
 constexpr unsigned sheet_glyph(std::string_view id) {
     for (size_t i = 0; i < sheet_glyph_ids.size(); ++i)
         if (sheet_glyph_ids[i] == id) return sheet_glyph_first + unsigned(i);
@@ -80,7 +86,7 @@ inline std::vector<SheetGlyph> read_glyph_sheet(const nlohmann::json &sheet) {
     return glyphs;
 }
 
-// The build's sheet, or no glyphs when it is missing or unreadable (peak marks and pride flags then draw nothing).
+// The build's sheet, or no glyphs when it is missing or unreadable (all of them then draw nothing).
 inline std::vector<SheetGlyph> load_glyph_sheet(const std::filesystem::path &file) {
     constexpr uintmax_t sheet_max_bytes = 1024 * 1024;
     std::error_code error;

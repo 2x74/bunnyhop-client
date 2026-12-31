@@ -23,6 +23,7 @@ import { BunnyModel } from "./bunny/model";
 import { getGhostCosmetics, getHeldLoadout, getOutfit, onGhostCosmetics, onHeldLoadout, onOutfit } from "./cosmetics";
 import { HOP_TRAIL_DEFAULT, type CosmeticLoadout } from "../loadout";
 import { cosmetic } from "../progression";
+import { lightModels } from "../graphics/light-models";
 import { hopFxOf } from "./hop-fx";
 import { HopEmitter } from "./hop-layer";
 import { followLoadout, knifeOf } from "../viewmodel/equip";
@@ -31,6 +32,7 @@ import type { KnifeDef } from "../viewmodel/knives/types";
 import { hasAnimRig, loadAnimRig, readyAnimRig } from "./studio/loader";
 import { onPlayerContent } from "../content/player";
 import { prefs } from "../ui/settings";
+import { ghostPose } from "./tick-stepper";
 import type { PlayerPose } from "./pose";
 
 export type PlayerStyle = "ghost" | "solid";
@@ -100,6 +102,8 @@ export interface PlayerModelImpl {
   snap(): void;
   update(dt: number): void;
   dispose(): void;
+  /** Seen from far off: leave out what would be a pixel wide. */
+  setAway?(on: boolean): void;
 }
 
 export class PlayerModel {
@@ -246,6 +250,11 @@ export class PlayerModel {
     this.impl.setGunSilencer(on);
   }
 
+  /** Seen from far off (net/players.ts): what would be a pixel wide on them is left out. */
+  setAway(on: boolean): void {
+    this.impl.setAway?.(on);
+  }
+
   /** The ground under the bunny's feet (Source z at x, y; null = none near) for planting on slopes; null: flat. */
   setGroundProbe(p: ((x: number, y: number, z: number) => number | null) | null): void {
     this.impl.setGroundProbe(p);
@@ -336,7 +345,7 @@ export class PlayerModel {
    */
   preroll(poseAgo: (secondsAgo: number) => PlayerPose | null, seconds = 0.6): void {
     this.impl.snap();
-    const step = 1 / 60;
+    const step = ghostPose.ticks > 1 ? 1 / 30 : 1 / 60; // (a phone's ghosts: every one of them does this as it appears)
     let first = true;
     for (let u = seconds; u > step * 0.5; u -= step) {
       const p = poseAgo(u);
@@ -357,6 +366,12 @@ export class PlayerModel {
     this.hop?.show(this.impl.clock - (1 - a) * this.lastDt);
   }
 
+  /** After present(): the feet exactly here (BunnyModel.standAt). */
+  standAt(p: ArrayLike<number>): void {
+    this.impl.standAt(p);
+    this.place();
+  }
+
   update(dt: number): void {
     if (!this.updated) {
       this.updated = true;
@@ -366,7 +381,7 @@ export class PlayerModel {
     this.place();
     const hop = this.hop, pose = this.lastPose;
     this.lastDt = dt;
-    if (hop?.on && pose) {
+    if (hop?.on && pose && !lightModels.on) {
       const impl = this.impl;
       hop.alpha = impl.currentStyle === "ghost" ? (this.opacity ?? 1) : 1;
       hop.update(impl, pose, this.root, impl.jumpedLast && (this.o.hops === "own" || prefs.get().showHopFx));

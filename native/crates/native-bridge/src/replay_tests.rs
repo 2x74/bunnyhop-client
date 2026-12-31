@@ -621,6 +621,40 @@ unsafe fn replay_info(c: *mut BhContext) -> serde_json::Value {
     }
 }
 
+/// A style from a newer website: its replay is refused in words, and what is on screen plays on.
+#[test]
+fn a_replay_in_an_unknown_style_is_refused_and_leaves_the_game_as_it_was() {
+    const TICKS: u64 = 100;
+    const KNOWN: &[u8] = b"\x07autohop";
+    const UNKNOWN: &[u8] = b"\x07sprints";
+    let fixture = Fixture::new();
+    let map = fixture.file("ground.bsp", &ground_bsp(&[]));
+    unsafe {
+        let known = moving_replay(&fixture, &map, TICKS);
+        let mut raw = Vec::new();
+        let packed = std::fs::read(known.to_str().unwrap()).unwrap();
+        std::io::Read::read_to_end(&mut flate2::read::GzDecoder::new(packed.as_slice()), &mut raw).unwrap();
+        let at = raw.windows(KNOWN.len()).position(|bytes| bytes == KNOWN).expect("the header names the style");
+        raw[at..at + UNKNOWN.len()].copy_from_slice(UNKNOWN);
+        let unknown = fixture.file("newer.bhr", &raw);
+
+        let c = bh_create();
+        assert_eq!(bh_load_map(c, map.as_ptr(), ptr::null()), 1);
+        assert_eq!(bh_replay_load(c, known.as_ptr()), 1);
+        let mut snapshot = BhSnapshot::default();
+        assert_eq!(bh_replay_seek(c, 50, &mut snapshot), 1);
+        let before = snapshot_bytes(c);
+        let mut bytes = 0;
+        assert!(bh_replay_header(c, unknown.as_ptr(), &mut bytes).is_null());
+        assert!(last_error(c).contains("needs a newer version of the game"), "{}", last_error(c));
+        assert_eq!(bh_replay_load_watch(c, unknown.as_ptr()), 0);
+        assert_eq!(bh_ghost_load(c, unknown.as_ptr()), 0);
+        assert!(snapshot_bytes(c) == before, "the replay on screen stays where it was");
+        assert_eq!(bh_replay_step(c, &mut snapshot), 1);
+        bh_destroy(c);
+    }
+}
+
 /// Every edit of a map changed its digest and refused all older ghosts and replays on native. The viewer and ghosts
 /// now re-simulate them on the current build, as the website does: an edit that leaves the world alone (here a file
 /// added to the pak) plays exactly as before.

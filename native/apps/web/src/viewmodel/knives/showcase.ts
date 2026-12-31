@@ -9,14 +9,17 @@
 //   s.root.quaternion = ...   // knife-local (x through the blade, y across, z toward the tip) -> world; centred at 0
 
 import * as THREE from "three";
-import { Builder } from "../../player/bunny/builder";
 import { colourway, paletteOf } from "../../player/bunny/palettes";
 import { playerUniforms, solidMaterial, type PlayerUniforms } from "../../player/materials";
 import { concat, invert34 } from "../../player/bunny/rig";
-import { lookOf, setFinishShape, setFinishUniforms, setHiltUniforms, type FinishSpec } from "../finishes/shader";
+import { FINISH_CODE, lookOf, realBlocks, setFinishShape, setFinishUniforms, setHiltUniforms, type FinishSpec } from "../finishes/shader";
+import { BlockShell, knifeBlocks, noBlocks } from "../chase/blocks";
+import { ensureBladeEdges } from "../chase/edges";
+import { isReady, prepare } from "../chase/prepared";
+import { skinnedLines, WireShell, wireNeeds } from "../chase/wire";
 import type { HiltSkin } from "../../loadout";
 import { vmRig } from "../rig";
-import { KnifeCtx } from "./ctx";
+import { knifeAloneGeometry } from "../mesh";
 import { warmPrograms } from "../../graphics/warm-programs";
 import { KnifeHold } from "./hold";
 import type { KnifeDef } from "./types";
@@ -40,12 +43,7 @@ const built = new Map<string, Built>();
 function build(k: KnifeDef): Built {
   let b = built.get(k.id);
   if (b) return b;
-  const r = vmRig();
-  const kb = r.bone("Knife_Handle");
-  const bld = new Builder();
-  const ctx = new KnifeCtx(bld, "fp", (p) => [p[0], p[1], p[2]], (bone) => [[bone ? r.bone(bone) : kb, 1]]);
-  k.build(ctx);
-  const geo = bld.geometry();
+  const geo = knifeAloneGeometry(k);
   geo.computeBoundingBox();
   const box = geo.boundingBox!;
   const center = box.getCenter(new THREE.Vector3());
@@ -92,6 +90,9 @@ export class KnifeShowcase {
   private cur: Built | null = null;
   /** A living hilt's pieces (hilts/live), in the knife's frame like the knife; still unless tick() runs. */
   private live: LiveHilt;
+  /** What a chase design adds to the knife (viewmodel/chase/), as in first person. */
+  private wire: WireShell;
+  private blocks: BlockShell;
   private liveId: string | undefined;
   private liveT = 0;
 
@@ -110,6 +111,8 @@ export class KnifeShowcase {
     this.mesh.bind(sk, new THREE.Matrix4());
     this.mesh.frustumCulled = false;
     this.root.add(this.mesh);
+    this.wire = new WireShell(this.mesh, this.skeleton, "knife");
+    this.blocks = new BlockShell(this.mesh, this.skeleton, this.uniforms, "knife alone");
     this.live = new LiveHilt(this.mesh, this.skeleton, this.uniforms, true);
     // Knife-local skinning: bone j's knife-local bind BL_j = inv(bind_Knife_Handle) * bind_j.
     const kb = r.bone("Knife_Handle");
@@ -127,9 +130,28 @@ export class KnifeShowcase {
   private material(code: number, hilt = false): THREE.ShaderMaterial {
     const key = `${code}|${hilt ? 1 : 0}`;
     let m = this.mats.get(key);
-    if (!m) this.mats.set(key, (m = solidMaterial(this.uniforms, { finish: code, glove: false, detail: true, ...(hilt ? { hilt: true } : {}) })));
+    if (!m) this.mats.set(key, (m = solidMaterial(this.uniforms, { finish: code, glove: false, detail: true, ...(hilt ? { hilt: true } : {}), ...(code === FINISH_CODE.relief && realBlocks() ? { blocks: true } : {}) })));
     return m;
   }
+
+  /** The knife as its finish draws it, and what is still being made for it (chase/prepared.ts; until then without). */
+  private dress(): void {
+    this.waiting = null;
+    if (!this.cur) return;
+    const g = this.cur.geo, c = this.code, on = { item: c === FINISH_CODE.wire, handle: c === FINISH_CODE.wire && !this.hilt }, boxes = c === FINISH_CODE.relief && realBlocks();
+    const wait = prepare(g, [...(c === FINISH_CODE.rgb ? ["edges" as const] : []), ...wireNeeds(on), ...(boxes ? ["blocks" as const] : [])]);
+    if (wait) {
+      const now = (this.waiting = wait.then(() => {
+        if (this.waiting === now) this.dress();
+      }));
+    }
+    if (c === FINISH_CODE.rgb && isReady(g, "edges")) ensureBladeEdges(g);
+    this.mesh.geometry = this.wire.dress(g, on);
+    this.blocks.dress(!boxes ? null : isReady(g, "blocks") ? knifeBlocks(g, true) : noBlocks());
+    this.mesh.material = this.material(c, this.hilt);
+  }
+  /** Resolves once the knife shown has all its finish draws; null when it has. */
+  waiting: Promise<void> | null = null;
 
   /** The bounding sphere radius of the knife shown (about its centre). */
   get radius(): number {
@@ -177,7 +199,7 @@ export class KnifeShowcase {
     this.knife = k;
     setFinishShape(this.uniforms, k.cosmeticId);
     this.cur = build(k);
-    this.mesh.geometry = this.cur.geo;
+    this.dress();
     this.mesh.position.copy(this.cur.center).multiplyScalar(-1);
     this.hold = new KnifeHold(k, vmRig());
     this.pose();
@@ -196,14 +218,14 @@ export class KnifeShowcase {
     const s = spec && spec.kind !== "none" ? spec : null;
     setFinishUniforms(this.uniforms, s);
     this.code = lookOf(s, null).finish;
-    this.mesh.material = this.material(this.code, this.hilt);
+    this.dress();
   }
 
   /** A hilt skin on whatever knife is shown (loadout.ts hiltSkin; null = the knife's own hilt). */
   setHilt(skin: HiltSkin | null): void {
     setHiltUniforms(this.uniforms, skin);
     this.hilt = !!skin;
-    this.mesh.material = this.material(this.code, this.hilt);
+    this.dress();
     this.liveId = liveIdOfSkin(skin);
     if (this.knife) this.live.set(this.liveId, this.knife);
   }
@@ -224,6 +246,9 @@ export class KnifeShowcase {
       m.bind(this.skeleton, new THREE.Matrix4());
       m.frustumCulled = false;
       scene.add(m);
+      // (Wireframe's and Cubes' own programs: one line and one block of no size.)
+      if (c === FINISH_CODE.wire) m.add(skinnedLines(this.skeleton));
+      if (c === FINISH_CODE.relief) new BlockShell(m, this.skeleton, this.uniforms, "knife alone").dress(noBlocks());
       try {
         await warmPrograms(renderer, scene, camera, scene);
       } finally {
@@ -262,6 +287,8 @@ export class KnifeShowcase {
   }
 
   dispose(): void {
+    this.waiting = null;
+    this.blocks.dispose();
     this.live.dispose();
     for (const m of this.mats.values()) m.dispose();
     this.mats.clear();

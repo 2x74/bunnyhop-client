@@ -1,4 +1,5 @@
 import { GIFTER_SVG } from "./creators";
+import { MEDAL_IDS, medalGlyph } from "./medals";
 import { TIERS, tierLabel } from "./tiers";
 const P = (d: string) => `<path d="${d}" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>`;
 export const textGlyph = (s: string, size = 9) => `<text x="12" y="15.5" text-anchor="middle" font-size="${size}" font-weight="800" fill="currentColor" font-family="ui-sans-serif, system-ui, sans-serif">${s}</text>`;
@@ -68,6 +69,8 @@ export const GLYPHS: Record<string, string> = {
   g_podium: P("M3 20.5h18M4 20.5v-5h5.3v5M9.3 20.5V10h5.4v10.5M14.7 20.5v-7.5H20v7.5") + `<text x="12" y="8.6" text-anchor="middle" font-size="6.5" font-weight="800" fill="currentColor" font-family="ui-sans-serif, system-ui, sans-serif">1</text>`,
   g_weekly: P("M4 6h16v14.5H4zM8 3.5v4.5M16 3.5v4.5") + `<text x="12" y="18.2" text-anchor="middle" font-size="9.5" font-weight="800" fill="currentColor" font-family="ui-sans-serif, system-ui, sans-serif">1</text>`,
   // v0.1.0 (achievement-set.ts): round again, a speed dial, a road, a calendar, an eye, the same thing twice.
+  // A phone held sideways, the stick and a finger on it.
+  phone: P("M4.5 6.5h15a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2h-15a2 2 0 0 1-2-2v-7a2 2 0 0 1 2-2z") + `<circle cx="7.6" cy="12" r="1.9" fill="currentColor"/><circle cx="16.8" cy="12" r="1.9" fill="currentColor"/>`,
   again: P("M19.5 12a7.5 7.5 0 1 1-2.4-5.5M19.5 3.5v4h-4"),
   speed: P("M4.2 17.5a8.5 8.5 0 1 1 15.6 0M12 14.5l4-5.5") + `<circle cx="12" cy="14.8" r="1.7" fill="currentColor"/>`,
   road: P("M8.5 3.5 4 20.5M15.5 3.5 20 20.5M12 4.5v2.5M12 10.5v3M12 17v3.5"),
@@ -78,4 +81,5 @@ export const GLYPHS: Record<string, string> = {
   g_hourglass: P("M7 3.5h10M7 20.5h10M8 3.5c0 5 8 5.5 8 8.5s-8 3.5-8 8.5M16 3.5c0 5-8 5.5-8 8.5s8 3.5 8 8.5"),
 };
 for (const t of TIERS) GLYPHS[`t${t}`] = textGlyph(tierLabel(t), t >= 10 ? 8 : 10);
-
+// Medal goals (medal-goals.ts): the medal itself, in its own colours.
+for (const m of MEDAL_IDS) GLYPHS[`carrot_${m}`] = medalGlyph(m);

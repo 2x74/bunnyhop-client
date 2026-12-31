@@ -5,11 +5,12 @@
 #include <string_view>
 
 namespace native {
-inline constexpr std::array<std::string_view, 27> web_hud_elements = {
+inline constexpr std::array<std::string_view, 28> web_hud_elements = {
         "speed",      "timer",     "split",         "track",      "stage",         "stats",     "sync",
         "keys",       "ghostKeys", "graph",         "jumpStats",  "map",           "pb",        "fps",
         "chat",       "ammo",      "strafeTrainer", "startPre",   "strafeOffsets", "firstJump", "longJump",
-        "spectators", "practice",  "jhud",          "ghostSpeed", "voice",         "wr"
+        "spectators", "practice",  "jhud",          "ghostSpeed", "voice",         "wr",
+        "items"
 };
 
 inline void append_capabilities(Json &result, const Json &entries) {
@@ -25,6 +26,8 @@ inline const Json &native_capabilities() {
         Json result = hud_capabilities();
         for (const auto id : web_hud_elements)
             result.push_back("hud:" + std::string(id));
+        // Personal HUD element, deliberately absent from web_hud_elements (share codes).
+        result.push_back("hud:tas");
         append_render_capabilities(result);
         return result;
     }();

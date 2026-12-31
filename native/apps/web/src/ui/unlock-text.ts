@@ -15,6 +15,7 @@ import {
   staffGrant,
   type AchievementDef,
   type CosmeticDef,
+  type CosmeticSlot,
   type HeldRanks,
   type StaffRole,
   holderOf,
@@ -25,6 +26,35 @@ import {
 } from "../progression";
 
 import { styleLabel } from "../styles";
+
+/** What a slot is called. */
+export const SLOT_NAMES: Record<CosmeticSlot, string> = {
+  background: "Background",
+  frame: "Frame",
+  title: "Title",
+  outfit: "Colourway",
+  ghost: "Ghost",
+  trail: "Trail",
+  shape: "Trail shape",
+  knife: "Knife",
+  finish: "Finish",
+  glove: "Gloves",
+  hilt: "Hilt",
+  hat: "Hat",
+  body: "Player model",
+  camo: "Gun camo",
+  back: "Back",
+  worn: "Accessory",
+  hop: "Hop effect",
+  charm: "Charm",
+};
+
+/** Items as they are read, those of one name together and titles last: ["Diamond gun camo and finish", "Diamond Hands gloves and title"]. */
+export function itemNames(items: readonly CosmeticDef[]): string[] {
+  const byName = new Map<string, string[]>();
+  for (const c of [...items].sort((a, b) => +(a.slot === "title") - +(b.slot === "title"))) byName.set(c.name, [...(byName.get(c.name) ?? []), SLOT_NAMES[c.slot].toLowerCase()]);
+  return [...byName].map(([name, slots]) => `${name} ${slots.length < 2 ? slots.join("") : `${slots.slice(0, -1).join(", ")} and ${slots.at(-1)}`}`);
+}
 
 /** The goal in a few words ("Clear every ranked T3 map"), for one-line unlock hints; the full text is the desc. */
 export function shortGoal(a: AchievementDef): string {
@@ -73,7 +103,7 @@ const EARNED: Record<string, string> = {
   [EARLY_HOPPER]: "Played before v0.0.8",
   [SUPPORTER]: "Supported bunnyhop.lol",
 };
-const PAST: Record<string, string> = { Clear: "Cleared", Hold: "Held", Get: "Got", Reach: "Reached", Link: "Linked", Join: "Joined", Boost: "Boosted", Finish: "Finished", Win: "Won", Take: "Took", Report: "Reported", Send: "Sent" };
+const PAST: Record<string, string> = { Clear: "Cleared", Hold: "Held", Get: "Got", Reach: "Reached", Link: "Linked", Join: "Joined", Boost: "Boosted", Finish: "Finished", Win: "Won", Take: "Took", Report: "Reported", Send: "Sent", Earn: "Earned" };
 
 /** The goal as done: "Cleared a T3 map", "Held 5 WRs at once", "Set a world record". */
 export function pastGoal(a: AchievementDef): string {

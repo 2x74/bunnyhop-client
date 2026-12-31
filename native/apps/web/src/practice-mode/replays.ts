@@ -35,7 +35,7 @@ export interface PracticeReplayMeta {
   at: number | null;
   /** Checkpoint teleports on its path (the replay's segment loads). */
   teleports: number;
-  /** The slowest timescale it ran at (timescale.ts), when it was slowed. */
+  /** The slowest timescale it ran at (timescale.ts), when that wasn't its style's own speed. */
   scale?: number;
   /** Kept outside the caps: a run too long for the leaderboard (run-limits.ts), or a replay over `maxBytes`. */
   long?: true;

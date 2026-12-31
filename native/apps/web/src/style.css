@@ -39,6 +39,8 @@
      colour-blind settings (with --st-p / --st-g / --st-o / --st-r in hud/strafe-trainer.css). */
   --gain: #4dff88;
   --loss: #ff5d5d;
+  /* A heart on a run (ui/like.css). */
+  --like: #ff4f6e;
   --sync-ok: #ffd24d;
   --behind-soft: rgba(255, 110, 110, 0.72);
   --zone-start: #33dd66;
@@ -282,8 +284,10 @@ select option { background: var(--panel-solid); color: var(--text); }
 .pause-map { margin: var(--sp-2) 0 0.2rem; font-size: var(--fs-xl); font-weight: 800; letter-spacing: -0.015em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .pause-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 0.2rem 0.5rem; margin: 0; font-size: var(--fs-sm); color: var(--dim); }
 .pause-meta .badge { backdrop-filter: none; }
-.pause-by { margin: -0.1rem 0 0.25rem; min-height: 1.2em; font-size: var(--fs-sm); line-height: 1.2; color: var(--dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pause-by { display: flex; align-items: center; gap: 0.9rem; margin: -0.1rem 0 0.25rem; min-height: 1.2em; font-size: var(--fs-sm); line-height: 1.2; color: var(--dim); white-space: nowrap; }
+.pause-by > .mbd-by { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .pause-by a { color: inherit; }
+.pause-by .map-like { height: 1.2em; }
 /* The style name: a plain word that opens This map (menu.ts), underlined on hover like a link. */
 .pause-meta .pause-style { padding: 0; border: 0; background: none; font: inherit; color: inherit; cursor: pointer; }
 .pause-meta .pause-style:hover, .pause-meta .pause-style:focus-visible { color: var(--text); text-decoration: underline; text-underline-offset: 0.2em; outline: none; }
@@ -668,18 +672,22 @@ body:not(.in-game) #hud { display: none; }
 /* A soft pool of shade under the result so it reads on bright maps (static gradient, no blur). */
 /* The time reads on any map: a hard drop shadow plus a soft dark halo (static, no blur filter). */
 #hud-endcard .ec-time, #hud-endcard .ec-delta, #hud-endcard .ec-note, #hud-endcard .ec-track { text-shadow: 0 0.06em 0 rgba(0, 0, 0, 0.55), 0 0 0.35em rgba(0, 0, 0, 0.5), 0 0 1.1em rgba(0, 0, 0, 0.35); }
-/* Everything else in one translucent card under the time: stats, then rank / points / XP / level on one line, then
-   what was unlocked. Solid tint, no backdrop blur. */
-.ec-card { display: grid; grid-template-columns: auto auto; justify-content: center; justify-items: center; align-items: baseline; column-gap: 1.1em; row-gap: 0.45em; width: max-content; max-width: 30em; margin-top: 0.75em; padding: 0.6em 1.2em 0.65em; border-radius: var(--r-3); background: rgba(14, 14, 18, 0.62); box-shadow: inset 0 0 0 1px rgba(239, 233, 221, 0.07); text-shadow: none; white-space: normal; }
-.ec-card > .ec-stats { grid-column: 1 / -1; justify-content: center; margin: 0; }
+/* Everything else in one card under the time, from one left edge: the medal (hud/medal.css), the place with the points and
+   the XP, the run's numbers, a mode's line, and what to press now. Solid tint, no backdrop blur. */
+.ec-card { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.35em 1.2em; box-sizing: border-box; width: 35.5em; max-width: calc(100vw - 2rem); margin-top: 0.9em; padding: 0.8em 1.25em 0.75em; border-radius: var(--r-3); background: var(--result-bg); text-align: left; text-shadow: none; white-space: normal; }
+.ec-card > :is(.ec-stats, .endcard-extra, .ec-keep, .ec-behind) { flex: 1 0 100%; margin: 0; }
 .ec-card > .endcard-sub { margin: 0; }
 .ec-card .endcard-reel:not([hidden]) { display: contents; }
-.ec-card .reel-row { gap: 1.1em; font-size: 1em; }
-.ec-card .endcard-progress, .ec-card > .endcard-extra { grid-column: 1 / -1; }
-.ec-card > .endcard-sub:empty + .endcard-reel .reel-row, .ec-card > .endcard-sub[hidden] + .endcard-reel .reel-row { grid-column: 1 / -1; }
-.ec-card > .endcard-extra:empty, .ec-card > .endcard-extra[hidden] { display: none; }
-.ec-card > .ec-keep { grid-column: 1 / -1; font-size: 0.9em; font-weight: 600; color: var(--cream-2); }
-.ec-card > .ec-keep[hidden] { display: none; }
+.ec-card .endcard-progress { margin-left: 0; }
+.ec-card > :is(.endcard-extra:empty, [hidden]) { display: none; }
+.ec-card > :is(.ec-keep, .ec-behind) { font-size: 0.9em; font-weight: 600; color: var(--cream-2); font-variant-numeric: tabular-nums; }
+/* The two ways on, side by side: go again and the next map. */
+.ec-next { flex: 1 0 100%; display: flex; gap: 0.4em 2em; margin-top: 0.55em; }
+.ec-row { display: flex; align-items: center; gap: 0.6em; min-width: 0; }
+.ec-row:first-child { flex: none; }
+.ec-key kbd { padding: 0.25em 0.6em; border: 0; border-radius: var(--r-1); background: var(--raise-3); font-family: inherit; font-size: 0.86em; font-weight: 700; color: var(--cream); }
+.ec-go { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ec-go > b { font-size: 1.06em; font-weight: 700; color: var(--cream); }
 #hud.result .hud-el:is([data-el="timer"], [data-el="split"], [data-el="stats"], [data-el="stage"], [data-el="sync"], [data-el="strafeTrainer"]) { visibility: hidden; }
 .ec-track { font-weight: 750; color: var(--amber); }
 .ec-time { position: relative; font-size: 3.4em; font-weight: 800; font-stretch: 90%; line-height: 1.04; letter-spacing: -0.01em; font-variant-numeric: tabular-nums; }
@@ -694,7 +702,7 @@ body:not(.in-game) #hud { display: none; }
 @media (prefers-reduced-motion: reduce) { #hud-endcard.wr-prov .ec-time { animation: none; } }
 #hud-endcard.rejected .ec-time { color: var(--cream-3); }
 #hud-endcard.practice .ec-time { color: var(--practice); }
-.ec-sheen { position: absolute; inset: 0; color: transparent; text-shadow: none; background: linear-gradient(100deg, transparent 38%, rgba(255, 255, 255, 0.95) 50%, transparent 62%) 150% 0 / 250% 100% no-repeat; -webkit-background-clip: text; background-clip: text; pointer-events: none; }
+.ec-sheen { position: absolute; inset: 0; color: transparent; text-shadow: none; -webkit-text-stroke: 0; background: linear-gradient(100deg, transparent 38%, rgba(255, 255, 255, 0.95) 50%, transparent 62%) 150% 0 / 250% 100% no-repeat; -webkit-background-clip: text; background-clip: text; pointer-events: none; }
 /* A supporter's finish mark (finish-mark.ts): a line of drawing between the time and its delta. */
 .ec-mark { display: block; width: 16em; margin: 0.1em 0 0.3em; color: var(--gain); filter: drop-shadow(0 1px 1px rgba(0, 0, 0, 0.75)); }
 .ec-mark svg { display: block; width: 100%; height: auto; overflow: visible; }
@@ -706,13 +714,14 @@ body:not(.in-game) #hud { display: none; }
 .ec-word { display: inline-block; font-weight: 850; color: #fff; }
 #hud-endcard.wr .ec-word { color: var(--wr); }
 .ec-note { margin-top: 0.15em; font-weight: 600; color: var(--wr); }
-.ec-stats { display: flex; flex-wrap: wrap; justify-content: center; gap: 0.2em 1em; margin-top: 0.35em; font-size: 0.82em; color: rgba(255, 255, 255, 0.6); }
-.ec-stats b { color: #fff; font-weight: 700; }
-.endcard-sub { margin-top: 0.55em; font-size: 0.9em; font-weight: 600; color: var(--cream-2); }
+.ec-stats { display: flex; flex-wrap: wrap; gap: 0.2em 1.1em; font-size: 0.9em; color: var(--cream-3); }
+.ec-stats b { color: var(--cream-2); font-weight: 650; }
+.endcard-sub { font-size: 1em; font-weight: 500; color: var(--cream-2); font-variant-numeric: tabular-nums; }
 .endcard-sub:empty { display: none; }
-.endcard-sub.ok { color: #fff; } .endcard-sub.bad { color: var(--loss); } .endcard-sub.dim { color: rgba(255, 255, 255, 0.55); }
+.endcard-sub.bad { color: var(--loss); } .endcard-sub.dim { color: rgba(255, 255, 255, 0.55); } .endcard-sub.checking { color: var(--wr); }
+.ec-of { color: var(--cream-2); }
 #hud-endcard .ec-rank { display: inline-block; color: var(--gain); }
-.endcard-sub .ec-was { color: var(--cream-2); font-variant-numeric: tabular-nums; }
+.endcard-sub b, .reel-xp { font-weight: 750; }
 .endcard-sub .ec-n { color: var(--amber); }
 .ec-gap { display: inline-block; width: 1em; }
 .endcard-progress { height: 2px; margin: 0.45em auto 0; width: 12em; background: rgba(255, 255, 255, 0.15); }
@@ -725,34 +734,15 @@ body:not(.in-game) #hud { display: none; }
 .scroll-cue-x.more-left { mask-image: linear-gradient(to left, #000 calc(100% - 2.2rem), transparent); }
 .scroll-cue-x.more-left.more-right { mask-image: linear-gradient(to right, transparent, #000 2.2rem, #000 calc(100% - 2.2rem), transparent); }
 
-/* The card with its two rows, go again and the next map (hud/result.ts setNext): the run's numbers, its place under them, then the
-   rows, everything from one left edge. */
-#hud-endcard.has-next .ec-card { display: flex; flex-wrap: wrap; justify-content: flex-start; align-items: baseline; gap: 0.3em 1.2em; width: 33em; max-width: calc(100vw - 2rem); padding: 0.75em 1.25em 0.35em; background: var(--result-bg); text-align: left; }
-.has-next .ec-card > .ec-stats { flex: 1 0 100%; justify-content: flex-start; gap: 0.2em 1.1em; font-size: 0.9em; }
-.has-next .endcard-sub { font-size: 0.9em; }
-.has-next .ec-card .reel-row { font-size: 0.9em; }
-.has-next .ec-card > .endcard-extra, .has-next .ec-card > .ec-keep { flex: 1 0 100%; }
-.ec-of { color: var(--cream-2); }
-.ec-next { flex: 1 0 100%; margin: 0.4em -1.25em 0; font-size: 1em; }
-.ec-next[hidden] { display: none; }
-.ec-row { display: grid; grid-template-columns: 3.6em minmax(0, 1fr) auto; align-items: center; gap: 0 1em; min-height: 3em; padding: 0.6em 1.25em; border-top: 1px solid var(--line); }
-.ec-key kbd { padding: 0.25em 0.6em; border: 0; border-radius: var(--r-1); background: var(--raise-3); font-family: inherit; font-size: 0.86em; font-weight: 700; color: var(--cream); }
-.ec-go { display: flex; flex-direction: column; gap: 0.1em; min-width: 0; line-height: 1.3; }
-.ec-go > * { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.ec-go > b { font-size: 1.06em; font-weight: 700; color: var(--cream); }
-.ec-go > span { font-size: 0.92em; color: var(--cream-2); font-variant-numeric: tabular-nums; }
-.ec-art { width: 6.6em; aspect-ratio: 16 / 9; border-radius: var(--r-2); }
-.ec-art::after { display: none; }
-
 /* One-line prompts over the world ("R to go again"; the tutorial's key hint and the spectator bar's hint follow it in
    tutorial.css and net.css): the HUD's small text (.hud-map: its weight and tight double shadow), so they read over a
    bright sky or a white floor. At 62 % white and regular weight they were all but invisible there. */
 .ec-hint { margin-top: 0.6em; font-size: 0.86em; font-weight: 650; color: rgba(255, 255, 255, 0.9); text-shadow: 0 0 3px rgba(0, 0, 0, 0.85), 0 1px 2px rgba(0, 0, 0, 0.85); animation: ec-hint-in 0.4s 2s both; }
 @keyframes ec-hint-in { from { opacity: 0; } }
 /* The reward reel (hud/reel.ts) */
-.endcard-reel { display: flex; flex-direction: column; align-items: center; gap: 0.4em; margin-top: 0.45em; }
+.endcard-reel { display: flex; flex-direction: column; align-items: center; gap: 0.4em; }
 .endcard-reel[hidden] { display: none; }
-.reel-row { display: flex; align-items: baseline; gap: 1.1em; font-size: 1.05em; font-weight: 750; }
+.reel-row { display: flex; align-items: baseline; gap: 1.1em; font-size: 1em; font-weight: 500; color: var(--cream-2); }
 .reel-row:empty { display: none; }
 .reel-next { color: var(--cream-2); font-size: 0.86em; font-weight: 600; font-variant-numeric: tabular-nums; }
 .reel-xp { color: var(--amber); font-variant-numeric: tabular-nums; }
@@ -914,6 +904,16 @@ a.home-link, a.home-link:hover { text-decoration: none; }
 .home-records { display: var(--home-records, block); min-width: 0; }
 .home-right > .home-records[hidden] { display: none; }
 .home-recs-head { margin: 0 0 0.55rem; padding: 0 0.15rem; font-family: var(--font-ui); font-size: var(--fs-md); font-weight: 700; color: var(--cream); }
+/* Newest, Most liked: on the heading's line, which stays as high as it was. */
+.home-records { position: relative; }
+.home-recs-pick { position: absolute; top: 0; right: 0; gap: 0; margin: 0 -0.15rem 0 0; }
+.home-recs-pick .pick-word { padding: 0.35rem 0.5rem; margin: -0.35rem 0; font-family: var(--font-ui); font-size: var(--fs-sm); line-height: calc(var(--fs-md) * 1.25); color: var(--on-scene); }
+.home-recs-pick .pick-word:is(:hover, .on) { color: var(--cream); }
+.home-recs-pick .pick-word::before { left: 0.5rem; right: 0.5rem; bottom: 0.2rem; }
+/* The heart at the end of a row of the week's most liked. */
+.home-records[data-view="liked"] .home-rec:has(> .like-btn) { grid-template-columns: minmax(0, 1.85fr) minmax(0, 1fr) 3.1rem; column-gap: 0.9rem; }
+.home-rec > .like-btn { --lk: 1.25em; height: 100%; font-size: var(--fs-sm); color: var(--on-scene); }
+.home-rec > .like-btn:is(:hover, .liked) { color: var(--cream); }
 .home-recs { display: flex; flex-direction: column; gap: 0.45rem; margin: 0; padding: 0; list-style: none; }
 .home-rec { display: grid; grid-template-columns: minmax(0, 1.7fr) minmax(0, 1fr); align-items: center; column-gap: 1.1rem; min-width: 0; }
 .home-rec-run { display: flex; align-items: center; gap: 0.7rem; min-width: 0; padding: 0; border: 0; background: none; color: var(--cream); text-align: left; cursor: pointer; }
@@ -949,6 +949,15 @@ a.home-rec-who:hover, a.home-rec-who:focus-visible { text-decoration: none; }
 @media (min-width: 58.01rem) and (max-height: 860px) { .home-rec:nth-child(n + 5) { display: none; } }
 @media (min-width: 58.01rem) and (max-height: 760px) { .home-rec:nth-child(n + 4) { display: none; } }
 @media (max-width: 58rem) { .home-records { width: 100%; max-width: 34rem; } }
+/* Where the list is narrow (a phone-sized window, and the small two-column home): a smaller picture and tighter gaps, so the
+   style stays readable next to a carrot and the time. */
+@media (max-width: 30rem), (min-width: 58.01rem) and (max-width: 75rem) {
+  .home-records .home-rec, .home-records[data-view="liked"] .home-rec:has(> .like-btn) { column-gap: 0.6rem; }
+  .home-records .home-rec-run { gap: 0.5rem; }
+  .home-records .home-rec-art { width: 2.6rem; }
+  .home-records .home-rec-who { gap: 0.4rem; }
+}
+@media (min-width: 58.01rem) and (max-width: 75rem) { .home-records[data-view="liked"] .home-rec:has(> .like-btn) { grid-template-columns: minmax(0, 1.95fr) minmax(0, 1fr) 3.1rem; } }
 /* One column: the text is as wide as the screen, so the shade is too. */
 @media (max-width: 58rem) {
   body:not(.in-game) #overlay::after { background: rgba(12, 12, 15, 0.72); }

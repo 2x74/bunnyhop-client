@@ -45,6 +45,7 @@ import type { SegmentMark } from "./segments";
 import { YAW_SET_TELEPORT } from "../replay";
 import { replayStartProblem } from "./replay-start";
 import { hasNoclip, noclipExit, noclipMove, noclipSpeed, noclipTick, type NoclipState } from "./noclip";
+import { TOUCH_PLAY } from "../touch/mode";
 import { isPracticeTool, PRACTICE_KEY_HINT, noSlideLanding, practiceCommandPlan, practiceKeyGate, practiceTaints, practiceUnavailable, type PracticeChatCommand, type PracticeContext, type PracticeTool } from "./rules";
 
 interface CheckpointData {
@@ -105,7 +106,7 @@ const HINT_EVERY_MS = 8000;
 
 const restartHow = () => {
   const c = prefs.get().binds.restart[0];
-  return `${c ? `Press ${keyLabel(c)}` : "Type !r"} to start over.`;
+  return `${TOUCH_PLAY ? "Tap Restart" : c ? `Press ${keyLabel(c)}` : "Type !r"} to start over.`;
 };
 
 export class Practice {
@@ -660,7 +661,7 @@ export class Practice {
 
   private noCheckpoint(): void {
     const c = prefs.get().binds.cpSave[0];
-    this.toast(c ? `No checkpoint yet. Press ${keyLabel(c)} to save one.` : "No checkpoint yet.", 2500);
+    this.toast(c && !TOUCH_PLAY ? `No checkpoint yet. Press ${keyLabel(c)} to save one.` : "No checkpoint yet.", 2500);
   }
 
   private toast(msg: string, ms = 2500, tone?: "bad"): void {

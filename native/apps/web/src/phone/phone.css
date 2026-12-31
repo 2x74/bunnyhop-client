@@ -1,0 +1,73 @@
+/* A phone in a map (body.touch-play): the start line, the result and its two buttons. The in-game controls are
+   touch/touch.css; the menus are phone/menus.css, loaded with them. */
+
+/* "Tap to start" sits where a thumb is, and says to turn the phone while it is upright. */
+body.touch-play #resume-veil { align-items: end; }
+body.touch-play #resume-veil :is(.rv-line, .rv-card) { margin: 0 1.25rem calc(22vh + env(safe-area-inset-bottom)); font-size: 22px; text-align: center; }
+/* The speed, timer and the rest stand where the line does: they come with the tap. */
+body.touch-play:has(#resume-veil:not([hidden])) #hud { visibility: hidden; }
+body.touch-play #resume-veil .rv-card b { font-size: 22px; }
+body.touch-play #resume-veil .rv-line small { margin-top: 6px; font-size: 14px; line-height: 1.35; }
+body.touch-play #resume-veil small.rv-turn { display: none; }
+@media (orientation: portrait) { body.touch-play #resume-veil small.rv-turn { display: block; color: var(--amber); } }
+
+/* The result: no key rows (a phone has no R or Enter); phone/finish.ts puts two buttons under a thumb instead. */
+body.touch-play #hud-endcard :is(.ec-hint, .ec-next, .ec-behind) { display: none; }
+#phone-finish {
+  position: fixed; left: 50%; bottom: calc(14px + env(safe-area-inset-bottom)); z-index: 12; translate: -50% 0;
+  display: grid; justify-items: center; gap: 8px; font-size: 15px; color: #fff; -webkit-tap-highlight-color: transparent; touch-action: manipulation; user-select: none; -webkit-user-select: none;
+}
+#phone-finish[hidden], body.menu-open #phone-finish { display: none; }
+#phone-finish .pf-place { margin: 0; font-weight: 700; text-shadow: 0 1px 2px rgba(0, 0, 0, 0.9), 0 0 0.6em rgba(0, 0, 0, 0.5); font-variant-numeric: tabular-nums; }
+#phone-finish .pf-place:empty { display: none; }
+#phone-finish .pf-btns { display: flex; gap: 10px; }
+#phone-finish button {
+  display: grid; align-content: center; justify-items: center; min-width: min(136px, 19vw); max-width: 46vw; min-height: 54px; padding: 0 18px; border: 0; border-radius: var(--r-2);
+  background: color-mix(in srgb, var(--ink-0) 72%, transparent); color: var(--cream); font: 750 17px / 1.15 var(--font-ui);
+}
+#phone-finish button.pf-again { background: var(--press); color: var(--press-ink); }
+#phone-finish button small { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12.5px; font-weight: 600; opacity: 0.8; }
+#phone-finish button:active { transform: translateY(2px); }
+@media (prefers-reduced-motion: no-preference) { #phone-finish:not([hidden]) { animation: pf-in 0.22s 0.35s var(--ease-glide) both; } }
+@keyframes pf-in { from { opacity: 0; transform: translateY(8px); } }
+#phone-finish button[hidden] { display: none; }
+body.viewer-open #phone-finish { display: none; }
+/* A guest's new best: the result's own line names a key, so the offer is a button here (phone/finish.ts). */
+body.touch-play #hud-endcard .ec-keep { display: none; }
+#phone-finish button.pf-keep { color: var(--amber); }
+/* Four in the row: as wide as their words. */
+#phone-finish .pf-btns:has(.pf-keep:not([hidden])) { gap: 8px; }
+#phone-finish .pf-btns:has(.pf-keep:not([hidden])) button { min-width: 0; padding: 0 15px; }
+
+/* The result says the time, the medal, the place on the map, the points and the XP, and has the middle of the screen to
+   itself: no run numbers, no crosshair or speed behind it. (What else the run earned comes after it, hud/pops.ts.) */
+body.touch-play #hud.result :is(#crosshair, [data-el="speed"]), body.touch-play #hud.result > #crosshair { visibility: hidden; }
+body.touch-play .ec-card > .ec-stats { display: none; }
+body.touch-play .ec-card { width: max-content; max-width: calc(100vw - 1rem); background: rgba(14, 14, 18, 0.86); }
+body.touch-play .ec-card:has(> .ec-medal:not([hidden])) { width: min(26em, 100vw - 1rem); }
+/* A notice (an update, a friend) goes under the result, not over its time. */
+body.touch-play.in-game:not(.menu-open):has(#hud-endcard:not([hidden])) #nt-toasts { top: calc(var(--endcard-bottom, 4.2vh) + 0.6rem); }
+/* (Nothing to say yet: no empty card.) */
+body.touch-play .ec-card:not(:has(> .ec-medal:not([hidden]), > .endcard-sub:not(:empty), > .endcard-extra:not([hidden]):not(:empty))) { visibility: hidden; }
+@media (orientation: landscape) {
+  body.touch-play #hud-endcard { top: max(10px, env(safe-area-inset-top)); }
+  /* Between the stick and Jump, and low enough for the buttons under it. */
+  body.touch-play .ec-card:has(> .ec-medal:not([hidden])) { width: min(26em, 100vw - 300px); padding-block: 0.5em; column-gap: 0.9em; }
+  body.touch-play .ec-won { height: 4.2em; }
+  body.touch-play .ec-slot { width: 4.2em; height: 4.2em; }
+  body.touch-play .ec-words-old { left: 5.35em; }
+  body.touch-play .ec-name { font-size: 1.9em; }
+  body.touch-play .ec-rail { margin-top: 0.3em; }
+  /* With a medal the card ends at your place and the buttons, so a notice goes beside it, under the map's name. */
+  body.touch-play.in-game:not(.menu-open):has(#hud-endcard:not([hidden]) .ec-medal:not([hidden])) #nt-toasts {
+    top: calc(max(10px, env(safe-area-inset-top)) + 1.9rem); left: max(12px, env(safe-area-inset-left)); translate: none; align-items: flex-start;
+    max-width: calc(50vw - min(13em, 50vw - 150px) - max(12px, env(safe-area-inset-left)) - 10px);
+  }
+}
+/* The browser's bars still there. */
+@media (orientation: landscape) and (max-height: 335px) {
+  body.touch-play #hud-endcard { top: 4px; }
+  body.touch-play .ec-time { font-size: 2.5em; }
+  body.touch-play .ec-mark { display: none; }
+  body.touch-play .ec-card { margin-top: 0.3em; padding-block: 0.4em; }
+}

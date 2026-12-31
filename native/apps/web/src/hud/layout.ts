@@ -39,6 +39,10 @@ export const HUD_ELEMENTS = [
   { id: "voice", label: "Voice list" },
   // The world record of the board you're on (session.ts loadWorldRecord), under the PB. Off by default (0.0.44).
   { id: "wr", label: "World record" },
+  // What you've picked up on a map whose door needs it all (collectibles.ts, hud/items.ts), left of the timer.
+  { id: "items", label: "Items collected" },
+  // The TAS style's keys and settings (tas/panel.ts), only on screen there. Not in share strings (SHARED).
+  { id: "tas", label: "TAS tools" },
 ] as const;
 
 export type HudElId = (typeof HUD_ELEMENTS)[number]["id"];
@@ -96,6 +100,9 @@ export const CLASSIC: HudLayout = {
   // Where the list always was: 1.2vw in, 3vh up, under the chat.
   voice: P(true, 6, 0.012, -0.03),
   wr: P(false, 2, -0.012, 0.04),
+  // The timer's other side from the split.
+  items: P(true, 7, -0.08, -0.222, 0.9),
+  tas: P(true, 5, -0.012, -0.16),
 };
 
 export const MINIMAL: HudLayout = {
@@ -127,6 +134,8 @@ export const MINIMAL: HudLayout = {
   // Above the chat, which sits in the bottom corner here.
   voice: P(true, 6, 0.012, -0.2, 0.9),
   wr: P(false, 2, -0.012, 0.04),
+  items: P(true, 4, -0.066, 0.105, 0.8),
+  tas: P(true, 5, -0.012, -0.16),
 };
 
 export const STREAMER: HudLayout = {
@@ -160,6 +169,8 @@ export const STREAMER: HudLayout = {
   voice: P(true, 0, 0.015, 0.07),
   // Between the PB and the FPS counter.
   wr: P(false, 2, -0.012, 0.037, 1.1),
+  items: P(true, 7, -0.095, -0.15, 1.05),
+  tas: P(true, 5, -0.012, -0.16),
 };
 
 /**
@@ -178,6 +189,29 @@ const RETIRED_PLACES: Partial<Record<HudElId, Omit<HudPlace, "on">[]>> = {
 
 const samePlace = (p: Partial<HudPlace> | undefined, q: Omit<HudPlace, "on">) => !!p && p.a === q.a && p.x === q.x && p.y === q.y && p.s === q.s;
 
+/**
+ * Where the items count goes in a layout saved before it was an element: left of the timer. A preset's timer has the
+ * preset's place for it (so the layout still reads as the preset); a timer the player put in a side column gets it on
+ * the line under it, or over it along the bottom.
+ */
+function itemsPlace(timer: Partial<HudPlace> | undefined): HudPlace {
+  const preset = [CLASSIC, MINIMAL, STREAMER].find((l) => samePlace(timer, l.timer));
+  if (preset || !timer || typeof timer !== "object" || timer.a === undefined) return { ...(preset ?? CLASSIC).items };
+  const { a, x = 0, y = 0, s = 1 } = timer;
+  return a % 3 === 1 ? { on: true, a, x: round4(x - 0.08 * s), y, s: clampScale(s * 0.9) } : { on: true, a, x, y: round4(y + (a >= 6 ? -0.035 : 0.035) * s), s: clampScale(s * 0.9) };
+}
+
+/**
+ * How far (CSS px) to move the items count so it stands clear of the timer it goes beside: its place is a part of the
+ * screen's width and the timer's size isn't, so on a narrow screen, or with hours on the clock, they'd meet. Only at the
+ * place it comes with: a player who put it on the timer keeps it there.
+ */
+export function clearOfTimer(layout: HudLayout, items: Box, timer: Box): number {
+  if (!layout.items.on || !layout.timer.on || !samePlace(layout.items, itemsPlace(layout.timer))) return 0;
+  if (!items.width || !timer.width || items.top + items.height <= timer.top || timer.top + timer.height <= items.top) return 0;
+  return Math.min(0, Math.floor(timer.left - items.height * 0.6 - (items.left + items.width)));
+}
+
 /** Moves never-moved elements off their retired placements (RETIRED_PLACES). Mutates `layout`. */
 export function moveRetiredPlaces(layout: Record<string, Partial<HudPlace> | undefined>): void {
   const found = [CLASSIC, MINIMAL, STREAMER].find((l) => samePlace(layout.speed, l.speed));
@@ -193,6 +227,8 @@ export function moveRetiredPlaces(layout: Record<string, Partial<HudPlace> | und
   const pb = layout.pb;
   if (!layout.wr && pb && typeof pb === "object" && !found && pb.a !== undefined) layout.wr = { on: false, a: pb.a, x: pb.x ?? 0, y: round4((pb.y ?? 0) + 0.024 * (pb.s ?? 1)), s: pb.s ?? 1 };
   else if (!layout.wr) layout.wr = { ...preset.wr };
+  if (!layout.items) layout.items = itemsPlace(layout.timer);
+  if (!layout.tas) layout.tas = { ...preset.tas };
   for (const [id, olds] of Object.entries(RETIRED_PLACES) as [HudElId, Omit<HudPlace, "on">[]][]) {
     const p = layout[id];
     if (!p || typeof p !== "object" || !olds.some((o) => samePlace(p, o))) continue;
@@ -215,7 +251,7 @@ export const cloneLayout = (l: HudLayout): HudLayout => JSON.parse(JSON.stringif
  * on or off, and a layout matches a preset whatever their on / off. (Before, picking Classic turned the strafe trainer
  * back off, so "I turned it on" and "I can't see it" were both true: zzuji, Discord 2026-10-28.)
  */
-const PERSONAL: readonly HudElId[] = ["strafeTrainer", "jhud", "ghostSpeed", "wr"];
+const PERSONAL: readonly HudElId[] = ["strafeTrainer", "jhud", "ghostSpeed", "wr", "tas"];
 
 /** `preset` as a fresh layout, with the PERSONAL elements' on / off taken from `current`. */
 export function presetLayout(preset: HudLayout, current: HudLayout): HudLayout {
@@ -274,7 +310,7 @@ export function placeFromRect(r: { left: number; top: number; width: number; hei
 export const EL_HEIGHT: Partial<Record<HudElId, number>> = {
   speed: 2.1, timer: 1.5, split: 1.15, track: 1, stage: 0.95, stats: 1.05, sync: 1.3, keys: 5.55, ghostKeys: 6.25, graph: 3.6,
   jumpStats: 2.15, map: 0.95, pb: 0.95, fps: 0.85, chat: 2.4, ammo: 2.1, strafeTrainer: 1.7, startPre: 0.85, strafeOffsets: 1.05,
-  firstJump: 1.05, longJump: 2.8, spectators: 3.3, practice: 1.08, jhud: 2.3, ghostSpeed: 1.15, voice: 1.85, wr: 0.95,
+  firstJump: 1.05, longJump: 2.8, spectators: 3.3, practice: 1.08, jhud: 2.3, ghostSpeed: 1.15, voice: 1.85, wr: 0.95, items: 1.15, tas: 10,
 };
 /** For an element missing from EL_HEIGHT (one added later). */
 const EL_HEIGHT_DEFAULT = 1.2;
@@ -302,6 +338,8 @@ const centreColumn = (p: HudPlace) => p.a % 3 === 1;
  * groups' extents (Practice shows only now and then, and counting it would pin Classic's block where it is).
  */
 const CROSSHAIR_LABELS: ReadonlySet<HudElId> = new Set<HudElId>(["practice"]);
+/** Outside the groups' extents: the crosshair's labels, and the items count, which nearly every map never shows. */
+const NOT_IN_GROUP: ReadonlySet<HudElId> = new Set<HudElId>([...CROSSHAIR_LABELS, "items"]);
 
 /** `p` is where a preset puts `id` (its anchor and offset; its size and on / off aside): the player never moved it. */
 const atPreset = (id: HudElId, p: HudPlace): boolean => [CLASSIC, MINIMAL, STREAMER].some((l) => l[id].a === p.a && Math.abs(l[id].x - p.x) < 1e-6 && Math.abs(l[id].y - p.y) < 1e-6);
@@ -320,7 +358,7 @@ export function centrePivots(layout: HudLayout, remFrac: number, hs = 1): { abov
   const ext = { above: [Infinity, -Infinity], below: [Infinity, -Infinity] };
   for (const { id } of HUD_ELEMENTS) {
     const p = layout[id];
-    if (!p.on || !centreColumn(p) || CROSSHAIR_LABELS.has(id)) continue;
+    if (!p.on || !centreColumn(p) || NOT_IN_GROUP.has(id)) continue;
     const ay = anchorY(p.a);
     const h = (EL_HEIGHT[id] ?? EL_HEIGHT_DEFAULT) * p.s * remFrac;
     const top = ay + p.y - ay * h;
@@ -369,12 +407,46 @@ function zoomPoint(id: HudElId, p: HudPlace, hs: number, pv: ReturnType<typeof c
   return { x: 0.5 + p.x * hs, y: pivot + (y - pivot) * hs };
 }
 
-/** Every element's anchor point on screen at HUD scale `hs` on a screen with remFraction `remFrac`. */
-export function hudPoints(layout: HudLayout, hs: number, remFrac: number): Record<HudElId, HudPoint> {
-  const pv = centrePivots(layout, remFrac, hs);
+/**
+ * Every element's anchor point on screen at HUD scale `hs` on a screen with remFraction `remFrac`. `spread` widens the
+ * centre column's gaps alone, the elements keeping their size (a phone: touchSpread).
+ */
+export function hudPoints(layout: HudLayout, hs: number, remFrac: number, spread = 1): Record<HudElId, HudPoint> {
+  const centre = hs * spread;
+  const pv = centrePivots(layout, remFrac, centre);
   const out = {} as Record<HudElId, HudPoint>;
-  for (const { id } of HUD_ELEMENTS) out[id] = zoomPoint(id, layout[id], hs, pv, remFrac);
+  for (const { id } of HUD_ELEMENTS) out[id] = zoomPoint(id, layout[id], centreColumn(layout[id]) ? centre : hs, pv, remFrac);
   return out;
+}
+
+/** The widest touchSpread: where Classic's centre block fills the room under the crosshair (HUD_SCALE.max). */
+export const TOUCH_SPREAD_MAX = 1.75;
+/** The screen the presets' gaps were drawn on (1080p). */
+const REM_FRAC_DRAWN = remFraction(1920, 1080);
+
+/**
+ * How much wider the centre column's gaps are drawn on a phone (hudPoints' `spread`). Held sideways a phone is short and
+ * the root size stops at 14px, so the HUD is about twice as big against the screen as on a desktop, and the presets'
+ * gaps (fractions of the screen) no longer clear the elements: Classic's speed sat on its timer. The gaps grow by that
+ * ratio, at most TOUCH_SPREAD_MAX, and less when the block would leave the screen. 1 once the player has moved a shown
+ * piece of the centre column: their own layout shows as they stored it.
+ */
+export function touchSpread(layout: HudLayout, hs: number, remFrac: number): number {
+  const centre = HUD_ELEMENTS.filter(({ id }) => layout[id].on && centreColumn(layout[id]));
+  if (centre.some(({ id }) => !atPreset(id, layout[id]))) return 1;
+  const want = Math.min(TOUCH_SPREAD_MAX, remFrac / REM_FRAC_DRAWN);
+  const pad = 0.012;
+  for (let k = want; k > 1.001; k -= 0.05) {
+    const at = hudPoints(layout, hs, remFrac, k);
+    const fits = centre.every(({ id }) => {
+      const p = layout[id];
+      const h = (EL_HEIGHT[id] ?? EL_HEIGHT_DEFAULT) * p.s * remFrac * hs;
+      const top = at[id].y - anchorY(p.a) * h;
+      return top >= pad && top + h <= 1 - pad;
+    });
+    if (fits) return Math.round(k * 100) / 100;
+  }
+  return 1;
 }
 
 /**
@@ -540,10 +612,13 @@ export const DEFAULT_KEYS: KeysPrefs = {
 
 // Version byte: 1 = first 14, 2 = first 15, 3 = first 16, 4 = first 17 (through strafe trainer), 5 = first 18,
 // 6 = first 21 (through longjump stats), 7 = first 22 (through the spectator list), 8 = first 23 (through Practice),
-// 9 = first 25 (through Speed vs ghost), 10 = first 26 (through the voice list), 11 = all (the world record).
-// Elements an older code doesn't carry keep the Classic placement. The "bhl1." prefix names the format.
-const VERSION = 11;
-const ELEMENTS_IN: Record<number, number> = { 1: 14, 2: 15, 3: 16, 4: 17, 5: 18, 6: 21, 7: 22, 8: 23, 9: 25, 10: 26, [VERSION]: HUD_ELEMENTS.length };
+// 9 = first 25 (through Speed vs ghost), 10 = first 26 (through the voice list), 11 = first 27 (through the world
+// record), 12 = first 28 (through the items count). Elements an older code doesn't carry keep the Classic placement; the items count
+// goes beside the code's timer. The "bhl1." prefix names the format.
+// TAS tools (0.1.2) stay out: they'd make every code longer for a panel one style has.
+const VERSION = 12;
+const SHARED = HUD_ELEMENTS.filter((e) => e.id !== "tas");
+const ELEMENTS_IN: Record<number, number> = { 1: 14, 2: 15, 3: 16, 4: 17, 5: 18, 6: 21, 7: 22, 8: 23, 9: 25, 10: 26, 11: 27, [VERSION]: SHARED.length };
 const PREFIX = "bhl1.";
 
 function rgb(hex: string): number[] {
@@ -555,7 +630,7 @@ const hex = (r: number, g: number, b: number) => "#" + [r, g, b].map((v) => v.to
 
 export function encodeLayout(layout: HudLayout, keys: KeysPrefs): string {
   const bytes: number[] = [VERSION];
-  for (const { id } of HUD_ELEMENTS) {
+  for (const { id } of SHARED) {
     const p = layout[id];
     bytes.push(((p.on ? 1 : 0) << 7) | (p.a & 15));
     for (const v of [p.x, p.y]) {
@@ -586,7 +661,7 @@ export function decodeLayout(s: string): { layout: HudLayout; keys: KeysPrefs } 
   const layout = cloneLayout(CLASSIC);
   let o = 1;
   const i16 = (hi: number, lo: number) => (((hi << 8) | lo) << 16) >> 16;
-  for (const { id } of HUD_ELEMENTS.slice(0, n)) {
+  for (const { id } of SHARED.slice(0, n)) {
     const head = bytes[o];
     const a = head & 15;
     if (a > 8) return null;
@@ -599,6 +674,7 @@ export function decodeLayout(s: string): { layout: HudLayout; keys: KeysPrefs } 
     };
     o += 6;
   }
+  if (n < SHARED.length) layout.items = itemsPlace(layout.timer);
   const keys: KeysPrefs = JSON.parse(JSON.stringify(DEFAULT_KEYS));
   if (bytes.length >= o + 9) {
     keys.style = KEY_STYLES[bytes[o]] ?? DEFAULT_KEYS.style;

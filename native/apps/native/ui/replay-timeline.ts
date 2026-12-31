@@ -64,7 +64,8 @@ export function readTimelineData(value: unknown): ReplayTimelineData | null {
     return null;
   if (!Array.isArray(data.speed) || data.speed.length > MAX_SAMPLES || !data.speed.every(isSpeed)) return null;
   const jumps = Array.isArray(data.jumps) ? data.jumps.slice(0, MAX_MARKS).filter(isTick) : [];
-  const strafes = Array.isArray(data.strafes) ? data.strafes.slice(0, MAX_MARKS).filter(isTick) : [];
+  const strafes =
+    data.tas !== true && Array.isArray(data.strafes) ? data.strafes.slice(0, MAX_MARKS).filter(isTick) : [];
   const segments = Array.isArray(data.segments) ? data.segments.slice(0, MAX_MARKS).filter(isTick) : [];
   const rawSplits = Array.isArray(data.splits) ? data.splits.slice(0, MAX_MARKS) : [];
   const splits = rawSplits.map(readSplit).filter((split): split is ReplaySplit => split !== null);

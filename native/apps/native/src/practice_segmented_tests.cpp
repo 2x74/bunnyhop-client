@@ -104,6 +104,12 @@ void practice_mode_alone_records_in_normal() {
     assert(practice.active && native::practice_records(practice, "autohop"));
     assert(!native::practice_records(practice, "sideways"));
     assert(!native::practice_records(practice, "segmented"));
+    assert(native::practice_records(practice, "tas"));
+    native::Practice tas;
+    tas.segment_status(0, true);
+    assert(tas.segmented && tas.segment_label.empty());
+    tas.segment_status(1, true);
+    assert(tas.segment_label.view() == "TAS · 1 load");
     practice.tool = "spawn";
     assert(!native::practice_records(practice, "autohop"));
     // Third person or a tool without practice mode: nothing to follow from.

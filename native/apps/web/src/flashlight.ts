@@ -5,6 +5,7 @@ export class Flashlight {
   private enabled = { value: 0 };
   private patched = new WeakSet<THREE.Material>();
 
+  get on(): boolean { return this.enabled.value > 0; }
   set(on: boolean): void { this.enabled.value = on ? 1 : 0; }
 
   apply(root: THREE.Object3D): void {

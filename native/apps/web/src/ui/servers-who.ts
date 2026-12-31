@@ -130,7 +130,7 @@ export function roomOrder(rows: readonly (Pick<ServerListing, "id" | "region" | 
 
 /** The line under a row's name: what the room plays. */
 export function roomSub(s: Pick<ServerListing, "tiers" | "timeLimitMinutes" | "daily">): string {
-  return s.daily ? `Today's Daily Challenge${styleNote(s.daily.style)}` : `Tiers ${s.tiers[0]}–${s.tiers[1]}, ${s.timeLimitMinutes}-minute maps`;
+  return s.daily ? `Today's Daily Challenge${styleNote(s.daily.style)}` : `${s.tiers[0] === s.tiers[1] ? `Tier ${s.tiers[0]}` : `Tiers ${s.tiers[0]}–${s.tiers[1]}`}, ${s.timeLimitMinutes}-minute maps`;
 }
 
 /**

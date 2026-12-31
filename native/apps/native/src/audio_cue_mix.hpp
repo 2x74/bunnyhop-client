@@ -4,8 +4,8 @@
 #include <unordered_map>
 
 namespace native {
-// The mixer bus a cue plays on; each has its own volume setting (bus 3, the key and perfect sounds, has none).
-enum class AudioBus { sfx = 0, ui = 1, ambience = 2 };
+// The mixer bus a cue plays on; each has its own volume setting (feedback, the key and perfect sounds, brings its own).
+enum class AudioBus { sfx = 0, ui = 1, ambience = 2, feedback = 3, menus = 4 };
 
 // One cue's entry in audio.json's "mix", with the defaults a cue without one plays at.
 struct CueMix {
@@ -55,6 +55,7 @@ private:
 
     static AudioBus bus_named(const std::string &name) {
         if (name == "ui") return AudioBus::ui;
+        if (name == "menus") return AudioBus::menus;
         if (name == "ambience") return AudioBus::ambience;
         return AudioBus::sfx;
     }

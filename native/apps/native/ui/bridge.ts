@@ -203,6 +203,8 @@ export type MenuMessage =
   | { type: "mapTier"; map: string; tier: number }
   /** "Press Y to chat" under the chat log, or "" to take it down (web net/chat-key-hint.ts). */
   | { type: "chatKeyLine"; text: string }
+  /** A record somebody just set in the room: the band across the top of the game (room-chat-lines.ts recordBand). */
+  | { type: "recordBand"; kind: "wr" | "sr"; title: string; sub: string }
   /** One line on the in-game HUD's toast (gauntlet split lines). */
   | { type: "hudToast"; text: string; ms: number; tone?: "good" | "bad"; key?: "gauntlet" | "practice" }
   /** The soundtrack's previous / play-pause / next (now-playing). */
@@ -212,12 +214,15 @@ export type MenuMessage =
   | NativeChatMessage
   /** The Tab board for the host to draw (host-decoration.ts). */
   | import("./host-decoration").HostScoreboard
+  | import("./avatar-feed").HostAvatar
   | { type: "worldRecord"; map: string; style: string; track: number; generation: number; seconds: number | null }
   /** The player's own board place for the HUD's place line (hud-leaderboard.ts). */
   | import("./hud-leaderboard").HudLeaderboardMessage
   /** Avatar editor pictures (avatar-host.ts). */
   | import("./avatar-host").AvatarHostMessage
-  /** What the finish card in the game shows of a verified run (run-earned.ts), and the way on from it (next-map.ts). */
+  /** The map's medals for the finish card (map-medals.ts), what a verified run earned (run-earned.ts, run-pops.ts), and
+   * the way on (next-map.ts). */
+  | import("./map-medals").MapMedalsMessage
   | import("./run-earned").EarnedMessage
   | import("./next-map").NextMapMessage
   | RunServiceStatus;
@@ -280,6 +285,13 @@ export const NATIVE_BIND_ACTIONS = [
   "mainMenu",
   "practice",
   "noclip",
+  "tasRewind",
+  "tasPause",
+  "tasBack",
+  "tasStep",
+  "tasSlower",
+  "tasFaster",
+  "tasStrafer",
   "cpSave",
   "cpTeleport",
   "cpPrev",
@@ -731,13 +743,12 @@ declare global {
       onRoomCommand?: (value: unknown) => void;
       /** The run clock for the long run guard, sent with each chat line (src/run_guard.hpp run_clock_script). */
       onRunClock?: (value: unknown) => void;
-      /** This attempt is practice (true) or a real run again (room_bridge.cpp publish_practice). */
-      onRoomPractice?: (value: unknown) => void;
+      /** This attempt is practice (true) or a real run again, and the game's speed (room_bridge.cpp publish_practice). */
+      onRoomPractice?: (value: unknown, speed: unknown) => void;
       /** The watched replay's speed graph and markers (replay-host.ts), once per replay. */
       onReplayTimeline?: (value: unknown) => void;
-      /** The finish card: rows that never had their turn, the later card shown, and its two keys (run-earned.ts, next-map.ts). */
-      onEarnedLeft?: (value: unknown) => void;
-      onLaterTold?: () => void;
+      /** A popup came up, or had to go before it was read (run-pops.ts); the keys on it and on the finish card. */
+      onPop?: (id: unknown, shown: unknown) => void;
       onResultEquip?: (id: unknown) => void;
       onResultNext?: () => void;
       /** The host's answer to Practice from here (replay-practice.ts). */
@@ -1000,7 +1011,7 @@ export const state: NativeMenuState = {
 
 export const nativeKeyCode = (code: unknown): code is string =>
   typeof code === "string" &&
-  /^(?:Key[A-Z]|Digit[0-9]|F[1-9]|F11|F12|Mouse[1-5]|MouseWheel|MWheelUp|MWheelDown|(?:Control|Shift|Alt)(?:Left|Right)|Space|Tab|Enter|Backspace|Arrow(?:Up|Down|Left|Right)|Minus|Equal|BracketLeft|BracketRight|Semicolon|Quote|Backquote|Comma|Period|Slash)$/.test(
+  /^(?:Key[A-Z]|Digit[0-9]|F[1-9]|F11|F12|Mouse[1-5]|MouseWheel|MWheelUp|MWheelDown|(?:Control|Shift|Alt)(?:Left|Right)|Space|Tab|Enter|Backspace|Arrow(?:Up|Down|Left|Right)|Minus|Equal|BracketLeft|BracketRight|Semicolon|Quote|Backquote|Comma|Period|Slash|Numpad(?:[0-9]|Enter|Add|Subtract|Multiply|Divide|Decimal))$/.test(
     code,
   );
 

@@ -42,7 +42,8 @@
 //       1 u8 moves: bits 0-1 forwardmove, 2-3 sidemove (0 none, 1 +MOVE_SPEED, 2 -MOVE_SPEED), 4-6 the trainer's
 //            gain band (IG_*)
 //       2 u8 state (IS_*: grounded, on a ladder, jumped, interrupted (teleport / respawn / noclip), reset (a restart:
-//            per-tick HUD history starts over before this tick), turn yaw present)
+//            per-tick HUD history starts over before this tick), turn yaw present, held (0.1.2: no new tick of the
+//            player's game, the last one is still going on))
 //       3 f32 yaw (deg)   7 f32 vx   11 f32 vy (post-tick velocity, u/s)
 //       15 f32 turn yaw (deg; Auto-strafe's lead view, hud/strafe-trainer.ts TrainerSample.turnYaw; NaN = none yet)
 //     then reports, each: u8 kind (IR_*), u8 tick offset (record index), u8 payload length, payload. Readers skip
@@ -236,6 +237,11 @@ export const IS_INTERRUPTED = 8;
 export const IS_RESET = 16;
 export const IS_TURN = 32;
 /**
+ * The tick before still going on (0.1.2): a slowed player's ticks last several net ticks, and time that stands still or runs
+ * back has none. Its keys and velocity are what their screen shows; no history moves on.
+ */
+export const IS_HELD = 64;
+/**
  * The strafe trainer's gain band of a tick (hud/strafe-trainer.ts barBand of barGain): none (not judgeable), zero
  * ("low"), a loss ("high"), then "ok", "good", "perfect".
  */
@@ -249,6 +255,8 @@ export const IG_PERFECT = 5;
 export const IR_SSJ_EVERY = 1;
 export const IR_SSJ_SIXTH = 2;
 export const IR_START_PRE = 3;
+/** The count of the map's items (0.1.2, collectibles.ts): u8 held, u8 of (0: none shown), u8 bit 0: one just picked up. */
+export const IR_ITEMS = 4;
 const SSJ_REPORT_BYTES = 45;
 
 /** State header byte 2, bit 6 (0.0.12): the gun in hand has its silencer on. */
@@ -292,7 +300,7 @@ export const LEGACY_META_STYLES = 8;
 export const LEGACY_ROSTER_STYLES = 9;
 
 /** Wire order of styles (frozen: never reorder, only append). */
-export const WIRE_STYLES: readonly StyleId[] = ["autohop", "legit", "wonly", "sideways", "hsw", "autostrafe", "scroll", "lowgrav", "segmented", "infinite", "backwards", "adonly"];
+export const WIRE_STYLES: readonly StyleId[] = ["autohop", "legit", "wonly", "sideways", "hsw", "autostrafe", "scroll", "lowgrav", "segmented", "infinite", "backwards", "adonly", "mobile", "slowmo", "tas"];
 export const styleIndex = (s: string): number => Math.max(0, WIRE_STYLES.indexOf(s as StyleId));
 
 export const styleAt = (i: number): StyleId | null => WIRE_STYLES[i] ?? null;
@@ -371,7 +379,8 @@ export interface NetSsjReport {
 
 export type NetInputReport =
   | { tick: number; kind: typeof IR_SSJ_EVERY | typeof IR_SSJ_SIXTH; ssj: NetSsjReport }
-  | { tick: number; kind: typeof IR_START_PRE; speed: number | null };
+  | { tick: number; kind: typeof IR_START_PRE; speed: number | null }
+  | { tick: number; kind: typeof IR_ITEMS; have: number; of: number; landed: boolean };
 
 export interface NetInput {
   tickInterval: number;
@@ -555,7 +564,7 @@ export function encodeInput(input: NetInput): Uint8Array<ArrayBuffer> {
   const rec = ticks.some((t) => t.turnYaw !== undefined) ? INPUT_TURN_BYTES : INPUT_TICK_BYTES;
   const base = n ? ticks[0].tick >>> 0 : 0;
   const reports = input.reports.filter((r) => r.tick >= base && r.tick < base + n).slice(0, MAX_INPUT_REPORTS);
-  const size = (r: NetInputReport) => (r.kind === IR_START_PRE ? 4 : SSJ_REPORT_BYTES);
+  const size = (r: NetInputReport) => (r.kind === IR_START_PRE ? 4 : r.kind === IR_ITEMS ? 3 : SSJ_REPORT_BYTES);
   const buf = new Uint8Array(INPUT_HEADER_BYTES + n * rec + reports.reduce((s, r) => s + 3 + size(r), 0));
   const dv = new DataView(buf.buffer);
   dv.setUint8(0, n);
@@ -569,7 +578,7 @@ export function encodeInput(input: NetInput): Uint8Array<ArrayBuffer> {
   for (const t of ticks) {
     dv.setUint8(o, t.keys & 0x3f);
     dv.setUint8(o + 1, moveCode(t.forward) | (moveCode(t.side) << 2) | ((t.gain & 7) << 4));
-    dv.setUint8(o + 2, (t.state & (IS_GROUNDED | IS_LADDER | IS_JUMPED | IS_INTERRUPTED | IS_RESET)) | (t.turnYaw !== undefined ? IS_TURN : 0));
+    dv.setUint8(o + 2, (t.state & (IS_GROUNDED | IS_LADDER | IS_JUMPED | IS_INTERRUPTED | IS_RESET | IS_HELD)) | (t.turnYaw !== undefined ? IS_TURN : 0));
     dv.setFloat32(o + 3, t.yaw, true);
     dv.setFloat32(o + 7, t.vx, true);
     dv.setFloat32(o + 11, t.vy, true);
@@ -582,6 +591,7 @@ export function encodeInput(input: NetInput): Uint8Array<ArrayBuffer> {
     dv.setUint8(o + 2, size(r));
     o += 3;
     if (r.kind === IR_START_PRE) dv.setUint32(o, r.speed === null ? 0xffffffff : Math.max(0, Math.min(0xfffffffe, Math.round(r.speed))), true);
+    else if (r.kind === IR_ITEMS) buf.set([r.have, r.of, r.landed ? 1 : 0], o);
     else {
       const s = r.ssj;
       const fields = [s.diff, s.height, s.gain, s.sync, s.eff, s.strafes, s.time, s.jss];
@@ -628,6 +638,8 @@ export function decodeInput(u8: Uint8Array): NetInput | null {
     if (kind === IR_START_PRE && len >= 4) {
       const v = dv.getUint32(p, true);
       reports.push({ tick, kind, speed: v === 0xffffffff ? null : v });
+    } else if (kind === IR_ITEMS && len >= 3) {
+      reports.push({ tick, kind, have: Math.min(u8[p], u8[p + 1]), of: u8[p + 1], landed: (u8[p + 2] & 1) !== 0 });
     } else if ((kind === IR_SSJ_EVERY || kind === IR_SSJ_SIXTH) && len >= SSJ_REPORT_BYTES) {
       const mask = u8[p];
       const has = (i: number) => (mask & (1 << i)) !== 0;
@@ -976,6 +988,8 @@ export interface MapInfo {
 export interface PoolEntry {
   name: string;
   tier: number | null;
+  /** (rooms with preferCleared) Somebody has a time here in the room's preferred style; clients ignore it. */
+  cleared?: true;
 }
 
 /**

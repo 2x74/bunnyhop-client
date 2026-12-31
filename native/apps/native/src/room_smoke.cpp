@@ -12,7 +12,7 @@
 #include "hud.hpp"
 #include "room_state.hpp"
 #include "room_modes.hpp"
-#include "hud_result.hpp"
+#include "result_view.hpp"
 #include "copy_start_picker.hpp"
 #include "native_chat.hpp"
 #include "menu_backdrop.hpp"
@@ -174,11 +174,13 @@ void draw_spectating(NativeHud &hud, int width, int height, const RoomShot &shot
             watched_name_look(room.appearance(target), target),
             at
     };
-    draw_spectator_bar(hud, width, height, 100, bar);
+    hud.spectator_bar.draw(hud, width, height, 100, bar);
     if (!shot.spectate_menu) return;
     SpectatePicker picker;
     picker.show(room.display(), room.spectator_target);
-    picker.draw(hud, width, height, 100);
+    MenuContent menu;
+    picker.fill(menu);
+    hud.menu.show_still(hud, {width, height, 100, at}, menu);
 }
 
 // The run HUD with freecam's line in the practice slot.
@@ -208,6 +210,7 @@ void draw_room_frame(RoomSmokeFrame &frame, const RoomShot &shot, double at, BhS
     renderer.draw(frame.width, frame.height, shot.eye.data(), input, &snapshot, at);
     const auto matrix = renderer.camera(shot.eye.data(), shot.yaw, shot.pitch, float(frame.width) / frame.height);
     frame.sights.begin(at, shot.eye.data());
+    frame.hud.frame_begin(frame.width, frame.height, at, shot.reduced_motion);
     if (shot.tags)
         draw_name_tags(
                 frame.hud,
@@ -229,9 +232,7 @@ void draw_room_frame(RoomSmokeFrame &frame, const RoomShot &shot, double at, BhS
     if (shot.chat) {
         auto &chat = frame.replay.chat;
         const double now = epoch_ms / 1000;
-        frame.hud.draw_chat_overlay(
-                frame.width, frame.height, chat.visible(now), "", "", {}, false, 0, 100, &chat, chat.viewport(now)
-        );
+        frame.hud.draw_chat(frame.width, frame.height, 100, chat, now);
     }
     if (shot.scoreboard)
         draw_scoreboard(frame.hud, frame.width, frame.height, 100, frame.replay.room.display(), at, epoch_ms);
@@ -256,29 +257,36 @@ void draw_room_frame(RoomSmokeFrame &frame, const RoomShot &shot, double at, BhS
     if (shot.copy_start_menu) {
         CopyStartPicker picker;
         picker.show(frame.replay.room.display());
-        picker.draw(frame.hud, frame.width, frame.height, 100, std::nullopt);
+        MenuContent menu;
+        picker.fill(menu);
+        frame.hud.menu.show_still(frame.hud, {frame.width, frame.height, 100, at}, menu);
     }
     auto &modes = frame.replay.modes;
     modes.room_race_tick(epoch_ms);
     const HudGeometry geometry(frame.width, frame.height, 100);
-    const auto &standings = modes.room_race_display();
     const auto &duel = modes.display();
-    const bool room_race = duel.state == RaceDisplay::State::none;
-    const float race_bottom = room_race ? room_race_result_bottom(standings, geometry.height, epoch_ms)
-                                        : race_result_bottom(duel, geometry.height, epoch_ms);
+    RaceContent race;
+    BandContent band;
+    if (duel.state == RaceDisplay::State::none)
+        fill_room_race(race, modes.room_race_display(), epoch_ms);
+    else
+        fill_race(race, duel, epoch_ms, race_opponent_live<BhRunState>(frame.replay.room, duel, at, epoch_ms).view());
+    const bool band_up = fill_race_band(band, duel) || fill_room_race_band(band, modes.room_race_display());
+    const float race_bottom = race_result_bottom(race, geometry.height);
     auto &result = frame.hud.result;
     result.reset();
     if (shot.endcard) {
-        result.finish(1, *shot.endcard, shot.endcard_at, std::nullopt, false);
-        result.status_line.assign("Map rank #3");
-        draw_result(frame.hud, frame.width, frame.height, 100, result, at, race_bottom);
+        result.finish({.attempt = 1, .seconds = *shot.endcard}, shot.endcard_at, false);
+        result.service({{"generation", 1}, {"status", "verified"}, {"rank", 3u}}, shot.endcard_at);
     }
-    const RoomRaceStack stack{
-            shot.reduced_motion, true, result_bottom(geometry, result, at, race_bottom), room_race_colors(frame.hud)
-    };
-    const auto opponent = race_opponent_live<BhRunState>(frame.replay.room, duel, at, epoch_ms);
-    draw_race(frame.hud, frame.width, frame.height, 100, duel, epoch_ms, stack, opponent.view());
-    if (room_race) draw_room_race(frame.hud, frame.width, frame.height, 100, standings, epoch_ms, stack);
+    const ResultFrame card{.width = frame.width, .height = frame.height, .now = at, .below = race_bottom};
+    frame.hud.result_card.draw(frame.hud, result, card);
+    const float card_bottom = frame.hud.result_card.bottom(result, card);
+    frame.hud.race.draw(frame.hud, {frame.width, frame.height, 100, at, card_bottom}, race);
+    frame.hud.bands.show_still(
+            frame.hud, {frame.width, frame.height, 100, at, race_bottom, card_bottom}, band_up ? &band : nullptr
+    );
+    frame.hud.frame_end();
 }
 
 // An offscreen colour + depth/stencil target, for shots at a set size (hidden windows can be small).

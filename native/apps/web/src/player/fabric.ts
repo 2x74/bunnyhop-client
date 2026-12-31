@@ -70,8 +70,8 @@ export const gplain = (mat: number, ao = 0): Fin => [NO_SEAM, NO_SEAM, 8 + mat, 
 // position instead (stone has no seams). Drawn from Source up (uPlayerLook >= 1): Potato and Plain keep flat colours.
 // It fades out before its cells get smaller than a couple of pixels.
 
-export type GarmentPatternKind = "grid" | "stripes" | "daisies" | "facets" | "argyle" | "veins";
-const PATTERN_CODE: Record<GarmentPatternKind, number> = { grid: 1, stripes: 2, daisies: 3, facets: 4, argyle: 5, veins: 6 };
+export type GarmentPatternKind = "grid" | "stripes" | "daisies" | "facets" | "argyle" | "veins" | "diamond";
+const PATTERN_CODE: Record<GarmentPatternKind, number> = { grid: 1, stripes: 2, daisies: 3, facets: 4, argyle: 5, veins: 6, diamond: 7 };
 /** Units round the hoodie's body (bunny/mesh.ts): a cell size that divides it meets itself round the back. */
 export const BODY_ROUND = around(52.5) * 0.32;
 
@@ -176,6 +176,7 @@ float gpLine(float d, float w, float aw) { return clamp((w - d) / aw + 0.5, 0.0,
 vec3 garmentPattern(vec3 alb, float m, vec2 gx, vec2 gy, float upp) {
   if (vGarmCloth < 0.5 || (vGarmCloth > 1.5 && uGarmPat.w < 1.5) || !(m < 1.5 || (m > 2.5 && m < 3.5))) return alb;
   float kind = uGarmPat.x, s = uGarmPat.y;
+  if (kind > 6.5) return alb;  // Diamond: no print, the whole coat is cut stone (materials.ts).
   vec3 c1 = uGarmPatC[0], c2 = uGarmPatC[1];
   if (kind > 5.5) {
     // Veins (lapis and its gold): thin veins along a warped wave through the body, a soft halo round them.

@@ -18,11 +18,13 @@
 import * as THREE from "three";
 import { noteStall } from "../stall-log";
 import { sharedRenderer } from "../shared-gl";
+import { TOUCH_PLAY } from "../touch/mode";
 import { softwareContext } from "../gfx-auto";
 import { getGhostCosmetics, getLoadout, getOutfit } from "../player/cosmetics";
 import { HERO, previewOf, turntable, type PreviewItem, type PreviewSpec } from "./item-preview";
 import { simulateSpring, SPRINGS } from "./spring";
 import type { ItemScene } from "./item3d-scenes";
+import { trailDust } from "../medal-items";
 
 /** What a celebration card holds: the model's element, and the call that says the card is now on screen. */
 export interface LiveEmblem {
@@ -426,9 +428,12 @@ export function liveEmblem(item: PreviewItem, runGoing = false): LiveEmblem | nu
   const r = sharedRenderer();
   // (On software GL a model's shaders alone take seconds of the game's GPU thread: the flat icon.)
   if (!r || softwareContext(r.getContext())) return null;
+  // Phones too: a finish draws and reads these back every frame on top of the game, and a Pixel 10's driver (PowerVR)
+  // restarted on a first world record, 12-22.
+  if (TOUCH_PLAY) return null;
   const l = getLoadout();
   const g = getGhostCosmetics();
-  const spec = previewOf(item, { knife: l.knife, finish: l.finish, hilt: l.hilt, outfit: getOutfit(), trail: { color: g.trail, ...(g.trail2 !== g.trail ? { color2: g.trail2 } : {}) }, shape: g.shapeId });
+  const spec = previewOf(item, { knife: l.knife, finish: l.finish, hilt: l.hilt, outfit: getOutfit(), trail: { color: g.trail, ...(g.trail2 !== g.trail ? { color2: g.trail2 } : {}), ...(trailDust(g.trailId) ? { dust: true } : {}) }, shape: g.shapeId });
   if (!spec) return null;
   const p = new Preview(spec, r);
   if (!runGoing) p.prep();

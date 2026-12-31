@@ -29,14 +29,14 @@ import { saveItem } from "../storage-guard";
 import { ordinal, RoomRaceClient, type RoomRaceEvent } from "./room-race";
 import { clear, h } from "../ui/dom";
 import { formatTime } from "../timer";
-import { STYLE_DEFS, styleLabel, type StyleId } from "../styles";
+import { isTouchStyle, playableStyles, styleLabel, styleSpeed, type StyleId } from "../styles";
 import { trackName } from "../zones";
 import { styleByName } from "../chat-commands";
 import { sfx } from "../audio";
 import { landIn, stamp } from "../notify";
 import { setRaceTag } from "./presence";
 import { TIMER_FINISHED, TIMER_RUNNING, TIMER_START, type RaceSide, type RaceView, type RoomRaceView } from "./protocol";
-import type { Banner, NumberMenu } from "./hud";
+import type { Banner, MenuItem, NumberMenu } from "./hud";
 
 /** What the race needs from the room controller (net/mp.ts). */
 /** !race off (localStorage): challenges stay off across maps and rooms until !race on. */
@@ -47,7 +47,7 @@ export interface RaceHost {
   roomRestart(track: number): void;
   banner: Banner;
   /** Other players who could race (not spectating), by slot. */
-  others(): { slot: number; name: string }[];
+  others(): { slot: number; name: string; style?: string }[];
   /** A slot's live timer from its snapshot meta: TIMER_* status and seconds, or null. */
   remoteTimer(slot: number): { status: number; seconds: number } | null;
   /** Server time -> local Date.now() time. */
@@ -277,7 +277,9 @@ export class RaceUi {
     const per = 7;
     const pages = Math.ceil(all.length / per);
     const list = all.slice(page * per, page * per + per);
-    const items = list.map((p) => ({ label: p.name, detail: "" }));
+    // On a phone, the ones on a computer say why not (the room refuses a race between the two).
+    const phone = isTouchStyle(this.o.selectedStyle());
+    const items: MenuItem[] = list.map((p) => (phone && p.style && !isTouchStyle(p.style) ? { label: p.name, detail: "on a computer", disabled: true } : { label: p.name, detail: "" }));
     if (pages > 1) items.push({ label: "More…", detail: `${page + 1}/${pages}` });
     this.o.menu.show("race", {
       title: "Race a player",
@@ -302,7 +304,9 @@ export class RaceUi {
   private pickStyle(p: { slot: number; name: string }, track: number, page = 0): void {
     const cur = this.o.selectedStyle();
     // (Not Segmented: a race is decided by real time since GO, and checkpoint loads rewind the run's clock.)
-    const styles = STYLE_DEFS.filter((d) => !d.segmented);
+    const styles = playableStyles(isTouchStyle(cur)).filter((d) => !d.segmented);
+    // (A phone has one.)
+    if (styles.length === 1) return this.o.menu.hide("race"), this.send(p.slot, styles[0].id, track);
     const per = 7;
     const pages = Math.max(1, Math.ceil(styles.length / per));
     const slice = styles.slice(page * per, page * per + per);
@@ -391,7 +395,8 @@ export class RaceUi {
     let theirs = fin(opp.finish) ?? (opp.out === "forfeit" ? "forfeited" : opp.out === "left" ? "left" : "");
     if (!theirs && opp.slot !== null) {
       const t = this.o.remoteTimer(opp.slot);
-      theirs = !t ? "" : t.status === TIMER_RUNNING || t.status === TIMER_FINISHED ? formatTime(t.seconds).slice(0, -2) : t.status === TIMER_START ? "start zone" : "";
+      // (In real time, as the race clock beside it and the result: in Slow-Mo their own timer runs at half of it.)
+      theirs = !t ? "" : t.status === TIMER_RUNNING || t.status === TIMER_FINISHED ? formatTime(t.seconds / styleSpeed(r.style)).slice(0, -2) : t.status === TIMER_START ? "start zone" : "";
     }
     this.el.className = "";
     clear(

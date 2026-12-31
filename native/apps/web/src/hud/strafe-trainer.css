@@ -17,7 +17,7 @@
 .st-reading { position: relative; text-align: center; line-height: 1.3; }
 .st-reading b { font-size: .9em; font-weight: 550; font-variant-numeric: tabular-nums; }
 .st-cue { position: absolute; left: calc(50% + 2.7em); top: .12em; font-size: .7em; color: color-mix(in srgb, currentColor 58%, transparent); white-space: nowrap; }
-.st-cue:empty, .st-trainer:not(.st-hints) .st-cue { display: none; }
+.st-trainer:not(.st-hints) .st-cue { display: none; }
 .st-nopace .st-reading b { visibility: hidden; }
 .st-nopace:not(.st-hints) .st-reading { display: none; }
 

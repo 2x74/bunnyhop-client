@@ -18,6 +18,7 @@ import { colourway } from "../player/bunny/palettes";
 import { MEDAL_ITEM, achievement, ACHIEVEMENTS, COSMETICS, crownOf, DEFAULT_COSMETICS, secretCosmetic, supporterItem, type CosmeticDef, type CosmeticSlot } from "../progression";
 import { medalCountsOf } from "../creators";
 import { badgeToken } from "./badges";
+import { cardArt } from "./card-metals";
 import { arrowNav, h } from "./dom";
 import { isLoadoutSlot, listedCosmetic, loadoutSwatch, shownCosmetic } from "./loadout-ui";
 import { availableNow } from "./community";
@@ -166,7 +167,7 @@ export class Loadout {
     this.choice = { ...this.choice, ...patch };
     Object.assign(this.pending, patch);
     // Loadout items show at once (the preview stage and the game follow it); a refused save puts it back.
-    if (Object.keys(patch).some((k) => isLoadoutSlot(k) || k === "camo" || k === "hop" || k === "trail" || k === "hat" || k === "back" || k === "worn" || k === "body" || k === "hairColor" || k === "hairLength" || k === "hairHighlight" || k === "maskOn" || k === "capeLength" || k === "capeColor" || k === "capeLining" || k.startsWith("robe") || k.startsWith("charm") || k === "knifePool")) this.syncLoadout();
+    if (Object.keys(patch).some((k) => isLoadoutSlot(k) || k === "camo" || k === "hop" || k === "trail" || k === "hat" || k === "back" || k === "worn" || k === "body" || k === "hairColor" || k === "hairLength" || k === "hairHighlight" || k === "maskOn" || k === "capeLength" || k === "capeColor" || k === "capeLining" || k.startsWith("robe") || k.startsWith("charm") || k === "wireSleeves" || k === "knifePool")) this.syncLoadout();
     this.status = { kind: "saving", text: "Saving…" };
     this.emit();
     clearTimeout(this.timer);
@@ -255,6 +256,7 @@ const CHECK_SVG = `<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 8.5
 
 /** The cosmetic's look at tile size. */
 export function cosmeticSwatch(c: CosmeticDef | null, slot: CosmeticSlot, label?: string): HTMLElement {
+  cardArt(c?.id);
   switch (slot) {
     case "background":
       return h(`span.pf-sw.pf-sw-card.pc-bg-${(c?.id ?? "bg-night").replace(/^bg-/, "")}`, { "aria-hidden": "true" });

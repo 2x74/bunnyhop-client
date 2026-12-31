@@ -15,17 +15,17 @@ import { traceRay, type Core, type Settings } from "./core";
 import type { GhostSim, MapPhysics } from "./map-physics";
 import { formatDelta, type GhostInputs } from "./hud";
 import { GHOST_COLORS, GHOST_CSS, type GhostKind } from "./player/colors";
-import { getGhostCosmetics, onGhostCosmetics } from "./player/cosmetics";
+import { getGhostCosmetics, getOutfit, onGhostCosmetics } from "./player/cosmetics";
 import { PlayerModel, type PlayerPose } from "./player/model";
 import { onRaceRequest, type RaceRequest } from "./player/race";
 import { NameTag, TAG_CROUCH, TAG_STAND, TagSight, type SightTrace } from "./player/tag";
 import { probeFromTrace } from "./player/bunny/legs";
-import { Trail, trailShapeOf } from "./player/trail";
+import { Trail, trailDust, trailShapeOf } from "./player/trail";
 import { DEFAULT_LOADOUT, type CosmeticLoadout } from "./loadout";
 import { cosmeticBetween, decodeReplay, inspectBetween, replayStyle, type CosmeticEvent, type Replay } from "./replay";
 import { styleForTrack, type StyleId } from "./styles";
 import { FRAME_CROUCHED, FRAME_GROUNDED, FRAME_LADDER, FRAME_STRIDE } from "./sim";
-import { TickStepper, type TickSource } from "./player/tick-stepper";
+import { ghostPose, TickStepper, type TickSource } from "./player/tick-stepper";
 import { mapVolumes, recordedModes, type MapVolumes } from "./player/map-volumes";
 import { formatTime, type RunTimer } from "./timer";
 import { uiHidden } from "./ui/hide-ui";
@@ -140,12 +140,14 @@ export class Ghost {
     this.routeColor = color;
     this.model = new PlayerModel({ style: "ghost", color, rim: mine?.ghost2, loadout: d.loadout ?? (d.kind === "pb" ? undefined : { ...DEFAULT_LOADOUT }), hops: "others" });
     this.trail = new Trail(mine?.trail ?? color, undefined, mine?.trail2, trailShapeOf(mine?.shapeId));
+    this.trail.setDust(trailDust(mine?.trailId));
     this.tag = new NameTag(mine?.ghost ?? GHOST_CSS[d.kind]);
     if (mine)
       this.offCosmetics = onGhostCosmetics((c) => {
         this.model.setStyle("ghost", c.ghost, undefined, c.ghost2);
         this.trail.setColor(c.trail, c.trail2);
         this.trail.setShape(trailShapeOf(c.shapeId));
+        this.trail.setDust(trailDust(c.trailId));
         this.routeColor = c.ghost;
         this.route?.setColor(c.ghost);
       });
@@ -314,7 +316,7 @@ export class Ghost {
       // between ticks, so its pose at a ghost time doesn't depend on the frame rate; a seek or a start pre-rolls.
       const ins = live ? inspectBetween(d.inspect, Math.floor(this.lastT), Math.floor(t)) : null;
       const events = { attack: live ? cosmeticBetween(d.cosmetic, Math.floor(this.lastT), Math.floor(t)) : 0, inspect: ins?.sig ?? 0, inspectHeld: ins?.held ?? false };
-      this.stepper.show(this.model, this.tickSource(), t, snapped || this.lastT < 0 || !this.wasMoving, events);
+      this.stepper.show(this.model, this.tickSource(), t, snapped || this.lastT < 0 || !this.wasMoving, events, ghostPose.ticks);
     } else {
       if (snapped) this.model.snap();
       this.stepper.reset();
@@ -325,7 +327,7 @@ export class Ghost {
     if (!moving) {
       this.model.setState(pose);
       this.model.update(dt);
-    }
+    } else if (ghostPose.ticks > 1) this.model.standAt(pose.position); // (its body skips ticks, its line doesn't)
     if (this.audible && moving && !only && prefs.get().audio.ghosts) (this.sound ??= new SpatialMover(0.45)).update(dt, this.pose.position, this.pose.velocity, touched, pose.crouched, false, snapped || this.lastT < 0);
     else this.sound?.moves.reset();
     this.lastT = t;
@@ -448,6 +450,8 @@ export interface GhostHost {
 }
 
 const KIND_ORDER: GhostKind[] = ["pb", "wr", "custom"];
+/** A ghost shows after this long even if the driver hasn't said its programs are ready. */
+const GHOST_WARM_MS = 20_000;
 
 export class GhostManager {
   private ghosts = new Map<string, Ghost>();
@@ -455,6 +459,9 @@ export class GhostManager {
   private wr = new Map<string, "loading" | "done">();
   /** Replay commands of each PB ghost (key as `ghosts`), for the HUD ghost keys overlay. */
   private pbInputs = new Map<string, GhostInputs>();
+  /** Ghosts whose programs aren't ready: in the race, not drawn. */
+  private warming = new Set<Ghost>();
+  private keeper: Ghost | null = null;
   private viewing = false;
   private lessons = false;
   /** No ghosts at all (and so no split): watching a replay, or in a tutorial lesson. */
@@ -515,7 +522,10 @@ export class GhostManager {
       else this.pbInputs.delete(k);
       if (g.d.style === this.styleFor(g.track)) this.h.onPBInputs?.(g.track, inputs ?? null);
     }
-    this.ghosts.get(k)?.dispose();
+    // The one it replaces goes out of sight now, but keeps its programs until the new one has them: with both gone the
+    // driver deletes and links them again, 1 to 4 s in one frame on phones, at every finish.
+    const old = this.ghosts.get(k);
+    old?.setVisible(false);
     g.audible = true;
     g.trace = (a, b) => traceRay(this.h.core, a, b, 0);
     this.ghosts.set(k, g);
@@ -523,22 +533,42 @@ export class GhostManager {
     [...this.ghosts.values()].forEach((x, i) => x.setRenderOrder(20 + i * 2));
     this.h.scene.add(g.root);
     g.setVisible(false);
-    // Ghosts show from the next start, so their programs have time to compile without blocking a frame. Then the ghost
-    // is drawn once off screen: the GPU's draw-time state for it (D3D11 / ANGLE: 1–5 s on Windows, v0.0.42) is made
-    // here, not in the frame it first shows (stall-log.ts "ghost-show").
+    // Not drawn until its programs are ready (`warming`; splits run meanwhile), so they compile without blocking a frame.
+    // Then the ghost is drawn once off screen: the GPU's draw-time state for it (D3D11 / ANGLE: 1–5 s on Windows,
+    // v0.0.42) is made here, not in the frame it first shows (stall-log.ts "ghost-show").
     noteStall("ghost-load");
     const renderer = this.h.renderer;
-    if (renderer) {
+    if (!renderer) old?.dispose();
+    else {
       const camera = this.camera ?? (this.camera = new THREE.PerspectiveCamera());
+      this.warming.add(g);
+      const ready = () => {
+        clearTimeout(late);
+        this.warming.delete(g);
+        old?.dispose();
+      };
+      const late = setTimeout(ready, GHOST_WARM_MS);
       void warmPrograms(renderer, g.root, camera, this.h.scene)
         .then(() => {
           if (this.ghosts.get(k) !== g) return;
           noteStall("ghost-load"); // again: the compile above can outlast the stall log's lookback
           return drawWhileHidden(renderer, g.root, camera, this.h.scene);
         })
-        .catch(() => {});
+        .catch(() => {})
+        .finally(ready);
     }
     return g;
+  }
+
+  /**
+   * Phones: a ghost's programs made behind the loading screen, and held by a ghost that is never drawn. Otherwise the
+   * first ghost to load, or the first finish, compiles them beside a run.
+   */
+  async keepPrograms(): Promise<void> {
+    const renderer = this.h.renderer;
+    if (!renderer || this.keeper) return;
+    this.keeper = new Ghost({ kind: "pb", track: 0, style: "*", name: "", frames: new Float32Array(FRAME_STRIDE * 2), startTick: 0, endTick: 1, tickInterval: Math.fround(0.01) });
+    await warmPrograms(renderer, this.keeper.root, this.camera ?? new THREE.PerspectiveCamera(), this.h.scene);
   }
 
   remove(kind: GhostKind, track?: number): void {
@@ -555,6 +585,14 @@ export class GhostManager {
   }
 
   // --- Sources ---------------------------------------------------------------------------------
+
+  /**
+   * Its runner's bunny, built in the worker first. Made in the constructor it's one task: 0.15 s on a fast computer and 3 s
+   * on a slow phone, and a ghost can arrive in the middle of a run.
+   */
+  private async dress(replay: Replay): Promise<void> {
+    await import("./player/bunny/prebuild").then((pre) => pre.prebuildBunny(getOutfit(), replay.loadout ?? DEFAULT_LOADOUT)).catch(() => {});
+  }
 
   private fromSim(kind: GhostKind, name: string, replay: Replay, sim: GhostSim): Ghost {
     return this.put(
@@ -593,6 +631,8 @@ export class GhostManager {
     if (!current() || replay.header.mapSha256 !== this.h.mapSha256) return null;
     const sim = await this.h.physics.ghost(bytes);
     if (!current() || !sim.checkpointsMatch || !sim.endTick || sim.track !== track) return null;
+    await this.dress(replay);
+    if (!current()) return null;
     this.fromSim("pb", `PB · ${pbName(replay)}`, replay, sim);
     return sim.splits;
   }
@@ -645,6 +685,7 @@ export class GhostManager {
       this.h.toast("That ghost never finishes, so it's hidden.", 5000);
       return null;
     }
+    await this.dress(replay);
     const label = name ?? (kind === "wr" ? `WR · ${hd.player}` : hd.player);
     return this.fromSim(kind, label, replay, sim);
   }
@@ -757,7 +798,7 @@ export class GhostManager {
     const compare = gp.compare;
     for (const g of this.ghosts.values()) {
       const vis = !this.hidden && p.showGhost && gp[g.kind] && g.track === track && (g.d.style === "*" || g.d.style === style);
-      g.setVisible(vis);
+      g.setVisible(vis && !this.warming.has(g));
       if (!vis) continue;
       g.prepareSplit(CLOSEST_BUILD_SLICE);
       if (doSplit) {
@@ -800,5 +841,6 @@ export class GhostManager {
     this.unsub();
     for (const g of this.ghosts.values()) g.dispose();
     this.ghosts.clear();
+    this.keeper?.dispose();
   }
 }

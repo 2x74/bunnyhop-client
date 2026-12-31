@@ -125,6 +125,7 @@ export class GunPresenter {
    */
   async warm(renderer: THREE.WebGLRenderer): Promise<void> {
     const defs = this.floorDefs();
+    this.cur.readyFor(defs);
     if (!defs.length) return;
     const vm = this.cur, had = vm.def;
     void vm.fx;

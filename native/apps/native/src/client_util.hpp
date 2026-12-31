@@ -111,6 +111,8 @@ inline std::string key_code(SDL_Scancode key) {
     if (key >= SDL_SCANCODE_A && key <= SDL_SCANCODE_Z) return std::string("Key") + char('A' + key - SDL_SCANCODE_A);
     if (key >= SDL_SCANCODE_1 && key <= SDL_SCANCODE_9) return std::string("Digit") + char('1' + key - SDL_SCANCODE_1);
     if (key == SDL_SCANCODE_0) return "Digit0";
+    if (key >= SDL_SCANCODE_KP_1 && key <= SDL_SCANCODE_KP_9)
+        return std::string("Numpad") + char('1' + key - SDL_SCANCODE_KP_1);
     if (key >= SDL_SCANCODE_F1 && key <= SDL_SCANCODE_F12) return "F" + std::to_string(key - SDL_SCANCODE_F1 + 1);
     switch (key) {
         case SDL_SCANCODE_SPACE:
@@ -161,6 +163,20 @@ inline std::string key_code(SDL_Scancode key) {
             return "Quote";
         case SDL_SCANCODE_GRAVE:
             return "Backquote";
+        case SDL_SCANCODE_KP_0:
+            return "Numpad0";
+        case SDL_SCANCODE_KP_ENTER:
+            return "NumpadEnter";
+        case SDL_SCANCODE_KP_PLUS:
+            return "NumpadAdd";
+        case SDL_SCANCODE_KP_MINUS:
+            return "NumpadSubtract";
+        case SDL_SCANCODE_KP_MULTIPLY:
+            return "NumpadMultiply";
+        case SDL_SCANCODE_KP_DIVIDE:
+            return "NumpadDivide";
+        case SDL_SCANCODE_KP_PERIOD:
+            return "NumpadDecimal";
         default:
             return "";
     }

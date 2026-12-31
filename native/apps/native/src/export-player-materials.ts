@@ -2,12 +2,12 @@
 // guns) as OpenGL 3.3 programs for the native renderer. The web sources are taken as three.js builds them, and only
 // three.js's own chunks are swapped for native ones: GPU skinning from the native bone texture, the native projection,
 // the first-person offset and mirror, and the player glow's aura pass. Everything else (garments, finishes, gloves,
-// hats, wigs, guns) runs the website's GLSL unchanged, in the website's Y-up world space.
+// hats, wigs, guns) uses the website's GLSL in the website's Y-up world space.
 import { readFile, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { ghostMaterial, playerUniforms, solidMaterial } from "../../web/src/player/materials";
 import { gunMaterial } from "../../web/src/viewmodel/guns/material";
-import { CAMO_STYLE } from "../../web/src/camo";
+import { CAMO_STYLE, CAMO_KIND_CODE } from "../../web/src/camo";
 import { NO_LOOK } from "../../web/src/viewmodel/finishes/shader";
 
 /** Vertex attribute locations, matching NativeViewmodel's vertex layout. */
@@ -26,6 +26,7 @@ const ATTRIBUTE_LOCATIONS: Record<string, number> = {
   // reads the zero the renderer sets as their constant value.
   hairRoot: 10,
   backfx: 11,
+  edgeDist: 12,
 };
 
 export const VERTEX_PRELUDE = `
@@ -117,9 +118,12 @@ export const VERTEX_CHUNKS: Record<string, string> = {
   skinning_pars_vertex: SKINNING_PARS,
   beginnormal_vertex: BEGIN_NORMAL,
   skinbase_vertex: `
-  mat4 boneMatX = nativeBone(skinIndex.x), boneMatY = nativeBone(skinIndex.y);
-  mat4 boneMatZ = nativeBone(skinIndex.z), boneMatW = nativeBone(skinIndex.w);
-  mat4 skinMatrix = boneMatX * skinWeight.x + boneMatY * skinWeight.y + boneMatZ * skinWeight.z + boneMatW * skinWeight.w;
+  mat4 skinMatrix = nativeBone(skinIndex.x);
+  if (skinWeight.x != 1.0) {
+    skinMatrix = skinMatrix * skinWeight.x + nativeBone(skinIndex.y) * skinWeight.y;
+    if (skinWeight.z != 0.0) skinMatrix += nativeBone(skinIndex.z) * skinWeight.z;
+    if (skinWeight.w != 0.0) skinMatrix += nativeBone(skinIndex.w) * skinWeight.w;
+  }
 `,
   skinnormal_vertex: `
   objectNormal = mat3(skinMatrix) * objectNormal;
@@ -175,7 +179,12 @@ function insertAfter(source: string, anchor: string, addition: string): string {
 function vertexShader(source: string, glowNoise: string): string {
   const prelude = VERTEX_PRELUDE + glowNoise;
   const tagged = source.includes("attribute vec3 gunCamo;") ? source : `attribute vec3 gunCamo;\n${source}`;
-  return glsl330(prelude + nativeAttributes(replaceChunks(tagged, VERTEX_CHUNKS)), "vertex");
+  // The back and robe also ask for the skin matrix. Reuse the same weighted sum, including
+  // the fast path for rigid vertices, rather than reading all four bones again.
+  const sum = "boneMatX * skinWeight.x + boneMatY * skinWeight.y + boneMatZ * skinWeight.z + boneMatW * skinWeight.w";
+  const vertex = replaceChunks(tagged, VERTEX_CHUNKS).replaceAll(sum, "skinMatrix");
+  if (/\bboneMat[XYZW]\b/.test(vertex)) throw new Error("Unexpected second skinning formula");
+  return glsl330(prelude + nativeAttributes(vertex), "vertex");
 }
 
 /** The player glow (player/glow.ts auraFragment) as a function the solid program calls on its aura passes. */
@@ -190,6 +199,9 @@ function glowFunction(source: string, noise: string): string {
     [/\buAxisA\b/g, "glowAxisA"],
     [/\buAxisB\b/g, "glowAxisB"],
     [/\buNearFade\b/g, "glowNearFade"],
+    // Glow is additive with depth writes disabled. Transparent black has the same effect as
+    // discarding the pixel, and leaves the ordinary solid pass eligible for early depth tests.
+    [/if\(alpha<0\.002\) discard;/g, "if(alpha<0.002) return vec4(0.0);"],
     [/gl_FragColor\s*=/g, "return "],
   ];
   let glow = body;
@@ -207,7 +219,9 @@ ${glow}
 }
 
 function solidFragment(source: string, glow: string): string {
-  let fragment = replaceChunks(source, FRAGMENT_CHUNKS);
+  // Native handles the chase-camera cut outside the shader and never enables uSolidFade.
+  // Fold that uniform to its actual value so hidden metal and crystal surfaces cost no shading.
+  let fragment = replaceChunks(source, FRAGMENT_CHUNKS).replace("if (uSolidFade > 0.5)", "if (false)");
   // Web compiles separate material sources with/without camo; native caches both from this shared source.
   fragment = fragment.replace(
     "  vec3 camoAlb = gunCamoAlbedo();\n  if (vCamo.x > 0.5) albedo = camoAlb;",
@@ -239,25 +253,11 @@ function solidFragment(source: string, glow: string): string {
   }
 #endif`,
   );
-  const opening = main.indexOf("{");
-  let depth = 0,
-    end = -1;
-  for (let i = opening; i < main.length; i++) {
-    if (main[i] === "{") depth++;
-    else if (main[i] === "}" && --depth === 0) {
-      end = i + 1;
-      break;
-    }
-  }
-  if (end < 0) throw new Error("Native solid material main() is unbalanced");
-  const rewrittenMain = main
-    .slice(0, end)
-    .replace(/\bvColor\b/g, "nativePlayerColor")
-    .replace("NATIVE_COLOR_INPUT", "vColor");
-  return glsl330(
-    FRAGMENT_PRELUDE + fragment.slice(0, mainAt) + rewrittenMain + fragment.slice(mainAt + end),
-    "fragment",
-  );
+  // main is the final function. The metal gun's #if / #else opens the same block two ways,
+  // so counting braces before the GLSL preprocessor runs cannot locate its closing brace.
+  if (!main.trimEnd().endsWith("}")) throw new Error("Missing end of player material main()");
+  const rewrittenMain = main.replace(/\bvColor\b/g, "nativePlayerColor").replace("NATIVE_COLOR_INPUT", "vColor");
+  return glsl330(FRAGMENT_PRELUDE + fragment.slice(0, mainAt) + rewrittenMain, "fragment");
 }
 
 function ghostFragment(source: string): string {
@@ -265,7 +265,9 @@ function ghostFragment(source: string): string {
 }
 
 async function glowSources(): Promise<{ noise: string; fragment: string }> {
-  const source = await readFile(resolve(import.meta.dir, "../../web/src/player/glow.ts"), "utf8");
+  const file = await readFile(resolve(import.meta.dir, "../../web/src/player/glow.ts"), "utf8");
+  // A Windows checkout ends its lines with CRLF; the shipped shaders are the same text everywhere.
+  const source = file.replaceAll("\r\n", "\n");
   const literal = (name: string) => {
     const found = source.match(new RegExp(`const ${name} = /\\* glsl \\*/ \x60([\\s\\S]*?)\x60;`))?.[1];
     if (!found) throw new Error(`Missing upstream glow shader ${name}`);
@@ -275,21 +277,64 @@ async function glowSources(): Promise<{ noise: string; fragment: string }> {
   return { noise, fragment: literal("auraFragment").replace("${auraNoise}", "") };
 }
 
-/** Writes player-{vertex,solid,ghost,gun-vertex,gun}.glsl into `directory`. */
-export async function writePlayerMaterials(directory: string): Promise<void> {
+export async function playerMaterials(): Promise<[string, string][]> {
   const uniforms = playerUniforms();
   const solid = solidMaterial(uniforms, NO_LOOK);
+  // The knife's rest frame is constant, including in the inexpensive tiled version.
+  const blade = uniforms.uChBlade.value
+    .toArray()
+    .map((v: number) => v.toFixed(9))
+    .join(", ");
+  solid.fragmentShader = solid.fragmentShader.replace(
+    "uniform mat3 uChBlade;",
+    "const mat3 uChBlade = mat3(" + blade + ");",
+  );
+  // The shared map program uses one lamp per facet, including at the front of a crowd.
+  // Separate Loadout / avatar renderers and first-person hands retain the site's close cut.
+  const step = "vec3 gd = off > 0.0 ? gemStep(";
+  if (!solid.fragmentShader.includes(step)) throw new Error("Missing Diamond facet transition");
+  solid.fragmentShader = solid.fragmentShader.replace(
+    step,
+    `
+#ifdef NATIVE_ROOM
+      off = 1.0;
+#endif
+      ${step}`,
+  );
   const ghost = ghostMaterial(uniforms, false);
-  const camo = Object.values(CAMO_STYLE)[0];
+  // Only the chase version includes the edge and block functions. Its final emissive pass belongs to
+  // chase camos alone, while the rest of the program also serves ordinary and unpainted guns.
+  const camo = CAMO_STYLE["camo-rgb"];
   if (!camo) throw new Error("Native camo shader catalogue is empty");
   const gun = gunMaterial(uniforms, NO_LOOK, { flash: true, camo });
+  // The Diamond material inserts its crystal cut immediately before the common emissive pass.
+  // Preserve that exact insertion and compile it only for the Diamond program.
+  const diamond = gunMaterial(playerUniforms(), NO_LOOK, { flash: true, camo: CAMO_STYLE["camo-diamond"] });
+  const emissive = "  if (vCamo.x > 0.5) gl_FragColor.rgb = gl_FragColor.rgb * CHASE_BODY + camoGlow;";
+  if (!gun.fragmentShader.includes(emissive)) throw new Error("Missing chase camo lighting");
+  const start = gun.fragmentShader.indexOf(emissive);
+  const cut = diamond.fragmentShader.slice(start, diamond.fragmentShader.indexOf(emissive));
+  if (!cut.includes("gemCut(") || diamond.fragmentShader.replace(cut, "") !== gun.fragmentShader)
+    throw new Error("Unexpected Diamond lighting change");
+  gun.fragmentShader = gun.fragmentShader.replace(
+    emissive,
+    `#if defined(GUN_CAMO) && GUN_CAMO == ${CAMO_KIND_CODE.diamond}\n${cut}\n#endif\n#ifdef CHASE_BODY\n${emissive}\n#endif`,
+  );
+  // The website inserts mtPrep and mtShade only when constructing a metal gun. Keep those
+  // materials separate so the ordinary gun never has the metal varyings or their derivatives.
+  const metal = gunMaterial(playerUniforms(), NO_LOOK, { flash: true, camo: CAMO_STYLE["camo-bronze"] });
   const glow = await glowSources();
-  const files: [string, string][] = [
+  return [
     ["player-vertex.glsl", vertexShader(solid.vertexShader, glow.noise)],
     ["player-solid.glsl", solidFragment(solid.fragmentShader, glowFunction(glow.fragment, glow.noise))],
     ["player-ghost.glsl", ghostFragment(ghost.fragmentShader)],
+    ["player-metal-vertex.glsl", vertexShader(metal.vertexShader, glow.noise)],
+    ["player-metal.glsl", solidFragment(metal.fragmentShader, glowFunction(glow.fragment, glow.noise))],
     ["player-gun-vertex.glsl", vertexShader(gun.vertexShader, glow.noise)],
     ["player-gun.glsl", solidFragment(gun.fragmentShader, glowFunction(glow.fragment, glow.noise))],
   ];
-  for (const [name, source] of files) await writeFile(resolve(directory, name), source);
+}
+
+export async function writePlayerMaterials(directory: string): Promise<void> {
+  for (const [name, source] of await playerMaterials()) await writeFile(resolve(directory, name), source);
 }

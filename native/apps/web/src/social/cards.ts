@@ -10,6 +10,7 @@ import { formatTime } from "../timer";
 import { nameAttrs, nameMarks } from "../ui/marks";
 import { h } from "../ui/dom";
 import { hoverCardFor } from "../ui/hover-card";
+import { medalMark } from "../ui/medal";
 import { navigate } from "../ui/nav";
 import { runArt } from "../ui/run-art";
 import { openReplayViewer } from "../viewer/request";
@@ -49,7 +50,7 @@ export function cardRow(c: RunCardMsg, o: { when: string; remove: () => void; cl
       null,
       h("p.rcm-line", null, h("span", null, ...said), h("span.rcm-when", null, c.state === "open" ? timeLeft(c.expiresAt!) : o.when), c.unread ? h("span.ib-dot", { role: "img", "aria-label": "Unread" }) : null),
       h("p.rcm-run", null, h("b.rcm-map", { title: c.run.map }, c.run.map), h("small", null, board(c.run))),
-      h("p.rcm-run", null, h("b.rcm-time", null, formatTime(c.run.time)), c.run.rank ? h("span.rcm-place", null, c.run.rank === 1 ? "WR" : `#${c.run.rank}`) : null, state ? h("span.rcm-state", null, state) : null),
+      h("p.rcm-run", null, h("b.rcm-time", null, medalMark(c.run.medal, { crown: c.run.rank === 1 }), formatTime(c.run.time)), c.run.rank ? h("span.rcm-place", null, c.run.rank === 1 ? "WR" : `#${c.run.rank}`) : null, state ? h("span.rcm-state", null, state) : null),
     ),
     h(
       "div.rcm-acts",

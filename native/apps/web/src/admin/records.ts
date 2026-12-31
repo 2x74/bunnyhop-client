@@ -174,7 +174,7 @@ export function recordsView(d: RecordsDeps): View {
       numIn("minFinishersAnyTier", "or finishers on any tier (0 = off)"),
       numIn("minImprovePct", "Min improvement %", "0.01"),
       numIn("minImproveSec", "or min improvement s", "0.001"),
-      check("classicOnly", "Classic styles only (no Auto-strafe, Low Gravity, Segmented or Infinite)"),
+      check("classicOnly", "Classic styles only (no Auto-strafe, Low Gravity, Segmented, Infinite, Slow-Mo or TAS)"),
       check("bonuses", "Include bonuses"),
       numIn("maxTimeSec", "Max run time (s, 0 = any)"),
       numIn("hardTier", "From this tier every WR posts: first clears, any length (0 = off)"),

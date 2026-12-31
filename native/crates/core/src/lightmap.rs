@@ -285,6 +285,7 @@ pub struct StyleAtlas {
     ldr_table: Vec<u8>,
     /// What the last `apply` rewrote, as (x, y, width, height) texels.
     changed: Vec<[u32; 4]>,
+    switches: Option<Box<SwitchCache>>,
 }
 struct StyleFace {
     x: u32,
@@ -310,6 +311,56 @@ const MERGE_GAP_TEXELS: u32 = 64;
 const MERGE_WASTE_TEXELS: u64 = 4096;
 /// Bound on the light pages kept for recomposing, in samples.
 const MAX_PAGE_SAMPLES: usize = 16_777_216;
+
+// A face with two switches needs four exact blocks, even if the map has thirty switches.
+// Include the gutters so switching a light never leaves a seam under linear filtering.
+const SWITCH_CACHE_BYTES: usize = 16 * 1024 * 1024;
+
+struct SwitchCache {
+    all_on: [f32; STYLE_VALUES],
+    switchable: u64,
+    hdr: bool,
+    offsets: Vec<u32>,
+    pixels: Vec<u8>,
+}
+
+impl SwitchCache {
+    fn state(&self, levels: &[f32; STYLE_VALUES]) -> Option<u64> {
+        let mut different = changed_style_mask(&self.all_on, levels);
+        let off = different;
+        if different & !self.switchable != 0 {
+            return None;
+        }
+        while different != 0 {
+            if levels[different.trailing_zeros() as usize] != 0. {
+                return None;
+            }
+            different &= different - 1;
+        }
+        Some(off)
+    }
+
+    fn copy(&self, index: usize, face: &StyleFace, off: u64, atlas: &mut Atlas) {
+        let mut switches = self.switchable & face.style_mask;
+        let mut variant = 0;
+        let mut bit = 1;
+        while switches != 0 {
+            if off & (1 << switches.trailing_zeros()) != 0 {
+                variant |= bit;
+            }
+            switches &= switches - 1;
+            bit *= 2;
+        }
+        let row_bytes = (face.w + 2) as usize * 4;
+        let bytes = row_bytes * (face.h + 2) as usize;
+        let start = self.offsets[index] as usize + variant * bytes;
+        let mut dest = ((face.y - 1) * atlas.width + face.x - 1) as usize * 4;
+        for row in self.pixels[start..start + bytes].chunks_exact(row_bytes) {
+            atlas.rgba[dest..dest + row_bytes].copy_from_slice(row);
+            dest += atlas.width as usize * 4;
+        }
+    }
+}
 
 impl StyleAtlas {
     pub fn new(bsp: &Bsp) -> Option<Self> {
@@ -366,7 +417,78 @@ impl StyleAtlas {
         // The index is already rounded, so `i / 1024 * 1024` gives it back exactly inside `encode`.
         let ldr_table = if hdr { Vec::new() } else { (0..LDR_TABLE_LEN).map(|i| encode(i as f32 / 1024., false)).collect() };
         let changed = Vec::with_capacity(faces.len());
-        Self { faces, width, height, previous: None, exponent_scale, ldr_table, changed }
+        Self { faces, width, height, previous: None, exponent_scale, ldr_table, changed, switches: None }
+    }
+
+    pub fn has_switch_cache(&self) -> bool {
+        self.switches.is_some()
+    }
+
+    /// Optional at map load. Unexpected weights and oversized maps keep the normal compositor.
+    /// Returns bytes reserved, or zero when there is no useful cache.
+    pub fn prepare_switches(
+        &mut self,
+        initial: &[f32; STYLE_VALUES],
+        on: &[Option<f32>; STYLE_VALUES],
+        hdr: bool,
+    ) -> usize {
+        self.switches = None;
+        let mut all_on = *initial;
+        let mut switchable = 0u64;
+        for (style, &value) in on.iter().enumerate() {
+            if let Some(value) = value {
+                all_on[style] = value;
+                switchable |= 1 << style;
+            }
+        }
+        let overhead = size_of::<SwitchCache>() + self.faces.len() * size_of::<u32>();
+        if overhead >= SWITCH_CACHE_BYTES || switchable == 0 {
+            return 0;
+        }
+        let mut bytes = 0;
+        for face in &self.faces {
+            let mask = face.style_mask & switchable;
+            if mask != 0 {
+                let block = (face.w + 2) as usize * (face.h + 2) as usize * 4;
+                bytes += block << mask.count_ones();
+                if bytes > SWITCH_CACHE_BYTES - overhead {
+                    return 0;
+                }
+            }
+        }
+        let mut pixels = Vec::new();
+        let mut offsets = Vec::new();
+        if bytes == 0
+            || pixels.try_reserve_exact(bytes).is_err()
+            || offsets.try_reserve_exact(self.faces.len()).is_err()
+        {
+            return 0;
+        }
+        for face in &self.faces {
+            offsets.push(pixels.len() as u32);
+            let mask = face.style_mask & switchable;
+            if mask == 0 {
+                continue;
+            }
+            let stride = (face.w + 2) as usize * 4;
+            for variant in 0..1usize << mask.count_ones() {
+                let mut values = all_on;
+                let mut remaining = mask;
+                let mut bit = 1;
+                while remaining != 0 {
+                    if variant & bit != 0 {
+                        values[remaining.trailing_zeros() as usize] = 0.;
+                    }
+                    remaining &= remaining - 1;
+                    bit *= 2;
+                }
+                let start = pixels.len();
+                pixels.resize(start + stride * (face.h + 2) as usize, 0);
+                self.write_block(face, &mut pixels[start..], stride, hdr, &values);
+            }
+        }
+        self.switches = Some(Box::new(SwitchCache { all_on, switchable, hdr, offsets, pixels }));
+        bytes + overhead
     }
 
     /// Rewrites the styled faces whose style values changed since the last call (every styled face the first time);
@@ -380,12 +502,18 @@ impl StyleAtlas {
             None => u64::MAX,
         };
         let every_face = self.previous.is_none();
+        let cached = self.switches.as_ref().filter(|cache| cache.hdr == atlas.hdr)
+            .and_then(|cache| cache.state(values).map(|off| (cache, off)));
         self.changed.clear();
-        for face in &self.faces {
+        for (index, face) in self.faces.iter().enumerate() {
             if !every_face && face.style_mask & changed_styles == 0 {
                 continue;
             }
-            self.write_face(face, atlas, values);
+            if let Some((cache, off)) = cached.filter(|(cache, _)| face.style_mask & cache.switchable != 0) {
+                cache.copy(index, face, off, atlas);
+            } else {
+                self.write_face(face, atlas, values);
+            }
             self.changed.push([face.x - 1, face.y - 1, face.w + 2, face.h + 2]);
         }
         merge_along_shelves(&mut self.changed);
@@ -439,13 +567,18 @@ impl StyleAtlas {
     /// One face block and its duplicated border: the same f32 operations as `recompose_all`, with the per-sample
     /// `powi` and the LDR `powf` read from tables built from the same expressions.
     fn write_face(&self, face: &StyleFace, atlas: &mut Atlas, values: &[f32; STYLE_VALUES]) {
+        let at = ((face.y - 1) * atlas.width + face.x - 1) as usize * 4;
+        self.write_block(face, &mut atlas.rgba[at..], atlas.width as usize * 4, atlas.hdr, values);
+    }
+
+    fn write_block(&self, face: &StyleFace, rgba: &mut [u8], stride: usize, hdr: bool, values: &[f32; STYLE_VALUES]) {
         let mut weights = [0f32; 4];
         for (weight, &style) in weights.iter_mut().zip(&face.styles) {
             *weight = values.get(style as usize).copied().unwrap_or(UNSTYLED_VALUE).max(0.);
         }
         for y in 0..face.h + 2 {
             let sy = (y as i32 - 1).clamp(0, face.h as i32 - 1) as u32;
-            let row = ((face.y - 1 + y) * atlas.width + face.x - 1) as usize * 4;
+            let row = y as usize * stride;
             for x in 0..face.w + 2 {
                 let sx = (x as i32 - 1).clamp(0, face.w as i32 - 1) as u32;
                 let sample = (sy * face.w + sx) as usize;
@@ -460,9 +593,9 @@ impl StyleAtlas {
                 }
                 let at = row + x as usize * 4;
                 for c in 0..3 {
-                    atlas.rgba[at + c] = self.encode(linear[c], atlas.hdr);
+                    rgba[at + c] = self.encode(linear[c], hdr);
                 }
-                atlas.rgba[at + 3] = 255;
+                rgba[at + 3] = 255;
             }
         }
     }
@@ -713,6 +846,51 @@ mod style_tests {
             assert!(texture == reference_atlas.rgba, "step {step}: texture differs from a full recompose");
         }
         eprintln!("{applied} changes, {:.1} rects and {} texels each", rects as f64 / applied as f64, rect_texels / applied);
+    }
+
+    /// Lights a map switches: the blocks prepared at load hold the bytes of a full recompose, on faces with up to four
+    /// styles, and any other weight (dimmed, negative, not a number, or another style changing) goes the normal way.
+    #[test]
+    fn prepared_switches_give_the_bytes_of_a_full_recompose() {
+        const FIRST_SWITCH: usize = 32;
+        const ODD_WEIGHTS: [f32; 4] = [0.5, -1., f32::NAN, 1. - f32::EPSILON];
+        for hdr in [false, true] {
+            let mut rng = Rng(0x5151_2027_0912_0001);
+            let (mut prepared, mut atlas) = synthetic(&mut Rng(77), hdr);
+            let (mut reference, mut reference_atlas) = synthetic(&mut Rng(77), hdr);
+            let initial = [UNSTYLED_VALUE; STYLE_VALUES];
+            let mut on = [None; STYLE_VALUES];
+            assert_eq!(prepared.prepare_switches(&initial, &on, hdr), 0, "nothing to switch");
+            on[FIRST_SWITCH..].fill(Some(1.));
+            assert!(prepared.prepare_switches(&initial, &on, hdr) > 0);
+            let mut texture = atlas.rgba.clone();
+            let mut values = initial;
+            let mut from_cache = 0;
+            for step in 0..800 {
+                match rng.below(12) {
+                    0 => values[rng.below(13) as usize] = rng.below(1000) as f32 / 400.,
+                    1 => values[FIRST_SWITCH + rng.below(32) as usize] = ODD_WEIGHTS[rng.below(4) as usize],
+                    2..=4 => {
+                        for (style, value) in values.iter_mut().enumerate() {
+                            match on[style] {
+                                Some(_) if *value == 0. => {}
+                                weight => *value = weight.unwrap_or(initial[style]),
+                            }
+                        }
+                    }
+                    n => values[FIRST_SWITCH + rng.below(32) as usize] = [0., 1., -0.][n as usize % 3],
+                }
+                from_cache += prepared.switches.as_ref().unwrap().state(&values).is_some() as u32;
+                let changed = prepared.apply(&mut atlas, &values);
+                assert_eq!(changed, reference.recompose_all(&mut reference_atlas, &values), "step {step}");
+                if changed {
+                    copy_rects(&mut texture, &atlas, prepared.changed_rects());
+                }
+                assert!(atlas.rgba == reference_atlas.rgba, "step {step}: atlas differs from a full recompose");
+                assert!(texture == reference_atlas.rgba, "step {step}: texture differs from a full recompose");
+            }
+            assert!((100..700).contains(&from_cache), "both ways are used, not {from_cache} of 800 prepared");
+        }
     }
 
     #[test]

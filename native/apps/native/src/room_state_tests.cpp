@@ -225,6 +225,68 @@ J easy_welcome() {
             {"nominations", J::array({{{"map", "bhop_a"}, {"name", "p"}}})}};
 }
 
+// Players whose game doesn't run at full speed (web 0.1.2 net/slow-clock.ts, hud/practice-line.ts): their timers go at
+// their own pace, their speed reads as their own HUD has it, and the line under the crosshair says why.
+void test_players_with_their_own_speed() {
+    constexpr unsigned autohop = 0, mobile = 12, slowmo = 13, tas = 14, unknown = 40;
+    const auto room = std::make_unique<native::RoomState>();
+    room->event(envelope(easy_welcome()));
+    const auto report = [&](unsigned style, double at, unsigned ticks) {
+        const J meta = {{"style", style}, {"timer", 2}, {"timerTicks", ticks}};
+        const J block = {{"slot", 1}, {"samples", J::array({sample(unsigned(at * 100), 0)})}, {"meta", meta}};
+        room->snapshot({{"generation", 1}, {"id", "test"}, {"snapshot", {{"blocks", J::array({block})}}}}, at);
+    };
+    const auto seconds = [&](double now) { return room->timer(1, now)->second; };
+    const auto close = [](double a, double b) { return std::abs(a - b) < 1e-6; };
+    native::HudLabel<48> line;
+
+    report(autohop, 1, 1000);
+    assert(close(seconds(2), 11) && room->game_speed(1) == 1);
+    assert(!room->watched_line(1, line) && line.empty());
+
+    report(slowmo, 3, 1000);
+    assert(close(seconds(4), 10.5) && room->game_speed(1) == .5);
+    assert(!room->watched_line(1, line) && line.view() == "Slow-Mo");
+
+    report(mobile, 5, 1000);
+    assert(close(seconds(6), 11) && room->game_speed(1) == 1);
+    assert(!room->watched_line(1, line) && line.empty());
+
+    // TAS: nobody says when time stands still or runs back, so the pace of the last two reports goes on, and only for
+    // half a second: no report for longer is a menu.
+    const auto on_the_board = [&](double now) {
+        BhRunState run{};
+        std::string style;
+        room->spectator_run(run, style, 1, now, 0);
+        return run.seconds;
+    };
+    report(tas, 7, 1000);
+    refresh(*room, 7);
+    assert(close(seconds(8), 11));
+    report(tas, 9, 1100);
+    assert(close(seconds(9.4), 11.2) && close(seconds(10), 11.25));
+    assert(close(on_the_board(9.4), 11.2) && close(on_the_board(10), 11.25));
+    report(tas, 11, 1100);
+    assert(close(seconds(12), 11) && close(on_the_board(12), 11));
+    // Stopped time is a pace, never a speed to divide by.
+    assert(room->game_speed(1) == 1);
+    assert(!room->watched_line(1, line) && line.view() == "TAS");
+    report(tas, 13, 900);
+    assert(close(seconds(13.4), 8.6) && close(on_the_board(13.4), 8.6));
+    assert(room->in_tas(1) && !room->in_tas(0));
+
+    // A style from a newer website: full speed, no line, and the room goes on.
+    report(unknown, 15, 1000);
+    assert(close(seconds(16), 11) && room->game_speed(1) == 1);
+    assert(!room->watched_line(1, line) && line.empty());
+    refresh(*room, 16);
+    assert(room->display().count == 2);
+
+    room->event(envelope({{"t", "player"}, {"slot", 1}, {"patch", {{"practice", true}, {"slow", .25}}}}));
+    assert(room->game_speed(1) == .25 && close(seconds(16), 10.25));
+    assert(room->watched_line(1, line) && line.view() == "Practice · 0.25x");
+}
+
 // dr_unlisted 11-07 (easy server): snapshots for a slot whose join never arrived threw "type_error.306 cannot use
 // value() with null" on every refresh, into chat, and the throw on the map event dropped the map change.
 void test_unknown_slot_keeps_map_changes() {
@@ -330,13 +392,28 @@ void test_vote_shows_tiers() {
     assert(vote.count == 3);
     assert(vote.options[0].view() == "bhop_blue" && vote.tiers[0] == 3 && vote.counts[0] == 2);
     assert(vote.options[1].view() == "bhop_a" && vote.tiers[1] == 0);
-    assert(vote.options[2].view() == "Extend 10 minutes" && vote.tiers[2] == 0 && vote.counts[2] == 1);
+    assert(vote.options[2].view() == "Extend map (+10 min)" && vote.tiers[2] == 0 && vote.counts[2] == 1);
     assert(vote.needs[2] == 0);
     // Past the free extends, Extend shows the votes it needs (rooms 0.0.43 voteView `needs`).
     welcome["vote"]["options"][2]["needs"] = 3;
     room->event(envelope(welcome));
     room->refresh_display(2);
     assert(room->vote_display.needs[2] == 3 && room->vote_display.needs[0] == 0);
+    // 0 puts this vote away, also when its counts change; the next one shows.
+    assert(room->vote_display.shown());
+    welcome["vote"]["id"] = 7;
+    room->event(envelope(welcome));
+    room->refresh_display(3);
+    room->hide_vote();
+    assert(!room->vote_display.shown() && room->vote_display.count == 3);
+    welcome["vote"]["counts"] = J::array({2u, 1u, 1u});
+    room->event(envelope(welcome));
+    room->refresh_display(4);
+    assert(!room->vote_display.shown());
+    welcome["vote"]["id"] = 8;
+    room->event(envelope(welcome));
+    room->refresh_display(5);
+    assert(room->vote_display.shown());
 }
 
 // The solo Tab board showed "T?" on every map: the host now keeps the tier the menu sends for the loaded map.
@@ -357,15 +434,32 @@ void test_solo_board_tier() {
     assert(room->display().head.tier == 8);
 }
 
-// Watching a replay of another map from a room keeps the room (v0.8.0); closing it goes back to the room's map.
-void test_closing_a_replay_returns_to_the_room_map() {
+// Watching a replay of another map from a room keeps the room (v0.8.0); every way out of it goes back to the room's
+// map: closing it, and since v0.9.12 a restart, another style or track.
+void test_leaving_a_replay_returns_to_the_room_map() {
     const auto room = std::make_unique<native::RoomState>();
-    assert(room->map_after_replay("bhop_eazy").empty());
+    assert(room->map_after_replay("bhop_eazy", true).empty());
     room->event(envelope(easy_welcome()));
-    assert(room->map_after_replay("bhop_eazy").empty());
-    assert(room->map_after_replay("bhop_blue") == "bhop_eazy");
+    assert(room->map_after_replay("bhop_eazy", true).empty());
+    assert(room->map_after_replay("bhop_blue", true) == "bhop_eazy");
+    // Not watching one: a restart is a restart, also while the room's next map still loads.
+    assert(room->map_after_replay("bhop_blue", false).empty());
+    room->event(envelope({{"t", "map"}, {"map", {{"name", "bhop_blue"}}}}));
+    assert(room->map_after_replay("bhop_eazy", true) == "bhop_blue");
+
+    std::string loaded;
+    int restarts = 0;
+    const auto leave = [&](const std::string &replay_map, bool watching) {
+        return room->restart_or_return(
+                replay_map, watching, [&] { ++restarts; }, [&](const std::string &map) { loaded = map; }
+        );
+    };
+    assert(leave("bhop_eazy", true) && loaded == "bhop_blue" && restarts == 0);
+    loaded.clear();
+    assert(!leave("bhop_blue", true) && !leave("bhop_eazy", false) && loaded.empty() && restarts == 2);
+
     room->event(envelope({{"t", "kicked"}, {"reason", "r"}}));
-    assert(room->map_after_replay("bhop_blue").empty());
+    assert(room->map_after_replay("bhop_eazy", true).empty());
 }
 
 // The room drops spec targets on a player who leaves without sending patches: no row may keep watching them.
@@ -623,9 +717,10 @@ int main() {
     test_roster_charm();
     test_spectator_inputs();
     test_leaving_ends_spectating_them();
-    test_closing_a_replay_returns_to_the_room_map();
+    test_leaving_a_replay_returns_to_the_room_map();
     test_vote_shows_tiers();
     test_solo_board_tier();
+    test_players_with_their_own_speed();
     test_unknown_slot_keeps_map_changes();
     test_null_fields_never_break_the_display();
     test_null_loadout_fields_use_defaults();

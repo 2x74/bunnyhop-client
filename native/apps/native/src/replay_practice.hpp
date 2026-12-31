@@ -53,6 +53,9 @@ replay_practice_problem(const nlohmann::json &info, const std::string &map, cons
     const auto style = info.at("style").get<std::string>();
     const auto expected = info.value("track", 0u) ? "autohop" : selected_style;
     if (style != expected) {
+        if (!wire_style_playable(style)) {
+            return "That replay is " + replay_style_label(style) + ", so it can only be watched here.";
+        }
         return "That replay is " + replay_style_label(style) + ". Switch to it first.";
     }
     BhSettings settings{};

@@ -3,6 +3,8 @@
 // settles on (callers debounce), aborted when they move on, cached for 30 s (shared-reads.ts: the pause menu, the WR
 // ghost and the viewer's compare take it from there). Rows that don't fit the panel are left out rather than scrolled.
 
+import { isTouchStyle } from "../styles";
+import { TOUCH_PLAY } from "../touch/mode";
 import { api, ApiUnavailable, type Leaderboard } from "../api";
 import { getPB, placeOf } from "../pb";
 import { TOP_ROWS, topBoard } from "../shared-reads";
@@ -49,6 +51,8 @@ export interface MapBoardOptions {
   count?: boolean;
   /** "Full leaderboard": the paged board in a dialog. */
   onFull?: (() => void) | null;
+  /** Every time you set here (ui/run-history.ts), offered once you have one on the board. */
+  onTimes?: () => void;
 }
 
 type FitBoard = HTMLElement & { fit?: () => void };
@@ -78,6 +82,8 @@ export function mapBoard(o: MapBoardOptions): HTMLElement {
   const yours = h("div.mbd-yours", null, h("header.sec-head", null, h("h4", null, "Your place"), yourSub), table(`Your place on ${o.map}`, yourRows));
   yours.hidden = !online || !known || known.rank <= NEAR_TOP;
 
+  // In your place's heading, or in the fastest times' when you're among them.
+  const times = o.onTimes ? fullLink("Your times", o.onTimes) : null;
   const sub = h("span.sec-sub", null, o.label ?? "");
   const rows = h("tbody", null, ...skeletonRows(5));
   const body = h("div.mbd-body", null, table(`${o.map} leaderboard`, rows));
@@ -99,12 +105,13 @@ export function mapBoard(o: MapBoardOptions): HTMLElement {
   void load(o.map, o.style, track).then(
     (lb) => {
       sub.textContent = [o.label, o.count && lb.total ? `${lb.total.toLocaleString("en-US")} ${lb.total === 1 ? "player" : "players"}` : null].filter(Boolean).join(", ");
-      if (!lb.entries.length) return instead(state("No records yet", `Finish a run to set the first ${o.label ? o.label + " " : ""}record.`, "empty"));
+      if (!lb.entries.length) return instead(state("No records yet", isTouchStyle(o.style) && !TOUCH_PLAY ? "This board is for runs on a phone." : `Finish a run to set the first ${o.label ? o.label + " " : ""}record.`, "empty"));
       const me = lb.me;
       const inTop = !!me && me.rank <= NEAR_TOP;
       // (Not the rows that Your place already shows.)
       const top = lb.entries.filter((e) => !me || inTop || e.rank < me.rank - (lb.near?.ahead.length ?? 0)).slice(0, FASTEST);
       yours.hidden = !me || inTop;
+      if (me && times) inTop ? sub.after(times) : yourSub.after(times);
       if (me && !inTop) {
         yourSub.textContent = placeText(me.rank, lb.total);
         yourRows.replaceChildren(...placeRows(lb));
@@ -122,16 +129,21 @@ export function mapBoard(o: MapBoardOptions): HTMLElement {
     },
   );
 
-  // Rows past the panel's height are hidden (your place always stays). Only when the panel bounds the board (desktop);
-  // on a phone the sheet scrolls and every row shows. The map list calls it again when its panel resizes.
+  // Rows past the panel's height are hidden (your place always stays, and the record's row: the picture and then the
+  // map's facts make room for it, maps.css). Only when the panel bounds the board (desktop); on a phone the sheet scrolls
+  // and every row shows. The map list calls it again when its panel resizes.
   function fit(): void {
     const list = [...rows.rows];
     for (const r of list) r.hidden = false;
     if (!body.isConnected || getComputedStyle(body).overflowY !== "hidden") return;
-    const avail = body.clientHeight - ((body.querySelector(".mbd-local") as HTMLElement | null)?.offsetHeight ?? 0);
+    const local = (body.querySelector(".mbd-local") as HTMLElement | null)?.offsetHeight ?? 0;
     const rh = list[0]?.getBoundingClientRect().height ?? 0;
     if (!rh) return;
-    const n = Math.max(1, Math.floor(avail / rh));
+    body.style.minHeight = `${Math.ceil(rh + local)}px`;
+    const panel = root.closest(".mbd-inner");
+    panel?.classList.remove("tight");
+    panel?.classList.toggle("tight", panel.scrollHeight > panel.clientHeight);
+    const n = Math.max(1, Math.floor((body.clientHeight - local) / rh));
     list.forEach((r, i) => (r.hidden = i >= n));
   }
   (root as FitBoard).fit = fit;

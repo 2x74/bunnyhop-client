@@ -14,6 +14,8 @@ import { lostCount } from "../social/lost-records";
 const POLL_MS = 60_000;
 
 let unread = 0;
+/** How many of them are runs with new hearts: those only show on the badge. */
+let hearts = 0;
 /** The count has been fetched once (the first fetch is the baseline: no "new message" toast for old mail). */
 let known = false;
 let lastFetch = 0;
@@ -24,13 +26,14 @@ const listeners = new Set<(n: number) => void>();
 export const inboxUnread = (): number => unread;
 
 /** The panel reports the server's count after a read; every badge follows. */
-export function setInboxUnread(n: number): void {
+export function setInboxUnread(n: number, liked = 0): void {
   unread = Math.max(0, Math.floor(n) || 0);
+  hearts = Math.min(liked, unread);
   for (const l of [...listeners]) l(unread);
 }
 
 /** Something arrived over the social socket (a run, a challenge, a result): the badge goes up without a read. */
-export const bumpInbox = (): void => setInboxUnread(unread + 1);
+export const bumpInbox = (): void => setInboxUnread(unread + 1, hearts);
 
 /** A menu is on screen and the player isn't playing. */
 function menuShowing(): boolean {
@@ -49,11 +52,12 @@ export function refreshInbox(force = false): Promise<void> {
     try {
       // The guest identity comes from the first api.me() (startup); without one the count is just 0.
       await api.me();
-      const { unread: n, lost } = await api.inboxCount();
+      const { unread: all, likes, lost } = await api.inboxCount();
       lostCount(lost);
-      const more = known && n > unread;
+      const n = all - likes;
+      const more = known && n > unread - hearts;
       known = true;
-      setInboxUnread(n);
+      setInboxUnread(all, likes);
       if (more) toast(n === 1 ? "New message in your Inbox" : `${n} unread messages in your Inbox`, { key: "inbox", action: { label: "Open", run: () => openInbox() } });
     } catch {
       /* the badge keeps its last value */
@@ -107,6 +111,14 @@ export function withInboxBadge(button: HTMLElement, label = "Inbox"): HTMLElemen
   ensureTimer();
   void refreshInbox();
   return button;
+}
+
+/** The unread count each time it changes, for a menu that draws its own (phone/you.ts). Counts as "a menu opened" too. */
+export function onInboxUnread(fn: (n: number) => void): () => void {
+  listeners.add(fn);
+  ensureTimer();
+  void refreshInbox();
+  return () => void listeners.delete(fn);
 }
 
 /** Opens the inbox panel (loads it on first use). */

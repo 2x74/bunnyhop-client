@@ -11,6 +11,8 @@ test("room races reserve all; numbered players and duel controls keep working", 
   expect(resolveRaceCommand("ALL", people, 0, "legit")).toEqual({ text: "/race all legit 0" });
   expect(resolveRaceCommand("all bonus2", [], 0, "legit", [1, 2])).toEqual({ text: "/race all autohop 2" });
   expect(resolveRaceCommand("all b3", [], 0, "legit", [1, 2])).toHaveProperty("error");
+  expect(resolveRaceCommand("all tas", [], 0, "legit")).toEqual({ error: "TAS is not available in room races." });
+  expect(resolveRaceCommand("all", [], 0, "tas")).toHaveProperty("error");
   expect(resolveRaceCommand("all segmented", [], 0, "legit")).toHaveProperty("error");
   expect(resolveRaceCommand("#1", people, 0, "legit")).toEqual({ text: "/race #1 legit 0" });
   expect(resolveRaceCommand("cancel", people, 0, "legit")).toEqual({ text: "/race cancel" });

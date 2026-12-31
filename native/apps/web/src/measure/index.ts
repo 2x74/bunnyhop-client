@@ -21,12 +21,14 @@ export function requestMeasure(reply: (text: string) => void = postLocalLine): v
   if (!host?.canMeasure()) { reply("Measurement is available while playing a map."); return; }
   pending = true; say = reply;
 }
-export function clearMeasure(): void { pending = false; host?.overlay.clear(); if (label) label.hidden = true; }
-export function measureVisible(on: boolean): void { if (host) host.overlay.root.visible = on; if (!on && label) label.hidden = true; }
+/** (Only when it changes: writing the attribute again restyles the page, and this runs every frame.) */
+function hide(on: boolean): void { if (label && label.hidden !== on) label.hidden = on; }
+export function clearMeasure(): void { pending = false; host?.overlay.clear(); hide(true); }
+export function measureVisible(on: boolean): void { if (host) host.overlay.root.visible = on; if (!on) hide(true); }
 export function measureFrame(now: number, visible: boolean): void {
   if (!host || !label) return;
   measureVisible(visible);
-  if (!host.canMeasure()) { pending = false; label.hidden = true; return; }
+  if (!host.canMeasure()) { pending = false; hide(true); return; }
   host.overlay.gravity = host.gravity(); // (Low Gravity: 400)
   if (pending) {
     pending = false;
@@ -34,10 +36,10 @@ export function measureFrame(now: number, visible: boolean): void {
     else { labelAt = -Infinity; say(host.overlay.count === 1 ? "Point 1 set. Aim at the other edge and use !measure again (or your Set measurement point key)." : host.overlay.update()!.text); }
   }
   const result = host.overlay.update();
-  if (!result || !visible) { label.hidden = true; return; }
+  if (!result || !visible) { hide(true); return; }
   const point = result.midpoint.clone().project(host.camera);
   if (now - labelAt > 100) { labelAt = now; unobstructed = host.overlay.labelVisible(host.camera, result.midpoint); }
-  label.hidden = !unobstructed || point.z < -1 || point.z > 1 || Math.abs(point.x) > 1 || Math.abs(point.y) > 1;
+  hide(!unobstructed || point.z < -1 || point.z > 1 || Math.abs(point.x) > 1 || Math.abs(point.y) > 1);
   if (!label.hidden) {
     if (label.textContent !== result.text) label.textContent = result.text;
     // Match the canvas's letterboxed viewport instead of assuming it covers the window.

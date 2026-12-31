@@ -31,6 +31,8 @@ export interface FrameLoopOptions {
    * without the gate the GPU queue fills and every frame shows late.
    */
   gateRaf?: () => boolean;
+  /** Leave this rAF frame out: too many are waiting at the graphics card (gpu-queue.ts). Asked once for each that is due. */
+  skip?: (now: number) => boolean;
 }
 
 /** Below this wait the uncapped loop spins on MessageChannel messages instead of a setTimeout (ms). */
@@ -109,7 +111,7 @@ export class FrameLoop {
     requestAnimationFrame(this.raf);
     // A busy GPU skips this callback without advancing the cadence, as in the uncapped loop.
     if (this.o.gateRaf?.() && !(this.o.gpuIdle?.() ?? true)) return;
-    if (this.due(now, this.o.limit(), RAF_SLACK_MS)) this.o.frame(now);
+    if (this.due(now, this.o.limit(), RAF_SLACK_MS) && !this.o.skip?.(now)) this.o.frame(now);
   };
 
   private step = (): void => {

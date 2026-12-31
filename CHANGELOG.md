@@ -1,5 +1,60 @@
 # Changelog
 
+## v0.9.12 — Native
+
+Matches website v0.1.2. Update from Settings → Updates: press Update, then Restart.
+
+**The new look of the game screen**
+
+- New scoreboard: player pictures, rows that glide when places change, and it opens the moment you press Tab. All 64
+  players of a big room fit.
+- The finish card is new and the same as on the website. Your medal lands on it with its own sound, and it says how
+  far the next one is. A world record puts a crown on it.
+- Titles, levels, achievements and new items come up one at a time in the corner after a run. Put an item on right
+  there with its key.
+- The HUD, chat and menus use the website's font.
+- Chat lines slide in and push the others up. Long messages wrap properly, and right-to-left languages read in their
+  own order.
+- Votes, the weapon menu and the other numbered menus share one panel. Vote counts roll, and 0 hides a vote. The
+  number pad works too.
+- Notices no longer pile up. A checkpoint or a change of view is one quiet line.
+- Races count down, place you and show the standings like on the website. A new record in your room gets a banner of
+  its own.
+- The voice list shows who is talking, with their picture.
+- The Esc menu is up to date sooner after you press the key.
+
+**Two new styles**
+
+- Slow-Mo: the whole game runs at half speed, your mouse doesn't.
+- TAS: Normal's physics with tools. Hold jump, look where you want to go, and the game strafes for you. Pause, go one
+  tick at a time, hold V to rewind, or slow the game down to a tenth.
+- Both have their own boards and replays, and both are for fun: no points, no achievements. Other players in them move
+  at their real speed, and you see TAS players pause and rewind.
+- Every style gives XP now: 20% of the usual in Auto-strafe, Low Gravity, Segmented, Infinite and Slow-Mo, 10% in TAS.
+
+**From website v0.1.2**
+
+- Map medals: Bronze, Silver, Gold and Diamond on every map, in every list of runs, on profiles and in Stats, with
+  achievements for collecting them.
+- Likes on runs and maps, where to gain points, all your times on a map, and the new leaderboards under Stats.
+- The new camos, knife finishes, gloves, charms, chain and bunny colour, on you, on other players and in replays.
+- Maps where you collect things to open a door now count them on screen.
+- Jumps and landings sound the way they used to, and menu sounds are quieter.
+
+**Phone players and rooms**
+
+- Phone players in your room are shown as phone players, and Mobile has its boards and replays here too.
+- Restarting after you watched a replay of another map takes you back to your room's map. Thanks to PewPewPwnLazer for
+  the report.
+- Join a private lobby by pasting its link in the menu or in chat. Thanks to PewPewPwnLazer for the suggestion.
+
+**Speed**
+
+- The game draws less while its window is out of sight.
+- Maps with switching lights, like bhop_asylum, no longer stutter when the lights change.
+- If a run stutters, the game's log now says what its slowest frame was busy with: Settings → Game data → Open log
+  folder.
+
 ## v0.9.11 — Native
 
 Matches website v0.1.0. Update from Settings → Updates: press Update, then Restart.

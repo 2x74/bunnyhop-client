@@ -1,0 +1,44 @@
+/* The replay viewer's controls on a phone (phone/viewer.ts). The viewer's own panel, title and key hints are hidden
+   there; these sit over the picture and fade while the run plays. */
+body.touch-play #rv > :is(.rv-top, .rv-panel, .rv-help, .rv-freehint) { display: none; }
+/* The HUD and the game's own lines stand over these controls, as they do over the panel on a computer. */
+body.touch-play.viewer-open { --rv-panel-h: 108px !important; }
+body.touch-play #rv .rv-stage { touch-action: none; cursor: default; }
+.pv { position: absolute; inset: 0; pointer-events: none !important; font-size: 15px; color: var(--cream); -webkit-tap-highlight-color: transparent; user-select: none; -webkit-user-select: none; touch-action: manipulation; }
+.pv > * { position: absolute; left: 0; right: 0; pointer-events: auto; transition: opacity 0.25s ease, visibility 0.25s; }
+.pv.idle > * { opacity: 0; visibility: hidden; pointer-events: none; }
+.pv.loading .pv-bar { display: none; }
+.pv :focus-visible { outline: 2px solid var(--amber); outline-offset: -2px; }
+.pv-top {
+  top: 0; display: flex; align-items: center; gap: 12px; padding: max(8px, env(safe-area-inset-top)) max(12px, env(safe-area-inset-right)) 28px max(12px, env(safe-area-inset-left));
+  background: linear-gradient(180deg, rgba(9, 9, 12, 0.78), rgba(9, 9, 12, 0));
+}
+.pv-title { display: flex; align-items: baseline; gap: 10px; min-width: 0; font-size: 17px; text-shadow: var(--scene-edge); }
+.pv-title b { font-weight: 750; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pv-title .ph-time { font-variant-numeric: tabular-nums; font-weight: 750; color: #fff; }
+.pv-title small { font-size: 13px; color: var(--cream-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pv-bar {
+  bottom: 0; display: grid; gap: 2px; padding: 26px max(14px, env(safe-area-inset-right)) max(8px, env(safe-area-inset-bottom)) max(14px, env(safe-area-inset-left));
+  background: linear-gradient(0deg, rgba(9, 9, 12, 0.86) 55%, rgba(9, 9, 12, 0));
+}
+.pv-scrub-row { display: flex; align-items: center; gap: 12px; }
+.pv-clock { flex: none; font-variant-numeric: tabular-nums; font-size: 13px; font-weight: 650; color: var(--cream-2); }
+.pv input.pv-scrub { flex: 1; min-width: 0; height: 44px; touch-action: none; }
+/* (The track is the site's own range, filled to --p: phone/viewer.ts keeps it on the run's position.) */
+.pv input.pv-scrub::-webkit-slider-thumb { width: 26px; height: 26px; margin-top: -6px; border: 0; border-radius: 50%; background: var(--press); background-image: none; box-shadow: 0 1px 4px rgba(0, 0, 0, 0.5); }
+.pv input.pv-scrub::-moz-range-thumb { width: 26px; height: 26px; border: 0; border-radius: 50%; background: var(--press); }
+.pv-row { display: flex; align-items: center; gap: 6px; }
+.pv-gap { flex: 1; }
+.pv-btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-width: 48px; min-height: 48px; padding: 0 12px; border: 0; border-radius: var(--r-2);
+  background: none; color: var(--cream); font: inherit; font-weight: 700; font-variant-numeric: tabular-nums; white-space: nowrap;
+}
+.pv-btn:active { background: rgba(255, 255, 255, 0.14); }
+.pv-play { min-width: 64px; color: #fff; }
+.pv-close { padding-left: 6px; text-shadow: var(--scene-edge); }
+@media (orientation: portrait) {
+  .pv-title { flex-wrap: wrap; row-gap: 0; }
+  .pv-row { flex-wrap: wrap; justify-content: center; }
+  .pv-gap { flex-basis: 100%; height: 0; }
+}
+@media (prefers-reduced-motion: reduce) { .pv > * { transition: none; } }

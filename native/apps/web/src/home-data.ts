@@ -3,6 +3,7 @@
 // the same thing. The Daily Challenge is daily/state.ts dailyNow, who is live streams.ts onLive, and the recent world
 // records and the players in rooms are passed on below.
 
+import { PHONE_MAPS, TOUCH_PLAY } from "./touch/mode";
 import { api, type MapSummary } from "./api";
 import { dailyNow, timeLeft } from "./daily/state";
 import { formatCountdown } from "./gauntlet/state";
@@ -40,6 +41,10 @@ export async function suggestedMaps(n: number, style: string): Promise<{ maps: S
   if (!maps.length) return null;
   const online = await Promise.race([onlineMaps(style), new Promise<null>((r) => setTimeout(() => r(null), 1500))]);
   const byName = new Map(maps.map((m) => [m.name, m]));
+  if (TOUCH_PLAY) {
+    const phone = PHONE_MAPS.filter((x) => byName.has(x)).slice(0, n).map((x) => ({ entry: byName.get(x)!, online: online?.get(x) ?? null }));
+    if (phone.length) return { maps: phone, later: Promise.resolve(phone) };
+  }
   // Online, only ranked maps are suggested (they give points); offline, any tiered map.
   const pool = maps.filter((m) => !online || online.get(m.name)?.ranked);
   const choose = (first: string | null | undefined): SuggestedMap[] => {

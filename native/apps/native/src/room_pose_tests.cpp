@@ -4,6 +4,7 @@
 #undef NDEBUG
 #endif
 #include <cassert>
+#include <cmath>
 #include <iostream>
 #include <limits>
 #include <string>
@@ -74,6 +75,40 @@ void ticks_stay_monotonic_while_not_sending() {
     assert(batches[2].samples.size() == 5);
     assert(batches[2].samples.front().tick == 84);
     assert(batches[2].samples.back().tick == 100);
+}
+
+// Slowed, a game tick counts as more of the room's: whoever watches places each at 10 ms of their own time.
+void a_slowed_game_keeps_the_rooms_clock() {
+    for (const double speed : {.5, .25, .1, .33}) {
+        RoomPoseBatcher batcher;
+        unsigned samples = 0, sends = 0;
+        uint32_t last = 0;
+        // Two seconds of real time.
+        const auto ticks = uint32_t(std::lround(200 * speed));
+        for (uint32_t tick = 0; tick < ticks; ++tick) {
+            if (batcher.advance(true, speed)) {
+                batcher.add({});
+                ++samples;
+                assert(batcher.samples().back().tick > last);
+                last = batcher.samples().back().tick;
+            }
+            if (batcher.batch_due()) {
+                ++sends;
+                assert(batcher.samples().size() <= RoomPoseBatcher::max_samples);
+                batcher.clear();
+            }
+        }
+        assert(std::abs(int(batcher.net_tick()) - 200) <= 3);
+        assert(sends >= 9 && sends <= 10);
+        assert(samples <= 50);
+        // Back at full speed: one per tick, never the same number twice.
+        const auto before = batcher.net_tick();
+        batcher.advance(true);
+        assert(batcher.net_tick() > before && batcher.net_tick() <= before + 2);
+        const auto next = batcher.net_tick();
+        batcher.advance(true);
+        assert(batcher.net_tick() == next + 1);
+    }
 }
 
 void a_full_batch_keeps_the_newest_samples() {
@@ -241,6 +276,7 @@ void a_catch_up_frame_keeps_every_batch() {
 int main() {
     batches_follow_simulated_ticks();
     ticks_stay_monotonic_while_not_sending();
+    a_slowed_game_keeps_the_rooms_clock();
     a_full_batch_keeps_the_newest_samples();
     meta_reports_the_run();
     message_has_the_shape_room_service_reads();

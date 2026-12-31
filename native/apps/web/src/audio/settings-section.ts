@@ -9,10 +9,10 @@ import { announce, announcerAvailable, classic, engine, keySounds, music, nextTr
 import { PERFECT_SOUND_SETS, perfectSoundId, STREAK_STEP, STREAK_TOP, streakRate, type PerfectSoundSet, type StreakLength } from "./perfect-policy";
 import { KEY_RATE_LEFT, KEY_RATE_RIGHT, KEY_SOUND_SETS, keySoundId, type KeySoundKeys, type KeySoundSet } from "./keysound-policy";
 import { trackName } from "./now-playing";
-import { SOUND_SETS, type SfxId, type SoundSet } from "./catalog";
+import { SOUND_SETS, type SetPart, type SfxId, type SoundSet } from "./catalog";
 import { voiceGroup } from "../voice/settings";
 
-type BusKey = "music" | "sfx" | "ui" | "ambience" | "map";
+type BusKey = "music" | "sfx" | "ui" | "menus" | "ambience" | "map";
 
 const P = () => prefs.get();
 const up = (fn: (p: Prefs) => void) => prefs.update(fn);
@@ -64,15 +64,14 @@ export function registerAudioSettings(): void {
         for (let i = 1; i <= n; i++) window.setTimeout(() => perfectSounds.play(perfectSoundId(s.set), s.streak ? streakRate(i, s.length, s.set) : 1), 140 + (i - 1) * 170);
       };
       const perfOn = () => P().audio.perfectTick;
-      // A hop in the set just picked, once its files are in.
-      const setPreview = () => {
-        const want = P().audio.sounds;
+      // A hop, or a finish, in the set just picked, once its files are in.
+      const setPreview = (part: SetPart, want: SoundSet) =>
         void engine.loaded.then(() => {
-          if (engine.sounds !== want) return;
+          if (engine.sounds[part] !== want) return;
+          if (part === "rest") return void window.setTimeout(() => sfx("finish"), 200);
           window.setTimeout(() => sfx("land_soft", 0.65), 200);
           window.setTimeout(() => sfx("jump", 0.8), 230);
         });
-      };
       const test = (label: string, ids: SfxId[]) => ui.button(label, () => ids.forEach((id, i) => window.setTimeout(() => sfx(id), i * 320)));
       return {
         columns: [
@@ -87,7 +86,8 @@ export function registerAudioSettings(): void {
               level("sfx", "Effects", "Jumps, landings, footsteps, run chimes, other players.", "land_soft"),
               level("ambience", "Wind & water", "Wind that rises with your speed, and water.", undefined),
               level("map", "Map sounds", "What the map itself plays. !stopsound turns it off and on."),
-              level("ui", "Interface", "Menus, chat, votes, level ups.", "ui_click"),
+              level("menus", "Menus", "Pointing, clicking and panels opening.", "ui_click"),
+              level("ui", "Interface", "Chat, votes, alerts, level ups.", "chat"),
             ),
             voiceGroup(ui),
           ],
@@ -112,12 +112,20 @@ export function registerAudioSettings(): void {
             ),
             ui.group(
               "Sounds",
-              ui.segmented<SoundSet>("Game sounds", () => P().audio.sounds, (v) => (up((p) => (p.audio.sounds = v)), setPreview()), SOUND_SETS, {
-                desc: "Jumps, landings, menus, the start, splits, finishes and records. Old is how they sounded before 0.1.0.",
-                keywords: "sound set new old classic original previous jump landing menu",
+              ui.segmented<SoundSet>("Jumps and landings", () => P().audio.moves, (v) => (up((p) => (p.audio.moves = v)), setPreview("moves", v)), SOUND_SETS, {
+                desc: "Old is how they sounded before 0.1.0.",
+                keywords: "game sounds sound set new old classic original previous jump landing hop",
+              }),
+              ui.segmented<SoundSet>("Menus and runs", () => P().audio.sounds, (v) => (up((p) => (p.audio.sounds = v)), setPreview("rest", v)), SOUND_SETS, {
+                desc: "Menus, the start, splits, finishes and records. Old is how they sounded before 0.1.0.",
+                keywords: "game sounds sound set new old classic original previous menu start split finish record",
               }),
               ui.toggle("Footsteps", () => P().audio.footsteps, (v) => up((p) => (p.audio.footsteps = v)), { desc: "Running on the ground; the sound follows the surface (concrete, metal, wood, grass, tile, water).", keywords: "steps walking surface" }),
               ui.toggle("Wind", () => P().audio.wind, (v) => up((p) => (p.audio.wind = v)), { desc: "Rushing wind that rises with your speed.", keywords: "wind speed rush" }),
+              ui.toggle("Stages and checkpoints", () => P().audio.splits, (v) => (up((p) => (p.audio.splits = v)), v && window.setTimeout(() => runSounds.split(-0.1), 160)), {
+                desc: "In a run and in replays, a sound as you reach a stage or a checkpoint.",
+                keywords: "stage checkpoint split zone sound chime entering off disable",
+              }),
               ui.toggle("Speed notes", () => P().audio.speedNotes, (v) => {
                 up((p) => (p.audio.speedNotes = v));
                 if (v) for (let i = 0; i < 4; i++) window.setTimeout(() => runSounds.speed(400 + i * 100), 160 + i * 220);
@@ -200,7 +208,7 @@ export function registerAudioSettings(): void {
             ui.range("Longjump distance", () => P().audio.announcer.ljThreshold, v => up(p => p.audio.announcer.ljThreshold = v), { min: 200, max: 1000, step: 1, unit: " units", desc: "Minimum clean LJ distance for a voice cue. Bhop jumps do not trigger it.", keywords: "lj longjump announcer threshold" }),
             ui.actions("Preview voices", [ui.button("Perfect", () => announce("pb", undefined, false, "perfect")), ui.button("Godlike", () => announce("wr", undefined, false, "godlike")), ui.button("Holy shit", () => announce("highSpeed", undefined, false, "holyshit"))], { keywords: "announcer sample test preview" }),
           ),
-          ui.group("Mute channels", mute("music", "Music"), mute("sfx", "Effects"), mute("ambience", "Wind & water"), mute("map", "Map sounds"), mute("ui", "Interface")),
+          ui.group("Mute channels", mute("music", "Music"), mute("sfx", "Effects"), mute("ambience", "Wind & water"), mute("map", "Map sounds"), mute("menus", "Menus"), mute("ui", "Interface")),
           ui.group(
             "Test",
             ui.actions("Play a sound", [test("Jump", ["jump", "land_soft"]), test("Drop", ["land_hard"]), test("Split", ["split"]), test("PB", ["finish_pb"])], { hint: "At the current levels", keywords: "test test preview listen sound" }),

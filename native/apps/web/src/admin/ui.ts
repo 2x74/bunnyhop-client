@@ -5,12 +5,14 @@
 
 import { drawnMark } from "../brand/mark";
 import { glyph } from "./glyphs";
+import { dropRow, type Tone } from "./motion";
 
 const reduced = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
 
 // ---------------------------------------------------------------------------------------------
 // Toasts: an inverse plate, bottom right (a phone: bottom, full width). A repeat of the same words bumps the one on
-// screen with a ×N instead of stacking another (tixy's merge-by-key). Reading time grows with the text; the timer
+// screen with a ×N instead of stacking another (tixy's merge-by-key); never one with an action, whose Undo belongs to
+// one ticket or case. At most three of those stay up. Reading time grows with the text; the timer
 // pauses while the pointer is on the toast or the tab is hidden, so nothing is missed. An optional action (Undo).
 
 interface Live {
@@ -74,8 +76,12 @@ export interface ToastAction {
   hold?: number;
 }
 
+let acts = 0;
+const ACTS = 3;
+
 export function toast(text: string, bad = false, action?: ToastAction): void {
-  const key = `${bad ? "!" : ""}${text}`;
+  const key = `${bad ? "!" : ""}${text}${action ? `\u0000${++acts}` : ""}`;
+  if (action) for (const old of [...live.keys()].filter((k) => k.includes("\u0000")).slice(0, -(ACTS - 1))) leave(old);
   const had = live.get(key);
   if (had) {
     had.count++;
@@ -255,35 +261,19 @@ export function hopArc(o: { loop?: boolean; size?: number; cls?: string } = {}):
 }
 
 // ---------------------------------------------------------------------------------------------
-// Verdict stamps: when a case, ticket or flag resolves, its verdict word lands over the row in its colour (scale 1.15
-// to 1, 140 ms), holds, then the row folds away (240 ms). Resolves when the row is gone (or at once with reduced motion).
+// Verdicts: when a case, a flag or a run is settled its word is on the row as the row leaves (motion.ts dropRow: under
+// 200 ms, and the list is already right while it plays). `remove: false`: the word stays on a row that stays.
 
-export type StampKind = "ink" | "bad" | "warn" | "ok";
+export type StampKind = Tone;
 
 export function stamp(row: HTMLElement, word: string, kind: StampKind = "ink", remove = true): Promise<void> {
+  if (remove) return dropRow(row, { word, tone: kind }), Promise.resolve();
+  const host = row.tagName === "TR" ? ((row.lastElementChild as HTMLElement | null) ?? row) : row;
+  host.querySelector(".verdict-word")?.remove();
   const el = document.createElement("span");
-  el.className = `stamp ${kind}`;
+  el.className = `verdict-word ${kind}`;
   el.textContent = word;
-  const host = row.tagName === "TR" ? (row.lastElementChild as HTMLElement | null) ?? row : row;
-  host.classList.add("stamp-host");
+  host.classList.add("verdict-host");
   host.append(el);
-  row.classList.add("stamped");
-  if (!remove) return Promise.resolve();
-  const quiet = reduced();
-  return new Promise((done) => {
-    setTimeout(
-      () => {
-        const hgt = row.getBoundingClientRect().height;
-        if (quiet || row.tagName === "TR") {
-          row.classList.add("leaving");
-          setTimeout(() => (row.remove(), done()), quiet ? 0 : 240);
-          return;
-        }
-        row.style.overflow = "hidden";
-        const a = row.animate([{ height: `${hgt}px`, opacity: 1 }, { height: "0px", opacity: 0, paddingTop: "0px", paddingBottom: "0px", marginTop: "0px", marginBottom: "0px" }], { duration: 240, easing: "cubic-bezier(0.55, 0, 0.75, 0.3)" });
-        a.onfinish = () => (row.remove(), done());
-      },
-      quiet ? 0 : 440,
-    );
-  });
+  return Promise.resolve();
 }

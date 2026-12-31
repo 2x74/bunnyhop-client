@@ -43,5 +43,5 @@ export function gpuLabel(renderer: string): string {
 
 /** The GPU and browser of this page. */
 export function describeHere(): { gpu: string; browser: string } {
-  return { gpu: gpuInfo()?.renderer ?? "", browser: browserLabel(navigator.userAgent) };
+  return { gpu: gpuInfo(true)?.renderer ?? "", browser: browserLabel(navigator.userAgent) };
 }

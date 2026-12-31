@@ -1,0 +1,54 @@
+/* A player's times on one map (ui/run-history.ts): the Stats screen's chart (stats-screen.css .st-plot), taller, with a dot
+   per finish. Custom CSS hook: [data-part="run-history"]. */
+dialog.acct-dialog.rb-dialog.rhs-dialog { width: min(54rem, 94vw); height: fit-content; max-height: 92vh; }
+.rhs-dialog .rb-dialog-body { overflow: auto; padding-bottom: 1.2rem; }
+.rhs-dialog .acct-head h2 small { min-width: 0; overflow-wrap: anywhere; }
+.rhs { display: flex; flex-direction: column; gap: var(--sp-5, 1.25rem); padding-top: 0.4rem; }
+.rhs-wait { height: 21rem; }
+.rhs .st-figs { grid-template-columns: repeat(auto-fit, minmax(9.5rem, 1fr)); }
+
+.rhs-chart { --gutter: 4.6rem; margin-left: var(--gutter); }
+.rhs-chart.has-medals { margin-right: 1.7rem; }
+.rhs-plot { height: clamp(9rem, 32vh, 15rem); cursor: pointer; touch-action: pan-y; -webkit-tap-highlight-color: transparent; }
+.rhs-plot svg { overflow: visible; }
+.rhs-plot:focus-visible { outline: none; }
+.rhs-plot:focus-visible .st-cursor-dot { box-shadow: 0 0 0 2px var(--panel-solid), 0 0 0 4px var(--amber); }
+.rhs-plot path { fill: none; stroke-linecap: round; }
+.rhs-line { stroke: var(--accent); stroke-width: 2; stroke-linejoin: round; }
+.rhs-dots { stroke: var(--text); stroke-width: 5; stroke-opacity: 0.32; }
+.rhs-bests { stroke: var(--accent); stroke-width: 7; }
+.rhs-day { stroke: var(--line); stroke-width: 1; }
+.rhs-medal-line { stroke-width: 1; stroke-opacity: 0.4; stroke-dasharray: 3 4; }
+.rhs-gap { fill: var(--panel-solid); }
+/* The line draws itself in, once. */
+.rhs-ink { animation: rhs-in 0.7s var(--ease-glide) both; }
+@keyframes rhs-in { from { clip-path: inset(-10px 100% -10px -10px); } to { clip-path: inset(-10px -10px -10px -10px); } }
+.rhs-chart.is-drawn .rhs-ink { animation: none; }
+
+.rhs-y { position: absolute; left: calc(-1 * var(--gutter)); width: calc(var(--gutter) - 0.6rem); top: calc(100% - 8px - var(--v) * (100% - 16px)); transform: translateY(-50%); color: var(--text); font-size: var(--fs-xs); font-variant-numeric: tabular-nums; text-align: right; white-space: nowrap; pointer-events: none; }
+.rhs-y.top { color: var(--faint); }
+.rhs-medal { position: absolute; left: calc(100% + 0.45rem); top: calc(100% - 8px - var(--v) * (100% - 16px)); width: 1.05rem; height: 1.05rem; transform: translateY(-50%); }
+.rhs-medal svg { display: block; width: 100%; height: 100%; }
+.rhs-days { position: relative; height: 1.4rem; margin-top: 0.35rem; color: var(--faint); font-size: var(--fs-xs); white-space: nowrap; }
+.rhs-days span { position: absolute; top: 0; }
+.rhs-days .end { right: 0; }
+
+.rhs-tip { position: absolute; left: var(--x); top: var(--y); transform: translate(0.7rem, calc(-100% - 0.3rem)); display: grid; grid-template-columns: auto auto; column-gap: 0.8rem; align-items: baseline; padding: 0.4rem 0.6rem; border-radius: var(--radius-sm); background: var(--panel-solid); box-shadow: var(--shadow), 0 0 0 1px var(--line-2); font-size: var(--fs-xs); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.rhs-tip b { font-size: var(--fs-md); font-weight: 700; }
+.rhs-tip b.is-best { color: var(--accent); }
+.rhs-tip span { grid-row: 2; grid-column: 1 / -1; color: var(--dim); }
+.rhs-tip .link-btn { padding: 0; font-size: var(--fs-xs); font-weight: 700; color: var(--cream-2); justify-self: end; }
+.st-cursor.left .rhs-tip { transform: translate(calc(-100% - 0.7rem), calc(-100% - 0.3rem)); }
+.st-cursor.low .rhs-tip { transform: translate(0.7rem, 0.5rem); }
+.st-cursor.low.left .rhs-tip { transform: translate(calc(-100% - 0.7rem), 0.5rem); }
+.st-cursor.touch .rhs-tip { pointer-events: auto; }
+.st-cursor.touch .rhs-tip .link-btn { padding: 0.35rem 0.2rem; font-size: var(--fs-sm); color: var(--amber); }
+
+.rhs-note { margin: 0; color: var(--dim); font-size: var(--fs-sm); }
+.rhs-acts { display: flex; gap: 0.6rem; }
+
+@media (max-width: 34rem) {
+  .rhs .st-figs { grid-template-columns: 1fr 1fr; gap: var(--sp-4); }
+  .rhs-acts .btn { flex: 1; }
+}
+@media (prefers-reduced-motion: reduce) { .rhs-ink { animation: none; } }

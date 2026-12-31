@@ -115,7 +115,7 @@
 
 import { IN_FLIGHT, PHYSICS_V1, PHYSICS_V7, type RestartPoint, type Settings } from "./core";
 import { TIMER_RULES_V1, TIMER_RULES_V3 } from "./timer";
-import { styleDef } from "./styles";
+import { isFunStyle, styleDef } from "./styles";
 import { trackOf, trackSuffix, type Zone, type ZoneKind } from "./zones";
 import { packLoadout, packLoadoutExt, unpackLoadout, withLoadoutExt, type CosmeticLoadout } from "./loadout";
 import { foldRange } from "./run-hash";
@@ -214,6 +214,12 @@ export function firstFlightCommand(buttons: ArrayLike<number>): number {
 }
 /** First physics version of Segmented runs (v0.0.30): no older Segmented replay can exist. */
 export const SEGMENTED_PHYSICS_FROM = 19;
+/** First physics version and timer rules of Mobile runs: the ones current when the style was added, so no older one can exist. */
+export const MOBILE_PHYSICS_FROM = 32;
+export const MOBILE_RULES_FROM = 6;
+/** The same for Slow-Mo and TAS (v0.1.2): they came with physics 32 and timer rules 6, like Mobile. */
+export const FUN_PHYSICS_FROM = 32;
+export const FUN_RULES_FROM = 6;
 /** Why the header's style can't come with its format / physics / timer rules (styleReplayAllowed), or null. */
 export function styleReplayProblem(h: ReplayHeader): string | null {
   const style = replayStyle(h);
@@ -222,6 +228,12 @@ export function styleReplayProblem(h: ReplayHeader): string | null {
   }
   if (style === "adonly" && !((h.version ?? 0) >= REPLAY_VERSION && replayPhysics(h) >= ADONLY_PHYSICS_FROM && replayTimerRules(h) >= ADONLY_RULES_FROM)) {
     return `style adonly requires replay v${REPLAY_VERSION}, physics v${ADONLY_PHYSICS_FROM} and timer rules ${ADONLY_RULES_FROM} or later`;
+  }
+  if (style === "mobile" && !((h.version ?? 0) >= REPLAY_VERSION && replayPhysics(h) >= MOBILE_PHYSICS_FROM && replayTimerRules(h) >= MOBILE_RULES_FROM)) {
+    return `style mobile requires replay v${REPLAY_VERSION}, physics v${MOBILE_PHYSICS_FROM} and timer rules ${MOBILE_RULES_FROM} or later`;
+  }
+  if (isFunStyle(style) && !((h.version ?? 0) >= REPLAY_VERSION && replayPhysics(h) >= FUN_PHYSICS_FROM && replayTimerRules(h) >= FUN_RULES_FROM)) {
+    return `style ${style} requires replay v${REPLAY_VERSION}, physics v${FUN_PHYSICS_FROM} and timer rules ${FUN_RULES_FROM} or later`;
   }
   if (style === "lowgrav" && !((h.version ?? 0) >= 9 && replayPhysics(h) >= 10 && replayTimerRules(h) >= 2)) return "style lowgrav requires replay v9, physics v10 and timer rules 2 or later";
   if (style === "segmented" && !((h.version ?? 0) >= REPLAY_VERSION && replayPhysics(h) >= SEGMENTED_PHYSICS_FROM && replayTimerRules(h) >= 2)) {
@@ -564,6 +576,23 @@ export class ReplayRecorder {
     if (this.forward[i] !== forward || this.side[i] !== side || this.buttons[i] !== buttons || this.yaw[i] !== yaw || this.pitch[i] !== pitch) {
       throw new Error(`replay: command at tick ${i} not representable (forward/side must be i16, yaw/pitch f32, buttons u32)`);
     }
+  }
+
+  /** Forgets everything from command `n` on (a TAS rewind, tas/rewind.ts): the recording is its first `n` commands again. */
+  truncate(n: number): void {
+    if (n >= this.n) return;
+    this.n = Math.max(0, n);
+    this.looks.truncate(this.n);
+    const keep = <T extends { tick: number }>(a: T[]): T[] => (a.length && a[a.length - 1].tick > this.n ? a.filter((x) => x.tick <= this.n) : a);
+    this.checkpoints = keep(this.checkpoints);
+    this.cosmetic = keep(this.cosmetic);
+    this.inspect = keep(this.inspect);
+    this.segments = keep(this.segments);
+  }
+
+  /** Recorded command `i` (exactly what the core was stepped with). */
+  command(i: number): { forward: number; side: number; yaw: number; pitch: number; buttons: number } {
+    return { forward: this.forward[i], side: this.side[i], yaw: this.yaw[i], pitch: this.pitch[i], buttons: this.buttons[i] };
   }
 
   /** Some recorded command holds one of the buttons in `mask`. */

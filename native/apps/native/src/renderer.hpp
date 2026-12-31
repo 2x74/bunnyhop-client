@@ -464,6 +464,7 @@ class Renderer {
            planesTexture = 0;
     std::vector<GLuint> ownedTextures;
     native::LightmapTextures<Gl> lightmapTextures{gl};
+    bool stageLightmap = false, lightmapPending = false;
     std::unordered_map<uint64_t, GLuint> textures;
     std::unordered_map<int32_t, std::pair<uint32_t, uint32_t>> textureSizes;
     std::unordered_map<int32_t, std::array<float, 3>> textureAverages;
@@ -1622,6 +1623,7 @@ class Renderer {
     // The trail's shape (the Loadout's Trail shape); the ribbon is drawn as it always was.
     native_render::TrailShape trailShape = native_render::TrailShape::ribbon;
     native_render::TrailShapes trailShapes;
+    std::optional<native_render::TrailDust> trailDust;
 
     struct QueuedShot {
         BhAttackReport report;
@@ -1841,8 +1843,9 @@ class Renderer {
         if (path.source != native_render::GhostSource::pb) {
             colors.fill(native_render::ghost_source_color(path.source));
         }
-        if (trailShape != native_render::TrailShape::ribbon) {
-            draw_shaped_trail(points, colors, actor.opacity, eye);
+        const bool dust = trailDust && path.source == native_render::GhostSource::pb;
+        if (dust || trailShape != native_render::TrailShape::ribbon) {
+            draw_shaped_trail(points, colors, actor.opacity, eye, dust ? &*trailDust : nullptr);
             return;
         }
         for (size_t i = 1; i < points.size(); ++i) {
@@ -1859,7 +1862,8 @@ class Renderer {
             std::span<const native_render::Vec3> points,
             const std::array<std::array<float, 3>, 2> &colors,
             float opacity,
-            const float eye[3]
+            const float eye[3],
+            const native_render::TrailDust *dust
     ) {
         constexpr float trail_half_width = 2.5f, trail_opacity_boost = 1.2f;
         const native_render::TrailShapes::Colors tones{colors[0], colors[1]};
@@ -1867,7 +1871,7 @@ class Renderer {
         const auto emit = [this](const native_render::TrailQuad &quad) {
             presentation->quad(quad.corners, {quad.color[0], quad.color[1], quad.color[2], 1}, 0, quad.alpha);
         };
-        trailShapes.build(trailShape, points, eye, tones, shown, trail_half_width, ghostTrails.phase(), emit);
+        trailShapes.build(trailShape, points, eye, tones, shown, trail_half_width, ghostTrails.phase(), emit, dust);
     }
 
     int selected_route_slot() const {
@@ -2216,6 +2220,7 @@ public:
         if (viewmodel) {
             viewmodel->ghost_cosmetics(ghostId);
             trailColors = viewmodel->cosmetic_colors(trailId);
+            trailDust = viewmodel->dust_settings(trailId);
             ghostRouteColor = viewmodel->cosmetic_colors(ghostId)[0];
         }
     }
@@ -2802,7 +2807,14 @@ public:
         // The atlas is sRGB-encoded linear light times its scale (bunnyhop_core::lightmap): decode, then divide.
         BhImage image{};
         lightmap = bh_lightmap(core, &image) ? upload(image, false, false, true) : white;
-        lightmapTextures.reset(lightmap);
+        // Make the spare while loading, so the first flash only uploads changed blocks. This costs a second
+        // texture up front, so keep lazy creation for large atlases or maps without a switch cache.
+        constexpr size_t warm_spare_bytes = 16 * 1024 * 1024;
+        const bool warm =
+                lightmap != white && image.byte_count <= warm_spare_bytes && bh_lightmap_has_switch_cache(core);
+        lightmapTextures.reset(lightmap, warm ? upload(image, false, false, true) : 0);
+        stageLightmap = warm;
+        lightmapPending = false;
         if (lightmap == white || !bh_lightmap_info(core, &lightmapInfo)) lightmapInfo = {1, 0};
     }
 
@@ -3042,10 +3054,11 @@ public:
 
         anisotropySupported = SDL_GL_ExtensionSupported("GL_EXT_texture_filter_anisotropic");
         co_yield "viewmodel";
+        constexpr auto map_graphics = NativeViewmodel::GraphicsMode::map;
         if (viewmodel)
-            viewmodel->prepare_graphics();
+            viewmodel->prepare_graphics(map_graphics);
         else
-            viewmodel = std::make_unique<NativeViewmodel>(gl, assetRoot);
+            viewmodel = std::make_unique<NativeViewmodel>(gl, assetRoot, false, map_graphics);
         modelAssets = assetRoot;
         viewmodel->set_inspect_style(inspectQuiet);
         viewmodel->prepare_room_fallback();
@@ -4033,20 +4046,35 @@ public:
         BhImage changedLightmap{};
         const uint32_t *changedRects = nullptr;
         size_t changedRectCount = 0;
-        const int lightmapChanged = bh_lightmap_update_rects(core, &changedLightmap, &changedRects, &changedRectCount);
+        const int lightmapChanged =
+                stageLightmap ? int(lightmapPending)
+                              : bh_lightmap_update_rects(core, &changedLightmap, &changedRects, &changedRectCount);
         profile_elapsed(frameProfile.lightmapRefresh, phaseStart);
         phaseStart = profile_now();
         if (lightmapChanged > 0) {
             // Models and animated props take the switched lights too (core light_cube styles).
             if (viewmodel) viewmodel->relight_models();
             propCubes.relight();
-            const auto uploaded = upload_lightmap_rects(changedLightmap, changedRects, changedRectCount);
-            if (profiling) frameProfile.atlasUpdateBytes = uploaded;
+            // Read the prepared state after the model queries. Retry a failed borrow on the next draw.
+            if (!stageLightmap
+                || bh_lightmap_last_rects(core, &changedLightmap, &changedRects, &changedRectCount) == 1) {
+                const auto uploaded = upload_lightmap_rects(changedLightmap, changedRects, changedRectCount);
+                if (profiling) frameProfile.atlasUpdateBytes = uploaded;
+                lightmapPending = false;
+            }
+        } else if (stageLightmap && lightmapChanged == 0 && lightmapTextures.repair_due()) {
+            // Refresh from this draw's atlas, without retaining a borrowed pointer between frames.
+            BhImage atlas{};
+            if (bh_lightmap_last_rects(core, &atlas, nullptr, nullptr) == 1) {
+                const auto uploaded = lightmapTextures.repair(atlas);
+                if (profiling) frameProfile.atlasUpdateBytes = uploaded;
+            }
         }
         profile_elapsed(frameProfile.lightmapUpload, phaseStart);
         const double dt = lastSeconds < 0 ? 0 : std::max(0., seconds - lastSeconds);
         lastSeconds = seconds;
         prepare_map_motion(eye, seconds);
+        if (viewmodel) viewmodel->design_time(worldSeconds, graphics.potato, reducedMotion);
         const float aspect = float(width) / height;
         const auto vp = camera(eye, lastYaw, lastPitch, aspect);
         resolve_look_lighting();
@@ -4190,6 +4218,14 @@ public:
         gl.Disable(GL_POLYGON_OFFSET_FILL);
         if (graphics.target_needed()) {
             graphicsTarget->finish(GLuint(outputTarget), outputWidth, outputHeight, graphicsView, graphics);
+        }
+        // Prepare after all passes have drawn. Textures and models use this state together on the next draw.
+        // Even consecutive changes keep their own frame, and no borrowed pointer survives a bridge call.
+        if (stageLightmap && !lightmapPending) {
+            const auto start = profile_now();
+            BhImage next{};
+            lightmapPending = bh_lightmap_update(core, &next) == 1;
+            profile_elapsed(frameProfile.lightmapRefresh, start);
         }
     }
 

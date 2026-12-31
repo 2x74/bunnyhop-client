@@ -14,6 +14,7 @@
 import { api, type RunStats } from "../api";
 import { fmtPoints } from "../ranking";
 import { styleDef, styleLabel } from "../styles";
+import { toolStrafed } from "../tas/modes";
 import { trackName } from "../zones";
 import { h } from "./dom";
 import { pointerMoved, watchPointer } from "./pointer-moved";
@@ -96,8 +97,9 @@ export function statsRows(s: RunStats): { run: [string, string][]; setup: [strin
   run.push(["Board", `${styleLabel(s.style)}${s.track ? ` · ${trackName(s.track)}` : ""}`]);
   if (s.points !== undefined) run.push(["Points", fmtPoints(s.points)]);
   if (s.jumps != null) run.push(["Jumps", num(s.jumps)]);
-  if (s.strafes != null) run.push(["Strafes", num(s.strafes)]);
-  if (s.sync != null) run.push(["Sync", `${num(s.sync, 1)}%`]);
+  const tool = toolStrafed(s.style, s.strafes ?? -1); // (TAS: the tool did them, there is no 0 and 0.0% to show)
+  if (s.strafes != null && !tool) run.push(["Strafes", num(s.strafes)]);
+  if (s.sync != null && !tool) run.push(["Sync", `${num(s.sync, 1)}%`]);
   // Speed and gain as the replay viewer shows them (stored at verification since v0.0.43; older runs have none).
   if (s.gain !== undefined) run.push(["Gain", `${num(s.gain, 1)}%`]);
   if (s.speed) {

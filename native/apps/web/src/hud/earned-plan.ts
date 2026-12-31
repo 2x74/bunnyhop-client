@@ -1,17 +1,19 @@
-// What a verified run earned, as one sequence on the result (hud/earned.ts draws it): which things get a beat of their
-// own, in which order, and how long each has the stage before the next one lands. The time, the place on the map, the
-// points and the XP are already up by then (hud/result.ts); what's left to press (go again, next map) stays under it.
+// What a verified run earned beside its place, points and XP: the overall place, a new rank title, a level, achievements,
+// items. None of it is on the result any more (v0.1.2): each is a small popup in a corner, one at a time, once the medal has
+// landed (hud/pops.ts draws them, PopQueue decides), and the pause menu's "Last run" lists all of it (hud/earned.ts).
 //
-//   overall place -> new rank title -> level -> achievements -> items
+//   overall place with the new rank title -> level -> achievements -> items
 //
-// The overall place and the title come first because most players are back at the start within a few seconds. They also
-// arrive last (the profile is read after the verdict), so the sequence waits for them a moment and then goes on without;
-// whenever they come, they land in their own spot at the top. Leaving the result (a restart) stops it at once and hands
-// back what never got its turn. DOM-free and clock-free (test/earned.test.ts).
+// Popups wait while you run, while something is in front of the game and until the result has had its say. A restart takes
+// nothing away: what wasn't told, or was up too briefly to be read, comes once you stand still, or on the next result, or
+// on the next map's page. Things of one kind join in one popup however many runs they came from. The overall place arrives
+// last (the profile is read after the verdict), so the others wait for it a moment and then go without. DOM-free and
+// clock-free (test/earned.test.ts).
 
 import { achievement, cosmetic, type AchievementDef, type CosmeticDef, type CosmeticSlot } from "../progression";
 import { shareHave, shareLabel, shareOrder, type AchievementShares } from "../achievement-share";
 import type { StandingChange } from "../overall";
+import { itemNames } from "../ui/unlock-text";
 
 export interface LevelBeat {
   kind: "level";
@@ -37,26 +39,6 @@ export interface ItemBeat {
   why: string;
 }
 export type Beat = { kind: "overall"; change: StandingChange } | { kind: "title"; change: StandingChange } | LevelBeat | AchievementBeat | ItemBeat;
-
-const ORDER: Record<Beat["kind"], number> = { overall: 0, title: 1, level: 2, achievement: 3, item: 4 };
-/** Where the standing's beats end: the ones after these wait for it (EarnedSequence). */
-const STANDING = ORDER.title;
-
-/** How long a beat has before the next one lands (ms): long enough to read, and for its sound to end. */
-export function beatMs(b: Beat): number {
-  switch (b.kind) {
-    case "overall":
-      return b.change.title ? 1000 : 1250;
-    case "title":
-      return 1700;
-    case "level":
-      return 850;
-    case "achievement":
-      return b.list.length > 1 ? 900 + 180 * Math.min(4, b.list.length) : 1100;
-    case "item":
-      return 1100;
-  }
-}
 
 /** What you can put on, best shown first when two are equally rare. The rest (backgrounds, titles, trails) is named. */
 const WORN: CosmeticSlot[] = ["knife", "finish", "glove", "hilt", "camo", "back", "worn", "hat", "outfit", "charm", "hop"];
@@ -103,158 +85,157 @@ export function standingBeats(c: StandingChange | null): Beat[] {
   return out;
 }
 
-export interface Clock {
-  now(): number;
-  set(fn: () => void, ms: number): number;
-  clear(id: number): void;
+const place = (n: number) => `#${n.toLocaleString("en-US")}`;
+const some = (names: string[], most: number) => (names.length > most ? `${names.slice(0, most).join(", ")} and ${names.length - most} more` : names.join(", "));
+
+/** One popup: a name and a line. */
+export interface Pop {
+  kind: "rank" | "level" | "achievement" | "item";
+  /** What it tells, taken off the queue with it. */
+  beats: Beat[];
+  name: string;
+  sub: string;
+  /** How long it stays. */
+  ms: number;
+  /** rank: the title it's about. */
+  change?: StandingChange;
+  achievements?: AchievementDef[];
+  /** The one shown first, then the others you can wear. */
+  items?: CosmeticDef[];
 }
 
-/** Plays beats one at a time, in order. */
-export class EarnedSequence {
+/** Everything that is waiting, as popups in the order they come. */
+export function popsOf(beats: readonly Beat[]): Pop[] {
+  const of = <K extends Beat["kind"]>(...kinds: K[]) => beats.filter((b): b is Extract<Beat, { kind: K }> => (kinds as string[]).includes(b.kind));
+  const out: Pop[] = [];
+  const rank = of("overall", "title");
+  if (rank.length) {
+    const title = of("title").at(-1)?.change, moves = of("overall").map((b) => b.change.places!);
+    const change = title ?? rank.at(-1)!.change;
+    // (Two runs' places are one way up.)
+    const from = moves[0]?.from ?? null, to = moves.at(-1)?.to ?? title?.places?.to ?? null, up = from !== null && to !== null ? from - to : 0;
+    out.push(
+      title?.title
+        ? { kind: "rank", beats: rank, name: title.title.to.name, sub: to === null ? "New rank" : `New rank, ${place(to)}`, ms: 2400, change }
+        : { kind: "rank", beats: rank, name: `${place(to!)} overall`, sub: from === null ? "Your first place overall" : `Up ${up.toLocaleString("en-US")} ${up === 1 ? "place" : "places"}`, ms: 1900, change },
+    );
+  }
+  const levels = of("level");
+  if (levels.length) {
+    const top = levels.reduce((a, b) => (b.to > a.to ? b : a)), extras = levels.flatMap((b) => b.extras.map((c) => c.name));
+    out.push({ kind: "level", beats: levels, name: `Level ${top.to}`, sub: extras.length ? `New: ${some(extras, 2)}` : top.left > 0 ? `${top.left.toLocaleString("en-US")} XP to level ${top.to + 1}` : "Level up", ms: extras.length ? 2300 : 1800 });
+  }
+  const rows = of("achievement");
+  if (rows.length) {
+    const achievements = [...new Map(rows.flatMap((b) => b.list).map((a) => [a.id, a])).values()];
+    const one = achievements.length === 1;
+    // What it unlocked that has no popup of its own (a card frame, a title) is said here, like a level's.
+    const extras = one ? itemNames([...new Map(rows.flatMap((b) => b.extras).map((c) => [c.id, c])).values()]) : [];
+    out.push({ kind: "achievement", beats: rows, name: one ? achievements[0].name : `${achievements.length} achievements`, sub: extras.length ? `New: ${some(extras, 2)}` : one ? achievements[0].desc.replace(/\.$/, "") : some(achievements.map((a) => a.name), 3), ms: extras.length ? 2600 : one ? 2100 : 2800, achievements });
+  }
+  const found = of("item");
+  if (found.length) {
+    const items = [...new Map(found.flatMap((b) => b.items).map((c) => [c.id, c])).values()].sort((a, b) => (b.rarity ?? 0) - (a.rarity ?? 0));
+    out.push({ kind: "item", beats: found, name: items[0].name, sub: items.length > 1 ? `and ${items.length - 1} more` : "", ms: 4500, items });
+  }
+  return out;
+}
+
+/** no: nothing may show. result: the result is up and has said its own. still: no run is going and nothing is in front. */
+export type PopGate = "no" | "result" | "still";
+/** A popup that had to go before this (ms) wasn't read: it comes again. */
+export const POP_READ = 1200;
+/** Between two of them: one leaves before the next comes. */
+export const POP_GAP = 240;
+
+export class PopQueue {
   private wait: Beat[] = [];
-  private timer: number | null = null;
-  /** Nothing plays before this. */
-  private free = 0;
-  /** The standing is still being read: beats after it wait until then at most (0: not waiting). */
-  private until = 0;
-  private going = false;
-
-  constructor(
-    private readonly play: (b: Beat) => void,
-    private readonly clock: Clock,
-  ) {}
-
-  /** `after`: ms until the first beat (the place and the points count first). `standing`: ms to wait for the standing. */
-  begin(beats: readonly Beat[], o: { after: number; standing: number }): void {
-    this.stop();
-    const t = this.clock.now();
-    this.going = true;
-    this.wait = [...beats];
-    this.free = t + o.after;
-    this.until = o.standing > 0 ? t + o.standing : 0;
-    this.next();
-  }
-
-  /** The standing came (or there's nothing to say about it): its beats, and achievements the verdict had missed (they join a row
-   * that is still to come). The beats that are new. */
-  standing(beats: readonly Beat[]): Beat[] {
-    if (!this.going) return [];
-    this.until = 0;
-    const own: Beat[] = [];
-    for (const b of beats) {
-      const same = b.kind === "achievement" ? this.wait.find((w): w is AchievementBeat => w.kind === "achievement") : undefined;
-      if (same && b.kind === "achievement") Object.assign(same, { list: [...same.list, ...b.list], extras: [...same.extras, ...b.extras], shares: b.shares ?? same.shares });
-      else {
-        this.wait.push(b);
-        own.push(b);
-      }
-    }
-    this.next();
-    return own;
-  }
-
-  /** Stops now. What never had its turn, in order. */
-  stop(): Beat[] {
-    if (this.timer !== null) this.clock.clear(this.timer);
-    this.timer = null;
-    this.going = false;
-    this.until = 0;
-    const left = this.wait.sort((a, b) => ORDER[a.kind] - ORDER[b.kind]);
-    this.wait = [];
-    return left;
-  }
-
-  private next(): void {
-    if (this.timer !== null) this.clock.clear(this.timer);
-    this.timer = null;
-    if (!this.going || !this.wait.length) return;
-    const t = this.clock.now();
-    const b = this.wait.reduce((x, y) => (ORDER[y.kind] < ORDER[x.kind] ? y : x));
-    const from = Math.max(this.free, this.until > t && ORDER[b.kind] > STANDING ? this.until : 0);
-    if (from > t) {
-      this.timer = this.clock.set(() => {
-        this.timer = null;
-        this.next();
-      }, from - t);
-      return;
-    }
-    this.wait.splice(this.wait.indexOf(b), 1);
-    this.free = t + beatMs(b);
-    this.play(b);
-    this.next();
-  }
-}
-
-/**
- * What the player left behind by restarting: it's told by one card, once they stand still for a moment (a restart's
- * second in the start zone isn't that), and never twice. A run's standing comes a little after its rewards, so a card
- * waits for it rather than being followed by another.
- */
-export class Owed {
-  private beats: Beat[] = [];
   /** Runs whose standing is still on its way -> when to stop waiting for it. */
   private due = new Map<string, number>();
-  private idleSince: number | null = null;
+  private up: { pop: Pop; at: number } | null = null;
+  private free = 0;
+  private stillSince: number | null = null;
 
+  /** `idleMs`: off the result, you have to stand this long (a restart's second in the start zone isn't that). */
   constructor(private readonly idleMs = 2500) {}
 
   get empty(): boolean {
-    return !this.beats.length && !this.due.size;
+    return !this.wait.length && !this.due.size && !this.up;
+  }
+  /** The item whose popup is still to come. */
+  get item(): CosmeticDef | null {
+    return this.wait.some((b) => b.kind === "item") ? (popsOf(this.wait).at(-1)?.items?.[0] ?? null) : null;
   }
 
   /** `standing`: ms to wait for that run's standing (0: it came). */
   add(run: string, beats: readonly Beat[], now: number, standing = 0): void {
-    this.beats.push(...beats);
+    this.wait.push(...beats);
     if (standing > 0) this.due.set(run, now + standing);
     else this.due.delete(run);
   }
 
-  /** All of it, now: the page is going. */
-  drain(): Beat[] {
+  /** What to do now: a popup to show, "hide" for the one that is up, or null. */
+  step(now: number, gate: PopGate): Pop | "hide" | null {
+    if (gate !== "still") this.stillSince = null;
+    else this.stillSince ??= now;
+    for (const [run, until] of this.due) if (now >= until) this.due.delete(run);
+    if (this.up) {
+      if (gate !== "no" && now < this.up.at + this.up.pop.ms) return null;
+      this.end(now);
+      return "hide";
+    }
+    if (gate === "no" || now < this.free || this.due.size) return null;
+    if (gate === "still" && now - this.stillSince! < this.idleMs) return null;
+    const pop = popsOf(this.wait)[0];
+    if (!pop) return null;
+    this.wait = this.wait.filter((b) => !pop.beats.includes(b));
+    this.up = { pop, at: now };
+    return pop;
+  }
+
+  /** The page is going: all that wasn't read. */
+  drain(now: number): Beat[] {
+    this.end(now);
     this.due.clear();
-    const out = this.beats;
-    this.beats = [];
+    const out = this.wait;
+    this.wait = [];
     return out;
   }
 
-  /** What to tell now, if it's time. `idle`: no run is going and nothing is in front of the game. */
-  take(now: number, idle: boolean): Beat[] | null {
-    if (!idle) this.idleSince = null;
-    else this.idleSince ??= now;
-    for (const [run, until] of this.due) if (now >= until) this.due.delete(run);
-    if (this.due.size || this.idleSince === null || now - this.idleSince < this.idleMs) return null;
-    return this.drain();
+  private end(now: number): void {
+    if (this.up && now - this.up.at < Math.min(POP_READ, this.up.pop.ms)) this.wait.unshift(...this.up.pop.beats);
+    this.up = null;
+    this.free = now + POP_GAP;
   }
 }
 
-const place = (n: number) => `#${n.toLocaleString("en-US")}`;
+// ---------------------------------------------------------------------------------------------
+// Where they go
 
-/** What one card says about all of it: led by the biggest, with the rest named. Null: only places or a level, not worth one. */
-export interface LaterCard {
-  title?: StandingChange;
-  item?: ItemBeat;
-  achievements: AchievementDef[];
-  heading: string;
-  detail?: string;
+export interface Box {
+  left: number;
+  top: number;
+  right: number;
+  bottom: number;
 }
-export function laterCardOf(beats: readonly Beat[]): LaterCard | null {
-  // (More than one run may be in it: the last title, the rarest item.)
-  const title = beats.filter((b): b is Extract<Beat, { kind: "title" }> => b.kind === "title").at(-1)?.change;
-  const item = beats.filter((b): b is ItemBeat => b.kind === "item").sort((a, b) => (b.items[0].rarity ?? 0) - (a.items[0].rarity ?? 0))[0];
-  const rows = beats.filter((b): b is AchievementBeat => b.kind === "achievement");
-  const achievements = rows.flatMap((b) => b.list);
-  const count = achievements.length > 1 ? `${achievements.length} achievements` : achievements[0]?.name;
-  const say = (...x: (string | false | null | undefined)[]) => x.filter(Boolean).join(". ") || undefined;
-  if (title?.title) {
-    const p = title.places;
-    const also = [item?.items[0].name, count].filter(Boolean).join(" and ");
-    const from = p ? (p.from ? `${place(p.from)} to ${place(p.to)} overall` : `${place(p.to)} overall`) : title.title.from && `Up from ${title.title.from.name}`;
-    return { title, item, achievements, heading: title.title.to.name, detail: say(from, also && `Also ${also}`) };
+const hits = (a: Box, b: Box) => a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom;
+
+/**
+ * The corner for a popup of `w` x `h`: bottom right, else bottom left, else as low as it goes on the right and then the left
+ * over what stands there. `never`: the timer, the speed, the keys and the result; `rather`: everything else on the HUD,
+ * given up when there's no other room. The HUD's parts can be anywhere (hud/layout.ts), so this looks at the real boxes.
+ */
+export function popSpot(w: number, h: number, view: { w: number; h: number }, never: readonly Box[], rather: readonly Box[], edge = 16): { left: number; top: number; side: "left" | "right" } {
+  const at = (side: "left" | "right", bottom: number) => ({ side, left: side === "right" ? view.w - edge - w : edge, top: bottom - h });
+  const fits = (s: { left: number; top: number }, boxes: readonly Box[]) => s.top >= edge && !boxes.some((b) => hits({ left: s.left - 8, top: s.top - 8, right: s.left + w + 8, bottom: s.top + h + 8 }, b));
+  const low = view.h - edge;
+  for (const boxes of [[...never, ...rather], never]) {
+    const heights = boxes.map((b) => b.top - 9).filter((y) => y < low).sort((a, b) => b - a);
+    const spots = [at("right", low), at("left", low), ...heights.flatMap((y) => [at("right", y), at("left", y)])];
+    const found = spots.find((s) => fits(s, boxes));
+    if (found) return found;
   }
-  if (item) return { item, achievements, heading: item.items[0].name, detail: say(item.why && `For ${item.why}`, achievements.length > 1 && `Also ${count}`) };
-  if (!achievements.length) return null;
-  const one = achievements.length === 1;
-  return { achievements, heading: count, detail: one ? say(achievements[0].desc.replace(/\.$/, ""), rareText(rows[0])) : achievements.map((a) => a.name).join(", ") };
+  return at("right", low);
 }
 
 /** Beats as text for the next page (Enter on the result opens the next map), and back. Older than five minutes, or not readable: none. */

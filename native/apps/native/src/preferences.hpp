@@ -40,6 +40,8 @@ struct Preferences {
     int hold_restart_after_minutes;
     // Other players' hop effects (cl_hopfx) and your Robe's sleeves in first person (cl_firstpersonrobe).
     bool show_hop_fx;
+    // Potato graphics: the HUD goes without lights too.
+    bool potato;
     // Off hides everyone else in a room.
     bool show_players;
     bool first_person_robe;

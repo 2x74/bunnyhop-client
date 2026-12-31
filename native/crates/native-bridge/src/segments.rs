@@ -28,6 +28,9 @@ pub struct History {
     inspect: HashMap<isize, Vec<u8>>,
     ranges: Vec<std::ops::Range<usize>>,
     generation: u64,
+    // A restart can keep checkpoints from a different spawn. Their paths do not even share tick zero.
+    next_start: u64,
+    start: u64,
     full: bool,
     /// Log ticks already counted in a checkpoint's bytes.
     charged: usize,
@@ -37,6 +40,7 @@ pub struct History {
 }
 pub struct Mark {
     generation: u64,
+    start: u64,
     ranges: Vec<std::ops::Range<usize>>,
     data: ReplayData,
     interval: u32,
@@ -82,6 +86,8 @@ impl History {
     /// with no checkpoint holding a path the log starts over, events before an attempt's first tick included (web
     /// session.ts onReset: SegmentLog.clear).
     pub fn begin<'a>(&mut self, live: impl Iterator<Item = &'a Mark>) {
+        self.next_start += 1;
+        self.start = self.next_start;
         let mut live = live.peekable();
         if self.full || live.peek().is_none() {
             self.ticks = Vec::new();
@@ -110,8 +116,36 @@ impl History {
     pub(crate) fn path_ticks(&self) -> usize {
         self.ranges.iter().map(|range| range.len()).sum()
     }
+    /// The common prefix of two paths in the append-only log, in commands.
+    fn shared(&self, mark: &Mark) -> u32 {
+        let mut shared = 0;
+        for (a, b) in self.ranges.iter().zip(&mark.ranges) {
+            if a.start != b.start { break; }
+            shared += a.len().min(b.len());
+            if a.end != b.end { break; }
+        }
+        shared as u32
+    }
+    /// Rewind never spends a checkpoint load. Keep abandoned ticks referenced by saved paths.
+    pub fn rewind(&mut self, n: usize) {
+        let mut remove = self.path_ticks() - n;
+        while remove > 0 {
+            let last = self.ranges.last_mut().unwrap();
+            let cut = remove.min(last.len());
+            last.end -= cut;
+            remove -= cut;
+            if last.start == last.end { self.ranges.pop(); }
+        }
+        let keep = self.charged.max(self.ranges.last().map_or(0, |r| r.end));
+        if keep < self.ticks.len() {
+            self.ticks.truncate(keep);
+            self.cosmetic.retain(|&at, _| at < keep as isize);
+            self.inspect.retain(|&at, _| at < keep as isize);
+        }
+    }
     /// A load: the current path becomes `mark`'s.
     pub fn follow(&mut self, mark: &Mark) {
+        self.start = mark.start;
         self.ranges = mark.ranges.clone();
     }
     /// A Segmented attempt's tick, logged as it's recorded.
@@ -209,6 +243,7 @@ impl History {
         }
         Ok(Mark {
             generation: self.generation,
+            start: self.start,
             ranges: self.ranges.clone(),
             data: data.metadata(),
             interval,
@@ -251,7 +286,7 @@ impl History {
 }
 impl Map {
     pub fn segmenting(&self) -> bool {
-        self.filter.id == "segmented"
+        styles::has_segments(&self.filter.id)
             && self.record_valid
             && (self.recorder.is_some() || self.completed_record.is_some())
     }
@@ -313,17 +348,23 @@ impl Map {
             .segment
             .as_ref()
             .filter(|mark| {
-                checkpoint.filter_id() == "segmented" && mark.data.header["style"] == "segmented" && !mark.tainted
+                checkpoint.filter_id() == self.filter.id
+                    && mark.data.header["style"] == self.filter.id
+                    && !mark.tainted
             })
             .ok_or("That checkpoint was saved in practice. Save a new one, or use practice.")?;
         self.segments.rebuild(mark)
     }
     /// The log's current path becomes the checkpoint's, once its recording is the one the run goes on with.
-    pub fn follow_checkpoint(&mut self, handle: u32) {
+    pub fn follow_checkpoint(&mut self, handle: u32) -> Option<u32> {
         let checkpoint = self.checkpoints.get(handle.wrapping_sub(1) as usize).and_then(Option::as_ref);
         if let Some(mark) = checkpoint.and_then(|checkpoint| checkpoint.segment.as_ref()) {
+            let shared = (self.filter.id == "tas" && self.segments.start == mark.start)
+                .then(|| self.segments.shared(mark));
             self.segments.follow(mark);
+            return shared;
         }
+        None
     }
 }
 #[unsafe(no_mangle)]

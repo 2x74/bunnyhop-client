@@ -304,6 +304,7 @@ int main(int argc, char **argv) {
         auto sets = manifest;
         sets["newSounds"] = {{"jump", {{"variants", 1}}}};
         sets["mixNew"] = {{"jump", {{"bus", "sfx"}, {"gain", .5}, {"max", 2}}}};
+        sets["mix"]["ui_click"]["bus"] = "menus";
         sets["standIns"] = {
                 {"new", {{"ui_card", {{"id", "ui_click"}, {"gain", .5}}}}},
                 {"old", {{"restart", {{"id", "finish_pb"}, {"gain", .5}}}}}
@@ -318,11 +319,16 @@ int main(int argc, char **argv) {
         assert(audio.load_error().empty());
         auto settings = native::default_settings();
         assert(settings.at("audioSounds") == "new" && settings.at("audioSpeedNotes") == false);
+        assert(settings.at("audioMoves") == "old" && settings.at("audioSplits") == true);
         // Full volume on every channel, so a level is the file's times the cue's.
-        for (const char *volume : {"volume", "sfxVolume", "uiVolume"})
+        for (const char *volume : {"volume", "sfxVolume", "uiVolume", "audioMenus"})
             settings[volume] = 1;
-        const auto level = [&](const char *id, const char *set) {
-            settings["audioSounds"] = set;
+        // Jumps and landings follow their own switch; the other one says the opposite, so neither can lean on it.
+        const auto level = [&](const std::string &id, const std::string &set) {
+            const auto other = set == "new" ? "old" : "new";
+            const bool moves = native::sound_part(id) == native::SoundPart::moves;
+            settings["audioMoves"] = moves ? set : other;
+            settings["audioSounds"] = moves ? other : set;
             audio.preferences(settings);
             audio.reset();
             audio.play(id);
@@ -335,6 +341,12 @@ int main(int argc, char **argv) {
         assert(close_to(level("jump", "new"), full * 2) && close_to(level("jump", "old"), full));
         assert(close_to(level("ui_card", "new"), full * .5f) && level("ui_card", "old") == 0);
         assert(close_to(level("restart", "old"), full * .5f) && level("restart", "new") == 0);
+        // The menu and chat sounds have their own level and mute.
+        settings["audioMenus"] = .5;
+        assert(close_to(level("ui_click", "new"), full * .5f) && close_to(level("jump", "old"), full));
+        settings["audioMuteMenus"] = true;
+        assert(level("ui_click", "new") == 0 && close_to(level("jump", "old"), full));
+        settings["audioMuteMenus"] = false;
         // A split is ahead of or behind the best run's; the speed notes are off until they're asked for.
         settings["audioSpeedNotes"] = true;
         audio.preferences(settings);

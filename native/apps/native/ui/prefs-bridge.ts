@@ -254,10 +254,17 @@ const nativeLayout: Mapping = {
   },
 };
 
-/** Once the host takes the website's layout model it gets the whole layout, places included. */
+/**
+ * Once the host takes the website's layout model it gets the whole layout, places included, of the elements it has: it
+ * refuses a layout with one it doesn't, and the change with it.
+ */
 const webLayout: Mapping = {
   keys: ["hudLayoutWeb"],
-  toNative: (p) => ({ hudLayoutWeb: JSON.parse(JSON.stringify(p.hud.layout)) }),
+  toNative: (p, host) => {
+    const elements = (host.hudLayoutWeb ?? {}) as object;
+    const known = Object.entries(p.hud.layout).filter(([id]) => id in elements);
+    return { hudLayoutWeb: JSON.parse(JSON.stringify(Object.fromEntries(known))) };
+  },
   toPrefs: (p, host) => {
     const layout = host.hudLayoutWeb;
     if (!layout || typeof layout !== "object") return;
@@ -292,7 +299,8 @@ const binds: Mapping = {
     const taken = new Set<string>();
     for (const action of SHARED_ACTIONS) {
       out[action] = p.binds[action].filter(nativeKeyCode);
-      for (const code of out[action]) taken.add(code);
+      // TAS tools yield to existing bindings. Mouse3 still toggles triggers outside TAS.
+      if (!action.startsWith("tas")) for (const code of out[action]) taken.add(code);
     }
     for (const action of NATIVE_ONLY_ACTIONS) {
       out[action] = (host.binds[action] ?? []).filter((code) => action === SHARED_KEY_ACTION || !taken.has(code));
@@ -340,6 +348,7 @@ const BUILD_ELEMENTS = [
   "fps",
   "ammo",
   "strafeTrainer",
+  "tas",
 ];
 
 /** The host stores this settings key: one of the build's, or one its settings object carries. */

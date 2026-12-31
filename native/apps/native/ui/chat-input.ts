@@ -1,5 +1,5 @@
 import { styleByName } from "../../web/src/chat-commands";
-import type { StyleId } from "../../web/src/styles";
+import { styleDeviceProblem, type StyleId } from "../../web/src/styles";
 /** Protocol length is JS UTF-16 units. Never leave a half surrogate behind. */
 export function protocolChatText(value: string, maximum = 128): string {
   let out = "";
@@ -86,12 +86,18 @@ export function resolveRaceCommand(
     else {
       const id = styleByName(word);
       if (!id) return { error: `No style "${word}". !style lists them.` };
+      const device = styleDeviceProblem(id, false);
+      if (device) return { error: device };
       style = id;
     }
   }
   if (track > 64) return { error: "Use main or a bonus number up to 64." };
   if (track && bonusTracks && !bonusTracks.includes(track))
     return { error: bonusTracks.length ? `This map has no Bonus ${track}.` : "This map has no bonus." };
+  if (style === "tas") {
+    if (room) return { error: "TAS is not available in room races." };
+    return { error: `There are no races in TAS. Name another style, like !race ${who!.name} normal.` };
+  }
   if (room && style === "segmented" && !track) return { error: "Segmented is not available for room races." };
   if (room && track) style = "autohop";
   return { text: `/race ${room ? "all" : `#${who!.slot}`} ${style} ${track}` };

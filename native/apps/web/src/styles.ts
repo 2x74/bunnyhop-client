@@ -58,6 +58,19 @@
 // the run's last start. The ground and ladder ticks are free; unlike the other key blocks, the air after a ladder is not
 // (the filter reads the current ladder state, not the grace until landing). When the lock leaves no sidemove, both side
 // bits are cleared, so a recorded command always matches its keys.
+//
+// Mobile (a phone's only style, and only a phone's: StyleDef.touch, playableStyles) is Auto-strafe with a stick. The stick
+// may push at any angle while you walk; anywhere else a free direction would be the perfect strafe without turning, so the
+// filter turns it into keys (StyleFilter.stick, before the assist):
+//   - Walking (on the ground for the second tick or more since a landing, no jump in the command, not on a ladder, not an
+//     edge landing being taken back): any angle, each axis within +-450 and the pair no longer than 450 (STICK_MAX_SQ
+//     leaves room for the i16 rounding), or one of the keyboard's eight pairs. Anything longer is turned into keys.
+//   - Every other tick: each axis is 0 or +-450, by STICK_KEY. That covers the air, the first ground tick after a landing,
+//     the jump tick itself (the core has left the ground when it accelerates), the air after a ladder, and ladders (they
+//     only read the sign, movement.rs update_ladder, so a stick a hair off straight would climb sideways at full speed).
+//   - The four movement bits are always rebuilt: the keys nearest to the stick's direction. The sim ignores them; the keys
+//     overlay and the replay viewer show them.
+// The assist (v28+ rule above) then runs on the result unchanged. Both steps are fixed points of themselves.
 
 import { DEFAULT_SETTINGS, PHYSICS_V1, type Settings } from "./core";
 import { TUTORIAL_MAP } from "./tutorial/data";
@@ -86,7 +99,7 @@ const IN_BACK = 1 << 4;
 const IN_MOVELEFT = 1 << 9;
 const IN_MOVERIGHT = 1 << 10;
 
-export type StyleId = "autohop" | "legit" | "wonly" | "sideways" | "hsw" | "autostrafe" | "scroll" | "lowgrav" | "segmented" | "infinite" | "backwards" | "adonly";
+export type StyleId = "autohop" | "legit" | "wonly" | "sideways" | "hsw" | "autostrafe" | "scroll" | "lowgrav" | "segmented" | "infinite" | "backwards" | "adonly" | "mobile" | "slowmo" | "tas";
 
 export interface StyleDef {
   /** Stable key: replay header, PB/ghost storage, leaderboard boards, API routes. */
@@ -126,8 +139,24 @@ export interface StyleDef {
    * start re-entry guard (styleStartReentryCap) and a faster noclip (practice-mode/noclip.ts noclipSpeed).
    */
   airJump?: boolean;
-  /** Own boards and ranking; no XP, clear achievements or progression (earnsProgression). Overall points: ranking.ts STYLE_WEIGHT. */
+  /**
+   * Mobile: played with touch controls and nothing else, on a phone and nowhere else (playableStyles, practice.ts). The
+   * movement values may come from a stick (StyleFilter.stick). Its boards and replays are for everyone.
+   */
+  touch?: boolean;
+  /**
+   * Slow-Mo: the speed the whole game runs at, from the start zone to the finish (1 without it). The frame loop slows
+   * down (practice-mode/timescale.ts runTicks); commands, physics and the recording are Normal's, a tick just takes longer
+   * in real time. The server clock expects that pace (apps/api run-clock.ts).
+   */
+  speed?: number;
+  /** Own boards and ranking; no clears or clear achievements (earnsProgression), and a share of the XP (progression.ts STYLE_XP). Overall points: ranking.ts STYLE_WEIGHT. */
   separate?: boolean;
+  /**
+   * A fun style (Slow-Mo, TAS; owner 2026-12-30): its own boards, places and replays, and nothing else. On top of
+   * `separate`, its records and finishes are never announced or counted anywhere (isFunStyle's callers); a little XP is all they give.
+   */
+  fun?: boolean;
 }
 
 const NONE = { w: false, a: false, s: false, d: false };
@@ -141,17 +170,20 @@ export const STYLE_DEFS: readonly StyleDef[] = [
   { id: "hsw", name: "Half-Sideways", short: "HSW", brief: "Half-SW", autohop: true, block: { w: false, a: false, s: true, d: false }, hsw: true, rule: "Hold W plus A or D together in the air. S, pure W and pure A/D do nothing." },
   { id: "backwards", name: "Backwards", short: "BW", brief: "Backwards", autohop: true, block: NONE, hsw: false, backwards: true, rule: "Face back the way you came. In the air your keys only work while you look away from where you're going." },
   { id: "adonly", name: "A/D-Only", short: "AD", brief: "A/D-Only", autohop: true, block: { w: true, a: false, s: true, d: false }, hsw: false, adOnly: true, rule: "Strafe with only A or only D in the air. The first one you use in a run is the only one that works. W and S do nothing." },
-  { id: "lowgrav", name: "Low Gravity", short: "LG", brief: "Low Gravity", autohop: true, block: NONE, hsw: false, separate: true, rule: "Half gravity (400). Hold jump; every key works. Separate ranking; no overall points or progression." },
-  { id: "segmented", name: "Segmented", short: "SEG", brief: "Segmented", autohop: true, block: NONE, hsw: false, segmented: true, separate: true, rule: "Save checkpoints and load them mid-run: the timer and the replay go back to the checkpoint. Normal movement. Separate ranking; no overall points or progression." },
-  { id: "infinite", name: "Infinite", short: "INF", brief: "Infinite", autohop: true, block: NONE, hsw: false, airJump: true, separate: true, rule: "Autohop on the ground. In the air every jump press rises again and keeps your speed, as many times as you like. Own ranking; counts a fifth towards the overall rank, with maps scored as T3 at most. No XP or progression." },
+  { id: "lowgrav", name: "Low Gravity", short: "LG", brief: "Low Gravity", autohop: true, block: NONE, hsw: false, separate: true, rule: "Half gravity (400). Hold jump; every key works. Gives 20% of the usual XP and no achievements." },
+  { id: "segmented", name: "Segmented", short: "SEG", brief: "Segmented", autohop: true, block: NONE, hsw: false, segmented: true, separate: true, rule: "Save checkpoints and load them mid-run: the timer and the replay go back to the checkpoint. Normal movement. Gives 20% of the usual XP and no achievements." },
+  { id: "infinite", name: "Infinite", short: "INF", brief: "Infinite", autohop: true, block: NONE, hsw: false, airJump: true, separate: true, rule: "Autohop on the ground. In the air every jump press rises again and keeps your speed, as many times as you like. Gives 20% of the usual XP and no achievements." },
+  { id: "slowmo", name: "Slow-Mo", short: "SLOW", brief: "Slow-Mo", autohop: true, block: NONE, hsw: false, speed: 0.5, separate: true, fun: true, rule: "Normal movement with the whole game at half speed. The timer counts game time. Just for fun: 20% of the usual XP and no achievements." },
   // Assisted styles stay last in the menu. WIRE_STYLES is independently append-only.
-  { id: "autostrafe", name: "Auto-strafe", short: "AS", brief: "Auto-strafe", autohop: true, block: NONE, hsw: false, auto: true, rule: "Move the mouse in the air and the game presses A/D for you. Hold A, D or S to take over." },
+  { id: "autostrafe", name: "Auto-strafe", short: "AS", brief: "Auto-strafe", autohop: true, block: NONE, hsw: false, auto: true, rule: "Move the mouse in the air and the game presses A/D for you. Hold A, D or S to take over. Gives 20% of the usual XP and no achievements." },
+  { id: "tas", name: "TAS", short: "TAS", brief: "TAS", autohop: true, block: NONE, hsw: false, segmented: true, separate: true, fun: true, rule: "Normal movement with tools: the game can strafe for you, and you can stop time, step through it and rewind. Just for fun: 10% of the usual XP and no achievements." },
+  { id: "mobile", name: "Mobile", short: "MB", brief: "Mobile", autohop: true, block: NONE, hsw: false, auto: true, touch: true, rule: "Phones only. Turn by swiping or with the phone itself, and the game presses A/D for you, as in Auto-strafe. The stick walks in any direction on the ground and works as W, A, S and D in the air. Gives half the usual XP." },
 ];
 
 /**
  * One short sentence or two per style, under the picked style in the pause menu (This map). `rule` stays the full text:
- * that tab shows it for the row under the pointer, and !help <style> prints it. A style that adds nothing to the Overall rank
- * (ranking.ts STYLE_WEIGHT 0) ends "Own board only.", the words How points work uses for it.
+ * that tab shows it for the row under the pointer, and !help <style> prints it. What its times are worth is said after
+ * either one by ranking.ts stylePointsLine, from the numbers themselves.
  */
 export const STYLE_LINES: Record<StyleId, string> = {
   autohop: "Hold jump to keep hopping. Every key works.",
@@ -162,10 +194,13 @@ export const STYLE_LINES: Record<StyleId, string> = {
   hsw: "Hold W with A or D in the air.",
   backwards: "Face back the way you came.",
   adonly: "Strafe with A or D alone. The first one you use is the one you keep.",
-  lowgrav: "Half gravity. Own board only.",
-  segmented: "Save checkpoints and load them mid-run. Own board only.",
+  lowgrav: "Half gravity.",
+  segmented: "Save checkpoints and load them mid-run.",
   infinite: "Jump again in the air as often as you like.",
-  autostrafe: "Move the mouse and the game presses A and D for you. Own board only.",
+  slowmo: "Everything at half speed.",
+  autostrafe: "Move the mouse and the game presses A and D for you.",
+  tas: "Build a perfect run with tools.",
+  mobile: "Swipe on a phone and the game strafes for you.",
 };
 
 /**
@@ -212,6 +247,25 @@ export function trackStyleProblem(map: string, track: number, style: string): st
 }
 
 const BY_ID = new Map<string, StyleDef>(STYLE_DEFS.map((s) => [s.id, s]));
+const PHONE_NAME = STYLE_DEFS.find((s) => s.touch)!.name;
+
+/**
+ * TAS's switch (on since 0.1.2). Off, no menu, command, rank board or Discord option lists it, no
+ * device can pick it (styleDeviceProblem) and POST /runs refuses it (runs.ts); the verifier and replays know it all along.
+ */
+export const TAS_OPEN: boolean = true;
+
+/** True for a style players can use now. */
+export const isOpenStyle = (id: string): boolean => BY_ID.has(id) && (id !== "tas" || TAS_OPEN);
+
+/** Every style a list shows (menus, boards, commands), in menu order. STYLE_DEFS is what the code knows. */
+export const OPEN_STYLES: readonly StyleDef[] = STYLE_DEFS.filter((d) => isOpenStyle(d.id));
+
+/**
+ * True for the fun styles (StyleDef.fun). Weight 0 (ranking.ts) keeps them out of the overall rank, and `separate` out of
+ * XP and clears; whatever else counts, announces or rewards a run or a record in any style asks this.
+ */
+export const isFunStyle = (id: string): boolean => !!BY_ID.get(id)?.fun;
 
 export function isStyleId(id: unknown): id is StyleId {
   return typeof id === "string" && BY_ID.has(id);
@@ -223,6 +277,11 @@ export function styleDef(id: string): StyleDef | null {
 }
 
 /** Display name ("W-Only"); unknown ids are shown as-is. */
+/** The game speed a style is played at: 0.5 in Slow-Mo, 1 in every other (StyleDef.speed). */
+export function styleSpeed(id: string): number {
+  return BY_ID.get(id)?.speed ?? 1;
+}
+
 export function styleLabel(id: string): string {
   return BY_ID.get(id)?.name ?? id;
 }
@@ -232,11 +291,25 @@ export function styleSettings(id: StyleId): Settings {
   return { ...DEFAULT_SETTINGS, autohop: BY_ID.get(id)?.autohop ?? true, ...(id === "lowgrav" ? { gravity: 400 } : {}), ...(id === "scroll" ? { maxSpeed: 250, airAccelerate: 100, stamina: true } : {}), ...(BY_ID.get(id)?.airJump ? { airJump: true } : {}) };
 }
 
-/** Next style in menu order (F3 quick switch). */
+/** The styles a device can run in: a phone Mobile and nothing else, a computer everything else. Boards show all of them. */
+export const playableStyles = (touch: boolean): readonly StyleDef[] => OPEN_STYLES.filter((d) => !!d.touch === touch);
+
+/** True for Mobile (StyleDef.touch). */
+export const isTouchStyle = (id: string): boolean => !!BY_ID.get(id)?.touch;
+
+/** Why a device can't run in a style (playableStyles), or null: the answer to a command, a key or a menu that asks for it. */
+export function styleDeviceProblem(id: string, touch: boolean): string | null {
+  if (isStyleId(id) && !isOpenStyle(id)) return `${styleLabel(id)} isn't out yet.`;
+  if (isTouchStyle(id) === touch) return null;
+  return touch ? `Phones play ${PHONE_NAME}. ${styleLabel(id)} needs a mouse and keyboard.` : `${styleLabel(id)} is played on a phone. Its boards and replays are here for everyone.`;
+}
+
+/** Next style in menu order among a computer's (F3 quick switch, the map list): never Mobile, and Normal after it. */
 export function nextStyle(id: string, dir = 1): StyleId {
-  const i = STYLE_DEFS.findIndex((s) => s.id === id);
-  const n = STYLE_DEFS.length;
-  return STYLE_DEFS[(((i < 0 ? 0 : i + dir) % n) + n) % n].id;
+  const list = playableStyles(false);
+  const i = list.findIndex((s) => s.id === id);
+  const n = list.length;
+  return list[(((i < 0 ? 0 : i + dir) % n) + n) % n].id;
 }
 
 /** True if the style restricts movement keys (has an input filter). */
@@ -359,19 +432,47 @@ export function filterCommand(style: StyleDef | null, cmd: TickCmd, ctx: StyleCo
   return { forward: f, side: s, yaw: cmd.yaw, pitch: cmd.pitch, buttons: b };
 }
 
+/** Mobile: a stick axis pushed at least this far (half way) counts as its key where only keys work. */
+export const STICK_KEY = 225;
+/** Mobile: longest allowed stick vector, squared: 450, and one more for the rounding of each axis to an i16. */
+export const STICK_MAX_SQ = 451 * 451;
+
+const stickKey = (v: number): number => (v >= STICK_KEY ? AUTO_MOVE : v <= -STICK_KEY ? -AUTO_MOVE : 0);
+
+/**
+ * Mobile's movement values (header): `walking` lets any direction through within the bounds, else the axes become keys.
+ * Integer comparisons only, so every engine agrees. Returns `cmd` itself when nothing changes.
+ */
+export function stickCommand(cmd: TickCmd, walking: boolean): TickCmd {
+  const kf = stickKey(cmd.forward), ks = stickKey(cmd.side);
+  const keys = !walking || !(cmd.forward * cmd.forward + cmd.side * cmd.side <= STICK_MAX_SQ);
+  // (+ 0: no -0, which a stick rounds to and an i16 can't record)
+  const f = keys ? kf : Math.max(-AUTO_MOVE, Math.min(AUTO_MOVE, cmd.forward)) + 0;
+  const s = keys ? ks : Math.max(-AUTO_MOVE, Math.min(AUTO_MOVE, cmd.side)) + 0;
+  let b = cmd.buttons & ~MOVE_BITS;
+  // Sector of the direction, not STICK_KEY: a gentle push still shows its key.
+  const af = Math.abs(f), as = Math.abs(s);
+  if (af > 0 && af * 2 >= as) b |= f > 0 ? IN_FORWARD : IN_BACK;
+  if (as > 0 && as * 2 >= af) b |= s > 0 ? IN_MOVERIGHT : IN_MOVELEFT;
+  b >>>= 0;
+  if (Object.is(f, cmd.forward) && Object.is(s, cmd.side) && b === cmd.buttons) return cmd;
+  return { forward: f, side: s, yaw: cmd.yaw, pitch: cmd.pitch, buttons: b };
+}
+
 /** Which keys count as a strafe for the run stats (bhoptimer strafe_count_w/a/s/d). */
-export type StrafeKeys = "ad" | "ws" | "w" | "press";
+export type StrafeKeys = "ad" | "ws" | "w" | "press" | "held";
 
 export function strafeKeys(style: StyleDef | null): StrafeKeys {
   if (style?.id === "wonly") return "w";
   if (style?.adOnly) return "press"; // every fresh A or D press (bhoptimer strafe_count_a / strafe_count_d)
   if (style?.id === "sideways") return "ws";
+  if (style?.id === "tas") return "held"; // your own A and D; the strafer's pushes are no strafes (tas/strafer.ts)
   return "ad";
 }
 
 /**
- * True for the assisted style (Auto-strafe): the strafe is computed in the air rather than keys blocked. Assisted runs
- * have their own boards and style ranking but no overall points, no XP and no clear achievements (ranking.ts,
+ * True for the assisted styles (Auto-strafe and Mobile): the strafe is computed in the air rather than keys blocked. Assisted runs
+ * have their own boards and style ranking but no overall points, a share of the XP and no clear achievements (ranking.ts,
  * apps/api/src/progress.ts).
  */
 export function isAssisted(id: string): boolean {
@@ -383,7 +484,7 @@ export function isSegmented(id: string): boolean {
   return !!BY_ID.get(id)?.segmented;
 }
 
-/** Styles whose runs can earn XP, clear achievements and overall progression. */
+/** Styles whose runs count as clears, for achievements and the whole of the XP (the others earn a share: progression.ts STYLE_XP). */
 export function earnsProgression(id: string): boolean {
   return isStyleId(id) && !isAssisted(id) && !BY_ID.get(id)?.separate;
 }
@@ -525,6 +626,10 @@ export class StyleFilter {
     if (dir) (this.autoDir = dir), (this.still = 0);
     else this.still++;
     this.groundTicks = state.grounded ? Math.min(this.groundTicks + 1, 2) : 0;
+    if (this.style?.touch) {
+      const jump = (cmd.buttons & IN_JUMP) !== 0;
+      cmd = stickCommand(cmd, this.groundTicks > 1 && !jump && !state.edgeLanding && !state.onLadder);
+    }
     if (state.onLadder || this.fromLadder || this.groundTicks > 1) return cmd;
     if (this.sStops && cmd.forward < 0) return cmd; // S held (v5+): no assist this tick, S and A/D work as typed
     if (this.keys && cmd.side !== 0) return cmd; // A or D held (v8+): the player's own strafe, W included

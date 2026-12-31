@@ -22,6 +22,7 @@ import { TalkerPlayback } from "./playback";
 import { voicePeople } from "./people";
 import { VoiceHud, type TalkerLook, type TalkerView } from "./hud";
 import { bandsOf } from "./spectrum";
+import { TOUCH_PLAY } from "../touch/mode";
 
 /** After the key comes up the microphone keeps going this long (the end of the last word). */
 export const RELEASE_TAIL_MS = 220;
@@ -130,7 +131,7 @@ export class VoiceController {
     const down = (code: string, e: Event, repeat: boolean) => {
       if (repeat || !this.wantsKey(code) || !this.host?.playing()) return;
       e.preventDefault();
-      this.press();
+      void this.press();
     };
     const up = (code: string) => {
       if (this.held && code === prefs.get().voice.key) this.release();
@@ -139,7 +140,8 @@ export class VoiceController {
     document.addEventListener("keyup", (e) => up(e.code), true);
     document.addEventListener("mousedown", (e) => down(mouseCode(e.button), e, false), true);
     document.addEventListener("mouseup", (e) => up(mouseCode(e.button)), true);
-    addEventListener("blur", () => this.held && this.release());
+    // (A phone's question for the microphone takes the focus away, with nothing held.)
+    addEventListener("blur", () => this.held && !(TOUCH_PLAY && this.micOpening) && this.release());
   }
 
   // ------------------------------------------------------------------ room lifecycle
@@ -218,22 +220,34 @@ export class VoiceController {
     return s === null || s === undefined ? null : (this.host?.person(s) ?? null);
   }
 
-  /** The key went down. */
-  press(): void {
+  /** The key (or the phone's button) is down. */
+  get talking(): boolean {
+    return this.held;
+  }
+
+  /** This room relays voice and it is on in the settings: there is something to press. */
+  get usable(): boolean {
+    return this.active && !!this.room && prefs.get().voice.enabled;
+  }
+
+  /** The key went down. False when there will be no talking: a line said why. */
+  async press(): Promise<boolean> {
     const me = this.me();
-    if (!me) return;
-    if (me.guest) return this.say("guest");
-    if (me.roomMuted) return this.say("muted");
+    if (!me) return false;
+    if (me.guest) return this.say("guest"), false;
+    if (me.roomMuted) return this.say("muted"), false;
     this.held = true;
     if (this.transmitting) {
       // Pressed again inside the release tail: the same spurt goes on.
       clearTimeout(this.tailTimer);
-      return;
+      return true;
     }
-    void this.ensureMic().then((mic) => {
-      if (!mic || !this.held || this.transmitting) return;
-      this.startSpurt();
-    });
+    const mic = await this.ensureMic();
+    if (!mic) return (this.held = false);
+    if (this.held) {
+      if (!this.transmitting) this.startSpurt();
+    } else if (!this.transmitting && !this.meters.size) this.closeMicOnly(); // let go before it opened
+    return true;
   }
 
   /** The key came up: the tail, then the end of the spurt. */

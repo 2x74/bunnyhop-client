@@ -44,10 +44,10 @@ float nearFade() {
   return smoothstep(uNearFade.x, uNearFade.y, d);
 }
 float bayer4(vec2 p) {
+  // 0 8 2 10 / 12 4 14 6 / 3 11 1 9 / 15 7 13 5, from the bits: no array constructors (test/shader-arrays.test.ts).
   ivec2 i = ivec2(mod(p, 4.0));
-  int idx = i.x + i.y * 4;
-  float m[16] = float[16](0., 8., 2., 10., 12., 4., 14., 6., 3., 11., 1., 9., 15., 7., 13., 5.);
-  return (m[idx] + 0.5) / 16.0;
+  int x = i.x ^ i.y;
+  return (float(((x & 1) << 3) | ((i.y & 1) << 2) | (x & 2) | (i.y >> 1)) + 0.5) / 16.0;
 }
 uniform sampler2D map;
 uniform sampler2D normalMap;

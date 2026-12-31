@@ -90,6 +90,16 @@ typedef struct BhAirSpeedGain {
 
 int bh_air_speed_gain(BhContext *ctx, BhAirSpeedGain *out);
 
+/* What the map has to collect before its door opens, at the last simulated tick, live or replay (display only).
+ * kind: 1=light, 2=coin, 3=key, 4=bottle, 5=ingredient, 0 on a map without any. of is 0 while there is nothing to show
+ * (not in the room yet, or past its door). picks goes up with every item picked up, never with a loaded checkpoint;
+ * picked_tick is the tick of the last one. */
+typedef struct BhItems {
+    uint32_t kind, have, of, picks, picked_tick;
+} BhItems;
+
+int bh_items(BhContext *ctx, BhItems *out);
+
 /* kind: 0=start, 1=end, 2=stage, 3=checkpoint. Coordinates are canonical f32. */
 typedef struct BhZone {
     uint32_t kind, track, index;
@@ -290,6 +300,10 @@ int bh_lightmap_update(BhContext *ctx, BhImage *out);
  * An update can have none (a switched style that lights only models). */
 int bh_lightmap_update_rects(BhContext *ctx, BhImage *out, const uint32_t **rects, size_t *rect_count);
 int bh_lightmap_info(BhContext *ctx, BhLightmapInfo *out);
+/* After bh_lightmap, whether the map precomputed the blocks for its switches. */
+int bh_lightmap_has_switch_cache(BhContext *ctx);
+/* Borrow the previous update until the next call without advancing the light styles. */
+int bh_lightmap_last_rects(BhContext *ctx, BhImage *out, const uint32_t **rects, size_t *rect_count);
 int bh_texture(BhContext *ctx, uint32_t index, BhImage *out);
 int bh_model_transform(BhContext *ctx, uint32_t model, BhTransform *out);
 int bh_spawn(BhContext *ctx, float origin[3], float angles[3]);
@@ -656,6 +670,18 @@ uint32_t bh_practice_noclip_exit(BhContext *ctx, const BhNoclipState *state, flo
 uint32_t bh_practice_save(BhContext *ctx, float yaw, float pitch);
 // Clean Segmented only. Negative loads means this attempt is not segmenting.
 int bh_segment_loads(BhContext *ctx);
+
+/* Only the live TAS style accepts these calls. Replay playback uses the stored commands. */
+typedef struct BhTasOptions {
+    uint32_t mode, ground, edge; /* 0 Max gain, 1 Keys only, 2 Off */
+} BhTasOptions;
+typedef struct BhTasView {
+    BhState prev, curr;
+    BhCmd prev_view, curr_view;
+} BhTasView;
+int bh_tas_step(BhContext *ctx, const BhCmd *cmd, const BhLookSampleV2 *look, const BhTasOptions *options, BhState *out);
+int bh_tas_range(const BhContext *ctx, uint32_t *from, uint32_t *to);
+int bh_tas_rewind(BhContext *ctx, uint32_t tick, BhTasView *out);
 int bh_segment_restore(BhContext *ctx, uint32_t handle, BhCmd *out_view, BhSnapshot *out);
 int bh_record_options_read_v29(BhContext *ctx, BhRecordOptionsV29 *options);
 int bh_practice_restore(BhContext *ctx, uint32_t handle, BhCmd *out_view, BhSnapshot *out);

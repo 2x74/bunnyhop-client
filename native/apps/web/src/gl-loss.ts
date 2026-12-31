@@ -18,6 +18,8 @@ export interface GlLossView {
 export interface GlLossOptions extends GlLossView {
   /** Let go of the mouse, which pauses the game like Esc. */
   pause(): void;
+  /** The picture is gone: before anything else hears of it. */
+  lost?(): void;
   /** For the feedback form's error log. */
   note(text: string): void;
   setTimer?: (fn: () => void, ms: number) => unknown;
@@ -50,6 +52,7 @@ export class GlLoss {
     this.lost = true;
     this.count++;
     this.lostAt = this.now();
+    this.o.lost?.();
     this.o.note(`WebGL context lost (${this.count} on this page)`);
     this.o.pause();
     this.o.waiting();

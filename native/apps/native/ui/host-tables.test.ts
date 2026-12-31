@@ -5,10 +5,11 @@ import { test, expect } from "bun:test";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { COLLECT_MAPS } from "../../web/src/collectibles";
 import { PRIDE_FLAGS } from "../../web/src/countries";
 import { PEAK_TIERS, peakMarkId } from "../../web/src/creators";
 import { MAX_TIER, TIER_COLORS, TIER_NAMES, TIER_UNKNOWN_COLOR, TIERS } from "../../web/src/tiers";
-import { exportHudGlyphs } from "../src/export-hud-glyphs";
+import { exportHudGlyphs, ITEM_KINDS } from "../src/export-hud-glyphs";
 import { startResvg } from "../src/resvg";
 
 const source = (file: string) => Bun.file(new URL(`../src/${file}`, import.meta.url)).text();
@@ -30,10 +31,11 @@ test("map_tiers.hpp has the website's ten tiers, names and colours", async () =>
   expect(cppList(header, "tier_names", /"([^"]+)"/g)).toEqual(TIERS.map((tier) => TIER_NAMES[tier]));
 });
 
-test("hud_glyph_sheet.hpp places every peak mark and pride flag the exporter draws", async () => {
+test("hud_glyph_sheet.hpp places every peak mark, pride flag and item the exporter draws", async () => {
   const header = await source("hud_glyph_sheet.hpp");
   const ids = cppList(header, "sheet_glyph_ids", /"([^"]+)"/g);
-  const drawn = [...PEAK_TIERS.map(peakMarkId), ...Object.keys(PRIDE_FLAGS)];
+  const items = ITEM_KINDS.map((kind) => `item-${kind}`);
+  const drawn = [...PEAK_TIERS.map(peakMarkId), ...Object.keys(PRIDE_FLAGS), ...items];
   expect(ids).toEqual(expect.arrayContaining(drawn));
   // The host may place a peak mark before the vendored website draws it; that cell stays empty until a re-sync.
   for (const id of ids.filter((id) => !drawn.includes(id))) expect(id).toMatch(/^peak-([1-9]|10)$/);
@@ -49,8 +51,13 @@ test("hud_glyph_sheet.hpp places every peak mark and pride flag the exporter dra
   for (const id of drawn) {
     const rgba = Buffer.from(sheet.glyphs[id], "base64");
     expect(rgba.length, id).toBe(32 * 32 * 4);
-    // Drawn, not blank: the cell's middle is opaque.
-    expect(rgba[(16 * 32 + 16) * 4 + 3], id).toBe(255);
+    // Drawn, not blank.
+    const opaque = rgba.filter((value, at) => at % 4 === 3 && value === 255).length;
+    expect(opaque, id).toBeGreaterThan(32);
   }
+  // The items take the text's colour, so they are drawn in white. BhItems.kind is their order, from 1.
+  expect(ids.slice(-items.length)).toEqual(items);
+  const kinds = Object.values(COLLECT_MAPS).map((map) => map.kind);
+  expect(new Set(kinds)).toEqual(new Set(ITEM_KINDS));
   await rm(out, { recursive: true });
 });

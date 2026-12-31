@@ -3,19 +3,23 @@
 // and classes (hud/keys.ts keys overlay, hud/graph.ts speed graph, .hud-speed / .hud-timer / .hud-sync ...) and the
 // player's HUD layout (prefs.hud.layout), so a replay looks like the game.
 
+import type { ItemCount } from "../collectibles";
+import { ItemsView } from "../hud/items";
 import { StrafeTrainer } from "../hud/strafe-trainer";
 import { StrafeTrainerView } from "../hud/strafe-trainer-view";
 import { replayStyle } from "../replay";
-import { AUTOSTRAFE_LEAD_FROM } from "../styles";
+import { AUTOSTRAFE_LEAD_FROM, isAssisted } from "../styles";
+import { toolStrafed } from "../tas/modes";
 import { countWord, formatDelta, TimeFace } from "../hud/time-face";
 import { SpeedGraph } from "../hud/graph";
 import { KeysOverlay } from "../hud/keys";
-import { HUD_ELEMENTS, hudPoints, hudRem, placeStyle, type HudElId } from "../hud/layout";
+import { clearOfTimer, HUD_ELEMENTS, hudPoints, hudRem, placeStyle, touchSpread, type HudElId } from "../hud/layout";
+import { TOUCH_PLAY } from "../touch/mode";
 import { formatTime } from "../timer";
 import { h } from "../ui/dom";
 import { prefs } from "../ui/settings";
 import { splitCount, trackName } from "../zones";
-import { F_GROUNDED, F_JUMPED, F_LADDER, F_TELEPORTED, F_RESTARTED, runTimeAt, STATUS_FINISHED, STATUS_IDLE, STATUS_RUNNING, type RunData } from "./player";
+import { F_GROUNDED, F_JUMPED, F_LADDER, F_TELEPORTED, F_RESTARTED, itemChangeAt, runTimeAt, STATUS_FINISHED, STATUS_IDLE, STATUS_RUNNING, type RunData } from "./player";
 import type { SsjMode, SsjReport } from "../ssj/stats";
 import { JhudView, SsjView } from "../ssj/view";
 import { JHUD_HOLD, reportAt, type JhudReport } from "../ssj/jhud";
@@ -41,7 +45,11 @@ export interface HudValues {
   jumps: number;
   strafes: number;
   sync: number;
+  /** The TAS tool did all the strafing (tas/modes.ts toolStrafed): strafes and sync aren't shown. */
+  toolStrafed: boolean;
   perfText: string;
+  /** The map's items held (collectibles.ts), or null. */
+  items: ItemCount | null;
   showStats: boolean;
   /** Buttons of the tick plus TURN_L / TURN_R. */
   keys: number;
@@ -94,7 +102,9 @@ export function hudValues(d: RunData, t: number, delta: number | null, speedDiff
     jumps: d.jumps[i],
     strafes: d.strafes[i],
     sync: d.sync[i],
+    toolStrafed: toolStrafed(replayStyle(d.replay.header), d.strafes[d.endTick || d.n]),
     perfText: ["scroll", "legit"].includes(replayStyle(d.replay.header)) ? [prefs.get().audio.perfHud ? `perf ${Number.isNaN(d.perf[i]) ? "—" : `${d.perf[i].toFixed(1)}%`}` : "", prefs.get().audio.perfectIndicator && d.perfectTick[i] >= 0 && (i - d.perfectTick[i]) * d.interval < 0.35 ? "Perfect" : ""].filter(Boolean).join("  ") : "",
+    items: d.items[itemChangeAt(d.items, i)]?.count ?? null,
     showStats: status !== STATUS_IDLE,
     keys: keyBitsAt(d, i),
   };
@@ -116,7 +126,9 @@ import { replayJhud, replaySsj } from "./replay-ssj";
 const setText = (n: Text, v: string) => void (n.data !== v && (n.data = v));
 const setClass = (e: HTMLElement, v: string) => void (e.className !== v && (e.className = v));
 
-const VIEWER_ELS: HudElId[] = ["speed", "timer", "split", "ghostSpeed", "track", "stage", "stats", "sync", "keys", "graph", "jumpStats", "jhud", "strafeTrainer"];
+const VIEWER_ELS: HudElId[] = ["speed", "timer", "split", "ghostSpeed", "track", "stage", "stats", "sync", "keys", "graph", "jumpStats", "jhud", "strafeTrainer", "items"];
+/** An item lands on screen if playback has just gone past its tick (s); further back it was a seek. */
+const LANDED_WITHIN = 0.3;
 
 /** DOM HUD for the viewer (inside the viewer root; positioned by the player's HUD layout). */
 export class ViewerHud {
@@ -139,9 +151,13 @@ export class ViewerHud {
   private syncText = document.createTextNode("");
   private perfText = document.createTextNode("");
   private statPerfText = document.createTextNode("");
-  private statPerf = h("span.hud-perf", null, this.statPerfText);
+  private statPerf = h("span.hud-perf", { hidden: true }, this.statPerfText);
+  private perfEl = h("span.sync-label.hud-perf", { hidden: true }, this.perfText);
   private ssj = new SsjView();
   private jhud = new JhudView();
+  private items = new ItemsView();
+  /** The item change last drawn (its place in the run's list), and the run. */
+  private itemsOf: { d: RunData; at: number } | null = null;
   /** The JHUD of the open replay (computed on first use). */
   private jhudOf: { d: RunData; list: { tick: number; report: JhudReport }[] } | null = null;
   private trainer = new StrafeTrainer();
@@ -162,12 +178,13 @@ export class ViewerHud {
       track: h("div.hud-track", null, this.trackText),
       stage: h("div.hud-stage", null, this.stageText),
       stats: h("div.hud-stats", null, h("span", null, h("b", null, this.stats.j), this.stats.jw), h("span", null, h("b", null, this.stats.s), this.stats.sw), h("span", null, h("b", null, this.stats.y), " sync"), this.statPerf),
-      sync: h("div.hud-sync", null, h("div.sync-readouts", null, h("span.sync-label", null, "sync ", h("b", null, this.syncText)), h("span.sync-label.hud-perf", null, this.perfText)), h("span.sync-bar", null, this.syncFill)),
+      sync: h("div.hud-sync", null, h("div.sync-readouts", null, h("span.sync-label", null, "sync ", h("b", null, this.syncText)), this.perfEl), h("span.sync-bar", null, this.syncFill)),
       keys: this.keys.el,
       graph: this.graph.el,
       jumpStats: this.ssj.el,
       jhud: this.jhud.el,
       strafeTrainer: this.trainerView.el,
+      items: this.items.el,
     };
     this.el = h("div.rv-hud");
     for (const id of VIEWER_ELS) {
@@ -176,13 +193,26 @@ export class ViewerHud {
       this.el.append(box);
     }
     this.applyPrefs();
+    const beside = new ResizeObserver(() => this.itemsBesideTimer());
+    for (const id of ["items", "timer"] as const) if (this.els[id]) beside.observe(this.els[id]!);
+  }
+
+  /** Clear of the timer, as in the game's own HUD (hud.ts fit). */
+  private itemsBesideTimer(): void {
+    const { items, timer } = this.els;
+    if (!items || !timer) return;
+    items.style.marginLeft = "";
+    const dx = clearOfTimer(prefs.get().hud.layout, items.getBoundingClientRect(), timer.getBoundingClientRect());
+    if (dx) items.style.marginLeft = `${dx}px`;
   }
 
   applyPrefs(): void {
     const p = prefs.get();
     this.el.style.setProperty("--hud-scale", String(p.hud.scale));
     // The page's rem over this HUD's own height (it stops above the replay controls).
-    const at = hudPoints(p.hud.layout, p.hud.scale, hudRem(innerWidth, innerHeight) / Math.max(1, this.el.clientHeight || innerHeight));
+    const rem = hudRem(innerWidth, innerHeight) / Math.max(1, this.el.clientHeight || innerHeight);
+    // (A phone: the centre block with room between its lines, as the game's own HUD has there. hud/layout.ts touchSpread)
+    const at = hudPoints(p.hud.layout, p.hud.scale, rem, TOUCH_PLAY ? touchSpread(p.hud.layout, p.hud.scale, rem) : 1);
     for (const { id } of HUD_ELEMENTS) {
       const box = this.els[id];
       if (!box) continue;
@@ -194,6 +224,7 @@ export class ViewerHud {
       box.style.setProperty("--s", String(pl.s));
       box.classList.toggle("off", !pl.on);
     }
+    this.itemsBesideTimer();
     this.graph.visible = p.hud.layout.graph.on;
     this.keys.configure(p.hud.keys);
     this.trainerView.configure(p.hud.strafeTrainer);
@@ -218,7 +249,7 @@ export class ViewerHud {
       this.keys.reset(d.buttons[this.fed], d.view[this.fed * 2]);
     }
     // v28+ Auto-strafe: the key came from the turn to the next command's yaw (the trainer's turnYaw; hud/strafe-trainer.ts).
-    const hdr = d.replay.header, lead = replayStyle(hdr) === "autostrafe" && hdr.settings.physics >= AUTOSTRAFE_LEAD_FROM;
+    const hdr = d.replay.header, lead = isAssisted(replayStyle(hdr)) && hdr.settings.physics >= AUTOSTRAFE_LEAD_FROM;
     const n = d.view.length / 2 - 1;
     for (let k = this.fed + 1; k <= i; k++) {
       if (prefs.get().hud.layout.strafeTrainer.on) this.trainer.feed({ forward: d.forward[k], side: d.side[k], yaw: d.view[k * 2], pitch: d.view[k * 2 + 1], buttons: d.buttons[k] }, {
@@ -245,6 +276,7 @@ export class ViewerHud {
     const v = hudValues(d, t, delta, speedDiff);
     this.drawSsj(d, i);
     this.drawJhud(d, i);
+    this.drawItems(d, i);
     this.trainerView.render(this.trainer.reading, this.trainer.lastJump);
     this.keys.render();
     this.graph.render();
@@ -257,6 +289,7 @@ export class ViewerHud {
     if (key === this.last) return;
     this.last = key;
     // While the timer runs this is every frame: only what changed is written (style and layout stay put).
+    this.el.classList.toggle("tas-strafer", v.toolStrafed);
     setClass(this.timerEl, `hud-timer ${v.timerState}`);
     this.timeFace.set(v.timeText);
     const split = v.split === null ? "" : formatDelta(v.split);
@@ -280,6 +313,8 @@ export class ViewerHud {
     setText(this.syncText, `${sync}%`);
     setText(this.perfText, v.perfText);
     setText(this.statPerfText, prefs.get().hud.layout.sync.on ? "" : v.perfText);
+    this.perfEl.hidden = !this.perfText.data;
+    this.statPerf.hidden = !this.statPerfText.data;
     const fill = `scaleX(${sync / 100})`;
     if (this.syncFill.style.transform !== fill) this.syncFill.style.transform = fill;
     setClass(this.syncFill, `sync-fill ${sync >= 85 ? "good" : sync >= 65 ? "ok" : "bad"}`);
@@ -308,6 +343,16 @@ export class ViewerHud {
     if (this.jhudOf?.d !== d) this.jhudOf = { d, list: replayJhud(d) };
     const at = reportAt(this.jhudOf.list, i);
     this.els.jhud.classList.toggle("empty", !this.jhud.show(at && (i - at.tick) * d.interval <= JHUD_HOLD ? at.report : null, p.jhud));
+  }
+
+  /** The items count at tick i; a pickup played past just now lands as it does in the game. */
+  private drawItems(d: RunData, i: number): void {
+    const at = itemChangeAt(d.items, i);
+    if (this.itemsOf?.d === d && this.itemsOf.at === at) return;
+    const c = d.items[at];
+    const landed = !!c?.landed && this.itemsOf?.d === d && this.itemsOf.at < at && (i - c.tick) * d.interval <= LANDED_WITHIN;
+    this.itemsOf = { d, at };
+    this.els.items.classList.toggle("empty", !this.items.show(c?.count ?? null, landed));
   }
 
   /** Forget tick history (new replay / big seek). */

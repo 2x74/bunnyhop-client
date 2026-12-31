@@ -14,9 +14,17 @@
 @media (max-width: 60rem) {
   .pp-map { grid-template-columns: 1fr; gap: var(--sp-5); }
 }
-/* Short windows (1366×768): the rows close up so the whole tab is on screen. */
+/* Side by side with the map's records, the rows sit closer than in a one-column menu: 14 styles and the line under them fit. */
+@media (min-width: 60.01rem) {
+  .pp-map .style-row { padding-top: 0.22rem; padding-bottom: 0.22rem; }
+}
+/* Short windows (1280×720, 1366×768): the rows close up so the whole tab, every style in it, is on screen. */
 @media (max-height: 820px) {
   .pp-map { --pr-row: 1.9rem; }
   .pp-map-main { gap: var(--sp-4); }
-  .pp-map .style-row { padding-top: 0.32rem; padding-bottom: 0.32rem; }
+  .pp-map .style-row { padding-top: 0.18rem; padding-bottom: 0.18rem; }
+}
+/* A laptop's browser window. */
+@media (max-height: 700px) and (min-width: 60.01rem) {
+  .pp-map .style-row { padding-top: 0.12rem; padding-bottom: 0.12rem; }
 }

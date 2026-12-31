@@ -32,6 +32,8 @@ export class GpuLatency {
   private readonly first: number[] = [];
   private readonly last: number[] = [];
   private max = 0;
+  /** The browser gave the canvas its low-latency path (Settings -> Graphics -> Low-latency canvas). */
+  lowLatency = false;
 
   constructor(
     private readonly now: () => number = () => performance.now(),
@@ -41,6 +43,7 @@ export class GpuLatency {
   /** The game's context (WebGL1 has no fences: nothing is measured). */
   use(gl: WebGLRenderingContext | WebGL2RenderingContext): void {
     this.gl = "fenceSync" in gl ? gl : null;
+    this.lowLatency = gl.getContextAttributes?.()?.desynchronized === true;
   }
 
   /** After a frame's draw calls, while playing. */

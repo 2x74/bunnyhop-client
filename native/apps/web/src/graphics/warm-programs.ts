@@ -11,6 +11,7 @@
 //   await warmPrograms(renderer, root, camera, scene)       compiles `root`'s programs for those (serial without KHR)
 import * as THREE from "three";
 import { isGammaBlend } from "./gamma-blend";
+import { hiddenDraws } from "./hidden-draws";
 
 export interface DrawTargets {
   /** Drawn straight to the canvas. */
@@ -154,7 +155,8 @@ export async function warmPrograms(renderer: THREE.WebGLRenderer, root: THREE.Ob
   const checkErrors = renderer.debug?.checkShaderErrors;
   if (!diagnostics && renderer.debug) renderer.debug.checkShaderErrors = false;
   try {
-    for (const p of programs()) p.getUniforms();
+    // (Not one another caller started meanwhile: its first use here would wait for its whole link, ~2 s on D3D11.)
+    for (const p of programs()) if (p.isReady?.() !== false) p.getUniforms();
   } finally {
     if (renderer.debug && checkErrors !== undefined) renderer.debug.checkShaderErrors = checkErrors;
   }
@@ -167,20 +169,38 @@ const NO_KHR_WAIT_MS = 30000;
 export const parallelCompile = (renderer: THREE.WebGLRenderer): boolean => renderer.extensions.has("KHR_parallel_shader_compile");
 
 /**
- * `root`'s programs for where `scene` is drawn: compiled now if any is missing, then a promise of them ready
- * (warmPrograms); null when they all exist already (draw now). For a model whose look changes often (the Loadout's
- * stage): only a change that needs a new program waits on KHR drivers. No-KHR probes always use the serial queue.
+ * `root`'s programs for where `scene` is drawn: compiled now if any is missing, then a promise of them ready; null when
+ * they are all ready already (draw now). For a model whose look changes often (the Loadout's stage): only a change that
+ * needs a new program waits on KHR drivers, or one whose program is still being linked for someone else (the Loadout
+ * compiles every finish ahead: a tile hovered before its turn was over drew at once and held the page up for the rest of
+ * the link, 1.9 s on D3D11). Only `root`'s own are waited for. No-KHR probes always use the serial queue.
  */
 export function warmIfNew(renderer: THREE.WebGLRenderer, root: THREE.Object3D, camera: THREE.Camera, scene: THREE.Scene): Promise<void> | null {
   // A synchronous cache probe would link every missing material before the queue can yield.
   if (!parallelCompile(renderer)) return warmPrograms(renderer, root, camera, scene);
-  const count = () => renderer.info.programs?.length ?? 0;
-  const n = count();
+  const programs = () => (renderer.info.programs ?? []) as unknown as Program[];
+  const n = programs().length;
+  // (What three's own compileAsync looks at: the program a material was last given.)
+  const held = (renderer as unknown as { properties?: { get(m: THREE.Material): { currentProgram?: Program } } }).properties;
+  const own = new Set<Program>();
+  const compile = (target: THREE.WebGLRenderTarget | null) => {
+    for (const m of bound(renderer, target, () => renderer.compile(root, camera, scene))) {
+      const p = held?.get(m).currentProgram;
+      if (p) own.add(p);
+    }
+  };
   const where = drawTargets(scene);
-  if (where.screen) bound(renderer, null, () => renderer.compile(root, camera, scene));
-  if (where.offscreen) bound(renderer, probeTarget(), () => renderer.compile(root, camera, scene));
-  if (count() === n) return null;
-  return warmPrograms(renderer, root, camera, scene);
+  if (where.screen) compile(null);
+  if (where.offscreen) compile(probeTarget());
+  for (const p of programs().slice(n)) own.add(p);
+  const ready = () => [...own].every((p) => p.isReady?.() !== false);
+  if (programs().length === n && ready()) return null;
+  return (async () => {
+    while (!ready()) await nextTask();
+    // First use outside a frame, behind nothing: as warmPrograms.
+    if (typeof renderer.getContext === "function") await gpuIdle(renderer);
+    for (const p of own) p.getUniforms();
+  })();
 }
 
 // No-KHR drivers cannot report asynchronous link completion. A renderer-wide queue keeps concurrent world,
@@ -287,6 +307,7 @@ function hiddenDrawBuffer(renderer: THREE.WebGLRenderer): DrawBuffer {
  * made there's nothing queued. Safe to call more than once; any failure is left for the first hidden draw to report.
  */
 export function prepareHiddenDraws(renderer: THREE.WebGLRenderer): void {
+  if (!hiddenDraws.on) return;
   try {
     hiddenDrawBuffer(renderer);
   } catch {
@@ -310,7 +331,7 @@ export async function drawHiddenPrograms(renderer: THREE.WebGLRenderer, root: TH
   // first appears mid-run, the gun viewmodel on a pickup, otherwise builds its backend pipeline in that frame: 167 ms
   // on Metal with its program already linked.)
   const paced = !renderer.extensions.has("KHR_parallel_shader_compile");
-  if (!always && !paced) return;
+  if (!hiddenDraws.on || (!always && !paced)) return;
   const jobs: Promise<void>[] = [];
   const where = drawTargets(scene);
   root.updateMatrixWorld(true);

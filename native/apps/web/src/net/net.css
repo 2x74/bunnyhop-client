@@ -143,8 +143,8 @@ body.in-game:not(.menu-open):has(#hud.race-result > #mp-race) #nt-banners { top:
    Their keys, strafe trainer, jump stats, JHUD and start prespeed show while their client sends its HUD feed
    (body.mp-spec-inputs, 0.0.42; net/spectate-input.ts). The Practice line stays and shows their practice / Segmented
    state (hud.ts setSpectated, 0.0.44). */
-body.mp-spectating #hud .hud-el:not([data-el="chat"]):not([data-el="practice"]):not([data-el="map"]):not([data-el="fps"]):not([data-el="speed"]):not([data-el="timer"]):not([data-el="graph"]):not([data-el="spectators"]):not([data-el="voice"]):not([data-el="keys"]):not([data-el="strafeTrainer"]):not([data-el="jumpStats"]):not([data-el="jhud"]):not([data-el="startPre"]) { visibility: hidden; }
-body.mp-spectating:not(.mp-spec-inputs) #hud .hud-el:is([data-el="keys"], [data-el="strafeTrainer"], [data-el="jumpStats"], [data-el="jhud"], [data-el="startPre"]) { visibility: hidden; }
+body.mp-spectating #hud .hud-el:not([data-el="chat"]):not([data-el="practice"]):not([data-el="map"]):not([data-el="fps"]):not([data-el="speed"]):not([data-el="timer"]):not([data-el="graph"]):not([data-el="spectators"]):not([data-el="voice"]):not([data-el="keys"]):not([data-el="strafeTrainer"]):not([data-el="jumpStats"]):not([data-el="jhud"]):not([data-el="startPre"]):not([data-el="items"]) { visibility: hidden; }
+body.mp-spectating:not(.mp-spec-inputs) #hud .hud-el:is([data-el="keys"], [data-el="strafeTrainer"], [data-el="jumpStats"], [data-el="jhud"], [data-el="startPre"], [data-el="items"]) { visibility: hidden; }
 body.mp-spectating #hud-endcard { display: none; }
 body.menu-open #mp-menu, body.menu-open #mp-scoreboard, body.menu-open #mp-specbar, body.menu-open #mp-race, body.menu-open #mp-count, body.menu-open #mp-place { display: none; }
 /* A room menu (vote, nominate, spectate) over the !cp menu: the checkpoints step aside until it closes (menu-view.ts). */

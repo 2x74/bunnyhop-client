@@ -1,5 +1,5 @@
 // The two lightmap textures against a recording GL: after every change the texture drawn with holds the whole atlas,
-// a change never writes the texture the frame before drew with, and only the first change makes a texture.
+// a change never writes the texture the frame before drew with, and only the first change can make a texture.
 #include "lightmap_textures.hpp"
 #include <algorithm>
 #include <cassert>
@@ -63,7 +63,7 @@ std::vector<uint32_t> change_blocks(std::vector<uint8_t> &atlas, std::mt19937 &r
     return rects;
 }
 
-void every_change_reaches_the_drawn_texture_without_touching_the_last_one() {
+void every_change_reaches_the_drawn_texture_without_touching_the_last_one(bool warm) {
     std::mt19937 random(12345);
     std::vector<uint8_t> atlas(size_t(atlas_width) * atlas_height * bytes_per_texel);
     for (auto &byte : atlas)
@@ -72,7 +72,9 @@ void every_change_reaches_the_drawn_texture_without_touching_the_last_one() {
     GLuint next_name = 7;
     gl.textures[next_name] = atlas;
     Textures textures(gl);
-    textures.reset(next_name);
+    const auto loaded = next_name;
+    if (warm) gl.textures[++next_name] = atlas;
+    textures.reset(loaded, warm ? next_name : 0);
     int created = 0;
     const auto create_texture = [&](const BhImage &image) {
         ++created;
@@ -95,8 +97,20 @@ void every_change_reaches_the_drawn_texture_without_touching_the_last_one() {
         assert(gl.textures.at(textures.drawn()) == atlas);
         assert(gl.textures.size() == 2);
         assert(bytes > 0);
+        // Alternate abrupt switches with long enough gaps to catch up the spare.
+        const int idle = change % 7;
+        for (int i = 0; i < idle; ++i) {
+            if (!textures.repair_due()) continue;
+            assert(i == 3);
+            const auto drawn = textures.drawn();
+            assert(textures.repair(image_of(atlas)) > 0);
+            assert(textures.drawn() == drawn);
+            assert(gl.textures.at(drawn_before) == atlas);
+            assert(gl.textures.at(drawn) == atlas);
+            assert(!textures.repair_due());
+        }
     }
-    assert(created == 1);
+    assert(created == (warm ? 0 : 1));
 }
 
 void maps_without_switched_lights_keep_one_texture() {
@@ -111,6 +125,7 @@ void maps_without_switched_lights_keep_one_texture() {
     };
     assert(textures.update(image_of(atlas), {}, never) == 0);
     assert(textures.drawn() == 3 && gl.writes == 0);
+    assert(!textures.repair_due());
     // A new map starts again from its loaded texture.
     textures.reset(5);
     assert(textures.drawn() == 5);
@@ -119,6 +134,7 @@ void maps_without_switched_lights_keep_one_texture() {
 }  // namespace
 
 int main() {
-    every_change_reaches_the_drawn_texture_without_touching_the_last_one();
+    every_change_reaches_the_drawn_texture_without_touching_the_last_one(false);
+    every_change_reaches_the_drawn_texture_without_touching_the_last_one(true);
     maps_without_switched_lights_keep_one_texture();
 }

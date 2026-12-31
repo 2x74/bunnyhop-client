@@ -47,6 +47,14 @@ struct Dangle {
 
     std::optional<Stop> stop;
 
+    // Samples of the shirt under the chain, skinned by the body rather than by the pendant.
+    struct Clearance {
+        double length;
+        Vec point, normal;
+        std::vector<std::pair<size_t, double>> weights;
+    };
+    std::vector<Clearance> clear;
+
     // A ripple in the wind: angle (rad) at 1000 u/s, turns a second, phase along the chain.
     std::optional<Vec> flutter;
 };
@@ -64,6 +72,15 @@ inline Dangle parse_dangle(const nlohmann::json &raw) {
     out.max_angle = raw.at("max");
     if (raw.contains("air")) out.in_air = raw["air"].get<Vec>();
     if (raw.contains("stop")) out.stop = Dangle::Stop{raw["stop"].at("n"), raw["stop"].at("min")};
+    if (raw.contains("clear")) {
+        for (const auto &sample : raw.at("clear")) {
+            Dangle::Clearance c{sample.at("l"), sample.at("p"), sample.at("n"), {}};
+            if (c.length <= 0) throw std::runtime_error("Invalid chain clearance");
+            for (const auto &w : sample.at("w"))
+                c.weights.emplace_back(w.at(0).get<size_t>(), w.at(1).get<double>());
+            out.clear.push_back(std::move(c));
+        }
+    }
     if (raw.contains("flutter")) out.flutter = raw["flutter"].get<Vec>();
     return out;
 }
@@ -189,7 +206,9 @@ public:
             const float *carrier = on_rig ? rig.data() + bone.carrier * floats_per_bone
                                           : skin.data() + (bone.carrier - rig_bones) * floats_per_bone;
             swing(springs_[i], bone, frame, target_of(bone, carrier, frame, in), in.dt);
-            turn(carrier, bone, held_direction(springs_[i], bone, carrier, frame), skin.data() + i * floats_per_bone);
+            auto direction = held_direction(springs_[i], bone, carrier, frame);
+            if (!bone.clear.empty()) clear_shirt(direction, bone, carrier, rig);
+            turn(carrier, bone, direction, skin.data() + i * floats_per_bone);
         }
     }
 
@@ -298,6 +317,44 @@ private:
             for (size_t k = 0; k < 3; ++k)
                 out[k] += (least - side) * normal[k];
         return out;
+    }
+
+    static Vec posed(const float *matrix, const Vec &v, bool point) {
+        Vec result{};
+        for (size_t r = 0; r < 3; ++r) {
+            const float *a = matrix + 4 * r;
+            result[r] = v[0] * a[0] + v[1] * a[1] + v[2] * a[2] + (point ? a[3] : 0);
+        }
+        return result;
+    }
+
+    static void clear_shirt(Vec &to, const Dangle &bone, const float *carrier, std::span<const float> rig) {
+        const auto hinge = posed(carrier, bone.at, true);
+        for (const auto &c : bone.clear) {
+            Vec point{}, normal{};
+            for (const auto &[joint, weight] : c.weights) {
+                if (joint >= rig.size() / floats_per_bone) continue;
+                const float *skin = rig.data() + joint * floats_per_bone;
+                const auto p = posed(skin, c.point, true), n = posed(skin, c.normal, false);
+                for (size_t k = 0; k < 3; ++k) {
+                    point[k] += weight * p[k];
+                    normal[k] += weight * n[k];
+                }
+            }
+            const double length = std::hypot(to[0], to[1], to[2]);
+            if (length > 0)
+                for (double &v : to)
+                    v /= length;
+            const auto dir = posed(carrier, to, false);
+            double depth = 0;
+            for (size_t k = 0; k < 3; ++k)
+                depth += (point[k] - hinge[k] - c.length * dir[k]) * normal[k];
+            if (depth <= 0) continue;
+            for (size_t k = 0; k < 3; ++k) {
+                const double n = carrier[k] * normal[0] + carrier[4 + k] * normal[1] + carrier[8 + k] * normal[2];
+                to[k] += depth / c.length * n;
+            }
+        }
     }
 
     // out = carrier * (the turn about the hinge taking the rest direction to `to`, at most the bone's largest angle).

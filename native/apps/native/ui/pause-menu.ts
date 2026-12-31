@@ -14,13 +14,14 @@ import { TUTORIAL_MAP, tutorialPrompt } from "./tutorial-entry";
 import { formatTime } from "../../web/src/timer";
 import { accountChip, me } from "../../web/src/ui/account";
 import {
-  STYLE_DEFS,
+  playableStyles,
   STYLE_LINES,
   styleForTrack,
   styleLabel,
   trackStyleLocked,
   type StyleId,
 } from "../../web/src/styles";
+import { stylePointsLine } from "../../web/src/ranking";
 import { trackName } from "../../web/src/zones";
 import { wordmark } from "../../web/src/ui/brand";
 import { pauseMap } from "../../web/src/ui/pause-map";
@@ -37,7 +38,7 @@ import { TIMESCALE_STEPS, timescaleLabel } from "../../web/src/practice-mode/tim
 import { icon, type IconName } from "../../web/src/ui/icons";
 import { hopIndicator } from "../../web/src/ui/hop";
 import { arrowNav, h } from "../../web/src/ui/dom";
-import { fetchMapIndex, mapAuthor, mapTier, tierBadge } from "../../web/src/ui/maps";
+import { fetchMapIndex, mapAuthor, mapHeartButton, mapTier, onlineMaps, tierBadge } from "../../web/src/ui/maps";
 import { mapLookRows } from "../../web/src/ui/map-look-rows";
 import { leaderboardPanel } from "../../web/src/ui/leaderboard";
 import { versionButton } from "../../web/src/ui/changelog";
@@ -360,10 +361,12 @@ function styleColumn(a: PauseActions): HTMLElement {
     const cycle = bind("cycleStyle");
     const rest = `Changing style restarts the run.${cycle ? ` ${cycle} picks the next one in game.` : ""}`;
     const note = h("p.style-note", null, rest);
+    // Mobile is touch-only. Its boards and replays are under Records.
+    const styleRows = playableStyles(false);
     const list = h(
       "div.style-list",
       { role: "radiogroup", "aria-label": "Style" },
-      ...STYLE_DEFS.flatMap((d) => {
+      ...styleRows.flatMap((d) => {
         const pb = getPB(a.map, d.id, a.track);
         const on = d.id === a.style;
         const row = h(
@@ -389,13 +392,17 @@ function styleColumn(a: PauseActions): HTMLElement {
           "How to play it",
           icon("chevronRight"),
         );
-        return [row, h("div.style-rule", null, h("p", null, STYLE_LINES[d.id]), how)];
+        return [
+          row,
+          h("div.style-rule", null, h("p", null, `${STYLE_LINES[d.id]} ${stylePointsLine(d.id, a.track)}`), how),
+        ];
       }),
     );
     const explain = (e: Event) => {
       const row = (e.target as HTMLElement).closest<HTMLElement>(".style-row");
       const id = e.type === "pointerover" || e.type === "focusin" ? row?.dataset.style : undefined;
-      note.textContent = STYLE_DEFS.find((d) => d.id === id)?.rule ?? rest;
+      const d = styleRows.find((style) => style.id === id);
+      note.textContent = d ? `${d.rule} ${stylePointsLine(d.id, a.track)}` : rest;
     };
     for (const type of ["pointerover", "pointerleave", "focusin", "focusout"]) list.addEventListener(type, explain);
     upDown(list);
@@ -454,7 +461,7 @@ function timescaleGroup(t: { value: number; set: (scale: number) => void }): HTM
         ),
       ),
     ),
-    h("p.style-note", null, "Slows the game down while practice mode is on. !timescale picks any speed from 0.1."),
+    h("p.style-note", null, "The game's speed while practice mode is on. !timescale picks any speed from 0.1."),
   );
 }
 
@@ -622,7 +629,12 @@ export function pauseScreen(a: PauseActions): HTMLElement {
   const author = h("p.pause-by");
   void fetchMapIndex().then((maps) => {
     const by = mapAuthor(maps.find((m) => m.name === a.map));
-    if (by) author.append(by);
+    if (by) author.prepend(by);
+  });
+  // The map's heart, on the same line. (Not where there is no answer to press for: offline, the tutorial.)
+  void onlineMaps().then((online) => {
+    const heart = mapHeartButton(a.map, online);
+    if (heart) author.append(heart);
   });
   const meta = h(
     "p.pause-meta",

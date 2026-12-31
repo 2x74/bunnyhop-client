@@ -114,8 +114,6 @@ Check sensitivity with a physical mouse before using Raw; it has not completed t
   or off puts it back as it was, for the USP too.
 - Two exports of the same replay show the same viewmodel frames.
 
-
-
 Replays opens the local vault: finished and imported BHR files with search, filters and sorting. Playback has a
 timeline over the live scene with the speed graph, jumps, strafe switches and splits: drag to scrub, Space pauses,
 `,` and `.` step a tick, J and N go to the next jump or split, L loops a part, 1-6 pick the camera (in-eye, chase,
@@ -151,18 +149,21 @@ drops pending uploads; the BHR stays on disk.
 The native host reads ghost keys, progress delta and finish milliseconds from the simulation. Account data stays
 in the menu, which forwards what the HUD shows:
 
-- `runService`: `generation`, `status`, `rank` and the verdict fields.
-- `runEarned`, then `runStanding`: the points, XP and rows of a verified run on the finish card, as finished lines,
-  colours and sounds (`src/hud_earned.hpp` lists the fields). The host answers `onEarnedLeft({generation, ids})` with
-  the rows a restart took away; `runLater` is the one card that tells them once the player stands still.
+- `runService`: `generation`, `status`, `rank` and the verdict fields. `medal` has the map's times and the medal
+  before and after the run.
+- `mapMedals`: the map's four medal times and the player's own medal, for the finish card before the verdict is in.
+- `runEarned`: the points and XP of a verified run. The finish card counts them up.
+- `runPops`: every popup still to be shown (title, level, achievements, an item), as finished lines and colours. The host
+  answers `onPop(id, true)` when one comes up and `onPop(id, false)` if a restart took it away before it was readable;
+  the menu then sends it again.
 - `runNext`: the finish card's "Go again" and next map. Enter calls `onResultNext()`; the key of an unlocked item calls
   `onResultEquip(id)`, answered with `runWorn`.
 - `hudLeaderboard`: `{type: "hudLeaderboard", generation, map, style, track, place, topPercent}` once the board
   entry is fetched. `place` is the board rank, `topPercent` is optional in (0, 100], and `place: 0` clears it.
   Replies for another run, map, style or track are ignored.
 
-The menu sends these from `ui/run-earned.ts`, `ui/next-map.ts` and `ui/hud-leaderboard.ts`. Neither affects recording or
-verification.
+The menu sends these from `ui/run-earned.ts`, `ui/map-medals.ts`, `ui/next-map.ts` and `ui/hud-leaderboard.ts`. None of
+them affects recording or verification.
 
 The HUD layout editor runs in the host, over the game (`src/hud_editor.cpp`): F2 or Settings → HUD → Edit layout
 (`hudEditor`) opens it. Places are the website's anchored `hudLayoutWeb` entries, so a `bhl1.` layout code imports on
@@ -253,8 +254,17 @@ console of its own for support.
       "replay": "/path/to/run.bhr",
       "map": "bhop_eazy",
       "output": "/path/to/folder",
-      "options": { "width": 1920, "height": 1080, "fps": 60, "quality": "high", "camera": "chase", "hud": true,
-                   "codec": "hevc", "samples": 4, "shutter": 90 }
+      "options": {
+        "width": 1920,
+        "height": 1080,
+        "fps": 60,
+        "quality": "high",
+        "camera": "chase",
+        "hud": true,
+        "codec": "hevc",
+        "samples": 4,
+        "shutter": 90
+      }
     }
   ]
 }
@@ -291,13 +301,32 @@ The spec is JSON, for example:
 ```
 
 Use a camera inside the supplied map; omit `eye` and `yaw` to use its spawn. Optional `contentRoot` supplies loose
-Source assets. The report includes p50/p99/max/mean milliseconds and reciprocal mean FPS for each phase, frame
+Source assets. The report includes p50/p99/p99.9/max/mean milliseconds and reciprocal mean FPS for each phase, frame
 samples, renderer counters, rasterizations, GPU/driver and SDL version. Warmup frames are excluded. Pump time
 includes synthetic input and per-report diagnostics; simulation includes recording; feedback includes SSJ and the
 trainer. The HUD, chat, 12-player scoreboard, three cached ghost fixtures, frame diagnostics, swap and GPU fence
-are active. Rendering uses Source look, simple water and no MSAA. `ordinarySleep: true` compares the old sleep
+are active. Omit `graphics` for the renderer defaults. `ordinarySleep: true` compares the old sleep
 method when capped. No menu, audio or network is created, and no replay is saved or submitted. Hidden-window swap
 measures throughput and pacing; a real display and mouse are needed for input latency and focus checks.
+
+Compare gameplay with the last saved run on the same machine. From `native/`, after building the client and assets,
+put `bhop_eazy.bsp`, `bhop_arcane_v1.bsp` and `bhop_thoughts_css.bsp` together in a directory and run
+
+```sh
+python3 tools/budget/gameplay.py /path/to/maps target/gameplay.json
+```
+
+Use `--binary` for a different benchmark executable. The command runs each map three times in alternating order,
+prints the median of each metric and replaces the saved JSON after all runs succeed. Keep a separate file for
+`--suite rates` (five mouse rates at four frame caps and uncapped) or `--suite full` (three maps, three looks,
+1080p and 1440p, solo, one ghost or fifteen simulated players). The room measures local rendering only.
+
+These scenes use `followMouse` to draw the input preview from a fixed point at spawn. They leave chat and scores
+closed with `panels: false` and use `graphics` for the client graphics settings. They skip renderer counters to
+keep the time between frames free of profiling work. The report column gives median time from a synthetic
+report to swap return. Load measures local map and renderer setup before HUD and first draw. Peak is process
+resident memory in MiB, or zero if unavailable. The JSON retains individual runs, including frame phases and
+the longest frame's breakdown.
 
 Check the recorder against the shared verifier with an offline fixture. It never posts to the live server:
 
@@ -326,6 +355,12 @@ The game writes `logs/bunnyhop-native.log` in its data folder, which Settings �
 The last two sessions sit beside it as `.1` and `.2`, and each file stops at 4 MiB. It holds what the game prints to
 stderr, map loads step by step, menu errors and a note if the game crashes. Tokens, cookies, passwords, emails,
 Discord codes, URL queries and your home folder are taken out before a line is written, so it can be posted in public.
+
+If a run stutters, finish or restart it and look for the latest `Longest frame (run)` line. Include that line in
+your report. It gives the time in milliseconds for each part of the frame. `phase` names the slowest part.
+`eventAgeMs` is the oldest trusted input timestamp at receipt, expressed as a delay in milliseconds, or `none`
+when there was no such input. The last five flags show whether capture, pause, focus or presentation changed
+or a map was loading. A value of 1 means yes. These details stay in the local log.
 
 ## Notices
 

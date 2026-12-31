@@ -35,8 +35,9 @@ public:
     void bind_presence(
             const Options &options, MenuWebView *menu, const bool &menu_ready, std::function<void(bool)> show_menu
     );
-    // Once a frame: tells the menu when this attempt turns into practice or back, so the room shows your practice tag.
-    void publish_practice(bool practicing);
+    // Once a frame: tells the menu when this attempt turns into practice or back, so the room shows your practice tag,
+    // with the speed while it is slowed.
+    void publish_practice(bool practicing, double speed = 1);
     void update_presence(
             Clock::time_point now,
             const std::string &map_id,
@@ -57,12 +58,27 @@ public:
             const BhCmd &cmd,
             const BhRunState &run_state,
             const BhWeaponReport &weapon,
-            const std::string &active_style
+            const std::string &active_style,
+            double speed = 1,
+            bool held = false
+    );
+
+    void tas_samples(
+            MenuWebView *menu,
+            bool ready,
+            const std::string &map,
+            BhContext *core,
+            BhState state,
+            const BhCmd &view,
+            unsigned count,
+            double rate,
+            double ahead,
+            double interval
     );
 
     // This tick's HUD feed, after publish_tick: kept while someone watches you (spectate_input.hpp).
     void record_input(const spectate_input::Tick &tick, const spectate_input::Settings &settings) {
-        inputs.record(tick, poses_.net_tick(), settings);
+        inputs.record(tick, poses_.net_tick(), settings, tick_speed_);
     }
 
     spectate_input::Recorder inputs;
@@ -84,6 +100,8 @@ private:
     RoomPoseBatcher poses_;
     RoomPoseOutbox pose_outbox_;
     RoomPoseScript pose_script_;
+    // How fast the game ran in the last tick published.
+    double tick_speed_ = 1;
     uint64_t pose_generation_ = 0;
     Clock::time_point presence_time{};
     std::string presence_map;
@@ -92,6 +110,7 @@ private:
     const bool *menu_ready_ = nullptr;
     std::function<void(bool)> show_menu_;
     bool practice_sent_ = false;
+    double practice_speed_sent_ = 1;
     std::unique_ptr<voice::VoiceChat> voice_;
 
     void join(const std::string &id);

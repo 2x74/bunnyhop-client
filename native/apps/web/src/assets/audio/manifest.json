@@ -907,6 +907,105 @@
       "loop": false,
       "loopStart": 0,
       "loopEnd": 0
+    },
+    "ui_like": {
+      "variants": 1,
+      "durations": [
+        0.34
+      ],
+      "loop": false,
+      "loopStart": 0,
+      "loopEnd": 0
+    },
+    "medal_pass_bronze": {
+      "variants": 1,
+      "durations": [
+        1.3
+      ],
+      "loop": false,
+      "loopStart": 0,
+      "loopEnd": 0
+    },
+    "medal_pass_silver": {
+      "variants": 1,
+      "durations": [
+        1.3
+      ],
+      "loop": false,
+      "loopStart": 0,
+      "loopEnd": 0
+    },
+    "medal_pass_gold": {
+      "variants": 1,
+      "durations": [
+        1.3
+      ],
+      "loop": false,
+      "loopStart": 0,
+      "loopEnd": 0
+    },
+    "medal_bronze": {
+      "variants": 1,
+      "durations": [
+        1.3
+      ],
+      "loop": false,
+      "loopStart": 0,
+      "loopEnd": 0
+    },
+    "medal_silver": {
+      "variants": 1,
+      "durations": [
+        1.8
+      ],
+      "loop": false,
+      "loopStart": 0,
+      "loopEnd": 0
+    },
+    "medal_gold": {
+      "variants": 1,
+      "durations": [
+        2.4
+      ],
+      "loop": false,
+      "loopStart": 0,
+      "loopEnd": 0
+    },
+    "medal_swell": {
+      "variants": 1,
+      "durations": [
+        0.658
+      ],
+      "loop": false,
+      "loopStart": 0,
+      "loopEnd": 0
+    },
+    "medal_diamond": {
+      "variants": 1,
+      "durations": [
+        3.4
+      ],
+      "loop": false,
+      "loopStart": 0,
+      "loopEnd": 0
+    },
+    "medal_crown": {
+      "variants": 1,
+      "durations": [
+        2.2
+      ],
+      "loop": false,
+      "loopStart": 0,
+      "loopEnd": 0
+    },
+    "medal_pop": {
+      "variants": 1,
+      "durations": [
+        0.24
+      ],
+      "loop": false,
+      "loopStart": 0,
+      "loopEnd": 0
     }
   },
   "music": [

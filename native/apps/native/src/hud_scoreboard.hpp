@@ -1,5 +1,7 @@
 #pragma once
+#include "avatar_key.hpp"
 #include "hud_geometry.hpp"
+#include "hud_text.hpp"
 #include "map_tiers.hpp"
 #include "name_tags.hpp"
 #include "room_styles.hpp"
@@ -13,7 +15,24 @@
 namespace native {
 inline size_t hud_message_limit(std::string_view type, size_t fallback) {
     constexpr size_t scoreboard_max_bytes = 128 * 1024;
+    // One finished picture (ui_avatars.hpp): 16 KiB of pixels in base64.
+    constexpr size_t avatar_max_bytes = 24 * 1024;
+    if (type == "avatarPicture") return avatar_max_bytes;
     return (type == "roomScoreboard" || type == "scoreboard") ? scoreboard_max_bytes : fallback;
+}
+
+inline constexpr size_t avatar_name_max_bytes = 32;
+
+// How fast a TAS player goes back in time at most (web tas/tools.ts REWIND_TO).
+inline constexpr double fastest_rewind = 8;
+
+// A timer `since` seconds after it read `seconds`, running at `speed` (web net/slow-clock.ts remoteTime). A TAS
+// player's timer stops in a menu and nothing says so: without a new report it goes on for half a second at most.
+inline double running_seconds(double seconds, double since, double speed, bool tas) {
+    constexpr double tas_timer_seconds = .5;
+    since = std::max(0., since);
+    if (tas) since = std::min(since, tas_timer_seconds);
+    return std::max(0., seconds + since * speed);
 }
 
 struct ScoreRow {
@@ -25,6 +44,8 @@ struct ScoreRow {
     std::string country;
     std::string style;
     std::string status;
+    // The player's picture as the menu page names it (ui_avatars.hpp), 0 while there is none.
+    uint64_t avatar = 0;
     NameColor rank_color = {.75f, .75f, .77f, 1};
     NameAppearance look;
     std::optional<double> pb;
@@ -33,11 +54,20 @@ struct ScoreRow {
     unsigned track = 0;
     double seconds = 0;
     double sampled_at = 0;
+    // How fast their timer runs since then: a slowed player's shows game time (RoomState::remote_speed).
+    double speed = 1;
     bool spectator = false;
     // No input for the room's idle limit: it neither votes nor delays RTV (rooms/room.ts syncAfk).
     bool afk = false;
     bool host_running = false;
     double running_at_ms = 0;
+
+    // Their time at `now` (steady seconds) or `epoch_ms`, the clock the row was read with.
+    double seconds_at(double now, double epoch_ms) const {
+        if (!host_running && timer != 2) return seconds;
+        const double since = host_running ? (epoch_ms - running_at_ms) / 1000 : now - sampled_at;
+        return running_seconds(seconds, since, speed, style == "tas");
+    }
 };
 
 struct ScoreHead {
@@ -61,7 +91,12 @@ inline void format_hud_time(HudLabel<48> &label, double seconds) {
     }
     seconds = std::min(seconds, 999999.);
     const auto milliseconds = uint64_t(std::floor(seconds * 1000 + .5));
-    label.format("%02llu:%02llu.%03llu", milliseconds / 60000, (milliseconds / 1000) % 60, milliseconds % 1000);
+    label.assign("");
+    label.append_number(milliseconds / 60000, 2);
+    label.append(":");
+    label.append_number(milliseconds / 1000 % 60, 2);
+    label.append(".");
+    label.append_number(milliseconds % 1000, 3);
 }
 
 // Reads whole digits only: floating-point std::from_chars is missing from older macOS deployment targets.
@@ -99,10 +134,26 @@ public:
     // The roster is about 340 KiB. Both the live board and contract()'s replacement must stay off the stack.
     std::vector<ScoreRow> rows = std::vector<ScoreRow>(256);
     size_t count = 0;
+    // Another number whenever the rows changed, so what draws them knows when to look again.
+    uint64_t revision = 0;
 
     void clear() {
         head = {};
         count = 0;
+        ++revision;
+    }
+
+    // A TAS player's timer as their newest report has it: it stops and runs back with them, so the row follows every
+    // report instead of waiting for the page's next board.
+    void follow_timer(unsigned slot, double seconds, double rate, double now) {
+        const auto end = rows.begin() + ptrdiff_t(count);
+        const auto row = std::find_if(rows.begin(), end, [&](const ScoreRow &each) { return each.slot == slot; });
+        if (row == end) return;
+        row->host_running = false;
+        row->timer = 2;
+        row->seconds = seconds;
+        row->sampled_at = now;
+        row->speed = rate;
     }
 
     void add(const nlohmann::json &player, const nlohmann::json &meta, unsigned self, double now) {
@@ -158,15 +209,28 @@ public:
         row.status = json_text(player, "status", 128);
     }
 
+    // Fastest first, then the fun styles' times, which are no faster than a run played live (web net/score-order.ts),
+    // then nobody's time, spectators last. Equal times keep the order the rows came in.
     void sort() {
-        std::sort(rows.begin(), rows.begin() + count, [](const ScoreRow &a, const ScoreRow &b) {
+        const auto group = [](const ScoreRow &row) {
+            return !row.pb ? 2 : fun_style(row.style) ? 1 : 0;
+        };
+        std::stable_sort(rows.begin(), rows.begin() + ptrdiff_t(count), [&](const ScoreRow &a, const ScoreRow &b) {
             if (a.spectator != b.spectator) return !a.spectator;
+            if (group(a) != group(b)) return group(a) < group(b);
             const double first = a.pb.value_or(std::numeric_limits<double>::infinity());
             const double second = b.pb.value_or(std::numeric_limits<double>::infinity());
-            const double first_ms = std::round(first * 1000);
-            const double second_ms = std::round(second * 1000);
-            return first_ms != second_ms ? first_ms < second_ms : a.name < b.name;
+            return std::round(first * 1000) < std::round(second * 1000);
         });
+        ++revision;
+    }
+
+    // As sort(), equal times by name: for rows that don't come in the website's order.
+    void sort_with_names() {
+        std::sort(rows.begin(), rows.begin() + ptrdiff_t(count), [](const ScoreRow &a, const ScoreRow &b) {
+            return a.name < b.name;
+        });
+        sort();
     }
 
     void contract(const nlohmann::json &message) {
@@ -192,6 +256,7 @@ public:
             next.add(row, nullptr, 256, 0);
             auto &stored = next.rows[next.count - 1];
             stored.you = json_flag(row, "you");
+            stored.avatar = avatar_key(json_text(row, "avatar", avatar_name_max_bytes));
             if (row.contains("timeMs") && row["timeMs"].is_number_integer()) {
                 stored.seconds = row["timeMs"].get<double>() / 1000;
                 stored.timer = 3;
@@ -215,12 +280,15 @@ public:
                     stored.timer = 2;
                     stored.seconds = seconds;
                     stored.running_at_ms = at;
+                    stored.speed = std::clamp(running->value("rate", 1.), -fastest_rewind, 1.);
                 }
             }
             const auto ping = row.find("ping");
             if (ping != row.end() && ping->is_number_unsigned()) stored.ping = ping->get<unsigned>();
         }
+        // The page lists equal times by who set theirs first.
         next.sort();
+        next.revision = revision + 1;
         *this = std::move(next);
     }
 };
@@ -234,295 +302,5 @@ struct ScoreLocal {
 // The website's style names (styles.ts STYLES), for the Style column.
 inline std::string_view score_style_label(std::string_view id) {
     return wire_style_name(id);
-}
-
-// The longest prefix of `text` within `bytes` that ends on a UTF-8 code point boundary.
-inline std::string_view utf8_prefix(std::string_view text, size_t bytes) {
-    if (bytes >= text.size()) return text;
-    while (bytes > 0 && (uint8_t(text[bytes]) & 0xc0) == 0x80)
-        --bytes;
-    return text.substr(0, bytes);
-}
-
-// The website's Tab board (net/hud.ts Scoreboard, net.css #mp-scoreboard) in the HUD's own type.
-namespace scoreboard_look {
-constexpr NameColor cream = {.937f, .914f, .867f, 1};
-constexpr NameColor dim = {.722f, .694f, .643f, 1};
-constexpr NameColor faint = {.498f, .475f, .431f, 1};
-constexpr NameColor amber = {1, .706f, .235f, 1};
-constexpr NameColor gain = {.302f, 1, .533f, 1};
-constexpr NameColor white = {1, 1, 1, 1};
-constexpr NameColor panel = {.039f, .047f, .063f, .9f};
-constexpr NameColor line = {.937f, .914f, .867f, .08f};
-constexpr NameColor row_rule = {1, 1, 1, .05f};
-constexpr NameColor you_wash = {1, .706f, .235f, .08f};
-constexpr float max_width = 860;
-constexpr float screen_share = .92f;
-constexpr float top_share = .12f;
-constexpr float max_height_share = .76f;
-constexpr float padding = 18;
-constexpr float head_height = 40;
-constexpr float column_head_height = 26;
-constexpr float row_height = 30;
-constexpr float footer_line = 22;
-constexpr float text_size = 13;
-constexpr float small_size = 11;
-constexpr float room_size = 16;
-constexpr float avatar_width = 29;
-constexpr float flag_width = 24;
-constexpr float you_bar_width = 3;
-constexpr std::array<float, 5> columns = {.0f, .045f, .53f, .66f, .80f};
-}  // namespace scoreboard_look
-
-struct ScoreboardFrame {
-    float x = 0, y = 0, width = 0, height = 0;
-    size_t players = 0, spectators = 0, visible = 0;
-};
-
-inline ScoreboardFrame scoreboard_frame(const HudGeometry &geometry, const HudScoreboard &board) {
-    using namespace scoreboard_look;
-    ScoreboardFrame frame;
-    for (size_t i = 0; i < board.count; ++i)
-        ++(board.rows[i].spectator ? frame.spectators : frame.players);
-    frame.width = std::min(max_width, geometry.width * screen_share);
-    frame.x = (geometry.width - frame.width) / 2;
-    frame.y = geometry.height * top_share;
-    const float fixed = padding * 2 + head_height + column_head_height + footer_line * (frame.spectators ? 2 : 1);
-    const float room_for_rows = geometry.height * max_height_share - fixed;
-    frame.visible = std::min(frame.players, size_t(std::max(0.f, std::floor(room_for_rows / row_height))));
-    frame.height = fixed + float(frame.visible) * row_height;
-    return frame;
-}
-
-template <class Hud>
-void draw_score_head(Hud &hud, const ScoreboardFrame &frame, const HudScoreboard &board, double epoch_ms) {
-    using namespace scoreboard_look;
-    const auto &head = board.head;
-    const float left = frame.x + padding, right = frame.x + frame.width - padding, y = frame.y + padding;
-    const std::string_view room = head.room.empty() ? std::string_view("Solo") : std::string_view(head.room);
-    hud.overlay_text(left, y, room, room_size, cream);
-    HudLabel<96> label;
-    label.format(" · %zu/%u players", frame.players + frame.spectators, head.max);
-    hud.overlay_text(left + hud.overlay_text_width(room, room_size), y + 3, label.view(), text_size, dim);
-    HudLabel<128> right_text;
-    if (head.ends_at_ms > 0) {
-        const auto seconds = unsigned(std::clamp(std::ceil((head.ends_at_ms - epoch_ms) / 1000), 0., 86400.));
-        // An hour or more (the Daily room's day is up to 24 hours): "5h 12m left", as the website's room board says.
-        if (seconds >= 3600)
-            right_text.format(" · %uh %um left", seconds / 3600, seconds / 60 % 60);
-        else if (seconds)
-            right_text.format(" · %u:%02u left", seconds / 60, seconds % 60);
-        else
-            right_text.assign(" · last round");
-    } else if (!head.time_left.empty()) {
-        right_text.assign(" · ");
-        right_text.append(head.time_left);
-    }
-    if (!head.next_map.empty()) {
-        right_text.append(" · next: ");
-        right_text.append(head.next_map);
-    }
-    HudLabel<8> tier;
-    format_tier_label(tier, head.tier);
-    const NameColor tier_ink = tier_color(head.tier);
-    const float rest_width = hud.overlay_text_width(right_text.view(), text_size);
-    const float tier_width = hud.overlay_text_width(tier.view(), small_size) + 10;
-    const float map_width = hud.overlay_text_width(head.map, text_size + 1);
-    float x = right - rest_width - tier_width - 6 - map_width;
-    hud.overlay_text(x, y + 2, head.map, text_size + 1, cream);
-    x += map_width + 6;
-    hud.overlay_rect(x, y + 2, tier_width, 18, {tier_ink[0], tier_ink[1], tier_ink[2], .14f});
-    hud.overlay_text(x + 5, y + 4, tier.view(), small_size, tier_ink);
-    hud.overlay_text(x + tier_width, y + 3, right_text.view(), text_size, dim);
-    hud.overlay_rect(left, frame.y + padding + head_height - 10, frame.width - padding * 2, 1, line);
-}
-
-template <class Hud>
-void draw_score_columns(Hud &hud, const ScoreboardFrame &frame) {
-    using namespace scoreboard_look;
-    constexpr std::array<std::string_view, 5> names = {"#", "Player", "Style", "Time", "PB"};
-    const float y = frame.y + padding + head_height;
-    const float inner = frame.width - padding * 2;
-    for (size_t i = 0; i < names.size(); ++i)
-        hud.overlay_text(frame.x + padding + inner * columns[i], y, names[i], small_size, faint);
-    const float ping_x = frame.x + frame.width - padding - hud.overlay_text_width("Ping", small_size);
-    hud.overlay_text(ping_x, y, "Ping", small_size, faint);
-}
-
-// The time cell: its text and the website's colour for the row's state (net.css .sb-time).
-inline NameColor
-score_time(HudLabel<48> &time, const ScoreRow &row, double now, double epoch_ms, const ScoreLocal *local) {
-    using namespace scoreboard_look;
-    if (row.you && local) {
-        if (local->status) {
-            format_hud_time(time, local->seconds);
-            return local->status == 2 ? gain : white;
-        }
-        time.assign(row.afk ? "AFK" : local->in_start ? "start zone" : "\u2014");
-        return faint;
-    }
-    if (row.host_running) {
-        format_hud_time(time, row.seconds + std::max(0., (epoch_ms - row.running_at_ms) / 1000));
-        return white;
-    }
-    if (row.timer == 2 || row.timer == 3) {
-        format_hud_time(time, row.seconds + (row.timer == 2 ? std::max(0., now - row.sampled_at) : 0));
-        return row.timer == 3 ? gain : white;
-    }
-    if (row.afk)
-        time.assign("AFK");
-    else if (row.timer == 1)
-        time.assign("start zone");
-    else if (!row.status.empty())
-        time.assign(row.status);
-    else
-        time.assign("—");
-    return faint;
-}
-
-template <class Hud>
-float draw_rank_tag(Hud &hud, float x, float y, const ScoreRow &row) {
-    using namespace scoreboard_look;
-    if (row.rank.empty()) return x;
-    const float width = hud.overlay_text_width(row.rank, small_size - 1) + 8;
-    const auto &color = row.rank_color;
-    hud.overlay_rect(x, y + 1, width, 17, {0, 0, 0, .35f});
-    hud.overlay_rect(x, y + 1, width, 1, {color[0], color[1], color[2], .5f});
-    hud.overlay_rect(x, y + 17, width, 1, {color[0], color[1], color[2], .5f});
-    hud.overlay_text(x + 4, y + 3, row.rank, small_size - 1, color);
-    return x + width + 5;
-}
-
-template <class Hud>
-void draw_host_tag(Hud &hud, float x, float y) {
-    using namespace scoreboard_look;
-    const float width = hud.overlay_text_width("HOST", small_size - 2) + 8;
-    hud.overlay_rect(x, y + 2, width, 1, amber);
-    hud.overlay_rect(x, y + 16, width, 1, amber);
-    hud.overlay_rect(x, y + 2, 1, 15, amber);
-    hud.overlay_rect(x + width - 1, y + 2, 1, 15, amber);
-    hud.overlay_text(x + 4, y + 4, "HOST", small_size - 2, amber);
-}
-
-template <class Hud>
-void draw_score_player(Hud &hud, float x, float right, float y, const ScoreRow &row, double now) {
-    using namespace scoreboard_look;
-    hud.overlay_avatar(x, y - 3, row.slot, slot_color(row.slot));
-    x += avatar_width;
-    x = draw_rank_tag(hud, x, y, row);
-    hud.overlay_flag(x, y + 1, row.country);
-    if (!row.country.empty()) x += flag_width;
-    constexpr float host_room = 44, badge_width = 18;
-    const float room = right - x - float(name_badge_count(row.look)) * badge_width - (row.host ? host_room : 0);
-    const auto glyphs = size_t(std::max(2.f, room / (text_size * .62f)));
-    const auto name = utf8_prefix(row.name, glyphs);
-    hud.overlay_name(x, y, name, text_size + 1, row.look, now);
-    if (row.host) {
-        const float name_end = x + hud.overlay_name_width(name, text_size + 1, row.look) + 6;
-        draw_host_tag(hud, name_end + float(name_badge_count(row.look)) * badge_width, y);
-    }
-}
-
-template <class Hud>
-void draw_score_row(
-        Hud &hud,
-        const ScoreboardFrame &frame,
-        size_t place,
-        const ScoreRow &row,
-        double now,
-        double epoch_ms,
-        const ScoreLocal *local,
-        std::string_view local_style
-) {
-    using namespace scoreboard_look;
-    const float inner = frame.width - padding * 2, left = frame.x + padding;
-    const float top = frame.y + padding + head_height + column_head_height + float(place) * row_height;
-    const float y = top + 7;
-    hud.overlay_rect(left - 6, top, inner + 12, 1, row_rule);
-    if (row.you) {
-        hud.overlay_rect(left - 6, top + 1, inner + 12, row_height - 1, you_wash);
-        hud.overlay_rect(left - 6, top + 1, you_bar_width, row_height - 1, amber);
-    }
-    HudLabel<48> text;
-    text.format("%zu", place + 1);
-    hud.overlay_text(left + inner * columns[0], y, text.view(), text_size, faint);
-    draw_score_player(hud, left + inner * columns[1], left + inner * columns[2] - 10, y, row, now);
-    const std::string_view style = row.you && !local_style.empty() ? local_style : std::string_view(row.style);
-    hud.overlay_text(left + inner * columns[2], y, score_style_label(style), text_size, dim);
-    const auto time_color = score_time(text, row, now, epoch_ms, row.spectator ? nullptr : local);
-    hud.overlay_text(left + inner * columns[3], y, text.view(), text_size, time_color);
-    if (row.pb)
-        format_hud_time(text, *row.pb);
-    else
-        text.assign("—");
-    hud.overlay_text(left + inner * columns[4], y, text.view(), text_size, amber);
-    if (row.ping)
-        text.format("%u", *row.ping);
-    else
-        text.assign("—");
-    hud.overlay_text(left + inner - hud.overlay_text_width(text.view(), text_size), y, text.view(), text_size, dim);
-}
-
-// "Spectating: Glowy → NativeBun, …" under the table, as the website lists them.
-template <class Hud>
-void draw_score_spectators(Hud &hud, const ScoreboardFrame &frame, const HudScoreboard &board, float y) {
-    using namespace scoreboard_look;
-    constexpr std::string_view lead = "Spectating: ";
-    HudLabel<512> names;
-    for (size_t i = 0; i < board.count; ++i) {
-        const auto &row = board.rows[i];
-        if (!row.spectator) continue;
-        if (!names.empty()) names.append(", ");
-        names.append(row.name);
-        // The status reads "SPEC → name": keep what follows "SPEC".
-        const std::string_view status = row.status;
-        if (status.starts_with("SPEC")) names.append(status.substr(4));
-    }
-    const float left = frame.x + padding;
-    hud.overlay_text(left, y, lead, small_size + 1, dim);
-    hud.overlay_text(left + hud.overlay_text_width(lead, small_size + 1), y, names.view(), small_size + 1, cream);
-}
-
-template <class Hud>
-void draw_scoreboard(
-        Hud &hud,
-        int width,
-        int height,
-        float percent,
-        const HudScoreboard &board,
-        double now,
-        double epoch_ms,
-        const ScoreLocal *local = nullptr,
-        std::string_view local_style = ""
-) {
-    using namespace scoreboard_look;
-    const HudGeometry geometry(width, height, percent);
-    const auto frame = scoreboard_frame(geometry, board);
-    hud.overlay_begin(width, height, percent);
-    hud.overlay_rect(frame.x, frame.y, frame.width, frame.height, panel);
-    draw_score_head(hud, frame, board, epoch_ms);
-    draw_score_columns(hud, frame);
-    size_t place = 0;
-    for (size_t i = 0; i < board.count && place < frame.visible; ++i) {
-        if (board.rows[i].spectator) continue;
-        draw_score_row(hud, frame, place++, board.rows[i], now, epoch_ms, local, local_style);
-    }
-    float y = frame.y + padding + head_height + column_head_height + float(frame.visible) * row_height + 8;
-    if (frame.spectators) {
-        draw_score_spectators(hud, frame, board, y);
-        y += footer_line;
-    }
-    HudLabel<160> hint;
-    if (board.head.spectating) {
-        hint.assign("Mouse 1 and 2 switch players. Space changes the camera. R respawns you.");
-    } else {
-        // The website's footer names the chat key (net/hud.ts Scoreboard).
-        hint.assign(
-                board.head.chat_key.empty() ? std::string_view("Bind a key") : std::string_view(board.head.chat_key)
-        );
-        hint.append(" to chat, N to spectate. Type rtv, nominate or timeleft. Esc has the server menu.");
-    }
-    hud.overlay_text(frame.x + padding, y, hint.view(), small_size, faint);
-    hud.overlay_end(width, height);
 }
 }  // namespace native

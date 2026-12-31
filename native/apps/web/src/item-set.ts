@@ -1,4 +1,4 @@
-// The v0.1.0 items, and how each one is earned: ONE table, so a name, a line or a goal can be changed here and nowhere
+// The items since v0.1.0, and how each one is earned: ONE table, so a name, a line or a goal can be changed here and nowhere
 // else (progression.ts pushes ITEM_SET into COSMETICS; the owner approves it as the table in the lane notes, wiring.md).
 //
 // To change how something is earned, change its `unlock`:
@@ -53,4 +53,14 @@ export const ITEM_SET: readonly CosmeticDef[] = [
   // Charms (viewmodel/charms/).
   { id: "charm-seeds", slot: "charm", name: "Seed Packet", desc: "Carrot seeds in a paper packet", unlock: ach("maps_2"), color: "#efe2b8" },
   { id: "charm-eggtimer", slot: "charm", name: "Egg Timer", desc: "Ticks as it swings", unlock: ach("clock_1h"), color: "#e0333a" },
+
+  // v0.1.2, the chase designs (viewmodel/chase/): a gun camo and a knife finish that come together, and the gloves to
+  // Wireframe. Not Supporter items and not a level's: each takes one hard goal.
+  { id: "camo-rgb", slot: "camo", name: "RGB", desc: "Matte black with light running along the edges", unlock: ach("tier_6"), color: "#ff3b7a", rarity: 5 },
+  { id: "fin-rgb", slot: "finish", name: "RGB", desc: "Matte black with light running along the edges", unlock: ach("tier_6"), color: "#ff3b7a", rarity: 5 },
+  { id: "camo-wireframe", slot: "camo", name: "Wireframe", desc: "Every edge of the gun and nothing between", unlock: ach("time_bhop_bfur_10_4"), color: "#00ffff", rarity: 4 },
+  { id: "fin-wireframe", slot: "finish", name: "Wireframe", desc: "Every edge of the knife and nothing between", unlock: ach("time_bhop_bfur_10_4"), color: "#00ffff", rarity: 4 },
+  { id: "glove-wireframe", slot: "glove", name: "Wireframe", desc: "Every edge of the glove and nothing between", unlock: ach("time_bhop_bfur_10_4"), color: "#00ffff", rarity: 4 },
+  { id: "camo-relief", slot: "camo", name: "Cubes", desc: "Raised blocks that slowly rise and sink", unlock: ach("style_all"), color: "#ff8a2a", rarity: 5 },
+  { id: "fin-relief", slot: "finish", name: "Cubes", desc: "Raised blocks that slowly rise and sink", unlock: ach("style_all"), color: "#ff8a2a", rarity: 5 },
 ];

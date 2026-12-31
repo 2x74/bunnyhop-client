@@ -6,8 +6,12 @@
 import { drawWordmark, wordmarkWidth } from "../brand/canvas";
 import { countWord, formatDelta, splitLead } from "../hud/time-face";
 import { formatSpeedDiff } from "../closest-pos";
+import type { ItemCount } from "../collectibles";
+import { ITEM_MARK_SIZE, itemMark } from "../hud/items";
 import { anchorX, anchorY, hudPoints, hudRem, type HudElId, type HudPoint, type HudPlace, type KeysPrefs } from "../hud/layout";
 import { IN_BACK, IN_DUCK, IN_FORWARD, IN_JUMP, IN_MOVELEFT, IN_MOVERIGHT } from "../input";
+import { styleLabel } from "../styles";
+import { toolStrafed } from "../tas/modes";
 import { formatTime } from "../timer";
 import { HUD_FONT } from "../ui/fonts";
 import { prefs } from "../ui/settings";
@@ -136,7 +140,8 @@ export class CanvasHud {
       if (L.track.on && v.track) this.place(g, "track", L.track, this.text(g, v.track, em(L.track) * 0.85, 750, ACCENT));
       if (L.stage.on && v.stage) this.place(g, "stage", L.stage, this.text(g, v.stage, em(L.stage) * 0.8, 700, "rgba(255,255,255,0.9)"));
       if (L.stats.on && v.showStats && o.stats !== false) this.place(g, "stats", L.stats, this.stats(g, v, em(L.stats) * 0.8));
-      if (L.sync.on && o.stats !== false) this.place(g, "sync", L.sync, this.sync(g, v.sync, em(L.sync) * 0.7, v.perfText));
+      if (L.items.on && v.items) this.place(g, "items", L.items, this.items(g, v.items, em(L.items)));
+      if (L.sync.on && o.stats !== false && !v.toolStrafed) this.place(g, "sync", L.sync, this.sync(g, v.sync, em(L.sync) * 0.7, v.perfText));
     }
     if (o.keys && L.keys.on) this.place(g, "keys", L.keys, this.keys(g, v.keys, em(L.keys) * 0.62, p.hud.keys));
     if (o.graph) this.place(g, "graph", L.graph.on ? L.graph : { ...L.graph, on: true }, this.graph(g, d, t, em(L.graph)));
@@ -167,7 +172,8 @@ export class CanvasHud {
       if (L.split.on && v.split !== null) top += draw(this.split(g, v.split, e), top);
       if (L.ghostSpeed.on && v.ghostSpeed !== null) top += draw(this.ghostSpeed(g, v.ghostSpeed, e), top);
       if (L.track.on && v.track) top += draw(this.text(g, v.track, e * 0.85, 750, ACCENT), top);
-      if (L.stage.on && v.stage) draw(this.text(g, v.stage, e * 0.8, 700, "rgba(255,255,255,0.9)"), top);
+      if (L.stage.on && v.stage) top += draw(this.text(g, v.stage, e * 0.8, 700, "rgba(255,255,255,0.9)"), top);
+      if (L.items.on && v.items) draw(this.items(g, v.items, e), top);
     }
     let bottom = this.h * 0.77;
     const stack = (box: Box): void => {
@@ -178,7 +184,7 @@ export class CanvasHud {
     };
     if (o.graph) stack(this.graph(g, d, t, width / 13));
     if (o.hud && L.stats.on && v.showStats && o.stats !== false) stack(this.stats(g, v, e * 0.7));
-    if (o.hud && L.sync.on) stack(this.sync(g, v.sync, e * 0.7, v.perfText));
+    if (o.hud && L.sync.on && !v.toolStrafed) stack(this.sync(g, v.sync, e * 0.7, v.perfText));
     if (o.keys && L.keys.on) stack(this.keys(g, v.keys, e * 0.7, p.hud.keys));
   }
 
@@ -257,6 +263,44 @@ export class CanvasHud {
     return b;
   }
 
+  /** The items count (hud.css .hud-items): the drawing, the count, the quieter total; green when it's full. */
+  private items(g: G, c: ItemCount, e: number): Box {
+    const fs = e * 0.95;
+    const mark = fs * 0.95;
+    const gap = fs * 0.32;
+    const lineH = fs * 1.2;
+    const have = String(c.have), of = `/${c.of}`;
+    numFont(g, 800, fs);
+    spaced(g, 0);
+    const hw = g.measureText(have).width;
+    numFont(g, 700, fs);
+    const ow = g.measureText(of).width;
+    return {
+      w: mark + gap + hw + ow,
+      h: lineH,
+      draw: (x, y) => {
+        const base = y + (lineH + fs * 0.72) / 2;
+        g.fillStyle = c.have >= c.of ? GAIN : "#fff";
+        g.save();
+        g.translate(x, y + (lineH - mark) / 2);
+        g.scale(mark / ITEM_MARK_SIZE, mark / ITEM_MARK_SIZE);
+        g.shadowColor = "rgba(0,0,0,0.6)";
+        g.shadowBlur = 1;
+        g.shadowOffsetY = 1;
+        g.globalAlpha = 0.85;
+        g.fill(new Path2D(itemMark(c.kind)), "evenodd");
+        g.restore();
+        numFont(g, 800, fs);
+        spaced(g, 0);
+        shadowText(g, have, x + mark + gap, base, fs);
+        numFont(g, 700, fs);
+        g.globalAlpha = 0.65;
+        shadowText(g, of, x + mark + gap + hw, base, fs);
+        g.globalAlpha = 1;
+      },
+    };
+  }
+
   private text(g: G, s: string, fs: number, weight: number, color: string, lineH = fs * 1.2): Box {
     font(g, weight, fs);
     spaced(g, 0);
@@ -301,8 +345,7 @@ export class CanvasHud {
   private stats(g: G, v: HudValues, fs: number): Box {
     const parts: [string, string][] = [
       [String(v.jumps), ` ${countWord(v.jumps, "jump")}`],
-      [String(v.strafes), ` ${countWord(v.strafes, "strafe")}`],
-      [`${v.sync.toFixed(1)}%`, " sync"],
+      ...(v.toolStrafed ? [] : [[String(v.strafes), ` ${countWord(v.strafes, "strafe")}`], [`${v.sync.toFixed(1)}%`, " sync"]] as [string, string][]),
     ];
     if (v.perfText && !prefs.get().hud.layout.sync.on) parts.push([v.perfText, ""]);
     const gap = fs * 0.9;
@@ -622,8 +665,7 @@ export function drawOutroCard(g: G, w: number, h: number, c: CardInfo, t: number
   center(g, c.player, cx, h * 0.27 + 210 * u, 34 * u, 700, "rgba(238,241,246,0.85)");
   const stats: [string, string][] = [
     [String(c.jumps), countWord(c.jumps, "jump")],
-    [String(c.strafes), countWord(c.strafes, "strafe")],
-    [`${c.sync.toFixed(1)}%`, "sync"],
+    ...(cardToolStrafed(c) ? [] : [[String(c.strafes), countWord(c.strafes, "strafe")], [`${c.sync.toFixed(1)}%`, "sync"]] as [string, string][]),
     [`${Math.round(c.maxSpeed)}`, "max u/s"],
   ];
   const colW = 220 * u;
@@ -683,7 +725,7 @@ function drawPortraitCard(g: G, w: number, h: number, c: CardInfo, alpha: number
   if (outro && c.leaderboard) {
     y += drawLeaderboard(g, c.leaderboard, cx, y + 35 * u, width, 30 * u) + 35 * u;
   } else if (outro) {
-    const stats = [[String(c.jumps), "JUMPS"], [String(c.strafes), "STRAFES"], [`${c.sync.toFixed(1)}%`, "SYNC"], [String(Math.round(c.maxSpeed)), "MAX U/S"]];
+    const stats = [[String(c.jumps), "JUMPS"], ...(cardToolStrafed(c) ? [] : [[String(c.strafes), "STRAFES"], [`${c.sync.toFixed(1)}%`, "SYNC"]]), [String(Math.round(c.maxSpeed)), "MAX U/S"]];
     const sy = Math.max(y + 60 * u, h * 0.59);
     stats.forEach(([value, label], i) => {
       const x = cx + (i % 2 === 0 ? -1 : 1) * width * 0.25;
@@ -719,6 +761,28 @@ export function drawBranding(g: G, w: number, h: number): void {
   g.shadowColor = "rgba(0,0,0,0.85)";
   g.shadowBlur = 4;
   wordmark(g, w / 2, h * (w < h ? 0.82 : 0.94), (w < h ? w / 1080 : h / 1080) * 24, 0.65);
+  g.restore();
+}
+
+/**
+ * What a replay's style has to be called on every frame of an exported video and beside its time in head to head:
+ * "TAS", null for the styles people play by hand. Drawn whatever the HUD, card and wordmark switches say, so a clip of
+ * tool-made movement can't pass for a hand's.
+ */
+export function styleTag(style: string): string | null {
+  return style === "tas" ? styleLabel(style) : null;
+}
+
+/** A card's style is its name (CardInfo.style). */
+const cardToolStrafed = (c: CardInfo): boolean => c.style === styleLabel("tas") && toolStrafed("tas", c.strafes);
+
+/** The style tag in a video frame: under the wordmark's place, in portrait over the HUD (social apps cover the bottom). */
+export function drawStyleTag(g: G, w: number, h: number, tag: string): void {
+  const px = (w < h ? w / 1080 : h / 1080) * 26;
+  g.save();
+  g.shadowColor = "rgba(0,0,0,0.85)";
+  g.shadowBlur = 4;
+  center(g, tag, w / 2, h * (w < h ? 0.148 : 0.978), px, 800, "#eef1f6");
   g.restore();
 }
 

@@ -1,16 +1,21 @@
 // Inbox: Feedback (in-game reports; apps/api src/feedback.ts) and Announcements (the players' inbox; src/inbox.ts).
-// Feedback is built for speed: j / k move through tickets (in the list and on a ticket), r replies and resolves, t
-// triages, e goes to the reply box, "/" in the reply box brings up the saved replies, and after "Reply and resolve" the
-// next waiting ticket opens. Player names a report mentions become links, and "Same IP" lists those reports.
+// Feedback is a workbench (bench.ts): the tickets on the left, the open one on the right with the reply box always in
+// reach. j / k move through them, e goes to the reply box, r replies and resolves, x resolves without a reply, t triages,
+// "/" in the reply box brings up the saved replies; a ticket that is dealt with leaves the list and the next one opens.
+// ticketPane is the ticket itself: beside this list, in the Queue, and on its own page (#/feedback/<id>). Player names a
+// report mentions become links, and "Same IP" lists those reports.
 
 import { feedbackClient } from "../client-identity";
-import { me, act, adminBlobUrl, ago, api, ask, avatar, badge, emptyLine, fmtTime, glyph, h, help, idCell, may, n, phone, playerLink, plural, reroute, setKeys, short, stepRows, table, toast, when, dayName, type ModRow, type View, fill } from "./core";
+import { me, act, adminBlobUrl, ago, ahead, api, ask, avatar, badge, emptyLine, fmtTime, glyph, h, help, idCell, may, n, phone, playerLink, plural, prefetch, reroute, isKept, setKeys, short, swr, table, undoCall, toast, when, dayName, type ModRow, type View, fill } from "./core";
 import { columns } from "./charts";
 import { mapLine } from "./art";
 import { MSG_CATEGORIES } from "./dialogs";
 import { actionWords, detailSentence } from "./words";
 import { caseProps, loadThread, reportStage, ticketItems, timeline, type ReplyMode, type ThreadData, type TicketReply } from "./thread";
-import { markSeen } from "./seen";
+import { ageEl, bench, dock, type Bench, type Item, type Opened, type WayBack } from "./bench";
+import { refreshFeedbackBadge, setFeedbackBadge } from "./badges";
+import type { Tone } from "./motion";
+import { markSeen, unread } from "./seen";
 import { onLive } from "./watch";
 import { pinnedLine } from "./notes";
 import type { StaffRole } from "../progression";
@@ -42,24 +47,6 @@ export function fbCategory(c: string, message?: string): string {
 
 const FB_STATUS_KIND: Record<string, string> = { new: "warn", triaged: "", resolved: "ok", wontfix: "" };
 const fbStatusBadge = (s: string) => badge(FB_STATUSES.find(([id]) => id === s)?.[1] ?? s, FB_STATUS_KIND[s] ?? "");
-
-/** The rail's number on Inbox: tickets waiting on staff (new, or the player replied and nobody has dealt with it yet). */
-export function setFeedbackBadge(count: number): void {
-  const b = document.getElementById("fb-badge");
-  if (!b) return;
-  b.textContent = count > 99 ? "99+" : String(count);
-  b.hidden = count <= 0;
-  b.title = `${count} waiting: new, or the player replied`;
-}
-
-export async function refreshFeedbackBadge(): Promise<void> {
-  try {
-    const c = await api<{ new: number; waiting?: number }>("/admin/feedback/count");
-    setFeedbackBadge(c.waiting ?? c.new);
-  } catch {
-    /* badge only */
-  }
-}
 
 export interface FeedbackItem {
   id: string;
@@ -94,13 +81,33 @@ const FB_REPLY: [string, string][] = [
   ["none", "No reply"],
 ];
 
-function replyCell(x: FeedbackItem): HTMLElement {
-  if (x.player_reply_at) return h("span", { class: "nowrap", title: `the player replied ${when(x.player_reply_at)}` }, badge("Player replied", "warn"));
-  if (!x.replies) return x.user_id ? (x.status === "new" || x.status === "triaged" ? badge("Awaiting reply", "warn") : h("span", { class: "faint" }, "—")) : h("span", { class: "faint", title: "Sent without a session: can't be answered in game" }, "No inbox");
-  return h("span", { class: "nowrap", title: x.last_reply_at ? `last reply ${when(x.last_reply_at)}` : undefined }, `${x.replies === 1 ? "Replied" : `${x.replies} replies`}, `, x.replies_unread ? h("b", null, "unread") : h("span", { class: "faint" }, "read"));
+/** Where a ticket stands, in a word or two; what needs staff is the only thing in colour. */
+function ticketState(x: Pick<FeedbackItem, "status" | "player_reply_at" | "replies" | "replies_unread" | "user_id">): [string, string] {
+  if (x.player_reply_at) return ["Player replied", "warn"];
+  if (x.status === "new") return ["New", "warn"];
+  if (x.status === "resolved") return ["Resolved", "ok"];
+  if (x.status === "wontfix") return ["Won't fix", ""];
+  if (!x.replies) return x.user_id ? ["Awaiting reply", "warn"] : ["No inbox", ""];
+  return [x.replies_unread ? "Replied, unread" : "Replied", ""];
 }
 
-/** The list's order (this tab), so j / k on a ticket go to the next one in it. */
+/** A ticket in a list: who and what about, the message in two lines, where it stands. */
+export function ticketRow(x: { id: string; user_name: string | null; category: string; message: string; map: string | null; at: number; state: [string, string] | null; unread: boolean; extra?: string }): HTMLElement {
+  return h(
+    "div",
+    { class: `ticket-row${x.unread ? " unread" : ""}` },
+    h(
+      "span",
+      { class: "wr-main" },
+      h("span", { class: "wr-top" }, h("b", null, x.user_name ?? "anonymous"), h("span", { class: "faint" }, fbCategory(x.category, x.message)), x.map ? h("span", { class: "faint wr-map" }, x.map) : null),
+      h("span", { class: "wr-what two" }, x.message),
+      x.state || x.extra ? h("span", { class: "wr-foot" }, x.state ? badge(...x.state) : null, x.extra ? h("span", { class: "faint" }, x.extra) : null) : null,
+    ),
+    ageEl(x.at, "Since"),
+  );
+}
+
+/** The list this tab last showed, for j / k on a ticket's own page. */
 const ORDER_KEY = "bh_admin_fb_order";
 const saveOrder = (ids: string[]) => sessionStorage.setItem(ORDER_KEY, JSON.stringify(ids.slice(0, 500)));
 const loadOrder = (): string[] => {
@@ -111,131 +118,133 @@ const loadOrder = (): string[] => {
   }
 };
 
+type ListAnswer = { items: FeedbackItem[]; counts: Record<string, number>; replyCounts?: { awaiting: number; player?: number; unread: number }; waiting?: number; next: string | null };
+
 const feedbackList: View = async (root, params) => {
   const f = {
     status: h("select", null, h("option", { value: "" }, "Any status"), h("option", { value: "open", selected: params.get("status") === "open" }, "Open (new and triaged)"), FB_STATUSES.map(([v, l]) => h("option", { value: v, selected: params.get("status") === v }, l))),
     category: h("select", null, h("option", { value: "" }, "Any category"), FB_CATEGORIES.filter(([v]) => v !== "privacy" || me?.role === "owner").map(([v, l]) => h("option", { value: v, selected: params.get("category") === v }, l))),
     reply: h("select", null, h("option", { value: "" }, "Any"), FB_REPLY.map(([v, l]) => h("option", { value: v, selected: params.get("reply") === v }, l))),
-    q: h("input", { type: "search", placeholder: "text, contact, name, id", value: params.get("q") ?? "" }),
+    q: h("input", { type: "search", placeholder: "Text, contact, name or id", "aria-label": "Search tickets", value: params.get("q") ?? "" }),
     map: h("input", { type: "search", placeholder: "bhop_eazy", value: params.get("map") ?? "" }),
     user: params.get("user") ?? "",
     about: params.get("about") ?? "",
     sameIp: params.get("sameIp") ?? "",
   };
-  const body = h("tbody");
-  const moreBtn = h("button", { type: "button" }, "Load older");
-  const count = h("span", { class: "sub" });
   const chips = h("div", { class: "seg", role: "group", "aria-label": "Filter by status" });
+  const more = h("button", { type: "button", class: "small ghost wb-more", hidden: true, onclick: () => void load(false).catch((e: Error) => toast(e.message, true)) }, "Load older");
   let next: string | null = null;
-  let ids: string[] = [];
-  const query = (before: string | null) => {
+  let items: FeedbackItem[] = [];
+  /** Dealt with here, and when: a slower answer doesn't bring them back. */
+  const settled = new Map<string, number>();
+  const query = (before: string | null, limit = true) => {
     const q = new URLSearchParams();
     for (const k of ["status", "category", "reply", "q", "map"] as const) if (f[k].value.trim()) q.set(k, f[k].value.trim());
     if (f.user) q.set("user", f.user);
     if (f.about) q.set("about", f.about);
     if (f.sameIp) q.set("sameIp", f.sameIp);
     if (before) q.set("before", before);
-    q.set("limit", "50");
+    if (limit) q.set("limit", "50");
     return q;
   };
-  const row = (x: FeedbackItem) =>
-    h(
-      "tr",
-      { class: `go${x.status === "new" || x.player_reply_at ? " fb-unread" : ""}`, "data-href": `#/feedback/${encodeURIComponent(x.id)}`, "data-id": x.id },
-      h("td", { class: "time fb-c-when", title: when(x.created_at) }, ago(x.created_at)),
-      h("td", { class: "fb-c-status" }, fbStatusBadge(x.status)),
-      h("td", { class: "nowrap fb-c-cat" }, fbCategory(x.category, x.message)),
-      h("td", { class: "nowrap fb-c-who" }, x.user_id ? playerLink(x.user_id, x.user_name) : h("span", { class: "faint" }, "anonymous")),
-      h("td", { class: "nowrap fb-c-map" }, x.map ? mapLine(x.map) : h("span", { class: "faint" }, "—")),
-      h(
-        "td",
-        { class: "msg fb-c-msg" },
-        h("a", { href: `#/feedback/${encodeURIComponent(x.id)}`, class: "fb-open" }, x.message.length < x.message_length ? `${x.message}…` : x.message),
-        x.admin_note ? h("div", { class: "raw" }, `Note: ${x.admin_note}`) : null,
-      ),
-      h("td", { class: "nowrap fb-c-attach fb-attach" }, [x.screenshot && "screenshot", x.has_context && x.category !== "application" && "game info", x.run_id && "run", x.contact && "contact"].filter(Boolean).join(", ") || "—"),
-      h("td", { class: "nowrap fb-c-reply" }, replyCell(x)),
-    );
-  const load = async (reset: boolean) => {
-    const r = await api<{ items: FeedbackItem[]; counts: Record<string, number>; replyCounts?: { awaiting: number; player?: number; unread: number }; waiting?: number; next: string | null }>(`/admin/feedback?${query(reset ? null : next)}`);
-    if (reset) {
-      body.replaceChildren();
-      ids = [];
-    }
-    for (const x of r.items) body.appendChild(row(x));
-    ids.push(...r.items.map((x) => x.id));
-    saveOrder(ids);
-    if (reset && !r.items.length) body.appendChild(h("tr", null, h("td", { colspan: "8", class: "empty" }, "No feedback matches.")));
-    next = r.next;
-    moreBtn.hidden = !next;
-    count.textContent = `${ids.length} shown`;
-    setFeedbackBadge(r.waiting ?? r.counts.new ?? 0);
-    fill(chips, 
-      ...FB_STATUSES.map(([id, label]) =>
-        h("button", { type: "button", class: id === "new" && (r.counts[id] ?? 0) > 0 ? "hot" : "", "aria-pressed": String(f.status.value === id), onclick: () => ((f.status.value = f.status.value === id ? "" : id), search()) }, label, h("b", null, n(r.counts[id] ?? 0))),
-      ),
-      ...(r.replyCounts
-        ? [
-            h("span", { class: "seg-sep", "aria-hidden": "true" }),
-            ...(["awaiting", "player", "unread"] as const).map((id) =>
-              h("button", { type: "button", class: id !== "unread" && (r.replyCounts![id] ?? 0) > 0 ? "hot" : "", "aria-pressed": String(f.reply.value === id), onclick: () => ((f.reply.value = f.reply.value === id ? "" : id), search()) }, FB_REPLY.find(([v]) => v === id)![1], h("b", null, n(r.replyCounts![id] ?? 0))),
-            ),
-          ]
-        : []),
-    );
+  const path = (before: string | null = null) => `/admin/feedback?${query(before)}`;
+  let b!: Bench;
+  const rowOf = (x: FeedbackItem): Item => {
+    const state = ticketState(x);
+    const at = x.player_reply_at ?? x.created_at;
+    const has = [x.screenshot && "screenshot", x.run_id && "run", x.contact && "contact", x.admin_note && "note"].filter(Boolean).join(", ");
+    const isNew = unread("report", x.id, at) && state[1] === "warn";
+    return { key: x.id, sig: JSON.stringify([state, x.message, at, has, isNew]), row: () => ticketRow({ id: x.id, user_name: x.user_name, category: x.category, message: x.message, map: x.map, at, state, unread: isNew, extra: has }) };
   };
+  const paint = () => b.set(items.filter((x) => Math.max(x.updated_at, x.player_reply_at ?? 0) > (settled.get(x.id) ?? 0)).map(rowOf));
+  const take = (r: ListAnswer, reset: boolean) => {
+    // A refresh of the first page leaves the older ones that were loaded where they are.
+    const older = reset ? items.filter((x) => r.next && x.created_at < (r.items.at(-1)?.created_at ?? 0)) : items;
+    items = reset ? [...r.items, ...older] : [...items, ...r.items.filter((x) => !items.some((y) => y.id === x.id))];
+    if (!reset || !older.length) next = r.next;
+    more.hidden = !next;
+    saveOrder(items.map((x) => x.id));
+    setFeedbackBadge(r.waiting ?? r.counts.new ?? 0);
+    const chip = (on: boolean, hot: boolean, label: string, k: number, press: () => void) => h("button", { type: "button", class: hot && k > 0 ? "hot" : "", "aria-pressed": String(on), onclick: press }, label, h("b", null, n(k)));
+    fill(
+      chips,
+      chip(f.reply.value === "awaiting" && !f.status.value, true, "Awaiting reply", r.replyCounts?.awaiting ?? 0, () => ((f.reply.value = f.reply.value === "awaiting" ? "" : "awaiting"), (f.status.value = ""), search())),
+      ...FB_STATUSES.map(([id, label]) => chip(f.status.value === id, id === "new", label, r.counts[id] ?? 0, () => ((f.status.value = f.status.value === id ? "" : id), (f.reply.value = ""), search()))),
+      r.replyCounts ? chip(f.reply.value === "unread" && !f.status.value, false, "Reply unread", r.replyCounts.unread, () => ((f.reply.value = f.reply.value === "unread" ? "" : "unread"), (f.status.value = ""), search())) : null,
+    );
+    paint();
+  };
+  const load = async (reset: boolean) => take(await api<ListAnswer>(path(reset ? null : next)), reset);
   const search = (e?: Event) => {
     e?.preventDefault();
-    history.replaceState(null, "", `#/feedback?${query(null)}`);
-    void load(true).catch((err) => toast(String(err.message), true));
+    location.hash = `#/feedback?${query(null, false)}`;
   };
-  moreBtn.onclick = () => void load(false);
   const clear = (label: string) => h("button", { type: "button", class: "small", onclick: () => (location.hash = "#/feedback") }, label, glyph("close"));
   // Inflow: reports per day for 14 days (GET /admin/overview/series), beside the counts.
   const inflow = h("span", { class: "inflow" });
-  void api<{ feedback: number[]; dayStart: number }>("/admin/overview/series")
+  void ahead<{ feedback: number[]; dayStart: number }>("/admin/overview/series", 600_000)
     .then((sr) => {
       const D = sr.feedback.length;
       const sum = sr.feedback.reduce((a, b) => a + b, 0);
-      fill(inflow, 
-        columns({ label: `Feedback per day, last 14 days: ${n(sum)}.`, height: 26, intro: true, bare: true, hot: D - 1, series: [{ values: sr.feedback, cls: "c-ink", label: "reports" }], tip: (i) => `${i === D - 1 ? "Today" : dayName(sr.dayStart + i * 86_400_000)}  ${plural(sr.feedback[i], "report")}` }),
+      fill(inflow,
+        columns({ label: `Feedback per day, last 14 days: ${n(sum)}.`, height: 22, intro: true, bare: true, hot: D - 1, series: [{ values: sr.feedback, cls: "c-ink", label: "reports" }], tip: (i) => `${i === D - 1 ? "Today" : dayName(sr.dayStart + i * 86_400_000)}  ${plural(sr.feedback[i], "report")}` }),
         h("span", null, `${n(sum)} in 14 days`),
       );
     })
     .catch(() => undefined);
-  fill(root, 
-    h("div", { class: "view-bar" }, count, inflow, h("div", { class: "tools" }, chips)),
+  const narrowed = [f.status, f.category, f.reply, f.map].filter((x) => x.value).length;
+  const filters = h(
+    "form",
+    { class: "wb-filters", onsubmit: search },
+    h("div", { class: "wb-find" }, glyph("search"), f.q),
     h(
       "details",
-      { class: "fold", open: !phone() },
-      h("summary", null, "Filters", glyph("chevron")),
-      h(
-        "form",
-        { class: "filters", onsubmit: search },
-        h("label", null, "Status", f.status),
-        h("label", null, "Category", f.category),
-        h("label", null, "Replies", f.reply),
-        h("label", null, "Search", f.q),
-        h("label", null, "Map", f.map),
-        h("button", { type: "submit", class: "primary" }, "Filter"),
-        f.user ? clear(`player ${short(f.user)}`) : null,
-        f.about ? clear(`reports about ${short(f.about)}`) : null,
-        f.sameIp ? clear("same IP as a ticket") : null,
-      ),
+      { class: "wb-more-filters", open: !!(f.category.value || f.map.value) },
+      h("summary", null, glyph("filter"), "Filters", narrowed ? h("b", null, String(narrowed)) : null),
+      h("div", { class: "wb-fields" }, h("label", null, "Status", f.status), h("label", null, "Category", f.category), h("label", null, "Replies", f.reply), h("label", null, "Map", f.map), h("button", { type: "submit", class: "small primary" }, "Filter")),
     ),
-    h("div", { class: "tablewrap" }, h("table", { class: "fb-table" }, h("thead", null, h("tr", null, ["When", "Status", "Category", "Player", "Map", "Message", "Attached", "Reply"].map((t) => h("th", null, t)))), body)),
-    h("div", { class: "more" }, moreBtn),
+    f.user || f.about || f.sameIp ? h("div", { class: "wb-only" }, f.user ? clear(`Player ${short(f.user)}`) : null, f.about ? clear(`Reports about ${short(f.about)}`) : null, f.sameIp ? clear("Same IP as a ticket") : null) : null,
   );
-  await load(true);
-  const rows = () => [...body.querySelectorAll<HTMLElement>("tr[data-id]")];
-  setKeys({
-    j: () => void stepRows(rows(), 1),
-    k: () => void stepRows(rows(), -1),
-    Enter: () => {
-      const r = body.querySelector<HTMLElement>("tr.cur");
-      if (r?.dataset.href) location.hash = r.dataset.href;
-    },
+  for (const s of [f.status, f.category, f.reply]) s.onchange = () => search();
+  const now = () => query(null, false).toString();
+  b = bench({
+    label: "Tickets",
+    back: "Tickets",
+    top: filters,
+    hash: () => `#/feedback${now() ? `?${now()}` : ""}`,
+    empty: () => h("div", { class: "calm-state small" }, h("p", null, "No tickets here.")),
+    ahead: (id) => aheadTicket(id),
+    open: (id, pane, chosen) =>
+      ticketPane(pane, id, {
+        chosen,
+        // Dealt with: it leaves the list when the list is the open ones; else its row says so and the next one opens.
+        done: (word, tone, status) => {
+          const x = items.find((y) => y.id === id);
+          const was = x && { status: x.status, player_reply_at: x.player_reply_at };
+          if (x) (x.status = status), (x.player_reply_at = null);
+          const leaves = !!(f.status.value && f.status.value !== status) || !!f.reply.value;
+          if (leaves) {
+            settled.set(id, Date.now());
+            const back = b.settle(id, word, tone);
+            return (open) => (settled.delete(id), x && was && Object.assign(x, was), back(open));
+          }
+          paint();
+          const order = b.keys();
+          const after = order.slice(order.indexOf(id) + 1).find((k) => ticketState(items.find((y) => y.id === k)!)[1] === "warn") ?? order[order.indexOf(id) + 1];
+          if (after) b.onward(after);
+          else b.again();
+          return (open) => (x && was && Object.assign(x, was), paint(), open && b.open(id));
+        },
+        changed: () => void load(true).catch(() => undefined),
+        again: () => b.again(),
+      }),
   });
+  b.list.append(more);
+  fill(root, h("div", { class: "view-bar fb-bar" }, inflow, h("div", { class: "tools" }, chips)), b.el);
+  take(await swr<ListAnswer>(path(), (r) => root.isConnected && take(r, true)), true);
+  b.start(params.get("at"));
+  const unlive = onLive((_s, changed) => changed.has("feedback") && void load(true).catch(() => undefined));
+  return () => (unlive(), b.dispose());
 };
 
 export interface FeedbackDetail {
@@ -332,7 +341,7 @@ function applicationAnswers(fb: FeedbackDetail["feedback"]): HTMLElement {
   return h("dl", { class: "kv fb-answers" }, APPLICATION_ANSWERS.flatMap(([k, label]) => [h("dt", null, label), h("dd", null, typeof a[k] === "string" && a[k] ? (a[k] as string) : h("span", { class: "faint" }, "—"))]));
 }
 
-function vettingCard(d: FeedbackDetail): HTMLElement {
+function vettingCard(d: FeedbackDetail, reload: () => void): HTMLElement {
   const v = d.vetting;
   if (!v) return h("section", { class: "card" }, h("h2", null, "Vetting"), h("p", { class: "faint" }, d.vetting === null ? "The applicant's account no longer exists." : "Admins see the vetting and decide."));
   const id = encodeURIComponent(v.user.id);
@@ -341,7 +350,7 @@ function vettingCard(d: FeedbackDetail): HTMLElement {
   const ban = v.activeBans[0];
   const grant = async () => {
     const ok = await ask({ title: `Make ${v.user.name} a moderator?`, text: "They can then mute, kick, give temporary bans and answer feedback.", confirm: "Make moderator" });
-    if (ok && (await act("/admin/staff", { action: "grant", role: "moderator", user: v.user.id, note: `application ${d.feedback.id}` }, `${v.user.name} is now a moderator. Reply to tell them.`))) reroute();
+    if (ok && (await act("/admin/staff", { action: "grant", role: "moderator", user: v.user.id, note: `application ${d.feedback.id}` }, `${v.user.name} is now a moderator. Reply to tell them.`))) reload();
   };
   return h(
     "section",
@@ -510,6 +519,9 @@ const CTX_KEYS: [string, string][] = [
   ["settings", "Settings"],
 ];
 
+/** Exact numbers and builds: with the raw context, behind its fold. */
+const CTX_DEEP = new Set(["mapSha256", "position", "velocity", "speed", "webBuild", "viewport", "page"]);
+
 function ctxValue(k: string, v: unknown): Node | string {
   if (v === null || v === undefined) return "—";
   if (k === "map" && typeof v === "string") return h("a", { href: `/maps/${encodeURIComponent(v)}`, target: "_blank", rel: "noopener" }, v);
@@ -545,26 +557,43 @@ function linkedMessage(message: string, names: Map<string, { id: string; name: s
   return message.split(re).map((part) => (names.has(part) ? playerLink(names.get(part)!.id, part) : document.createTextNode(part)));
 }
 
-/** The next ticket waiting on staff after `id` (new first, then player replies). */
-async function nextWaiting(id: string): Promise<string | null> {
-  for (const q of ["status=new", "reply=player"]) {
-    const r = await api<{ items: { id: string }[] }>(`/admin/feedback?${q}&limit=5`).catch(() => ({ items: [] }));
-    const hit = r.items.find((x) => x.id !== id);
-    if (hit) return hit.id;
-  }
-  return null;
+/** What a host (the Queue, the Feedback list) does with a ticket it opened. */
+export interface TicketHost {
+  /** The person picked it (it wasn't opened by itself): it counts as read. */
+  chosen: boolean;
+  /** Dealt with (resolved, won't fix): on to the next. Returns the way back. */
+  done: (word: string, tone: Tone, status: string) => WayBack;
+  /** Something about it changed that its row shows. */
+  changed: () => void;
+  /** This ticket again, in place. */
+  again: () => void;
+}
+const ticketPath = (id: string) => `/admin/feedback/${encodeURIComponent(id)}`;
+const threadPath = (id: string) => `/admin/cases/thread?kind=report&subject=${encodeURIComponent(id)}`;
+/** Asks for a ticket and its thread ahead of opening it. */
+export function aheadTicket(id: string): void {
+  prefetch(ticketPath(id));
+  prefetch(threadPath(id));
 }
 
-const feedbackDetail: View = async (root, _params, [id]) => {
+/**
+ * A ticket: the player's words, the thread, the facts around it, and the reply box at the bottom. Beside a list (`o`)
+ * dealing with it moves the list on; on its own page the next ticket of the last list opens.
+ */
+export async function ticketPane(root: HTMLElement, id: string, o: TicketHost | null = null): Promise<Opened> {
   // The ticket and its case timeline in parallel (one wave, not two).
-  const get = () => Promise.all([api<FeedbackDetail>(`/admin/feedback/${encodeURIComponent(id)}`), loadThread("report", id).catch((e: Error) => e)]);
-  let [d, t] = await get();
+  const get = (kept: boolean) => Promise.all([kept ? ahead<FeedbackDetail>(ticketPath(id)) : api<FeedbackDetail>(ticketPath(id)), (kept ? ahead<ThreadData>(threadPath(id)) : loadThread("report", id)).catch((e: Error) => e)]);
+  const fromMemory = isKept(ticketPath(id));
+  let [d, t] = await get(true);
   const fb = d.feedback;
-  markSeen("report", fb.id);
+  if (!o || o.chosen) markSeen("report", fb.id);
+  /** Again with what the server has now (after an action that changes what it shows). */
+  const reload = () => (o ? (o.changed(), o.again()) : reroute());
   const ctx = fb.context && typeof fb.context === "object" ? (fb.context as Record<string, unknown>) : null;
   const client = feedbackClient(ctx);
   const errors = ctx && Array.isArray(ctx.errors) ? (ctx.errors as { at?: number; kind?: string; msg?: string; src?: string; stack?: string }[]) : [];
   let shotUrl: string | null = null;
+  let gone = false;
 
   const status = h("select", null, FB_STATUSES.map(([v, l]) => h("option", { value: v, selected: fb.status === v }, l)));
   // The ticket as a case (apps/api src/admin-cases.ts): its board stage, who has it, labels, and the player's pinned note.
@@ -575,19 +604,47 @@ const feedbackDetail: View = async (root, _params, [id]) => {
     const staffReplies = (d.replies ?? []).filter((r) => r.from_actor !== "player");
     const stage = reportStage({ status: d.feedback.status, player_reply_at: d.feedback.player_reply_at, replies: staffReplies.length, last_reply_at: staffReplies.at(-1)?.created_at ?? null }, th.case);
     fill(pinSlot, pinnedLine(th.notes.find((n) => n.pinned), "pin-line big"));
-    fill(caseSlot, h("dl", { class: "props" }, caseProps("report", fb.id, { stage, assignee: th.case?.assignee ?? null, labels: th.case?.labels ?? [] }, th.staff, { layout: "list", onChange: (_s, what) => what === "stage" && (void refreshFeedbackBadge(), reroute()) })));
+    fill(caseSlot, h("dl", { class: "props" }, caseProps("report", fb.id, { stage, assignee: th.case?.assignee ?? null, labels: th.case?.labels ?? [] }, th.staff, { layout: "list", onChange: (_s, what) => what === "stage" && (void refreshFeedbackBadge(), reload()) })));
   };
   if (t instanceof Error) fill(caseSlot, h("p", { class: "err" }, `Couldn't load the case: ${t.message}`));
   else paintCase(t);
+  /** The next ticket of the list this tab last showed (its own page only; beside a list the list knows). */
+  const onward = () => {
+    const order = loadOrder();
+    const nextId = order[order.indexOf(fb.id) + 1];
+    if (nextId && order.includes(fb.id)) location.hash = `#/feedback/${encodeURIComponent(nextId)}`;
+    else (toast("That was the last ticket in the list."), (location.hash = "#/feedback"));
+  };
+  let working = false;
   const setStatus = async (s: string) => {
-    if (s === fb.status) return;
-    if (await act(`/admin/feedback/${encodeURIComponent(fb.id)}`, { action: "status", status: s }, `Marked ${FB_STATUSES.find(([v]) => v === s)?.[1].toLowerCase() ?? s}`)) {
-      void refreshFeedbackBadge();
-      reroute();
-    }
+    // `d`, not `fb`: a reply or a colleague's change that came in while it was open counts.
+    const fb = d.feedback;
+    if (s === fb.status || working) return;
+    working = true;
+    const word = FB_STATUSES.find(([v]) => v === s)?.[1] ?? s;
+    const was = fb.status;
+    // Undo puts the status back. It can't put back "the player's reply is waiting" (the API clears that), so a ticket
+    // with one is offered none.
+    const whole = !fb.player_reply_at;
+    let back: WayBack | null = null;
+    const undo = whole ? { run: async () => (await undoCall(ticketPath(fb.id), { action: "status", status: was }, `Back to ${FB_STATUSES.find(([v]) => v === was)?.[1].toLowerCase() ?? was}`)) && (void refreshFeedbackBadge(), back ? back(true) : gone ? undefined : o ? o.changed() : reroute()) } : undefined;
+    const work = act(ticketPath(fb.id), { action: "status", status: s }, `${fb.user_name ?? "Ticket"}: ${word.toLowerCase()}`, undo);
+    const closes = s === "resolved" || s === "wontfix";
+    if (o && closes) back = o.done(word, s === "resolved" ? "ok" : "ink", s);
+    const ok = await work;
+    working = false;
+    if (!ok) return back?.(false);
+    void refreshFeedbackBadge();
+    if (!closes || !o) reload();
   };
   status.onchange = () => void setStatus(status.value);
-  const quick = FB_STATUSES.filter(([v]) => v !== fb.status && v !== "new").map(([v, l]) => h("button", { type: "button", class: v === "resolved" ? "primary" : "", onclick: () => void setStatus(v) }, v === "resolved" ? glyph("check") : null, `Mark ${l.toLowerCase()}`));
+  const shut = fb.status === "resolved" || fb.status === "wontfix";
+  const quick = [
+    fb.status === "new" ? h("button", { type: "button", class: "small ghost", title: "t", onclick: () => void setStatus("triaged") }, "Mark triaged") : null,
+    fb.status !== "wontfix" ? h("button", { type: "button", class: "small ghost", onclick: () => void setStatus("wontfix") }, "Won't fix") : null,
+    fb.status !== "resolved" ? h("button", { type: "button", class: "small", title: "x", onclick: () => void setStatus("resolved") }, glyph("check"), "Resolve") : null,
+    shut ? h("button", { type: "button", class: "small ghost", onclick: () => void setStatus("triaged") }, "Reopen") : null,
+  ];
 
   const shot = h("div", { class: "fb-shot" });
   if (fb.screenshot) {
@@ -607,7 +664,7 @@ const feedbackDetail: View = async (root, _params, [id]) => {
         h("dt", null, "Client"),
         h("dd", null, client.kind === "desktop" ? `Desktop app ${client.version}` : client.kind === "native" ? `Native client${client.version ? ` ${client.version}` : ""}` : client.kind === "browser" ? "Browser" : "Unknown"),
         // The native client's user agent is its menu web view's.
-        CTX_KEYS.filter(([k]) => k in ctx).flatMap(([k, label]) => [h("dt", null, client.kind === "native" && k === "ua" ? "Menu web view" : label), h("dd", null, ctxValue(k, ctx[k]))]),
+        CTX_KEYS.filter(([k]) => k in ctx && !CTX_DEEP.has(k)).flatMap(([k, label]) => [h("dt", null, client.kind === "native" && k === "ua" ? "Menu web view" : label), h("dd", null, ctxValue(k, ctx[k]))]),
         ...(ctx._truncated ? [h("dt", null, "Truncated"), h("dd", null, badge(`cut: ${String(ctx._truncated)}`, "warn"))] : []),
       )
     : h("p", { class: "faint" }, "No game info attached.");
@@ -686,21 +743,21 @@ const feedbackDetail: View = async (root, _params, [id]) => {
   // to the player, or a staff comment). After "Reply and resolve", the next ticket waiting on staff opens.
   const playerName = d.recipient?.name ?? d.user?.name ?? fb.user_name ?? "Player";
   const items = (x: FeedbackDetail) => ticketItems(x.feedback, x.replies ?? [], { player: playerName, waitingSince: x.feedback.player_reply_at ?? null });
-  const afterReply = async (st?: string) => {
-    if (st !== "resolved") return reroute();
-    const nextId = await nextWaiting(fb.id);
-    if (nextId) location.hash = `#/feedback/${encodeURIComponent(nextId)}`;
-    else (toast("No more tickets waiting."), (location.hash = "#/feedback"));
+  const afterReply = (st?: string) => {
+    // A sent reply can't be taken back, so this one offers no Undo: the list just moves on.
+    if (st !== "resolved") return reload();
+    if (o) o.done("Replied", "ok", "resolved");
+    else onward();
   };
   const seen = async () => {
-    if (await act(`/admin/feedback/${encodeURIComponent(fb.id)}`, { action: "seen" }, "Marked read")) (void refreshFeedbackBadge(), reroute());
+    if (await act(`/admin/feedback/${encodeURIComponent(fb.id)}`, { action: "seen" }, "Marked read")) (void refreshFeedbackBadge(), reload());
   };
   const th: ThreadData = t instanceof Error ? { case: null, cases: 0, user: fb.user_id, events: [], notes: [], staff: [] } : t;
   const tl = timeline("report", fb.id, th, {
     items: items(d),
     legacyNote: fb.admin_note ? { body: fb.admin_note, at: fb.updated_at } : null,
     empty: "No replies or comments yet.",
-    reply: ticketReplyMode(d, (st) => void afterReply(st)),
+    reply: ticketReplyMode(d, afterReply),
   });
   const replyCount = (d.replies ?? []).length + th.events.filter((e) => e.kind === "comment").length;
   const threadCard = h(
@@ -714,7 +771,7 @@ const feedbackDetail: View = async (root, _params, [id]) => {
     { class: "main-col" },
     pinSlot,
     application ? h("section", { class: "card" }, h("h2", null, "Application"), applicationAnswers(fb)) : [message, mentions],
-    application ? vettingCard(d) : null,
+    application ? vettingCard(d, reload) : null,
     fb.category === "report" ? reportCard(d.report) : null,
     threadCard,
     fb.screenshot ? h("section", { class: "card" }, h("h2", null, "Screenshot"), shot) : null,
@@ -733,65 +790,78 @@ const feedbackDetail: View = async (root, _params, [id]) => {
           ),
         )
       : null,
-    ctx && !application ? h("details", { class: "raw-json" }, h("summary", null, glyph("chevron"), "Raw context"), h("pre", { class: "fb-pre" }, JSON.stringify(ctx, null, 2))) : null,
+    ctx && !application ? h("details", { class: "raw-json" }, h("summary", null, glyph("chevron"), "All of it"), h("dl", { class: "kv" }, CTX_KEYS.filter(([k]) => k in ctx && CTX_DEEP.has(k)).flatMap(([k, label]) => [h("dt", null, label), h("dd", null, ctxValue(k, ctx[k]))])), h("pre", { class: "fb-pre" }, JSON.stringify(ctx, null, 2))) : null,
   );
-  // j / k: the next / previous ticket in the list this tab last showed.
-  const order = loadOrder();
-  const at = order.indexOf(fb.id);
+  const who = d.user ? playerLink(d.user.id, fb.user_name ?? d.user.name) : h("span", null, fb.user_name ?? "anonymous");
+  const top = h(
+    "div",
+    { class: "wb-head" },
+    o ? null : h("a", { href: "#/feedback", class: "back-link" }, glyph("back"), "Feedback"),
+    h("div", { class: "wb-title" }, h(o ? "h2" : "h1", null, who), h("span", { class: "faint" }, fbCategory(fb.category, fb.message)), fb.map ? h("span", { class: "faint wr-map" }, fb.map) : null, h("span", { class: "faint", title: when(fb.created_at) }, ago(fb.created_at)), fb.status === "new" ? null : fbStatusBadge(fb.status)),
+    h("div", { class: "tools" }, ...quick, o ? h("a", { class: "icon-btn", href: `#/feedback/${encodeURIComponent(fb.id)}`, title: "Open on its own page (o)", "aria-label": "Open on its own page" }, glyph("expand")) : idCell(fb.id)),
+  );
+  fill(root, top, h("div", { class: "wb-scroll" }, h("div", { class: "split ticket-split" }, main, side)), tl.form ? dock(tl.form) : null);
+  root.classList.add("ticket");
+  // Live: a player's reply (or a colleague's comment) lands in the thread while the ticket is open. A status someone
+  // else changed draws it again, unless something is typed in the box.
+  // A half-written reply kept from an earlier visit (thread.ts drafts) is not sent by a stray r: first it puts you in
+  // the box, where you see it.
+  let boxed = false;
+  tl.box?.addEventListener("focus", () => (boxed = true));
+  const check = () =>
+    void get(false).then(([nd, nt]) => {
+      if (gone || !root.isConnected) return;
+      if (nd.feedback.status !== d.feedback.status && !working && !tl.box?.value.trim() && document.activeElement !== tl.box) return o ? o.again() : reroute();
+      d = nd;
+      if (!(nt instanceof Error)) (paintCase(nt), tl.update(nt, items(nd)));
+      else tl.update(th, items(nd));
+      if (!o || o.chosen) markSeen("report", fb.id);
+    }, () => undefined);
+  const unlive = onLive((_s, changed) => (changed.has("feedback") || changed.has("cases")) && check());
+  // Shown from memory (asked for ahead): a colleague may have answered since.
+  if (fromMemory) check();
+  return {
+    keys: {
+      e: () => tl.focusMode("reply"),
+      c: () => tl.focusMode("comment"),
+      t: () => d.feedback.status === "new" && void setStatus("triaged"),
+      x: () => d.feedback.status !== "resolved" && void setStatus("resolved"),
+      r: () => (boxed && tl.box?.value.trim() ? tl.replyResolve() : tl.focusMode("reply")),
+    },
+    toBox: ["e", "c"],
+    help: [
+      ["e", "Write a reply to the player"],
+      ["c", "Write a staff comment"],
+      ["r", "Reply and resolve (with text in the box)"],
+      ["x", "Resolve without a reply"],
+      ["t", "Mark triaged"],
+      ["Ctrl Enter", "Send what's in the box"],
+      ["/", "Saved replies (in an empty reply box)"],
+      ["Esc", "Leave the box"],
+    ],
+    href: `#/feedback/${encodeURIComponent(fb.id)}`,
+    close: () => {
+      gone = true;
+      unlive();
+      if (shotUrl) URL.revokeObjectURL(shotUrl);
+    },
+  };
+}
+
+/** A ticket on its own page (a link from Discord, the board or a profile). j / k: through the list this tab last showed. */
+const feedbackDetail: View = async (root, _params, rest) => {
+  const el = h("div", { class: "wb-item own" });
+  const got = await ticketPane(el, rest[0]);
+  fill(root, el);
   const go = (step: number) => {
+    const order = loadOrder();
+    const at = order.indexOf(rest[0]);
     const t = order[at + step];
     if (at >= 0 && t) location.hash = `#/feedback/${encodeURIComponent(t)}`;
     else toast(step > 0 ? "That was the last ticket in the list." : "That was the first ticket in the list.");
   };
-  fill(root, 
-    h(
-      "div",
-      { class: "head" },
-      h("a", { href: "#/feedback", class: "back-link" }, glyph("back"), "Feedback"),
-      h("h1", null, fbCategory(fb.category, fb.message)),
-      fbStatusBadge(fb.status),
-      h("span", { class: "sub", title: when(fb.created_at) }, ago(fb.created_at)),
-      idCell(fb.id),
-      h("div", { class: "tools" }, ...quick, help("j / k: next and previous ticket. e: write a reply, c: a staff comment. r: reply and resolve. t: mark triaged. / in the reply box: saved replies. ? lists every key.")),
-    ),
-    h("div", { class: "split" }, main, side),
-  );
-  setKeys(
-    {
-      j: () => go(1),
-      k: () => go(-1),
-      e: () => tl.focusMode("reply"),
-      c: () => tl.focusMode("comment"),
-      t: () => void setStatus("triaged"),
-      r: () => (tl.box?.value.trim() ? tl.replyResolve() : tl.focusMode("reply")),
-    },
-    [
-      ["j / k", "Next and previous ticket in the list"],
-      ["e", "Write a reply to the player"],
-      ["c", "Write a staff comment"],
-      ["r", "Reply and resolve (with text in the box)"],
-      ["t", "Mark triaged"],
-      ["Ctrl Enter", "Send what's in the box"],
-      ["/", "Saved replies (in an empty reply box)"],
-    ],
-  );
-  // Live: a player's reply (or a colleague's comment) lands in the thread while the page is open. A status someone else
-  // changed reloads the page, unless something is typed in the box.
-  const unlive = onLive((_s, changed) => {
-    if (!changed.has("feedback") && !changed.has("cases")) return;
-    void get().then(([nd, nt]) => {
-      if (!root.isConnected) return;
-      if (nd.feedback.status !== d.feedback.status && !tl.box?.value.trim()) return reroute();
-      d = nd;
-      if (!(nt instanceof Error)) (paintCase(nt), tl.update(nt, items(nd)));
-      else tl.update(th, items(nd));
-      markSeen("report", fb.id);
-    }, () => undefined);
-  });
-  return () => {
-    unlive();
-    if (shotUrl) URL.revokeObjectURL(shotUrl);
-  };
+  setKeys({ j: () => go(1), k: () => go(-1), ...got.keys }, [["j / k", "Next and previous ticket in the list"], ...(got.help ?? [])]);
+  return got.close;
 };
 
 export const feedbackView: View = (root, params, rest) => (rest[0] ? feedbackDetail(root, params, rest) : feedbackList(root, params, rest));

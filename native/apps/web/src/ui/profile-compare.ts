@@ -9,10 +9,12 @@ import { styleLabel } from "../styles";
 import { formatTime } from "../timer";
 import { openHeadToHead, openReplayViewer } from "../viewer/request";
 import { h } from "./dom";
+import { medalMark } from "./medal";
 
 type View = "both" | "them" | "you";
 
-const secs = (ms: number) => formatTime(ms / 1000);
+/** A side's time, its medal before it. */
+const timeOf = (s: NonNullable<CompareBoard["a"]>) => h("span.pf-cmp-t", null, medalMark(s.medal, { crown: s.rank === 1 }), formatTime(s.ms / 1000));
 /** Your time against theirs: "−0.532" (you're faster) or "+1.204". */
 const gapText = (ms: number) => `${ms < 0 ? "−" : "+"}${(Math.abs(ms) / 1000).toFixed(3)}`;
 const boardTags = (b: CompareBoard) => [b.track ? `Bonus ${b.track}` : null, styleLabel(b.style)].filter(Boolean).join(", ");
@@ -58,7 +60,7 @@ export function profileCompare(me: { id: string }, them: { id: string; name: str
     const { both, theirs, yours, level, onlyThem, onlyYou } = splitCompare(res.boards);
 
     const bothRows = (list: CompareBoard[]) =>
-      list.map((b) => row(b, [h("span.pf-cmp-t", null, secs(b.a!.ms)), h("span.pf-cmp-t", null, secs(b.b!.ms)), h(`span.pf-cmp-gap${gap(b) < 0 ? ".ahead" : gap(b) > 0 ? ".behind" : ""}`, null, gapText(gap(b)))]));
+      list.map((b) => row(b, [timeOf(b.a!), timeOf(b.b!), h(`span.pf-cmp-gap${gap(b) < 0 ? ".ahead" : gap(b) > 0 ? ".behind" : ""}`, null, gapText(gap(b)))]));
     const group = (title: string, list: CompareBoard[]) => (list.length ? [h("h4.pf-cmp-h", null, title, h("small", null, String(list.length))), ...bothRows(list)] : []);
     const head = (...cols: string[]) => h("div.pf-cmp-row.pf-cmp-head", { "aria-hidden": "true" }, h("span", null, "Map"), ...cols.map((c) => h("span.pf-cmp-t", null, c)), h("span"));
 
@@ -69,11 +71,11 @@ export function profileCompare(me: { id: string }, them: { id: string; name: str
           : [h("p.pf-empty", null, `You and ${them.name} haven't finished any of the same maps yet.`)],
       them: () =>
         onlyThem.length
-          ? [head(them.name, "Place"), ...onlyThem.map((b) => row(b, [h("span.pf-cmp-t", null, secs(b.b!.ms)), h("span.pf-cmp-t", null, place(b.b!.rank, b.players))]))]
+          ? [head(them.name, "Place"), ...onlyThem.map((b) => row(b, [timeOf(b.b!), h("span.pf-cmp-t", null, place(b.b!.rank, b.players))]))]
           : [h("p.pf-empty", null, `You've finished every map ${them.name} has.`)],
       you: () =>
         onlyYou.length
-          ? [head("You", "Place"), ...onlyYou.map((b) => row(b, [h("span.pf-cmp-t", null, secs(b.a!.ms)), h("span.pf-cmp-t", null, place(b.a!.rank, b.players))]))]
+          ? [head("You", "Place"), ...onlyYou.map((b) => row(b, [timeOf(b.a!), h("span.pf-cmp-t", null, place(b.a!.rank, b.players))]))]
           : [h("p.pf-empty", null, `${them.name} has finished every map you have.`)],
     };
     let view: View = both.length ? "both" : onlyThem.length ? "them" : "you";

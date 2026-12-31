@@ -89,6 +89,10 @@ body.viewer-open #nt-toasts:has(> .nt-toast) ~ #nt-whispers .nt-whisper:not(.at)
 
 /* Hide UI (setClean; the HUD's part is in ui/hide-ui.css). */
 #rv.rv-clean :is(.rv-top, .rv-panel, .rv-help, .rv-freehint) { display: none; }
+/* A TAS run's word: shown while the title isn't, with the UI hidden and as a phone's controls fade. At the top: Hide UI's
+   own hint is at the bottom. Head to head has it beside each time. */
+#rv .rv-tag { display: none; position: absolute; left: 50%; top: max(1.2vh, env(safe-area-inset-top)); transform: translateX(-50%); font-size: max(0.95rem, 2.4vh); line-height: 1.2; font-weight: 800; color: #eef1f6; text-shadow: 0 0 3px rgba(0, 0, 0, 0.85), 0 1px 2px rgba(0, 0, 0, 0.85); pointer-events: none; }
+#rv:is(.rv-clean, :has(> .pv.idle)):not(.rv-h2h) .rv-tag:not([hidden]) { display: block; }
 
 /* Export dialog */
 #rv .rv-modal { position: absolute; inset: 0; z-index: 5; display: grid; place-items: center; background: var(--scrim); }

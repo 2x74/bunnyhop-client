@@ -4,6 +4,8 @@
 // browser picks one format (canPlayType) and only downloads that; a file that fails to decode is retried in the other.
 // Globbed (not imported by name) so a missing manifest or file is a silent gap, never a build error.
 
+import { streamFormat } from "./stream-format";
+
 export interface SfxEntry {
   variants: number;
   durations: number[];
@@ -69,6 +71,9 @@ export function sfxPath(id: string, variant: number, felt = false): string {
 export function musicPath(id: string): string {
   return `music/${id}`;
 }
+
+/** A music track to stream through an <audio> element (audio/music.ts). */
+export const musicUrl = (id: string): string | null => assetUrl(musicPath(id), streamFormat(typeof navigator !== "undefined" ? navigator.userAgent : "", preferredFormat()));
 
 export function wrPath(id: string): string {
   return `wr/${id}`;

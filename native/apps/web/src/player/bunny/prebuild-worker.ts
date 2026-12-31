@@ -9,6 +9,9 @@
 // In:  { id, vm: [knife id, glove style][], clouds: knife id[] }
 // Out: { id, vm: { knife, glove, geometry, tris }[], clouds: { knife, p, grip, n }[] } | { id, error }
 // (clouds: the knives' point clouds for the grip solver, knives/hold.ts knifeCloud.)
+// And what the chase designs add to a model (viewmodel/chase/prepared.ts):
+// In:  { id, chase: { model, parts } }
+// Out: { id, chase: model, parts: [part, its data][] } | { id, error }
 
 import type * as THREE from "three";
 import { ensureHeadwear } from "../hat-detail";
@@ -29,8 +32,10 @@ import { wearFor } from "./wear";
 import { bunnyGeometry } from "./mesh";
 import { bunnyParts } from "./prebuild-parts";
 import type { PlainGeometry } from "./prebuild";
+import { makePart } from "../../viewmodel/chase/models";
+import type { ChaseJob } from "../../viewmodel/chase/prepared";
 
-type InMsg = { id: number; outfit: string | null; loadout: CosmeticLoadout; body: boolean; hat: boolean; crown: boolean; back?: boolean; wear?: boolean; glow: boolean } | { id: number; gunId: string; camo?: string | null } | { id: number; vm: [string, GloveStyleId][]; clouds: string[]; glow?: boolean };
+type InMsg = { id: number; outfit: string | null; loadout: CosmeticLoadout; body: boolean; hat: boolean; crown: boolean; back?: boolean; wear?: boolean; glow: boolean } | { id: number; gunId: string; camo?: string | null } | { id: number; vm: [string, GloveStyleId][]; clouds: string[]; glow?: boolean } | { id: number; chase: ChaseJob };
 const ctx = self as unknown as { onmessage: ((e: MessageEvent<InMsg>) => void) | null; postMessage(m: unknown, transfer: Transferable[]): void };
 
 function plain(g: THREE.BufferGeometry, transfer: Transferable[], glow = false): PlainGeometry {
@@ -64,6 +69,23 @@ function plain(g: THREE.BufferGeometry, transfer: Transferable[], glow = false):
 
 ctx.onmessage = (e) => {
   const m = e.data;
+  if ("chase" in m) {
+    try {
+      const { model, parts } = m.chase, transfer: Transferable[] = [];
+      // Copies, like plain()'s: the parts stay with the worker's meshes.
+      const copy = <T extends Float32Array | Uint16Array>(a: T): T => {
+        const c = a.slice() as T;
+        transfer.push(c.buffer);
+        return c;
+      };
+      const made = parts.map((part) => {
+        const p = makePart(model, part);
+        return [part, p instanceof Float32Array ? copy(p) : { count: p.count, attributes: Object.fromEntries(Object.entries(p.attributes).map(([k, a]) => [k, { ...a, array: copy(a.array) }])) }];
+      });
+      ctx.postMessage({ id: m.id, chase: model, parts: made }, transfer);
+    } catch (err) { ctx.postMessage({ id: m.id, error: String(err) }, []); }
+    return;
+  }
   if ("gunId" in m) {
     try {
       const def = gunById(m.gunId);

@@ -30,18 +30,23 @@
 // them with the CS:S timings below.
 
 import * as THREE from "three";
-import { playerUniforms, solidMaterial, type PlayerUniforms } from "../player/materials";
+import { playerUniforms, heldMaterial, type PlayerUniforms } from "../player/materials";
 import { RobeSleeves } from "./robe-sleeves";
 import { KnifeCharm } from "./charms/knife";
 import { setViewmodelOutfit, setViewmodelSleeve } from "./outfit";
 import { getHeldLoadout, getOutfit, getPlayerGlow, onHeldLoadout, onOutfit } from "../player/cosmetics";
 import { PlayerGlowShell } from "../player/glow";
 import { DEFAULT_LOADOUT, gloveStyle, type CosmeticLoadout } from "../loadout";
-import { applyLoadoutUniforms, lookDefines, NO_LOOK, sameLook, setFinishShape, type FinishSpec, type MaterialLook } from "./finishes/shader";
+import { applyLoadoutUniforms, FINISH_CODE, finishIsMetal, finishNeedsEdges, lookDefines, NO_LOOK, realBlocks, sameLook, setFinishShape, type FinishSpec, type MaterialLook, lookOf, specOf } from "./finishes/shader";
 import { compileModel, prebuildViewmodels } from "../player/bunny/prebuild";
 import type { GloveStyleId } from "../loadout";
 import { wantsReflection } from "./finishes/detail";
 import { ensureViewmodelLayout } from "./finishes/layout";
+import { ensureBladeEdges } from "./chase/edges";
+import { WireShell, skinnedLines, wireNeeds, wireParts, type WireParts } from "./chase/wire";
+import { BlockShell, foldedTall, knifeBlocks, noBlocks } from "./chase/blocks";
+import { knifeStones, noStones, StoneShell } from "./chase/stones";
+import { isReady, prepare, prepareModels, type ChasePart } from "./chase/prepared";
 import { followLoadout } from "./equip";
 import { concat } from "../player/bunny/rig";
 import { BoneSetup } from "../player/studio/pose";
@@ -126,6 +131,21 @@ interface Playing {
   fadeT: number;
 }
 
+/** What a look needs of a knife's mesh beyond the mesh itself (chase/prepared.ts). */
+const lookParts = (look: MaterialLook, on: WireParts): ChasePart[] => [...(finishNeedsEdges(look) ? ["edges" as const] : []), ...wireNeeds(on), ...(look.blocks ? [look.finish === FINISH_CODE.diamond ? ("stones" as const) : ("blocks" as const)] : [])];
+
+/** Has what hands and knife in this loadout draw made ahead; null when nothing is missing. */
+export function prepareHeld(k: KnifeDef | null, l: CosmeticLoadout, now = false): Promise<void> | null {
+  const look = lookOf(specOf(l), gloveStyle(l.glove), true), parts = lookParts(look, wireParts(l, "knife", look.finish === FINISH_CODE.wire));
+  return parts.length ? prepareModels([{ model: `vm:${(k ?? carrot).id}|${gloveStyle(l.glove).style}`, parts }], now) : null;
+}
+
+/**
+ * The knives whose grips are solved ahead, in idle time (refreshHold). A phone sets its own rotation only (main.ts): a
+ * grip is 50 to 200 ms there, and its idle time is in the middle of a run.
+ */
+export const gripsAhead = { knives: (): readonly KnifeDef[] => KNIVES };
+
 export class Viewmodel {
   readonly scene = new THREE.Scene();
   readonly camera = new THREE.PerspectiveCamera(41, 1, 0.75, 400);
@@ -207,6 +227,12 @@ export class Viewmodel {
   /** Dev lab / previews: a finish shown instead of the loadout's (undefined = the loadout's). */
   private finishOverride: FinishSpec | null | undefined = undefined;
 
+  private wire!: WireShell;
+  /** The 3D finish's blocks (chase/blocks.ts). */
+  readonly blocks!: BlockShell;
+  /** Diamond's stones (chase/stones.ts). */
+  private stones!: StoneShell;
+
   /** No sounds or weapon events from this viewmodel or its inspects (the replay viewer's arms; exports mix their own sound). */
   readonly silent: boolean;
 
@@ -220,7 +246,7 @@ export class Viewmodel {
     this.W = new Float32Array(n * 12);
     this.S = new Float32Array(n * 12);
     this.skeleton = new DirectSkeleton(n);
-    this.mesh = new THREE.SkinnedMesh(viewmodelGeometry(), solidMaterial(this.uniforms));
+    this.mesh = new THREE.SkinnedMesh(viewmodelGeometry(), heldMaterial(this.uniforms));
     this.mesh.bindMode = THREE.DetachedBindMode;
     this.mesh.bind(this.skeleton, new THREE.Matrix4());
     this.mesh.frustumCulled = false;
@@ -233,6 +259,9 @@ export class Viewmodel {
     // Its own near-fade (off: the hands are at the camera, which the third-person fade hides) and full opacity.
     this.glow = new PlayerGlowShell(this.root, { ...this.uniforms, uNearFade: { value: new THREE.Vector2(0, 0) }, uOpacity: { value: 1 } }, { width: 0.16, strength: 0.6 });
     this.robe = new RobeSleeves(this.root, this.skeleton, this.uniforms);
+    this.wire = new WireShell(this.root, this.skeleton, "knife");
+    this.blocks = new BlockShell(this.root, this.skeleton, this.uniforms, "knife");
+    this.stones = new StoneShell(this.root, this.skeleton, this.uniforms);
     this.charm = new KnifeCharm(this.scene);
     this.live = new LiveHilt(this.root, this.skeleton, this.uniforms);
     this.root.matrixAutoUpdate = false;
@@ -283,7 +312,7 @@ export class Viewmodel {
     this.inspects.setKnife(k, k ? this.knifeHold.state : null);
     // The other knives' grips in these gloves, solved when the browser is idle (cached in knives/hold.ts), so switching
     // knives (the Loadout's hover previews) never solves on the spot.
-    if (glove !== this.prewarmed) prewarmGrips(KNIVES, (this.prewarmed = glove), this.r);
+    if (glove !== this.prewarmed) prewarmGrips(gripsAhead.knives(), (this.prewarmed = glove), this.r);
   }
   private prewarmed: string | null = null;
 
@@ -291,7 +320,7 @@ export class Viewmodel {
   setLoadout(l: CosmeticLoadout): void {
     this.loadout = l;
     this.refreshLook();
-    this.robe.set(l, prefs.get().firstPersonRobe);
+    this.robe.set(l, prefs.get().firstPersonRobe && !l.wireSleeves);
     this.charm.set(l, this.knifeDef);
   }
 
@@ -311,14 +340,14 @@ export class Viewmodel {
     setViewmodelSleeve(this.uniforms, this.loadout.worn);
     this.refreshHold();
     const g = this.geometryFor(this.knifeDef);
-    if (this.mesh.geometry !== g) this.mesh.geometry = g;
-    ensureViewmodelLayout(this.mesh.geometry);
+    ensureViewmodelLayout(g);
     this.live.set(this.loadout.hilt, this.knifeDef ?? carrot);
     // The first-person detail shading (finishes/detail.ts); the scene reflection only runs for reflective hardware or a
     // painted finish (its metallic / glossy parts; the metal finishes, 22+, keep their own capture alive).
     const look = applyLoadoutUniforms(this.uniforms, this.loadout, this.finishOverride, true);
+    this.dress(g, look);
     setFinishShape(this.uniforms, this.knifeDef?.cosmeticId);
-    this.uniforms.uCosEnv.want = wantsReflection(g) || (look.finish > 0 && look.finish < 22);
+    this.uniforms.uCosEnv.want = wantsReflection(g) || (look.finish > 0 && look.finish < 22) || finishIsMetal(look);
     if (sameLook(look, this.look)) return;
     this.look = look;
     const old = this.mesh.material as THREE.ShaderMaterial;
@@ -327,41 +356,80 @@ export class Viewmodel {
   }
 
   /**
+   * The mesh to draw, less what Wireframe draws as lines (chase/wire.ts), Cubes' blocks and Diamond's stones. What RGB,
+   * Wireframe, Cubes and Diamond need of the knife is made once, in the prebuild worker (chase/prepared.ts), only while they are worn; until it
+   * is there the knife shows without.
+   */
+  private dress(g: THREE.BufferGeometry, look: MaterialLook): void {
+    this.dressing = null;
+    const on = wireParts(this.loadout, "knife", look.finish === FINISH_CODE.wire), edges = finishNeedsEdges(look);
+    const wait = prepare(g, lookParts(look, on));
+    if (wait) {
+      const now: { again: () => void } = (this.dressing = { again: () => void (this.dressing === now && this.dress(g, look)) });
+      void wait.then(now.again);
+    }
+    if (edges && isReady(g, "edges")) ensureBladeEdges(g);
+    this.mesh.geometry = this.wire.dress(g, on);
+    const gems = look.blocks && look.finish === FINISH_CODE.diamond, set = gems && isReady(g, "stones");
+    this.blocks.dress(!look.blocks || gems ? null : isReady(g, "blocks") ? knifeBlocks(g) : noBlocks());
+    // (Diamond: cut from one crystal until its stones are there.)
+    this.stones.dress(set ? knifeStones(g) : gems ? noStones() : null);
+    this.uniforms.uGemWait.value = set ? 0 : 1;
+  }
+  /** What the knife in hand still waits for (null: nothing, or nobody waits any more). */
+  private dressing: { again: () => void } | null = null;
+  /** Whether hands and knife have all their look draws (the Loadout's stage). */
+  get dressed(): boolean {
+    return !this.dressing;
+  }
+  /** An export starts (nothing waits for the worker then): what the knife still lacks is made here and now. */
+  finishDress(): void {
+    this.dressing?.again();
+  }
+
+  /**
    * Program variants kept compiled (looks a knife pool swaps between, warmLoadouts): their materials stay alive so
    * three keeps the programs, and a swap on restart picks one up without compiling. Anything else is made per change.
    */
   private kept = new Map<string, THREE.ShaderMaterial>();
   private materialFor(look: MaterialLook): THREE.ShaderMaterial {
-    return this.kept.get(JSON.stringify(lookDefines(look))) ?? solidMaterial(this.uniforms, look);
+    return this.kept.get(JSON.stringify(lookDefines(look))) ?? heldMaterial(this.uniforms, look);
   }
 
   /**
    * Builds and compiles what holding each of `ls` needs (a knife pool's picks, player/cosmetics.ts): the hands + knife
-   * geometry in the prebuild worker, then one program variant each, compiled off the frame (compileModel). Variants
-   * from an earlier call that aren't in `ls` are let go.
+   * geometry in the prebuild worker (and what RGB, Wireframe or Cubes add to it), then one program variant each, compiled
+   * off the frame (compileModel). Variants from an earlier call that aren't in `ls` are let go.
    */
   async warmLoadouts(ls: readonly CosmeticLoadout[], renderer: THREE.WebGLRenderer, camera: THREE.Camera, scene: THREE.Scene): Promise<void> {
     const glove = gloveStyle(this.loadout.glove).style;
     const knives = ls.map((l) => knifeById(l.knife) ?? carrot);
     await prebuildViewmodels(knives.map((k) => [k, glove] as [KnifeDef, GloveStyleId]), !!getPlayerGlow()?.enabled && prefs.get().firstPersonGlow);
     const want = new Map<string, MaterialLook>();
-    for (const l of ls) {
-      const look = applyLoadoutUniforms(this.uniforms, { ...l, glove: this.loadout.glove }, undefined, true);
+    let lines = false, blocks = false;
+    ls.forEach((l, i) => {
+      const worn = { ...l, glove: this.loadout.glove }, look = applyLoadoutUniforms(this.uniforms, worn, undefined, true);
       want.set(JSON.stringify(lookDefines(look)), look);
-    }
+      void prepareHeld(knives[i], worn);
+      if (wireNeeds(wireParts(worn, "knife", look.finish === FINISH_CODE.wire)).length) lines = true;
+      if (look.blocks) blocks = true;
+    });
     // Back to the held loadout's uniforms (the glove is the same, so this only restates them).
     applyLoadoutUniforms(this.uniforms, this.loadout, this.finishOverride, true);
     for (const [key, m] of this.kept) if (!want.has(key)) (this.kept.delete(key), m !== this.mesh.material && m.dispose());
     const root = new THREE.Group();
     for (const [key, look] of want) {
       let m = this.kept.get(key);
-      if (!m) this.kept.set(key, (m = sameLook(look, this.look) ? (this.mesh.material as THREE.ShaderMaterial) : solidMaterial(this.uniforms, look)));
+      if (!m) this.kept.set(key, (m = sameLook(look, this.look) ? (this.mesh.material as THREE.ShaderMaterial) : heldMaterial(this.uniforms, look)));
       const mesh = new THREE.SkinnedMesh(this.mesh.geometry, m);
       mesh.bindMode = THREE.DetachedBindMode;
       mesh.bind(this.skeleton, new THREE.Matrix4());
       mesh.frustumCulled = false;
       root.add(mesh);
     }
+    // (Wireframe's lines and Cubes' blocks have programs of their own.)
+    if (lines) root.add(skinnedLines(this.skeleton));
+    if (blocks) root.add(this.blocks.sample());
     for (const k of knives) viewmodelGeometry(k === carrot ? undefined : k, glove);
     await compileModel(renderer, root, camera, scene);
   }
@@ -627,6 +695,7 @@ export class Viewmodel {
     this.restW = resting ? Math.min(1, this.restW + dt / 0.25) : Math.max(0, this.restW - dt / REST_OUT);
     if (!resting && this.restW === 0) this.restT = 0;
     this.pose(dt);
+    this.stones.tick(dt, s.landed);
     this.feel(dt, s);
     this.live.update(dt, this.now, s, this.inspects.active, prefs.get().viewmodel.hand === "left");
     if (this.robe.worn) this.robe.update(dt, s, Math.min(1.5, prefs.get().viewmodel.sway) * motionScale(), prefs.get().viewmodel.hand === "left");
@@ -687,6 +756,9 @@ export class Viewmodel {
     this.knifeHold?.apply(W, this.action, this.actionT, cs ? "cs" : "procedural");
     this.inspects.apply(W);
     this.knifeHold?.solve(W);
+    const turns = this.knifeHold?.state.angles;
+    // (Blade, bite handle, latch: only the Bunnyfly folds.)
+    this.blocks.tall = turns?.length === 3 ? foldedTall(turns[0], turns[1]) : 1;
     // The hand's idle and settle (idle.ts), scaled like the bob (0 = still) and by reduced motion.
     this.handIdle.apply(W, this.inspects.arm, this.now, this.idleAmount());
     // Safety net: no finger joint past its anatomical range, whatever the layers above did (fingers.ts).
@@ -748,7 +820,7 @@ export class Viewmodel {
     // Own glow (null unless a supporter turned it on), unless "In first person" is off. The contour only: aura flames
     // around the hands would sit in the middle of the view.
     const p = prefs.get();
-    this.robe.set(this.loadout, p.firstPersonRobe);
+    this.robe.set(this.loadout, p.firstPersonRobe && !this.loadout.wireSleeves);
     this.glow.set(this.glowOverride === undefined ? getPlayerGlow() : this.glowOverride, p.firstPersonGlow, false);
     this.glow.sync([this.mesh], true, this.mesh.renderOrder);
   }
@@ -756,6 +828,8 @@ export class Viewmodel {
   render(renderer: THREE.WebGLRenderer, world: THREE.PerspectiveCamera): void {
     const lowering = this.lowering;
     if (!this.visible && !lowering) return;
+    // (Potato switched on or off: Cubes changes between its real blocks and its flat version.)
+    if ((this.look.finish === FINISH_CODE.relief || this.look.finish === FINISH_CODE.diamond) && !!this.look.blocks !== realBlocks()) this.refreshLook();
     const vp = prefs.get().viewmodel;
     const cam = this.camera;
     world.updateMatrixWorld();
@@ -806,6 +880,8 @@ export class Viewmodel {
   }
 
   dispose(): void {
+    this.dressing = null;
+    this.blocks.dispose();
     for (const u of this.unsub) u();
     this.glow.dispose();
     this.robe.dispose();

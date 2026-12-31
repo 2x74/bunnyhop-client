@@ -1,6 +1,7 @@
 import { test, expect } from "bun:test";
 import { DEFAULT_PREFS } from "../../web/src/ui/settings";
 import { state, settingsPatch } from "./bridge";
+import { uiSound } from "./audio";
 import { DEFAULT_ANNOUNCER, announcerPatch } from "./audio-settings";
 import { hostSettings, nativeView, pullHost, type HostSettings } from "./prefs-bridge";
 
@@ -22,9 +23,12 @@ test("announcer and granular channel settings validate atomically", () => {
 test("the website's audio settings are the native buses, mutes and announcer", () => {
   const prefs = clone(DEFAULT_PREFS);
   Object.assign(prefs.audio, { sfx: 0.3, ambience: 0.4, classic: true, perfectTick: true, muteInBackground: false });
+  Object.assign(prefs.audio, { moves: "new", sounds: "old", menus: 0.15, splits: false });
   prefs.audio.map = 0.25;
-  prefs.audio.mute = { sfx: true, ui: true, ambience: true, music: true, map: true };
+  prefs.audio.mute = { sfx: true, ui: true, menus: true, ambience: true, music: true, map: true };
   prefs.audio.announcer = { ...prefs.audio.announcer, enabled: true, highSpeedThreshold: 3200 };
+  // The switches v0.9.12 brought: a host that sends them has them.
+  state.settingsKeys = ["audioMoves", "audioSounds", "audioMenus", "audioMuteMenus", "audioSplits"];
   const native = nativeView(prefs, hostSettings());
   expect(native).toMatchObject({
     sfxVolume: 0.3,
@@ -35,6 +39,11 @@ test("the website's audio settings are the native buses, mutes and announcer", (
     perfectTick: true,
     muteSfx: true,
     muteUi: true,
+    audioMoves: "new",
+    audioSounds: "old",
+    audioMenus: 0.15,
+    audioMuteMenus: true,
+    audioSplits: false,
     muteAmbience: true,
     muteMusic: true,
     muteInBackground: false,
@@ -44,6 +53,7 @@ test("the website's audio settings are the native buses, mutes and announcer", (
   pullHost(back, { ...hostSettings(), ...native } as HostSettings);
   expect(back.audio).toEqual(prefs.audio);
   expect(state.settings.announcer).toEqual(DEFAULT_ANNOUNCER);
+  state.settingsKeys = null;
 });
 
 test("map sounds keep the website default and reject invalid host levels", () => {
@@ -54,4 +64,20 @@ test("map sounds keep the website default and reject invalid host levels", () =>
   expect(settingsPatch({ mapVolume: Infinity })).toEqual({});
   expect(settingsPatch({ mapVolume: 1.1 })).toEqual({});
   expect(settingsPatch({ mapVolume: 0, muteMap: true })).toEqual({ mapVolume: 0, muteMap: true });
+});
+
+test("every sound the website's menus make reaches the game, a like's too", () => {
+  // bridge.ts sends through window: a bare EventTarget stands in for it.
+  const page = new EventTarget();
+  Object.assign(globalThis, { window: page });
+  try {
+    const sent: unknown[] = [];
+    page.addEventListener("bunnyhop:native-message", (event) => sent.push((event as CustomEvent).detail));
+    const cues = ["ui_click", "ui_like", "ui_land", "stamp"];
+    for (const id of cues) uiSound(id, 0.8);
+    uiSound("not_a_sound");
+    expect(sent).toEqual(cues.map((id) => ({ type: "audioCue", id, gain: 0.8, rate: 1 })));
+  } finally {
+    Reflect.deleteProperty(globalThis, "window");
+  }
 });

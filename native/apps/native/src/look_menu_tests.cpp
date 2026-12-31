@@ -99,12 +99,11 @@ void test_look_menu_bar_and_limits() {
     menu.toggle("bhop_dark", settings);
     const auto darker = *menu.pick(native::LookMenu::darker, settings);
     assert(close_to(darker["mapLooks"]["bhop_dark"]["brightness"].get<double>(), .5));
-    const auto rows = menu.rows(1280, 720, 100);
-    const float bar_y = rows.top + 59;
-    assert(!menu.bar_value(1280, 720, 100, rows.left + 18, rows.top + 120));
-    assert(close_to(*menu.bar_value(1280, 720, 100, rows.left + 18, bar_y), .5));
-    assert(close_to(*menu.bar_value(1280, 720, 100, rows.left + 18 + 330, bar_y), 2));
-    assert(close_to(*menu.bar_value(1280, 720, 100, rows.left + 18 + 110, bar_y), 1));
+    const auto bar = native::menu_layout_of(menu, 1280, 720, 100).bar;
+    assert(!menu.bar_value(1280, 720, 100, bar.x, bar.y + 40));
+    assert(close_to(*menu.bar_value(1280, 720, 100, bar.x, bar.y), .5));
+    assert(close_to(*menu.bar_value(1280, 720, 100, bar.right(), bar.y), 2));
+    assert(close_to(*menu.bar_value(1280, 720, 100, bar.x + bar.width / 3, bar.y), 1));
 }
 
 // The cursor stays out while the menu it was held for is open, comes back to the game once it closes, and a pause

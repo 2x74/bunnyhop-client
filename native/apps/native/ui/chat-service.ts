@@ -7,6 +7,7 @@ import {
 } from "./chat-input";
 import { dispatchNativeChat } from "./chat-routing";
 import { NativeCopyStart } from "./copy-start";
+import { openRoom, roomFromLink } from "./lobby-links";
 import { keyLabel, prefs } from "../../web/src/ui/settings";
 import { api } from "../../web/src/api";
 import {
@@ -27,12 +28,13 @@ import { state, send } from "./bridge";
 import { openGiftDialog } from "../../web/src/ui/gifting";
 import { openReport } from "./report";
 import { setNativeChatSink } from "./chat-hud";
+import { registerTasCommands } from "../../web/src/tas/commands";
 import { parseTimescale } from "../../web/src/practice-mode/timescale";
 import { registerStrafeTrainerCommand } from "./chat-features";
 import { registerMapLookCommands } from "./map-looks";
 import type { NativeRoomService } from "./room-service";
 import type { NativeRunGuard } from "./run-guard-native";
-import { styleLabel, type StyleId } from "../../web/src/styles";
+import { styleDeviceProblem, styleLabel, type StyleId } from "../../web/src/styles";
 import { NativeStages, ZONE_EDITOR_WEBSITE_ONLY, type StageView } from "./stages-native";
 
 /** No slide stops a practice landing outside the simulation; the desktop client has no such practice hook yet. */
@@ -137,6 +139,7 @@ export class NativeChatService {
       registered = true;
       registerSocialCommands();
       registerStrafeTrainerCommand();
+      registerTasCommands();
       registerMapLookCommands(
         () => state.map,
         () => emit({ type: "chatAction", action: "lookMenu" }),
@@ -267,6 +270,12 @@ export class NativeChatService {
     if (typeof value !== "string") return;
     const text = protocolChatText(value.trim());
     if (!text) return;
+    // A friend's lobby link, playing alone: joined, with the menu open (a long run is asked about first there).
+    const linked = this.room.view.id ? null : roomFromLink(text);
+    if (linked) {
+      void openRoom(linked, (said) => this.reply(said), this.openRoom);
+      return;
+    }
     if (!this.room.view.id && /^[!/]report(?:\s|$)/i.test(normalizeChatLine(text))) this.openRoom();
     const epoch = this.accountEpoch,
       reply = (text: string, opts?: ReplyOpts) => {
@@ -282,6 +291,11 @@ export class NativeChatService {
     );
     // A style switch ends the run: a long one wants the command typed again (web chat-game.ts setStyle).
     const setStyle = (id: StyleId): boolean => {
+      const device = styleDeviceProblem(id, false);
+      if (device) {
+        reply(device);
+        return false;
+      }
       if (this.guard && !this.guard.typed(`style:${id}`, "typedStyle", null, `switch to ${styleLabel(id)}`, reply))
         return false;
       styleSwitch.set(id);

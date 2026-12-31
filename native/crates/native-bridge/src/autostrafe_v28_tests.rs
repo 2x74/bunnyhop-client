@@ -166,12 +166,12 @@ fn autostrafe_v28_recordings_replay_as_fixed_points_and_v27_keeps_the_old_rule()
 }
 
 #[test]
-fn only_autostrafe_at_28_and_later_leads() {
+fn only_the_assisted_styles_at_28_and_later_lead() {
     for id in super::styles::IDS {
         for physics in [1, 8, 22, 26, 27, 28, 29] {
             assert_eq!(
                 Filter::new(id, physics).lead(),
-                id == "autostrafe" && physics >= 28,
+                (id == "autostrafe" || id == "mobile") && physics >= 28,
                 "{id} physics {physics}"
             );
         }

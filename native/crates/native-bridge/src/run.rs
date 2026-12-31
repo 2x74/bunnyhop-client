@@ -553,7 +553,11 @@ impl Timer {
                 }
             }
             let keys = self.options.strafe_keys;
-            let value = if keys == crate::styles::STRAFE_KEYS_AD || keys == crate::styles::STRAFE_KEYS_PRESS {
+            let held = keys == crate::styles::STRAFE_KEYS_HELD;
+            let value = if held {
+                let down = |bit: u32| f32::from(u8::from(cmd.buttons & bit != 0));
+                down(crate::styles::RIGHT) - down(crate::styles::LEFT)
+            } else if keys == crate::styles::STRAFE_KEYS_AD || keys == crate::styles::STRAFE_KEYS_PRESS {
                 cmd.side
             } else {
                 cmd.forward
@@ -585,7 +589,7 @@ impl Timer {
                 }
             }
             let lead = !self.lead_yaw.is_nan();
-            if s.grounded == 0 && (lead || !self.prev_yaw.is_nan()) {
+            if s.grounded == 0 && (lead || !self.prev_yaw.is_nan()) && (!held || axis != 0) {
                 let yaw = f64::from(cmd.yaw);
                 let mut d = if lead { self.lead_yaw - yaw } else { yaw - self.prev_yaw };
                 if d > 180.0 {

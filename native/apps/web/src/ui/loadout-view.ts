@@ -40,10 +40,11 @@ import { earnedHint } from "./unlock-text";
 import { navigate } from "./nav";
 import { sfx } from "../audio";
 import { uiSound } from "../audio/ui";
+import { trailDust } from "../medal-items";
 
 export type LoadoutSlot = LoadoutCategory;
 /** The Cape's settings (progression.ts CAPE_LENGTH, capeHexOf); null / absent = the defaults. */
-export type CapeChoice = { capeLength?: number | null; capeColor?: string | null; capeLining?: string | null; medalMetal?: MedalMetal | null } & RobeChoice & CharmChoice;
+export type CapeChoice = { capeLength?: number | null; capeColor?: string | null; capeLining?: string | null; medalMetal?: MedalMetal | null; wireSleeves?: boolean | null } & RobeChoice & CharmChoice;
 /** The charm's options (progression.ts CHARM_*; set through setCape like the back items'); null / absent = the defaults. */
 export type CharmChoice = { charmLength?: number | null; charmSize?: number | null; charmSwing?: number | null; charmPommel?: boolean | null };
 /** The Robe's settings (progression.ts robePatternOf); null / absent = plain, open, the colourway's colours. */
@@ -113,6 +114,7 @@ const pick = (c: Record<string, unknown>): LoadoutChoice => ({
   charmSize: charmSizeOf(c.charmSize),
   charmSwing: charmSwingOf(c.charmSwing),
   charmPommel: c.charmPommel === true ? true : null,
+  wireSleeves: c.wireSleeves === true ? true : null,
 });
 const emptyPool = (): KnifePool => ({ items: [], swap: "map", order: "order" });
 
@@ -839,8 +841,15 @@ export function loadoutView(m: LoadoutModel, o: LoadoutViewOpts = {}): HTMLEleme
     pick: (v) => setCape({ charmPommel: v }),
     try: (v) => tryCape(v === undefined ? null : { charmPommel: v }),
   });
+  // The Wireframe gloves: the sleeves in first person as lines too.
+  segRow<boolean | null>(".lo-cape-row", ".lo-poolseg", "Wireframe sleeves", [[null, "Off"], [true, "On"]], {
+    id: "wire-sleeves",
+    cur: () => (choice().wireSleeves === true ? true : null),
+    pick: (v) => setCape({ wireSleeves: v }),
+    try: (v) => tryCape(v === undefined ? null : { wireSleeves: v }),
+  });
   // In the block's order: the slot's own rows first, then the worn item's.
-  const rowOrder: LoadoutOption[] = ["model", "pool", "hair", "highlights", "hair-length", "mask", "cape-length", "cape-colour", "cape-lining", "robe-wear", "robe-pattern", "robe-colour", "robe-print", "medal-metal", "charm-cord", "charm-size", "charm-swing", "charm-place"];
+  const rowOrder: LoadoutOption[] = ["model", "pool", "hair", "highlights", "hair-length", "mask", "cape-length", "cape-colour", "cape-lining", "robe-wear", "robe-pattern", "robe-colour", "robe-print", "medal-metal", "charm-cord", "charm-size", "charm-swing", "charm-place", "wire-sleeves"];
   rows.sort((a, b) => rowOrder.indexOf(a.id) - rowOrder.indexOf(b.id));
 
   const opts = h("div.lo-opts", { hidden: true });
@@ -892,13 +901,13 @@ export function loadoutView(m: LoadoutModel, o: LoadoutViewOpts = {}): HTMLEleme
     const outfit = choice().outfit ?? getOutfit();
     if (slot === "knife" || slot === "finish" || slot === "hilt" || slot === "glove") {
       const l = loadoutFor({ ...choice(), [slot]: c.id });
-      if (slot === "glove") return { key: `g|${packLoadout(l)}|${outfit}|${prefs.get().viewmodel.hand}`, kind: "glove", loadout: l };
+      if (slot === "glove") return { key: `g|${packLoadout(l)}${l.wireSleeves ? "|ws" : ""}|${outfit}|${prefs.get().viewmodel.hand}`, kind: "glove", loadout: l };
       // (The Hilt tab frames the tiles on the hilt; the knife and finish tabs show the whole knife.)
       if (slot === "hilt") return { key: `h|${l.knife}|${l.finish}|${l.hilt ?? ""}|${outfit}`, kind: "knife", knife: l.knife, loadout: l, focus: "hilt" };
       return { key: `k|${l.knife}|${l.finish}|${l.hilt ?? ""}|${outfit}`, kind: "knife", knife: l.knife, loadout: l };
     }
     const tc = cosmetic(choice().trail);
-    const spec = previewOf({ cosmetic: c }, { outfit, body: choice().body, trail: tc?.color ? { color: tc.color, color2: tc.color2 } : null, shape: choice().shape });
+    const spec = previewOf({ cosmetic: c }, { outfit, body: choice().body, trail: tc?.color ? { color: tc.color, color2: tc.color2, dust: trailDust(tc.id) } : null, shape: choice().shape });
     // The Cape's tile shows yours: its length and colours.
     if (spec && c.id === CAPE_ITEM && m.owns(c)) {
       const ch = choice();

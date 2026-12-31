@@ -224,7 +224,7 @@ impl Decoded {
         }
         let version = r.u16()?;
         if !(1..=10).contains(&version) {
-            return Err("unsupported replay version".into());
+            return Err("unsupported replay version: it needs a newer version of the game".into());
         }
         let flags = r.u16()?;
         let fractional = version == 10;
@@ -348,8 +348,11 @@ impl Decoded {
             return Err("replay checkpoint limit exceeded".into());
         }
         settings.checked()?;
-        if !styles::IDS.contains(&style.as_str()) || !crate::run::is_timer_rules(rules) {
-            return Err("unsupported replay style/timer rules".into());
+        if !styles::IDS.contains(&style.as_str()) {
+            return Err(format!("This replay's style ({style}) needs a newer version of the game"));
+        }
+        if !crate::run::is_timer_rules(rules) {
+            return Err("This replay needs a newer version of the game".into());
         }
         // Every command needs at least one byte per varint column (v10 has four and
         // an absolute f64 count). Reject impossible lengths before allocating commands.
@@ -516,8 +519,8 @@ impl Decoded {
         }
         // Read only beside a loadout trailer (replay.ts decodeRaw: withLoadoutExt on a loadout).
         let packed_loadout_ext = r.loadout_ext().filter(|_| packed_loadout.is_some());
-        if !segments.is_empty() && style != "segmented" {
-            return Err("only Segmented runs load checkpoints".into());
+        if !segments.is_empty() && !styles::has_segments(&style) {
+            return Err("only Segmented and TAS runs load checkpoints".into());
         }
         if style == "segmented" && (version < 7 || settings.physics < 19 || rules < 2) {
             return Err("Segmented needs replay v7, physics v19 and timer rules 2".into());
@@ -525,6 +528,10 @@ impl Decoded {
         // replay.ts styleReplayProblem: A/D-Only needs the timer's run state, recorded from physics 25 and rules 4.
         if style == "adonly" && (version < 7 || settings.physics < 25 || rules < 4) {
             return Err("A/D-Only needs replay v7, physics v25 and timer rules 4".into());
+        }
+        // Mobile, Slow-Mo and TAS came with physics 32 and timer rules 6 (replay.ts MOBILE_*_FROM, FUN_*_FROM).
+        if ["mobile", "slowmo", "tas"].contains(&style.as_str()) && (version < 7 || settings.physics < 32 || rules < 6) {
+            return Err(format!("{style} needs replay v7, physics v32 and timer rules 6"));
         }
         let spawn_json=spawn.as_ref().map(|s|json!({"position":s.position,"yaw":s.yaw,"targetname":s.targetname,"classname":s.classname}));
         let info=CString::new(json!({"version":version,"map":map,"mapSha256":map_sha,"settings":recording::settings_json(settings),"prespeedCap":if cap>0.0{Some(cap)}else{None},"startTick":start,"endTick":end,"totalTicks":n,"track":track,"spawn":spawn_json,"style":style,"timerRules":rules,"zones":zones.iter().map(|z|z.json()).collect::<Vec<_>>(),"clientBuild":client,"player":player,"recordedAt":recorded,"checkpointInterval":interval,"checkpoints":cp_count,"counted":counted,"packedLoadout":packed_loadout,"cosmeticEvents":cosmetic.len(),"inspectEvents":inspect.len()}).to_string()).map_err(|e|e.to_string())?;
@@ -585,6 +592,7 @@ impl Map {
         self.invalidate_jump_observation();
         self.game.set_settings(d.settings.checked()?);
         self.game.reset();
+        self.clear_items();
         self.filter = styles::Filter::new(&d.style, d.settings.physics);
         self.timer = Some(run::Timer::new(
             d.zones.clone(),
@@ -1021,6 +1029,7 @@ impl Map {
         let filter = self.filter.clone();
         let cmd = self.last_command;
         let jump_observation = self.jump_observation;
+        let items = self.items.take();
         let result = (|| {
             check_cancel(cancel, data)?;
             self.prepare_replay(d, true)?;
@@ -1058,6 +1067,7 @@ impl Map {
         self.filter = filter;
         self.last_command = cmd;
         self.jump_observation = jump_observation;
+        self.items = items;
         self.transforms_dirty = true;
         result
     }

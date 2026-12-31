@@ -14,6 +14,9 @@ import type { Rect } from "../h2h/layout";
 import { countWord } from "../hud/time-face";
 import { formatTime } from "../timer";
 import { HUD_FONT } from "../ui/fonts";
+import { replayStyle } from "../replay";
+import { toolStrafed } from "../tas/modes";
+import { styleTag } from "./canvas-hud";
 import type { H2HSide } from "./h2h";
 import { finalRunTime, type RunData } from "./player";
 
@@ -64,10 +67,11 @@ export function panelNumbers(s: PanelRun, at: number, showEarly = false): [strin
   let paired = 0;
   let earlyN = 0;
   for (const sw of s.timing?.switches ?? []) if (sw.tick + 1 <= i && sw.offset !== null) (paired++, sw.offset < 0 && earlyN++);
+  const tool = toolStrafed(replayStyle(d.replay.header), d.strafes[d.endTick || d.n]);
   const out: [string, string][] = [
-    [`${d.sync[i].toFixed(1)}%`, "sync"],
+    ...(tool ? [] : [[`${d.sync[i].toFixed(1)}%`, "sync"]] as [string, string][]),
     [gains ? `${(gain / gains).toFixed(1)}%` : "—", "gain"],
-    [String(d.strafes[i]), countWord(d.strafes[i], "strafe")],
+    ...(tool ? [] : [[String(d.strafes[i]), countWord(d.strafes[i], "strafe")]] as [string, string][]),
   ];
   if (showEarly && s.timing) out.push([paired ? `${Math.round((earlyN / paired) * 100)}%` : "—", "early"]);
   return out;
@@ -94,7 +98,8 @@ export function drawPanel(g: CanvasRenderingContext2D, r: Rect, s: PanelRun, tau
   const big = `800 ${18 * u}px ${FONT}`;
   g.font = big;
   const ft = finalRunTime(d);
-  const timeText = ft === null ? "DNF" : formatTime(ft);
+  const tag = styleTag(replayStyle(d.replay.header));
+  const timeText = `${ft === null ? "DNF" : formatTime(ft)}${tag ? ` ${tag}` : ""}`;
   const timeW = g.measureText(timeText).width;
   let name = s.name;
   while (name.length > 3 && g.measureText(name).width > (tall ? r.w - timeW - 3 * padX : r.w * 0.36)) name = name.slice(0, -2);

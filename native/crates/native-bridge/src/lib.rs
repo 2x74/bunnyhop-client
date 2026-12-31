@@ -13,6 +13,8 @@ use std::ptr;
 use std::rc::Rc;
 use std::thread::{self, ThreadId};
 
+mod tas;
+pub use tas::{BhTasOptions, BhTasView, bh_tas_range, bh_tas_rewind, bh_tas_step};
 mod map_audio;
 pub use map_audio::*;
 mod map_load;
@@ -53,6 +55,9 @@ mod recording;
 pub use recording::{bh_record_cosmetic, bh_record_inspect, bh_record_loadout, bh_record_loadout_ext};
 mod practice;
 mod flight;
+mod collectibles;
+#[cfg(test)]
+mod collectibles_tests;
 pub use flight::{BhFlightState, bh_flight_set, bh_flight_state};
 mod segments;
 pub use segments::{
@@ -344,6 +349,7 @@ struct Map {
     /// A recording stopped at record_command_limit, until bh_record_write_capped_bhr writes it.
     capped_record: Option<recording::ReplayData>,
     assets: assets::Assets,
+    tas: Option<Box<tas::Run>>,
     filter: styles::Filter,
     last_command: BhCmd,
     jump_observation: BhJumpObservation,
@@ -361,6 +367,8 @@ struct Map {
     flight_on: bool,
     motion: map_motion::Motion,
     prop_models: map_props::PropModels,
+    /// What this map has to collect, counted as it is played (collectibles.rs); None on nearly every map.
+    items: Option<collectibles::Collecting>,
 }
 impl Map {
     fn load_cancellable(
@@ -709,6 +717,7 @@ impl Map {
                 .map_err(|e| e.to_string())?;
         let models_json = CString::new(serde_json::to_string(&models).map_err(|e| e.to_string())?)
             .map_err(|e| e.to_string())?;
+        let items = collectibles::Collecting::on(&map_name, &game);
         Ok(Self {
             game,
             mesh,
@@ -742,6 +751,7 @@ impl Map {
             written_replay: Vec::new(),
             capped_record: None,
             assets,
+            tas: None,
             filter: styles::Filter::new("autohop", settings.physics),
             last_command: BhCmd::default(),
             jump_observation: BhJumpObservation::default(),
@@ -754,7 +764,22 @@ impl Map {
             flight_on: false,
             motion: map_motion::Motion::default(),
             prop_models: map_props::PropModels::default(),
+            items,
         })
+    }
+    /// A fresh player holds nothing.
+    fn clear_items(&mut self) {
+        if let Some(items) = &mut self.items {
+            items.clear();
+        }
+    }
+    fn held_items(&self) -> Option<collectibles::Held> {
+        self.items.as_ref().map(collectibles::Collecting::held)
+    }
+    fn restore_items(&mut self, held: Option<&collectibles::Held>) {
+        if let (Some(items), Some(held)) = (&mut self.items, held) {
+            items.restore(held);
+        }
     }
     fn transform(&mut self, model: u32) -> Result<BhTransform, String> {
         if model as usize >= self.model_count {
@@ -1081,6 +1106,7 @@ pub unsafe extern "C" fn bh_reset(ctx: *mut BhContext) -> c_int {
             m.end_flight();
             m.transforms_dirty = true;
             m.game.reset();
+            m.clear_items();
             m.filter.reset(m.game.settings.physics_version);
             if let Some(t) = &mut m.timer {
                 t.reset(m.game.settings.tick_interval);
@@ -1105,6 +1131,7 @@ pub unsafe extern "C" fn bh_set_position(
             m.finish_record(false, "position_changed")?;
             m.end_flight();
             m.game.set_position([x, y, z], yaw);
+            m.clear_items();
             Ok(())
         })
     }
@@ -1300,7 +1327,7 @@ pub unsafe extern "C" fn bh_run_configure(
         call(ctx, |c| {
             let mut options = input(options)?;
             if !run::is_timer_rules(options.rules)
-                || options.strafe_keys > styles::STRAFE_KEYS_PRESS
+                || options.strafe_keys > styles::STRAFE_KEYS_HELD
                 || !options.prespeed_cap.is_finite()
                 || options.prespeed_cap < 0.0
                 || !options.start_reentry_cap.is_finite()
@@ -1560,7 +1587,7 @@ pub unsafe extern "C" fn bh_record_write_bhr_bytes(
 impl Map {
     /// The finished recording, once a valid one has ended.
     fn record_to_write(&self) -> Result<&recording::ReplayData, String> {
-        let retained_segment = self.filter.id == "segmented" && self.completed_record.is_some();
+        let retained_segment = styles::has_segments(&self.filter.id) && self.completed_record.is_some();
         if (self.recorder.is_some() && !retained_segment) || !self.record_valid {
             return Err("end a valid native recording before writing BHR".into());
         }
@@ -1862,6 +1889,9 @@ pub unsafe extern "C" fn bh_style_set(ctx: *mut BhContext, style: *const c_char)
     unsafe {
         call(ctx, |c| {
             let id = string(style)?;
+            if styles::READ_ONLY_IDS.contains(&id) {
+                return Err(format!("{id} can only be watched here"));
+            }
             let settings = styles::settings(id)?;
             if let Some(m) = &mut c.map {
                 m.finish_record(false, "style_changed")?;
@@ -1870,6 +1900,7 @@ pub unsafe extern "C" fn bh_style_set(ctx: *mut BhContext, style: *const c_char)
                 m.filter = styles::Filter::new(id, settings.physics);
                 m.game.set_settings(settings.checked()?);
                 m.game.reset();
+                m.clear_items();
                 m.transforms_dirty = true;
                 if let Some(t) = &mut m.timer {
                     t.options.block_prehops = u32::from(run::blocks_prehops(id, &m.map_name, t.options.rules));
@@ -1977,6 +2008,9 @@ impl Map {
         }) {
             let _ = self.finish_record(false, "simulation_error");
             return Err(e);
+        }
+        if let Some(items) = &mut self.items {
+            items.stepped(&self.game);
         }
         if let Some(t) = &mut self.timer {
             let after = BhState::from(&self.game);

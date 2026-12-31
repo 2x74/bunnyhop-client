@@ -87,18 +87,19 @@ nlohmann::json RoomBridge::presence_activity(
     return native::discord::build_activity(status, discord_settings, hash_room, unix_now);
 }
 
-void RoomBridge::publish_practice(bool practicing) {
+void RoomBridge::publish_practice(bool practicing, double speed) {
     // A reloaded menu starts out not practising.
     if (!menu_ || !menu_ready_ || !*menu_ready_) {
         practice_sent_ = false;
         return;
     }
-    if (practicing == practice_sent_) return;
+    if (!practicing) speed = 1;
+    if (practicing == practice_sent_ && speed == practice_speed_sent_) return;
     practice_sent_ = practicing;
-    menu_->evaluate_js(
-            practicing ? "window.bunnyhopNativeMenu?.onRoomPractice?.(true)"
-                       : "window.bunnyhopNativeMenu?.onRoomPractice?.(false)"
-    );
+    practice_speed_sent_ = speed;
+    HudLabel<96> script;
+    script.format("window.bunnyhopNativeMenu?.onRoomPractice?.(%s,%.2f)", practicing ? "true" : "false", speed);
+    menu_->evaluate_js(std::string(script.view()));
 }
 
 void RoomBridge::publish_tick(
@@ -110,7 +111,9 @@ void RoomBridge::publish_tick(
         const BhCmd &cmd,
         const BhRunState &run_state,
         const BhWeaponReport &weapon,
-        const std::string &active_style
+        const std::string &active_style,
+        double speed,
+        bool held
 ) {
     if (room.generation != pose_generation_) {
         poses_.clear();
@@ -118,12 +121,18 @@ void RoomBridge::publish_tick(
         pose_generation_ = room.generation;
     }
     const bool sending = menu && menu_ready && !spectator && !room.id.empty() && room.map == map_id;
+    tick_speed_ = held ? 1 : speed;
     inputs.on = sending && room.inputs_wanted();
     if (!inputs.on) inputs.clear();
-    if (!poses_.advance(sending)) return;
+    const bool sample_due = poses_.advance(sending, tick_speed_);
+    if (held) inputs.hold(poses_.net_tick(), curr.velocity, cmd.yaw);
+    if (!sample_due) return;
     RoomPoseSample sample;
     std::copy(std::begin(curr.position), std::end(curr.position), sample.position.begin());
     std::copy(std::begin(curr.velocity), std::end(curr.velocity), sample.velocity.begin());
+    // Per real second while slowed: what the others draw between samples then fits the slowed body.
+    for (float &axis : sample.velocity)
+        axis *= float(speed);
     // The command's view, as web sends: the angles the tick was simulated with.
     sample.yaw = cmd.yaw;
     sample.pitch = cmd.pitch;
@@ -137,6 +146,32 @@ void RoomBridge::publish_tick(
     const auto input = inputs.take();
     pose_outbox_.add(room.generation, poses_.samples(), meta, input ? spectate_input::to_json(*input).dump() : "");
     poses_.clear();
+}
+
+void RoomBridge::tas_samples(
+        MenuWebView *menu,
+        bool ready,
+        const std::string &map,
+        BhContext *core,
+        BhState state,
+        const BhCmd &view,
+        unsigned count,
+        double rate,
+        double ahead,
+        double interval
+) {
+    if (!count || room.id.empty()) return;
+    BhRunState timer{};
+    BhWeaponReport weapon{};
+    bh_run_state(core, &timer);
+    bh_weapon_report(core, &weapon);
+    const BhState current = state;
+    for (unsigned i = count; i > 0; --i) {
+        const double fraction = rate > 0 ? ahead - (i - 1) * rate : ahead;
+        for (unsigned axis = 0; axis < 3; ++axis)
+            state.position[axis] = float(current.position[axis] + state.velocity[axis] * interval * fraction);
+        publish_tick(menu, ready, map, false, state, view, timer, weapon, "tas", rate, true);
+    }
 }
 
 void RoomBridge::send_poses(MenuWebView *menu, bool menu_ready, const std::string &map_id) {

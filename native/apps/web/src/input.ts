@@ -10,7 +10,7 @@ import { mapViewPitch } from "./input-view";
 import { validateMotion } from "./input-motion";
 import { plausibleStamp, TIMED_KEY_BITS, TIMED_PRESSES, TimedInput } from "./timed-input";
 import type { Action } from "./ui/settings";
-import { DEFAULT_BINDS, guardSideMouseButtons, isWeaponAction, mouseCode, type BindAction } from "./binds";
+import { DEFAULT_BINDS, guardSideMouseButtons, isTasAction, isWeaponAction, mouseCode, type BindAction } from "./binds";
 import { cursorFree, cursorHeld, endFreeCursorAsPause, setCursorFree } from "./free-cursor";
 import { MouseFilter, type MotionSample } from "./mouse-filter";
 import { IN_GIVE_SHIFT, IN_WEAPON_COMMAND_MASK } from "./weapon-rules";
@@ -123,6 +123,8 @@ export const IN_ATTACK = 1 << 0;
 export const IN_ATTACK2 = 1 << 11;
 export const IN_MOVELEFT = 1 << 9;
 export const IN_MOVERIGHT = 1 << 10;
+/** The movement keys, which the touch stick sets as a whole. */
+const TOUCH_KEYS = IN_FORWARD | IN_BACK | IN_MOVELEFT | IN_MOVERIGHT;
 /**
  * Weapon inputs (physics v4, crates/core game/weapons.rs, research/WEAPONS.md), all set for the one tick after the key
  * press and recorded in replays: a 2-bit slot number in buttons bits 14..15 (Input.requestSlot; ignored when the
@@ -729,7 +731,7 @@ export class Input {
 
   /** One motion event from `source` (1 pointermove, 2 mousemove, 3 pointerrawupdate): filtered, then turned into view angles. */
   private motion(e: MouseEvent, source: 1 | 2 | 3): void {
-    if (!this.pointerLocked) return;
+    if (!this.pointerLocked || this.touchOnly) return;
     if (this.sampler) { this.samplerMotionEvent(e, source); return; }
     let dx = e.movementX || 0;
     let dy = e.movementY || 0;
@@ -854,6 +856,45 @@ export class Input {
     this.reportsSince += reports ? reports.length : 1;
     this.look(f.outX, f.outY);
     if (timed && (f.outX || f.outY)) this.timedMotion(e, dx, dy, reports);
+  }
+
+  /** Touch controls are on: a mouse or keyboard connected as well neither turns nor moves the player (Mobile is for thumbs). */
+  touchOnly = false;
+  /** Movement buttons the touch controls hold (touch/controls.ts sets them before every command). */
+  touchBits = 0;
+  /** The movement values that go with them (any angle on the ground), or null when no finger or auto run moves the player. */
+  touchMove: { forward: number; side: number } | null = null;
+  private touchX = 0;
+  private touchY = 0;
+  /**
+   * A finger's drag as view motion (touch/controls.ts): degrees right and down, at the event time `t`. It becomes mouse
+   * counts of the current sensitivity (the rest carries over), so the view, timed input and the recording take it as they
+   * take a mouse.
+   */
+  touchLook(right: number, down: number, t: number): void {
+    if (!this.locked) return;
+    const s = this.settings;
+    const kx = s.sensitivity * s.m_yaw;
+    const ky = (s.verticalSensitivityEnabled ? (s.verticalSensitivity ?? s.sensitivity) : s.sensitivity) * s.m_pitch;
+    this.touchX += right / kx;
+    this.touchY += down / Math.abs(ky);
+    const x = Math.trunc(this.touchX);
+    const y = Math.trunc(this.touchY);
+    this.touchX -= x;
+    this.touchY -= y;
+    this.eventsSince++;
+    this.reportsSince++;
+    if (!(x || y)) return;
+    this.look(x, y);
+    if (this.timedActive) this.ti.addMotion(this.ti.stamp(t, performance.now()), x, y * ky, ++this.motionSerial);
+  }
+
+  /** A touch button bound to action `a`: down and up as a key bound to it (holds count: Hold to restart). */
+  touchAction(a: Action, down: boolean): void {
+    const e = { timeStamp: performance.now(), preventDefault() {} } as unknown as Event;
+    const vc = `touch:${a}`;
+    if (down && this.locked) this.holdVirtual(vc, a, e, vc);
+    else this.releaseVirtual(vc, e);
   }
 
   /** within(): the motion of the reports it kept, and whether one was stamped after `cut`. */
@@ -1191,11 +1232,11 @@ export class Input {
     this.codeAction.clear();
     this.cmdCodes = new Map(Object.entries(commands.binds ?? {}));
     this.aliases = { ...(commands.aliases ?? {}) };
-    const weapon: [BindAction, string[]][] = [];
+    const yielding: [BindAction, string[]][] = [];
     for (const [action, codes] of Object.entries(binds) as [BindAction, string[]][]) {
       if (!Array.isArray(codes)) continue;
-      if (isWeaponAction(action)) {
-        weapon.push([action, codes]);
+      if (isWeaponAction(action) || isTasAction(action)) {
+        yielding.push([action, codes]);
         continue;
       }
       const bit = ACTION_BITS[action];
@@ -1204,8 +1245,9 @@ export class Input {
         else this.codeAction.set(c, action);
       }
     }
-    // Weapon keys: only on keys nothing else uses (Settings -> Keys already keeps every key on one action).
-    for (const [action, codes] of weapon) for (const c of codes) if (!this.codeBits.has(c) && !this.codeAction.has(c)) this.codeAction.set(c, action);
+    // Weapon and TAS keys: only on keys nothing else uses (Settings -> Keys already keeps every key on one action; a
+    // settings code from before the TAS style may have something else on one of its keys).
+    for (const [action, codes] of yielding) for (const c of codes) if (!this.codeBits.has(c) && !this.codeAction.has(c)) this.codeAction.set(c, action);
     // A key with a command bind runs that, not an action (Settings keeps a key in one or the other).
     for (const c of this.cmdCodes.keys()) (this.codeBits.delete(c), this.codeAction.delete(c));
     // Holds a command bind made stay held under the new binds (as held keys do).
@@ -1265,6 +1307,8 @@ export class Input {
   }
 
   releaseAll(): void {
+    this.touchBits = 0;
+    this.touchMove = null;
     this.setJumpToggle(false, true);
     // Command binds: every hold goes (a keyup after this releases nothing more), as Source clears its buttons.
     this.cmdHeld.clear();
@@ -1371,7 +1415,7 @@ export class Input {
       if (this.jumpLatched) pressed.push(IN_JUMP);
       return resolveNullBinds(pressed);
     }
-    let b = this.wheelBits | (this.jumpLatched ? IN_JUMP : 0);
+    let b = this.wheelBits | this.touchBits | (this.jumpLatched ? IN_JUMP : 0);
     for (const c of this.heldCodes) b |= this.codeBits.get(c) ?? 0;
     return b;
   }
@@ -1507,12 +1551,13 @@ export class Input {
     this.carryEvents = this.carryReports = 0;
     // Keep mouse counts intact: replay analysis can check the fixed turn separately from mouse movement. A spawn,
     // teleport, pusher, sensitivity or raw set in this tick retains its own reason (including unexplained raw sets).
-    const { held, acts } = timed ? this.timedHeld(taken.pulse) : { held: this.held, acts: 0 };
+    const { held: keys, acts } = timed ? this.timedHeld(taken.pulse) : { held: this.held, acts: 0 };
+    const held = this.touchOnly ? 0 : keys;
     // Timed presses: the attack and turn binds as held at this command's cutoff; else as held now.
     const holds = (a: Action, bit: number) => (presses ? this.locked && (acts & bit) !== 0 : this.actionHeld(a));
     let turn = 0;
     this.lastTurn = 0;
-    if (o.turnBinds && o.tickInterval && this.locked) {
+    if (o.turnBinds && o.tickInterval && this.locked && !this.touchOnly) {
       const left = holds("turnLeft", IN_LEFT), right = holds("turnRight", IN_RIGHT);
       if (left !== right) turn = left ? IN_LEFT : IN_RIGHT;
       if (turn) {
@@ -1526,7 +1571,10 @@ export class Input {
     }
     // The knife binds are actions (the viewmodel swings on them), not movement bits: add their buttons here.
     // A weapon slot request (requestSlot) goes into this one command only.
-    let buttons = held | turn | (holds("attack", IN_ATTACK) ? IN_ATTACK : 0) | (holds("attack2", IN_ATTACK2) ? IN_ATTACK2 : 0) | (this.slot << IN_SLOT_SHIFT) | this.weaponBits | (this.give << IN_GIVE_SHIFT);
+    let buttons = held | this.touchBits | turn | (holds("attack", IN_ATTACK) ? IN_ATTACK : 0) | (holds("attack2", IN_ATTACK2) ? IN_ATTACK2 : 0) | (this.slot << IN_SLOT_SHIFT) | this.weaponBits | (this.give << IN_GIVE_SHIFT);
+    // The touch stick has the movement keys to itself: the bits must match its values.
+    const touch = this.touchMove;
+    if (touch) buttons = (buttons & ~TOUCH_KEYS) | (this.touchBits & TOUCH_KEYS);
     // Release W on jump: only the forward bit changes, and forwardmove follows it below.
     if (o.wRelease) buttons = this.wRelease.apply(buttons, o.wRelease);
     else this.wRelease.reset();
@@ -1541,6 +1589,10 @@ export class Input {
     if (buttons & IN_BACK) forwardmove -= speed;
     if (buttons & IN_MOVERIGHT) sidemove += speed;
     if (buttons & IN_MOVELEFT) sidemove -= speed;
+    if (touch) {
+      forwardmove = touch.forward > 0 && this.touchBits & ~buttons & IN_FORWARD ? 0 : touch.forward;
+      sidemove = touch.side;
+    }
     // Timed: the counts this command took (the camera also shows the pending ones), the events / reports they came in.
     const count = timed ? this.yawCount - this.ti.pendingX : this.yawCount;
     const look: LookSample = {

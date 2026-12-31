@@ -1189,6 +1189,29 @@ fn counted_telemetry_matches_shared_recorder_rebases_and_decoder() {
         );
     }
 }
+/// Mobile is read here and never played: a run can't start in them, whoever asks.
+#[test]
+fn styles_that_are_only_read_cannot_be_played() {
+    let fixture = Fixture::new();
+    let path = prop_fixture(&fixture);
+    let root = fixture.root();
+    unsafe {
+        let c = bh_create();
+        assert_eq!(bh_load_map(c, path.as_ptr(), root.as_ptr()), 1);
+        assert_eq!(bh_style_set(c, c"slowmo".as_ptr()), 1);
+        for style in super::styles::READ_ONLY_IDS {
+            let id = CString::new(style).unwrap();
+            let mut settings = BhSettings::default();
+            assert_eq!(bh_style_settings(id.as_ptr(), &mut settings), 1, "{style} replays need their settings");
+            assert_eq!(bh_style_set(c, id.as_ptr()), 0, "{style}");
+            assert_eq!((*c).style_id, "slowmo");
+            let settings = (*c).settings;
+            let refused = (*c).map().unwrap().begin_record(None, style, "p", 100, settings, "test");
+            assert!(refused.is_err(), "{style}");
+        }
+        bh_destroy(c);
+    }
+}
 #[test]
 fn practice_checkpoints_restore_the_native_timer_style_and_world() {
     let fixture = Fixture::new();
@@ -1830,3 +1853,6 @@ fn noclip_top_speed_is_per_style() {
         "Infinite's cap is 3500 where every other style is 1600: {infinite} vs {normal}"
     );
 }
+
+#[path = "tas_tests.rs"]
+mod tas_play;

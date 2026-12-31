@@ -9,7 +9,6 @@
 #include "leave_hold.hpp"
 #include "start_point.hpp"
 #include <algorithm>
-#include "voice_hud.hpp"
 #include <chrono>
 #include <cstdio>
 
@@ -37,6 +36,21 @@ double epoch_ms() {
     return std::chrono::duration<double, std::milli>(std::chrono::system_clock::now().time_since_epoch()).count();
 }
 
+// The whole HUD is one draw, whatever is on screen.
+class HudDrawing {
+    NativeHud &hud_;
+
+public:
+    HudDrawing(NativeHud &hud, int width, int height, double seconds, bool reduced_motion) : hud_(hud) {
+        hud_.frame_begin(width, height, seconds, reduced_motion);
+    }
+
+    ~HudDrawing() { hud_.frame_end(); }
+
+    HudDrawing(const HudDrawing &) = delete;
+    HudDrawing &operator=(const HudDrawing &) = delete;
+};
+
 }  // namespace
 
 void HudFrame::draw() const {
@@ -46,10 +60,12 @@ void HudFrame::draw() const {
     BhWeaponReport weapon{};
     bh_weapon_report(core, &weapon);
     if (!visible) return;
+    const HudDrawing drawing(hud, width, height, steady_seconds, reduced_motion);
     if (layout_editor.active()) {
         draw_layout_editor();
         return;
     }
+    if (prefs.hud) ResultView::draw_dark(hud, hud.result, result_frame());
     draw_status(shown, weapon);
     draw_diagnostics();
     draw_playback();
@@ -67,10 +83,17 @@ void HudFrame::draw_layout_editor() const {
     layout_editor.draw(hud, width, height, display_scale, layout_editor_key);
 }
 
+// Your own items or the replay's, or those of the player you watch, who is on the same map.
+void HudFrame::count_items() const {
+    const BhItems items = items_of(core);
+    auto &watched = hud.extras.watched;
+    if (!watched.on) return hud.items.follow(items, curr.tick, hud.movement.tick_interval);
+    hud.items.show({items.kind, watched.items_have, watched.items_of}, std::exchange(watched.item_landed, false));
+}
+
 void HudFrame::draw_status(const BhCmd &shown, const BhWeaponReport &weapon) const {
-    // The strafe trainer steps aside while the end card is up, as on the website: the card covers its place.
-    const double seconds = double(SDL_GetTicksNS()) / nanoseconds_per_second;
-    const bool trainer_shown = prefs.strafe_trainer && !hud.result.visible(seconds);
+    count_items();
+    hud.set_result_up(prefs.hud && hud.result.visible(result_frame().now));
     hud.draw(
             width,
             height,
@@ -87,12 +110,11 @@ void HudFrame::draw_status(const BhCmd &shown, const BhWeaponReport &weapon) con
             weapon,
             prefs.jump_stats ? hud.ssj_line() : std::string_view(),
             feedback.ssj_gain,
-            trainer_shown ? feedback.strafe_reading : std::nullopt,
+            prefs.strafe_trainer ? feedback.strafe_reading : std::nullopt,
             prefs.strafe_trainer_hints,
             &hud_layout,
             prefs.hud_scale,
             &practice,
-            prefs.practice_keep_velocity,
             gauntlet_line,
             gauntlet_delta,
             gauntlet_good,
@@ -158,70 +180,124 @@ void HudFrame::draw_playback() const {
 
 void HudFrame::draw_chat() const {
     if (chat.active || prefs.hud)
-        hud.draw_chat_overlay(
-                width,
-                height,
-                chat.visible(epoch_ms() / milliseconds_per_second),
-                chat.input,
-                chat.composition,
-                chat.suggestions,
-                chat.active,
-                chat.scroll_offset(),
-                prefs.hud_scale,
-                &chat,
-                chat.viewport(epoch_ms() / milliseconds_per_second)
-        );
+        hud.draw_chat(width, height, prefs.hud_scale, chat, epoch_ms() / milliseconds_per_second);
     if (voice_chat && prefs.hud) {
         const std::array<HudRect, 2> taken{hud.drawn_bounds("keys"), hud.drawn_bounds("chat")};
-        voice_hud::draw(hud, width, height, prefs.hud_scale, voice_chat->rows(), voice_chat->line(epoch_ms()), taken);
+        hud.voice.draw(
+                hud,
+                {width, height, prefs.hud_scale, steady_seconds},
+                voice_chat->rows(),
+                voice_chat->line(epoch_ms()),
+                room.display(),
+                taken
+        );
     }
 }
 
 void HudFrame::draw_panels() const {
-    if (scoreboard && !chat.active) {
-        hud.scoreboard(
-                width, height, prefs.hud_scale, room.display(), steady_seconds, epoch_ms(), run_state, active_style
-        );
-    } else if (gun_menu.open && !chat.active) {
-        gun_menu.draw(hud, width, height, prefs.hud_scale, weapon_menu_context);
-    } else if (trigger_menu.open && !chat.active) {
-        trigger_menu.draw(
-                hud, width, height, prefs.hud_scale, hud.preferences().triggers_visible, hud.preferences().clips_visible
-        );
-    } else if (!chat.active) {
-        native::draw_vote(hud, width, height, prefs.hud_scale, room.vote_display, epoch_ms());
+    const bool board_open = scoreboard && !chat.active;
+    // Closed too: the board leaves the screen by itself and notices who finishes meanwhile.
+    hud.scoreboard(
+            width,
+            height,
+            prefs.hud_scale,
+            room.display(),
+            steady_seconds,
+            epoch_ms(),
+            run_state,
+            active_style,
+            board_open
+    );
+    draw_menu(board_open);
+}
+
+// The one numbered menu on screen: the one the digit keys belong to, in the order client.cpp reads them.
+bool HudFrame::fill_menu(MenuContent &content) const {
+    if (copy_start && copy_start->open())
+        copy_start->fill(content);
+    else if (race_picker.step != RacePicker::Step::closed)
+        race_picker.fill(content);
+    else if (spectate_picker.open())
+        spectate_picker.fill(content);
+    else if (look_menu && look_menu->open())
+        look_menu->fill(content);
+    else if (chat.active)
+        return false;
+    else if (gun_menu.open)
+        gun_menu.fill(content, weapon_menu_context);
+    else if (trigger_menu.open)
+        trigger_menu.fill(content, hud.preferences().triggers_visible, hud.preferences().clips_visible);
+    else if (fill_race_challenge(content, room_modes.display(), epoch_ms()))
+        return true;
+    else if (fill_vote(content, room.vote_display, room.display().count, epoch_ms()))
+        return true;
+    else if (practice.menu_open)
+        fill_checkpoint_menu(content, practice, prefs.practice_keep_velocity);
+    else
+        return false;
+    return true;
+}
+
+void HudFrame::draw_menu(bool board_open) const {
+    const bool open = !board_open && fill_menu(hud.menu.draft());
+    hud.menu.draw(
+            hud, {width, height, prefs.hud_scale, steady_seconds, menu_pointer}, open ? &hud.menu.draft() : nullptr
+    );
+}
+
+// The race the player is in: a duel, or the room's.
+void HudFrame::fill_race_screen(RaceContent &content, double epoch) const {
+    const auto &duel = room_modes.display();
+    if (duel.state == RaceDisplay::State::none) {
+        fill_room_race(content, room_modes.room_race_display(), epoch);
+        return;
     }
+    const auto opponent = race_opponent_live<BhRunState>(room, duel, steady_seconds, epoch);
+    fill_race(content, duel, epoch, opponent.view());
+}
+
+// What the room's band says: the map change first, then the race that is about to start.
+bool HudFrame::fill_band(BandContent &band, double epoch) const {
+    if (room.fill_change(band, epoch)) return true;
+    if (!prefs.hud) return false;
+    return fill_race_band(band, room_modes.display()) || fill_room_race_band(band, room_modes.room_race_display());
+}
+
+ResultFrame HudFrame::result_frame() const {
+    return {.width = width,
+            .height = height,
+            .percent = prefs.hud_scale,
+            .now = double(SDL_GetTicksNS()) / nanoseconds_per_second,
+            .plain = prefs.potato};
 }
 
 void HudFrame::draw_notifications() const {
+    const float percent = prefs.hud_scale;
+    const double seconds = double(SDL_GetTicksNS()) / nanoseconds_per_second, epoch = epoch_ms();
+    const HudGeometry geometry(width, height, percent);
+    float race_bottom = 0, card_bottom = 0;
     if (prefs.hud) {
-        const float percent = prefs.hud_scale;
-        const double seconds = double(SDL_GetTicksNS()) / nanoseconds_per_second, epoch = epoch_ms();
-        const native::HudGeometry geometry(width, height, percent);
-        // A race result (room or duel) sits at the top; the end card and notices step down under it.
-        const auto &duel = room_modes.display();
-        const bool room_race = duel.state == native::RaceDisplay::State::none;
-        const auto &standings = room_modes.room_race_display();
-        const float race_bottom = room_race ? native::room_race_result_bottom(standings, geometry.height, epoch)
-                                            : native::race_result_bottom(duel, geometry.height, epoch);
-        native::draw_result(hud, width, height, percent, hud.result, seconds, race_bottom);
-        native::draw_toasts(hud, width, height, percent, hud.toasts, seconds, race_bottom);
-        const native::RoomRaceStack stack{
-                reduced_motion,
-                room.changing_map.empty(),
-                native::result_bottom(geometry, hud.result, seconds, race_bottom),
-                native::room_race_colors(hud)
-        };
-        const auto opponent = native::race_opponent_live<BhRunState>(room, duel, steady_seconds, epoch);
-        native::draw_race(hud, width, height, percent, duel, epoch, stack, opponent.view());
-        if (room_race) native::draw_room_race(hud, width, height, percent, standings, epoch, stack);
-        native::draw_race_picker(hud, width, height, percent, race_picker, menu_pointer);
-        native::draw_spectator_bar(hud, width, height, percent, spectator_bar);
-        spectate_picker.draw(hud, width, height, percent, menu_pointer);
-        if (copy_start) copy_start->draw(hud, width, height, percent, menu_pointer);
-        if (look_menu) look_menu->draw(hud, width, height, percent, menu_pointer);
+        // A race's standings sit at the top; the end card and notices step down under them.
+        RaceContent race;
+        fill_race_screen(race, epoch);
+        race_bottom = race_result_bottom(race, geometry.height);
+        ResultFrame card = result_frame();
+        card.below = race_bottom;
+        hud.result_card.draw(hud, hud.result, card);
+        card_bottom = hud.result_card.bottom(hud.result, card);
+        hud.notices.draw(hud, {width, height, percent, seconds, race_bottom, card_bottom}, hud.toasts);
+        // A record's band takes the race line's place while the end card is up.
+        if (card_bottom > 0 && hud.bands.record_up()) race.line_count = 0;
+        hud.race.draw(hud, {width, height, percent, seconds, card_bottom}, race);
+        SpectatorBar bar = spectator_bar;
+        bar.seconds = steady_seconds;
+        hud.spectator_bar.draw(hud, width, height, percent, bar);
+        draw_corner_pops(hud, width, height, percent, seconds, ResultView::card_box(geometry, card_bottom));
     }
-    room.draw_change(hud, width, height, prefs.hud_scale, epoch_ms());
+    BandContent band;
+    const bool band_up = fill_band(band, epoch);
+    if (!prefs.hud) hud.bands.clear();
+    hud.bands.draw(hud, {width, height, percent, seconds, race_bottom, card_bottom}, band_up ? &band : nullptr);
 }
 
 }  // namespace native

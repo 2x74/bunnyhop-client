@@ -32,7 +32,7 @@ function feed(d: RunData, k: number, moves: MoveSounds, run: (id: SfxId) => void
     const b = d.status[k];
     if (a === STATUS_IDLE && b === STATUS_RUNNING) run("start_beep");
     else if (a === STATUS_RUNNING && b === STATUS_FINISHED) run("finish");
-    else if (b === STATUS_RUNNING && d.splitCount[k] > d.splitCount[k - 1]) run("split");
+    else if (b === STATUS_RUNNING && d.splitCount[k] > d.splitCount[k - 1] && prefs.get().audio.splits) run("split");
   }
 }
 
@@ -161,7 +161,7 @@ export async function renderReplayAudio(d: RunData, o: ReplayMixOptions): Promis
   const schedule = (id: SfxId, gain: number, rate: number) => {
     const bufs = engine.buffers(id);
     if (!bufs || gain <= 0 || now < 0 || now >= o.seconds) return;
-    const def = soundDef(id, engine.sounds);
+    const def = engine.def(id);
     const src = ctx.createBufferSource();
     src.buffer = bufs[Math.floor(rng() * bufs.length)];
     src.playbackRate.value = rate * (1 + (rng() * 2 - 1) * def.jitter);
@@ -180,6 +180,7 @@ export async function renderReplayAudio(d: RunData, o: ReplayMixOptions): Promis
     const moves = new MoveSounds(sink);
     moves.footsteps = a.footsteps;
     moves.classic = classic.active;
+    moves.light = () => engine.sounds.moves === "new";
     moves.reset();
     const ticks = replayAudioTicks(o.from, o.to);
     for (let k = ticks.first; k <= ticks.last; k++) {

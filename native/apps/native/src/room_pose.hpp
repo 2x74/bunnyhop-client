@@ -37,10 +37,22 @@ public:
 
     // Counts one simulated tick and says whether it takes a sample. The count never resets: sample ticks stay
     // monotonic across restarts, map changes and spectating, and stop while the game isn't stepping, like web's.
-    bool advance(bool sending) {
-        ++net_tick_;
+    //
+    // `speed`: how fast the game runs (Slow-Mo, practice timescale). Whoever sees you places each sample at 10 ms of
+    // their own time per tick, so a tick at half speed counts as two and the clock keeps real time (web
+    // net/slow-clock.ts NetClock). At 1 it is one per tick.
+    bool advance(bool sending, double speed = 1) {
+        const uint32_t before = net_tick_;
+        if (speed < 1 && std::isfinite(speed)) {
+            fraction_ += 1 / std::max(slowest, speed);
+            net_tick_ = uint32_t(uint64_t(std::floor(fraction_ + rounding)));
+        } else {
+            net_tick_ = std::max(net_tick_ + 1, uint32_t(uint64_t(std::floor(fraction_ + rounding))) + 1);
+            fraction_ = net_tick_;
+        }
+        send_ = net_tick_ / send_ticks != before / send_ticks;
         if (!sending) count_ = 0;
-        return sending && net_tick_ % sample_ticks == 0;
+        return sending && net_tick_ / sample_ticks != before / sample_ticks;
     }
 
     void add(RoomPoseSample sample) {
@@ -52,7 +64,7 @@ public:
         samples_[count_++] = sample;
     }
 
-    bool batch_due() const { return count_ > 0 && net_tick_ % send_ticks == 0; }
+    bool batch_due() const { return count_ > 0 && send_; }
 
     // The samples' clock: this tick's, once advance() has counted it.
     uint32_t net_tick() const { return net_tick_; }
@@ -62,7 +74,12 @@ public:
     void clear() { count_ = 0; }
 
 private:
+    static constexpr double slowest = .1, rounding = 1e-9;
+
     uint32_t net_tick_ = 0;
+    // The clock with its fraction while slowed; equal to net_tick_ at normal speed.
+    double fraction_ = 0;
+    bool send_ = false;
     std::array<RoomPoseSample, max_samples> samples_{};
     size_t count_ = 0;
 };

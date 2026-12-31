@@ -13,7 +13,7 @@ import { warmIfNew } from "../graphics/warm-programs";
 import { cosmetic } from "../progression";
 import type { CosmeticLoadout } from "../loadout";
 import { PlayerModel, type PlayerPose } from "../player/model";
-import { laidShape, Trail, trailShapeOf } from "../player/trail";
+import { laidShape, Trail, trailDust, trailShapeOf } from "../player/trail";
 
 export interface BunnyLook {
   /** "solid" = your bunny (colourway, hat, knife, gloves); "ghost" = your PB ghost (ghost + trail colours); "hop" = your bunny hopping on the spot (its hop effect). */
@@ -114,6 +114,7 @@ export class BunnyScene {
     this.scene.add(this.floor, this.ring);
     this.model = this.makeModel(look);
     this.trail = new Trail(colorOf(look.trail, "#ffc23d"), this.pts.length / 3, color2Of(look.trail), trailShapeOf(look.shape));
+    this.trail.setDust(trailDust(look.trail));
     this.scene.add(this.model.root, this.trail.mesh);
     this.advance(this.reduced ? 1.2 : STEP);
   }
@@ -159,6 +160,7 @@ export class BunnyScene {
     this.model.bunnyModel?.setSilhouette(!!look.veil && look.mode === "solid");
     this.trail.setColor(colorOf(look.trail, "#ffc23d"), color2Of(look.trail));
     this.trail.setShape(trailShapeOf(look.shape));
+    this.trail.setDust(trailDust(look.trail));
     if (look.mode !== prev.mode) this.advance(0);
   }
 

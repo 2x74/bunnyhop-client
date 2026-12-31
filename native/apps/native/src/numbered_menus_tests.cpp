@@ -71,24 +71,25 @@ struct Menus {
     Outcome digit(const std::string &code, bool vote_shown = false) {
         Outcome outcome;
         if (numbered.closes_guns(code, true, false, binds)) return outcome;
-        if (const auto action = triggers.key(code, true, false)) {
+        const auto menu = native::menu_code(code, binds);
+        if (const auto action = triggers.key(menu, true, false)) {
             outcome.trigger = *action;
             return outcome;
         }
-        if (guns.open && code.starts_with("Digit")) {
-            outcome.guns_handled = guns.key(unsigned(code.back() - '0'), {}).handled;
+        if (guns.open && menu.starts_with("Digit")) {
+            outcome.guns_handled = guns.key(unsigned(menu.back() - '0'), {}).handled;
             if (outcome.guns_handled) return outcome;
         }
-        if ((outcome.race_handled = race.key(code, true, false))) return outcome;
-        if (const auto pick = spectate.key(code, true, false); pick.handled) {
+        if ((outcome.race_handled = race.key(menu, true, false))) return outcome;
+        if (const auto pick = spectate.key(menu, true, false); pick.handled) {
             outcome.watch = pick.watch;
             return outcome;
         }
-        if (checkpoints && code.starts_with("Digit")) {
+        if (checkpoints && menu.starts_with("Digit")) {
             outcome.checkpoint_picked = true;
             return outcome;
         }
-        if ((outcome.look_handled = look.key(code, true, false, settings).handled)) return outcome;
+        if ((outcome.look_handled = look.key(menu, true, false, settings).handled)) return outcome;
         outcome.reached_binds = !numbered.owns(code, true, vote_shown, binds);
         return outcome;
     }
@@ -199,6 +200,40 @@ void test_numpad_votes_and_movement_binds_keep_their_keys() {
     assert(native::menu_key("Digit2", menus.binds) == 2 && !menus.digit("Digit2", true).reached_binds);
 }
 
+// The numpad picks in every numbered menu, not only votes. Its key's own bind waits while a menu is up and is back
+// after it; one that moves the player never becomes a pick.
+void test_the_numpad_picks_in_every_menu() {
+    const auto fresh = [] {
+        auto menus = std::make_unique<Menus>();
+        auto settings = native::default_settings();
+        settings["binds"]["restart"] = native::Json::array({"Numpad1"});
+        settings["binds"]["left"] = native::Json::array({"KeyA", "Numpad2"});
+        menus->binds.rebuild(settings.at("binds"));
+        return menus;
+    };
+    for (const Menu menu : every_menu) {
+        const auto menus = fresh();
+        assert(menus->digit("Numpad1").reached_binds);
+        menus->open(menu);
+        const auto picked = menus->digit("Numpad1");
+        assert(!picked.reached_binds);
+        assert(menu != Menu::guns || picked.guns_handled);
+        assert(menu != Menu::triggers || picked.trigger == "showTriggers");
+        assert(menu != Menu::race || picked.race_handled);
+        assert(menu != Menu::spectate || picked.watch == 4u);
+        assert(menu != Menu::checkpoints || picked.checkpoint_picked);
+        assert(menu != Menu::look || picked.look_handled);
+        const auto moving = fresh();
+        moving->open(menu);
+        assert(moving->digit("Numpad2").reached_binds);
+        moving->numbered.close_all();
+        assert(moving->digit("Numpad1").reached_binds);
+    }
+    const auto menus = fresh();
+    assert(native::menu_code("KeyW", menus->binds) == "KeyW" && native::menu_code("Numpad7", menus->binds) == "Digit7");
+    assert(native::menu_code("Numpad2", menus->binds).empty() && native::menu_code("NumpadAdd", menus->binds) == "NumpadAdd");
+}
+
 // !bright's menu takes the digits over the others, and gives them up to the next menu opened.
 void test_look_menu_takes_the_digits() {
     const auto menus = std::make_unique<Menus>();
@@ -218,7 +253,7 @@ void test_clicks_pick_rows() {
     assert(!menus->numbered.chat_menu_open());
     menus->open(Menu::spectate);
     assert(menus->numbered.chat_menu_open());
-    const auto rows = menus->spectate.rows(width, height, percent);
+    const auto rows = native::menu_layout_of(menus->spectate, width, height, percent).rows;
     const auto middle = [&](size_t row) {
         const auto &place = rows.rows[row];
         return std::array<float, 2>{rows.left + rows.width / 2, place.top + place.height / 2};
@@ -233,7 +268,7 @@ void test_clicks_pick_rows() {
     assert(!menus->numbered.chat_menu_open() && !menus->numbered.click(width, height, percent, {1, 1}).outside);
 }
 
-// Ten race styles take two pages: the picker's own "9. Next page" line takes the click.
+// Ten race styles take two pages: the picker's own "9. More" line takes the click.
 void test_race_pages_click() {
     constexpr int width = 1920, height = 1080;
     constexpr float percent = 100;
@@ -241,7 +276,7 @@ void test_race_pages_click() {
     menus->open(Menu::race);
     menus->digit("Digit1");
     assert(menus->race.step == native::RacePicker::Step::style);
-    const auto rows = menus->race.rows(width, height, percent);
+    const auto rows = native::menu_layout_of(menus->race, width, height, percent).rows;
     bool next_page = false;
     for (size_t i = 0; i < rows.count; ++i) {
         const auto &row = rows.rows[i];
@@ -259,7 +294,7 @@ void test_copy_start_menu_owns_its_rows() {
     menus->numbered.opened(Menu::copy_start);
     assert(!menus->guns.open && menus->numbered.chat_menu_open());
     assert(menus->numbered.owns("Digit1", true, false, menus->binds));
-    const auto rows = menus->numbered.copy_start.rows(1920, 1080, 100);
+    const auto rows = native::menu_layout_of(menus->numbered.copy_start, 1920, 1080, 100).rows;
     const auto &row = rows.rows[1];
     const auto click = menus->numbered.click(1920, 1080, 100, {rows.left + 30, row.top + row.height / 2});
     assert(click.code == "Digit2");
@@ -279,6 +314,7 @@ int main() {
     test_the_guns_key_closes_the_guns_menu();
     test_open_menus_own_the_digits();
     test_numpad_votes_and_movement_binds_keep_their_keys();
+    test_the_numpad_picks_in_every_menu();
     test_look_menu_takes_the_digits();
     test_clicks_pick_rows();
     test_race_pages_click();

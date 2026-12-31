@@ -9,6 +9,39 @@
 #include <cstdint>
 
 namespace native_render {
+// In the world, use the same interpolated time as animated props. It stops with the simulation and
+// rewinds with a seek. Isolated previews have their own clock. Hold the last sample on reduced motion.
+struct DesignClock {
+    double still, period;
+    std::optional<double> sampled;
+    double held = 0;
+
+    DesignClock(double frame = 0, double cycle = 1) : still(frame), period(cycle), held(frame) {}
+
+    double wrap(double seconds) const {
+        const double time = std::fmod(seconds, period);
+        return time < 0 ? time + period : time;
+    }
+
+    void set(double seconds, bool potato, bool reduced) {
+        if (!potato && !reduced) held = wrap(seconds);
+        sampled = potato ? still : held;
+    }
+
+    float value(double seconds) const { return float(sampled ? *sampled : wrap(seconds)); }
+};
+
+// The fourth loadout extension field follows the charm, its options and the worn item.
+inline bool wire_sleeves(std::string_view extension) {
+    if (extension.size() > 200) return false;
+    for (int field = 0; field < 3; ++field) {
+        const auto split = extension.find(';');
+        if (split == std::string_view::npos) return false;
+        extension.remove_prefix(split + 1);
+    }
+    return extension.substr(0, extension.find(';')) == "1";
+}
+
 enum class GhostSource { none, pb, wr, custom };
 
 inline GhostSource ghost_source(std::string_view value) {

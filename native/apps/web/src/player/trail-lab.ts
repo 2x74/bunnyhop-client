@@ -10,7 +10,7 @@ import * as THREE from "three";
 import { cosmetic } from "../progression";
 import { DEFAULT_LOADOUT } from "../loadout";
 import { PlayerModel, type PlayerPose } from "./model";
-import { Trail, trailShapeOf } from "./trail";
+import { Trail, trailShapeOf, trailDust } from "./trail";
 
 const q = new URLSearchParams(location.search);
 const canvas = document.getElementById("c") as HTMLCanvasElement;
@@ -66,10 +66,11 @@ interface Cell {
 }
 const cells: Cell[] = (q.get("cells") ?? "ribbon:trail-gold:behind:400").split(",").map((spec) => {
   const [shape, color = "trail-gold", view = "behind", dist = "400"] = spec.split(":");
-  const c = cosmetic(color);
+  const c = cosmetic(color) ?? (trailDust(color) ? { color: "#e6f5ff", color2: "#86b4ee", name: "Diamond Dust" } : null);
   const model = new PlayerModel({ style: "ghost", color: c?.color ?? "#ffc23d", loadout: { ...DEFAULT_LOADOUT } });
   model.setOpacity(OPACITY);
   const trail = new Trail(c?.color ?? "#ffc23d", undefined, c?.color2 ?? null, trailShapeOf(shape));
+  trail.setDust(trailDust(color));
   model.root.visible = trail.mesh.visible = false;
   scene.add(model.root, trail.mesh);
   return { model, trail, view, dist: Number(dist), label: `${shape} · ${c?.name ?? color} · ${view} ${dist}` };

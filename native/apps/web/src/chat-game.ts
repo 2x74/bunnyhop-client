@@ -10,7 +10,8 @@ import type { Practice } from "./practice-mode/controller";
 import type { PracticeTool } from "./practice-mode/rules";
 import { AskAgain, againLine, type GuardAction } from "./run-guard";
 import type { RunSession } from "./session";
-import { styleLabel } from "./styles";
+import { styleDeviceProblem, styleLabel } from "./styles";
+import { TOUCH_PLAY } from "./touch/mode";
 import { formatTime } from "./timer";
 import { keyLabel, prefs, type Action } from "./ui/settings";
 import { trackName } from "./zones";
@@ -113,6 +114,7 @@ export function chatGame(o: {
       return prefs.get().yawSpeed;
     },
     key: (action) => {
+      if (TOUCH_PLAY) return null; // (no keys: the answers name the command)
       const code = prefs.get().binds[action as Action]?.[0];
       return code ? keyLabel(code) : null;
     },
@@ -124,6 +126,8 @@ export function chatGame(o: {
     },
     style: () => session.selectedStyle,
     setStyle: (id, reply) => {
+      const device = styleDeviceProblem(id, TOUCH_PLAY);
+      if (device) return reply?.(device), false;
       if (reply && !typedOk("typedStyle", `style:${id}`, null, `switch to ${styleLabel(id)}`, reply)) return false;
       void session.setStyle(id);
       return true;

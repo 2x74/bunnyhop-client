@@ -5,6 +5,8 @@
 // Web module (without extension) -> native adapter in ui/.
 export const menuAdapters: Readonly<Record<string, string>> = {
   "gpu-info": "gpu-info.ts",
+  // Desktop style selection follows the website, including TAS.
+  styles: "play-styles.ts",
   "ui/account-panel": "account-panel.ts",
   audio: "audio.ts",
   "audio/index": "audio.ts",

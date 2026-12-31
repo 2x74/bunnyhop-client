@@ -34,8 +34,12 @@
 // few seconds after each change, so the trail and the effect are on the frame they stop on.
 
 import * as THREE from "three";
+import { reportFault } from "../client-errors";
+import { contextGpu, gpuLabel } from "../gpu-info";
+import { notePhoneLoss } from "../graphics/light-models";
+import { TOUCH_PLAY } from "../touch/mode";
 import { DragVelocity } from "./drag-velocity";
-import { Viewmodel } from "../viewmodel/viewmodel";
+import { prepareHeld, Viewmodel } from "../viewmodel/viewmodel";
 import { KnifeShowcase, prewarmShowcase } from "../viewmodel/knives/showcase";
 import { KNIVES, type KnifeDef } from "../viewmodel/knives/index";
 import { carrot } from "../viewmodel/knives/carrot";
@@ -73,6 +77,7 @@ export type StageView = "fp" | "close" | "bunny" | "ghost" | "hop" | "gun" | "gu
 /** The views ui/bunny-preview.ts draws. */
 const bunnyView = (v: StageView) => v === "bunny" || v === "ghost" || v === "hop";
 const gunView = (v: StageView) => v === "gun" || v === "gunside";
+const knifeView = (v: StageView) => v === "fp" || v === "close";
 /** What the bunny views dress the bunny in (the knife, gloves and hat come from the loadout). */
 export type StageLook = Pick<BunnyLook, "outfit" | "ghost" | "trail" | "shape" | "veil" | "playerGlow" | "previewGlow" | "facing" | "focus"> & {
   /** The Charm slot: the first-person view comes in on the hilt and the charm hanging from it (targetRect). */
@@ -271,6 +276,13 @@ export class LoadoutStage {
       this.renderer.forceContextLoss();
       throw new Error("software WebGL");
     }
+    // A phone whose graphics stop here draws light from now on (graphics/light-models.ts), and says so.
+    const gpu = TOUCH_PLAY ? contextGpu(this.renderer.getContext()) : "";
+    if (TOUCH_PLAY) this.canvas.addEventListener("webglcontextlost", () => {
+      if (this.disposed) return;
+      notePhoneLoss();
+      reportFault(`WebGL context lost in the Loadout on ${gpuLabel(gpu)}, view ${this.viewMode}`);
+    });
     // No shader info logs: each program's first use then asks the GPU process once instead of four times, and every one
     // of those waits for what it has queued (the same shaders are checked in game).
     this.renderer.debug.checkShaderErrors = false;
@@ -388,6 +400,7 @@ export class LoadoutStage {
     this.show.setKnife(k);
     this.show.setFinish(specOf(l));
     this.show.setHilt(hiltSkin(l.hilt));
+    this.lookRevision++;
     this.guns?.setLoadout(l, this.look.outfit);
     this.showBunny();
     this.kick();
@@ -398,6 +411,7 @@ export class LoadoutStage {
     this.guns ??= new CamoStage(this.shown);
     if (by) this.guns.step(by);
     this.guns.setLoadout(this.shown, this.look.outfit);
+    this.guns.prepare(this.shown);
     this.kick();
     return this.guns.gun.name;
   }
@@ -618,6 +632,15 @@ export class LoadoutStage {
           s.setKnife(knifeOf(job.knife));
           s.setFinish(specOf(job.loadout));
           s.setHilt(hiltSkin(job.loadout.hilt));
+          // What a chase design adds to this knife, made in the worker (viewmodel/chase/prepared.ts).
+          if (s.waiting) {
+            this.compiling++;
+            void s.waiting.finally(() => {
+              this.compiling--;
+              this.kick();
+            });
+            return;
+          }
           // (Without KHR_parallel_shader_compile every probe would wait on a fence: drawn as before there.)
           const wait = this.serial() ? null : warmIfNew(this.renderer, this.thumbScene, this.thumbCam, this.thumbScene);
           if (!wait) {
@@ -697,8 +720,15 @@ export class LoadoutStage {
 
   /** The next job that can draw now (item models only once built). */
   private nextJob(): ThumbJob | null {
-    const i = this.jobs.findIndex((j) => (j.kind === "item" ? !!j.scene : j.kind === "knife" ? this.knifeWarm.get(knifeProgram(j.loadout)) === true && this.partsWarm.has(knifeParts(j)) : true));
+    const i = this.jobs.findIndex((j) => (j.kind === "item" ? !!j.scene : j.kind === "knife" ? this.knifeWarm.get(knifeProgram(j.loadout)) === true && this.partsWarm.has(knifeParts(j)) : this.gloveReady(j.loadout)));
     return i < 0 ? null : this.jobs.splice(i, 1)[0];
+  }
+
+  /** Whether a glove tile's hand and knife have all they draw (viewmodel/chase/prepared.ts); draws again once they do. */
+  private gloveReady(l: CosmeticLoadout): boolean {
+    const wait = prepareHeld(vmKnife(knifeOf(l.knife)), l, true);
+    if (wait) void wait.then(() => this.kick());
+    return !wait;
   }
 
   private runJob(job: ThumbJob): void {
@@ -897,20 +927,23 @@ export class LoadoutStage {
     if (this.bunny) this.bunny.still = this.still;
     this.t += dt;
     this.collectReads();
+    this.thumbDrawn = false;
     // A few thumbnails first (into a corner, copied out), then the hero over the whole canvas.
-    if (this.jobs.length && this.canvas.width >= 160 && this.canvas.height >= 100) {
+    // (Not while the hero waits for its programs: they are drawn into the canvas, and its last picture stays up.)
+    if (this.jobs.length && !(this.lookWaits && knifeView(this.viewMode)) && this.canvas.width >= 160 && this.canvas.height >= 100) {
       this.buildItems();
       const t0 = performance.now();
       // One thumbnail in flight: the next is drawn once the last one's pixels are read. Reading them (getBufferSubData)
       // is a round trip that waits for everything queued in the GPU process by then; with another thumbnail queued
       // behind it, that was its shader's first-draw compile too (~1.3 s a program on SwiftShader).
-      for (let job = this.gpuFree() ? this.nextJob() : null; job; job = performance.now() - t0 < 6 && this.gpuFree() ? this.nextJob() : null) this.runJob(job);
+      for (let job = this.gpuFree() ? this.nextJob() : null; job; job = performance.now() - t0 < 6 && this.gpuFree() ? this.nextJob() : null) (this.thumbDrawn = true), this.runJob(job);
     }
     if (this.viewMode === "fp") this.drawFirstPerson(dt);
     else if (this.viewMode === "close") this.drawCloseUp(dt);
     else if (this.viewMode === "gun") this.guns?.drawFirstPerson(this.renderer, dt, this.w, this.h, this.calm, this.still && now >= this.playUntil);
     else if (this.viewMode === "gunside") this.guns?.drawSide(this.renderer, dt, this.w, this.h, this.calm, !!this.dragging);
     else this.drawBunny(dt);
+    if (!knifeView(this.viewMode)) this.drawnView = this.viewMode;
     this.fenceReads();
   }
 
@@ -986,6 +1019,7 @@ export class LoadoutStage {
       this.renderer.clear();
       return;
     }
+    if (!this.lookReady(this.vm.scene, this.vm.camera)) return;
     // (Measuring a new knife renders one scissored pixel: before the clear.)
     const target = this.targetRect();
     this.renderer.clear();
@@ -1003,6 +1037,39 @@ export class LoadoutStage {
   }
   /** The hero viewmodel's programs: not compiled in this context yet (false), compiling (null), ready (true). */
   private vmReady: boolean | null = false;
+
+  /**
+   * Whether the knife shown can be drawn now: a hovered finish whose program isn't there yet (or is still being linked
+   * in idle time: warm) waits for it outside a frame, and the last picture stays up until then. Drawn at once, it held the
+   * whole page up for the rest of the link (1.9 s on Windows, measured on the first Cubes hover). As the gun's and the
+   * bunny's views do. (Without KHR_parallel_shader_compile nothing can be waited for: drawn as before there.)
+   */
+  private lookReady(scene: THREE.Scene, cam: THREE.Camera): boolean {
+    if (this.serial()) return true;
+    const key = `${this.viewMode}|${this.lookRevision}|${prefs.get().graphics.potato}`;
+    if (key !== this.lookKey) {
+      this.lookKey = key;
+      if (this.viewMode === "fp") this.vm.syncParts();
+      const wait = warmIfNew(this.renderer, scene, cam, scene);
+      this.lookWaits = !!wait;
+      void wait
+        ?.catch(() => {})
+        .finally(() => {
+          if (this.lookKey !== key) return;
+          this.lookWaits = false;
+          this.kick();
+        });
+    }
+    // (Another view's picture doesn't stay up, nor a thumbnail drawn into the corner this frame.)
+    if (this.lookWaits && (this.drawnView !== this.viewMode || this.thumbDrawn)) this.renderer.clear();
+    if (!this.lookWaits) this.drawnView = this.viewMode;
+    return !this.lookWaits;
+  }
+  private lookRevision = 0;
+  private lookKey = "";
+  private lookWaits = false;
+  private thumbDrawn = false;
+  private drawnView: StageView | null = null;
 
   private drawCloseUp(dt: number): void {
     // Turntable: inertia from drags and flourishes, a slow spin when left alone (not with reduced motion).
@@ -1036,6 +1103,7 @@ export class LoadoutStage {
     cam.position.set(0, 0, d);
     cam.lookAt(0, 0, 0);
     cam.updateProjectionMatrix();
+    if (!this.lookReady(this.closeScene, cam)) return;
     this.renderer.clear();
     this.renderer.render(this.closeScene, cam);
   }
@@ -1072,14 +1140,14 @@ export class LoadoutStage {
   private moving(now: number): boolean {
     if (now < this.playUntil || this.dragging) return true;
     // Thumbnails being drawn, read back or compiled for.
-    if (this.jobs.length || this.reads.length || this.compiling || this.building) return true;
+    if (this.jobs.length || this.reads.length || this.compiling || this.building || this.lookWaits) return true;
     const v = this.viewMode;
     if (v === "fp") {
       const vm = this.vm as unknown as { action: string };
-      if (this.vmReady !== true || this.vm.inspects.active || vm.action !== "idle") return true;
+      if (this.vmReady !== true || !this.vm.dressed || this.vm.inspects.active || vm.action !== "idle") return true;
       return Math.abs(this.lookYaw) > 0.02 || Math.abs(this.lookPitch) > 0.02;
     }
-    if (v === "close") return this.settle > 0 || Math.abs(this.spinV) > 0.01 || Math.abs(this.tiltV) > 0.01 || Math.abs(this.tilt - 0.08) > 0.002;
+    if (v === "close") return !!this.show.waiting || this.settle > 0 || Math.abs(this.spinV) > 0.01 || Math.abs(this.tiltV) > 0.01 || Math.abs(this.tilt - 0.08) > 0.002;
     if (gunView(v)) return !!this.guns?.moving;
     // (The ghost and hop views loop: they stop when playUntil runs out.)
     return !!this.bunny && (this.bunnyReady !== this.bunny || (v === "bunny" && this.bunny.moving));

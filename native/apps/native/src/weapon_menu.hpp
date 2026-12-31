@@ -1,12 +1,10 @@
 #pragma once
 #include "weapon_commands.hpp"
-#include "hud_geometry.hpp"
-#include "hud_text.hpp"
+#include "menu_content.hpp"
 #include <span>
 #include <array>
 #include <optional>
 #include <string>
-#include <vector>
 
 namespace native {
 struct WeaponMenuContext {
@@ -109,10 +107,10 @@ public:
         page = 0;
     }
 
-    std::string title() const {
-        return category < 0 ? "Weapons"
-                            : std::string(categories()[size_t(category)]) + " (" + std::to_string(page + 1) + "/"
-                                      + std::to_string((entries().size() + page_size - 1) / page_size) + ")";
+    // As refusal(), without its words: asked for every row while the menu is up.
+    static bool allowed(uint32_t id, const WeaponMenuContext &context) {
+        if (context.replay || context.spectating || context.noclip || context.physics < 7) return false;
+        return context.anyGun || ranked_command_weapon(id);
     }
 
     static std::string refusal(uint32_t id, const WeaponMenuContext &context) {
@@ -124,63 +122,29 @@ public:
         return {};
     }
 
-    std::vector<std::string> rows(const WeaponMenuContext &context) const {
-        std::vector<std::string> out;
+    void fill(MenuContent &content, const WeaponMenuContext &context) const {
+        const auto kind = MenuContent::Kind::guns;
         if (category < 0) {
+            content.begin(kind, 0, "Weapons");
             for (size_t i = 0; i < categories().size(); ++i)
-                out.push_back(std::to_string(i + 1) + ". " + categories()[i]);
+                content.add(unsigned(i + 1), categories()[i]);
         } else {
+            constexpr unsigned most_pages = 8;
             const auto list = entries();
-            for (size_t i = page * page_size; i < std::min(list.size(), (page + 1) * page_size); ++i)
-                out.push_back(
-                        std::to_string(i % page_size + 1) + ". " + list[i].label
-                        + (refusal(list[i].id, context).empty() ? "" : " [unavailable]")
-                );
-            out.push_back(page ? "8. Previous page" : "8. Categories");
-            if ((page + 1) * page_size < list.size()) out.push_back("9. Next page");
-        }
-        out.push_back("0. Close");
-        if (!context.anyGun) out.push_back("Practice has every gun.");
-        return out;
-    }
-
-    template <class Hud>
-    void draw(Hud &hud, int width, int height, float percent, const WeaponMenuContext &context) const {
-        const HudGeometry geometry(width, height, percent);
-        const float box = std::min(600.f, geometry.width - 40);
-        const float x = (geometry.width - box) / 2;
-        const float y = (geometry.height - 340) / 2;
-        constexpr std::array<float, 4> cream = {.94f, .91f, .86f, 1};
-        constexpr std::array<float, 4> dim = {.63f, .65f, .7f, 1};
-        constexpr std::array<float, 4> amber = {1, .71f, .24f, 1};
-        hud.overlay_begin(width, height, percent);
-        hud.overlay_rect(x, y, box, 340, {.025f, .027f, .04f, .94f});
-        HudLabel<128> label;
-        label.assign(category < 0 ? "Weapons" : categories()[size_t(category)]);
-        hud.overlay_text(x + 20, y + 14, label.view(), 22, amber);
-        float top = y + 56;
-        if (category < 0) {
-            for (size_t i = 0; i < categories().size(); ++i) {
-                label.format("%zu. %s", i + 1, categories()[i]);
-                hud.overlay_text(x + 20, top, label.view(), 14, cream);
-                top += 25;
-            }
-        } else {
-            const auto list = entries();
+            const size_t pages = (list.size() + page_size - 1) / page_size;
+            content.begin(kind, 1 + unsigned(category) * most_pages + unsigned(page), categories()[size_t(category)]);
             for (size_t i = page * page_size; i < std::min(list.size(), (page + 1) * page_size); ++i) {
-                const bool unavailable = context.replay || context.spectating || context.noclip || context.physics < 7
-                                         || (!context.anyGun && !ranked_command_weapon(list[i].id));
-                label.format("%zu. %s%s", i % page_size + 1, list[i].label, unavailable ? " [unavailable]" : "");
-                hud.overlay_text(x + 20, top, label.view(), 14, unavailable ? dim : cream);
-                top += 25;
+                auto &item = content.add(unsigned(i % page_size + 1), list[i].label);
+                if (!allowed(list[i].id, context)) item.ink = MenuItem::Ink::off;
             }
-            hud.overlay_text(x + 20, top, page ? "8. Previous page" : "8. Categories", 14, dim);
-            top += 25;
-            if ((page + 1) * page_size < list.size()) hud.overlay_text(x + 20, top, "9. Next page", 14, dim);
+            content.add(8, page ? "Previous page" : "Categories").ink = MenuItem::Ink::quiet;
+            if (page + 1 < pages) {
+                auto &more = content.add(9, "Next page");
+                more.ink = MenuItem::Ink::quiet;
+                more.detail.format("%zu/%zu", page + 2, pages);
+            }
         }
-        hud.overlay_text(x + 20, y + 292, "0. Close", 14, dim);
-        if (!context.anyGun) hud.overlay_text(x + 20, y + 315, "Practice has every gun.", 11, amber);
-        hud.overlay_end(width, height);
+        if (!context.anyGun) content.add_footer("Practice has every gun.");
     }
 
     WeaponMenuResult key(unsigned digit, const WeaponMenuContext &context) {
@@ -241,23 +205,10 @@ public:
         return std::nullopt;
     }
 
-    template <class Hud>
-    void draw(Hud &hud, int width, int height, float percent, bool triggers, bool clips) const {
-        const HudGeometry geometry(width, height, percent);
-        const float x = geometry.width / 2 - 220;
-        const float y = geometry.height / 2 - 105;
-        const std::array<float, 4> cream = {.94f, .91f, .86f, 1};
-        const std::array<float, 4> amber = {1, .71f, .24f, 1};
-        hud.overlay_begin(width, height, percent);
-        hud.overlay_rect(x, y, 440, 210, {.025f, .027f, .04f, .94f});
-        hud.overlay_text(x + 18, y + 16, "Triggers and clips", 20, amber);
-        HudLabel<96> label;
-        label.format("1. Triggers: %s", triggers ? "shown" : "hidden");
-        hud.overlay_text(x + 18, y + 65, label.view(), 14, cream);
-        label.format("2. Player clips: %s", clips ? "shown" : "hidden");
-        hud.overlay_text(x + 18, y + 99, label.view(), 14, cream);
-        hud.overlay_text(x + 18, y + 159, "0. Close", 13, cream);
-        hud.overlay_end(width, height);
+    static void fill(MenuContent &content, bool triggers, bool clips) {
+        content.begin(MenuContent::Kind::triggers, 0, "Triggers and clips");
+        content.add(1, "Triggers", triggers ? "on" : "off");
+        content.add(2, "Player clips", clips ? "on" : "off");
     }
 };
 

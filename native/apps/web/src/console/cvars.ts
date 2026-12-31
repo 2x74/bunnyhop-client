@@ -4,7 +4,8 @@
 // `cl_` / `hud_` / `r_` / `snd_` names in the same spirit for this game's own. Older names stay as aliases.
 // Landfix is recorded in the command stream; the other cvars are client settings. DOM-free.
 
-import { STYLE_DEFS } from "../styles";
+import { isOpenStyle, OPEN_STYLES } from "../styles";
+import { STRAFER_MODES } from "../tas/modes";
 import { ANGLE_SPEED_KEY_RANGE, YAW_SPEED_RANGE } from "../turn-binds";
 import { HOLD_AFTER_RANGE } from "../restart-hold";
 import { M_YAW_RANGE, SENS_RANGE, sensProblem } from "../sens-convert";
@@ -79,7 +80,7 @@ const col = (name: string, help: string, get: (p: Prefs) => string, set: (p: Pre
 const SSJ_FIELDS = ["speed", "diff", "gain", "sync", "strafes", "eff", "height", "time"] as const;
 const LINES = ["off", "perfect", "godlike", "holyshit"] as const;
 const ANNOUNCED = ["pb", "wr", "speed", "highSpeed", "streak", "lj"] as const;
-const BUSES = ["music", "sfx", "ui", "ambience", "map"] as const;
+const BUSES = ["music", "sfx", "ui", "menus", "ambience", "map"] as const;
 /** The trainer, keys overlay, jump stats, JHUD and longjump settings (Settings → HUD, Trainer & stats). */
 const hudDetail: Cvar[] = [
   pick("hud_trainer_style", "Strafe trainer look: classic, detailed, minimal, bar, gauge or arc.", ["classic", "detailed", "minimal", "bar", "gauge", "arc"] as const, (p) => p.hud.strafeTrainer.style, (p, v) => (p.hud.strafeTrainer.style = v)),
@@ -177,7 +178,7 @@ export const FPS_MENU_RANGE: [number, number] = [10, 1000];
 export const CVARS: readonly Cvar[] = [
   // ---- mouse (Source's names)
   num("sensitivity", "Mouse sensitivity. Degrees per count = sensitivity × m_yaw.", SENS_RANGE, (p) => p.sensitivity, (p, v) => (p.sensitivity = v), { check: (p, v) => sensProblem(n(v), p.mYaw) }),
-  ...STYLE_DEFS.map((s) => num(`bh_sens_${s.name.toLowerCase().replace(/[^a-z0-9]/g, "")}`, `Your own sensitivity for ${s.name} (0: the same as sensitivity).`, [0, SENS_RANGE[1]], (p) => p.styleSens[s.id], (p, v) => (p.styleSens[s.id] = v), { check: (p, v) => (n(v) === 0 ? null : sensProblem(n(v), p.mYaw)) })),
+  ...OPEN_STYLES.map((s) => num(`bh_sens_${s.name.toLowerCase().replace(/[^a-z0-9]/g, "")}`, `Your own sensitivity for ${s.name} (0: the same as sensitivity).`, [0, SENS_RANGE[1]], (p) => p.styleSens[s.id], (p, v) => (p.styleSens[s.id] = v), { check: (p, v) => (n(v) === 0 ? null : sensProblem(n(v), p.mYaw)) })),
   num("m_yaw", "Degrees per count at sensitivity 1 (CS:S 0.022).", M_YAW_RANGE, (p) => p.mYaw, (p, v) => (p.mYaw = v), { check: (p, v) => sensProblem(p.sensitivity, n(v)) }),
   num("m_pitch", "The same for looking up and down. Negative inverts mouse Y.", [-M_YAW_RANGE[1], M_YAW_RANGE[1]], (p) => (p.invertY ? -p.mPitch : p.mPitch), (p, v) => ((p.invertY = v < 0), (p.mPitch = Math.abs(v))), {
     check: (_p, v) => (Math.abs(n(v)) < M_YAW_RANGE[0] ? `m_pitch can't be smaller than ${M_YAW_RANGE[0]} (or -${M_YAW_RANGE[0]}).` : null),
@@ -201,6 +202,12 @@ export const CVARS: readonly Cvar[] = [
   pick("cl_autorestart_action", "What auto restart does: restart or sound.", ["restart", "sound"] as const, (p) => p.autoRestart.action, (p, v) => (p.autoRestart.action = v)),
   sw("cl_cp_keepvelocity", "A checkpoint teleport keeps the speed you saved it with.", (p) => p.practice.keepVelocity, (p, v) => (p.practice.keepVelocity = v)),
   sw("hud_practicekeys", "In practice, the save, load and noclip keys under the Practice line.", (p) => p.practice.showKeys, (p, v) => (p.practice.showKeys = v)),
+  // (Listed with the style itself: styles.ts isOpenStyle.)
+  ...(isOpenStyle("tas") ? [
+    pick("tas_strafer_mode", "The strafer in the TAS style: max (follows the view), keys (as Auto-strafe) or off.", STRAFER_MODES, (p) => p.tas.strafer, (p, v) => (p.tas.strafer = v)),
+    sw("tas_ground_start", "In TAS, W on the ground runs up to 290 u/s, the most a run can start with.", (p) => p.tas.ground, (p, v) => (p.tas.ground = v)),
+    sw("tas_edge_jump", "In TAS, walking off an edge jumps on its last tick.", (p) => p.tas.edge, (p, v) => (p.tas.edge = v)),
+  ] : []),
   sw("cl_noslide", "Practice mode only: landing without a jump stops you dead (!noslide).", (p) => p.practice.noSlide, (p, v) => (p.practice.noSlide = v)),
   sw("cl_cp_keep", "Keep your checkpoints on this device and bring them back when you return to the map.", (p) => p.practice.keepCheckpoints, (p, v) => (p.practice.keepCheckpoints = v)),
   // ---- view
@@ -300,7 +307,8 @@ export const CVARS: readonly Cvar[] = [
   num("volume", "Master volume, 0 to 1.", pct, (p) => p.volume, (p, v) => (p.volume = v)),
   num("snd_musicvolume", "Music volume, 0 to 1.", pct, (p) => p.audio.music, (p, v) => (p.audio.music = v)),
   num("snd_sfxvolume", "Game sounds volume, 0 to 1.", pct, (p) => p.audio.sfx, (p, v) => (p.audio.sfx = v), { aliases: ["bh_sfxvolume"] }),
-  num("snd_uivolume", "Menu sounds volume, 0 to 1.", pct, (p) => p.audio.ui, (p, v) => (p.audio.ui = v)),
+  num("snd_menuvolume", "Menu sounds volume, 0 to 1.", pct, (p) => p.audio.menus, (p, v) => (p.audio.menus = v)),
+  num("snd_uivolume", "Chat, vote and level up volume, 0 to 1.", pct, (p) => p.audio.ui, (p, v) => (p.audio.ui = v)),
   num("snd_ambiencevolume", "Ambience volume, 0 to 1.", pct, (p) => p.audio.ambience, (p, v) => (p.audio.ambience = v)),
   num("snd_mapvolume", "The map's own sounds, 0 to 1.", pct, (p) => p.audio.map, (p, v) => (p.audio.map = v)),
   // Voice chat (voice/): Source's names. +voicerecord (bound to X) is the push to talk command.
@@ -311,10 +319,12 @@ export const CVARS: readonly Cvar[] = [
   sw("snd_mute_losefocus", "Silence while the tab is in the background.", (p) => p.audio.muteInBackground, (p, v) => (p.audio.muteInBackground = v)),
   pick("snd_musicmode", "Music: always, menus or off.", ["always", "menus", "off"] as const, (p) => p.audio.musicMode, (p, v) => (p.audio.musicMode = v)),
   sw("snd_shuffle", "Shuffle the music.", (p) => p.audio.shuffle, (p, v) => (p.audio.shuffle = v)),
-  pick("snd_set", "Game sounds: new or old.", ["new", "old"] as const, (p) => p.audio.sounds, (p, v) => (p.audio.sounds = v)),
+  pick("snd_moveset", "Jump and landing sounds: new or old.", ["new", "old"] as const, (p) => p.audio.moves, (p, v) => (p.audio.moves = v)),
+  pick("snd_set", "Menu, start, split, finish and record sounds: new or old.", ["new", "old"] as const, (p) => p.audio.sounds, (p, v) => (p.audio.sounds = v)),
   sw("snd_classic", "The original CS:S footsteps and landings where available.", (p) => p.audio.classic, (p, v) => (p.audio.classic = v)),
   sw("snd_footsteps", "Footsteps.", (p) => p.audio.footsteps, (p, v) => (p.audio.footsteps = v)),
   sw("snd_wind", "Wind that rises with speed.", (p) => p.audio.wind, (p, v) => (p.audio.wind = v)),
+  sw("snd_splits", "A sound as you reach a stage or a checkpoint.", (p) => p.audio.splits, (p, v) => (p.audio.splits = v)),
   sw("snd_speednotes", "A soft note on each 100 u/s you reach in a run, from 400 to 1100.", (p) => p.audio.speedNotes, (p, v) => (p.audio.speedNotes = v)),
   sw("snd_others", "Other players' sounds in servers.", (p) => p.audio.others, (p, v) => (p.audio.others = v)),
   sw("snd_ghosts", "Ghost sounds.", (p) => p.audio.ghosts, (p, v) => (p.audio.ghosts = v)),

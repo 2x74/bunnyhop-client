@@ -37,12 +37,14 @@
 #include "menu_gamepad.hpp"
 #include "hud.hpp"
 #include "hud_frame.hpp"
+#include "finish_card.hpp"
 #include "hud_editor.hpp"
 #include "hud_demo.hpp"
 #include "capabilities.hpp"
 #include "practice_controller.hpp"
 #include "stage_zones.hpp"
 #include "practice_segmented.hpp"
+#include "tas_play.hpp"
 #include "kept_checkpoints.hpp"
 #include "practice_mode.hpp"
 #include "knife_pool.hpp"
@@ -68,6 +70,7 @@
 #include "map_preparation.hpp"
 #include "crash_note.hpp"
 #include "native_log.hpp"
+#include "frame_log.hpp"
 #include "native_log_sdl.hpp"
 #include "ssj.hpp"
 #include "strafe_trainer.hpp"
@@ -448,8 +451,10 @@ int run(const native::Options &opt) {
         input.held = input_timeline.binds().held(held_codes) | bits;
     };
     native::FrameDiagnostics frame_diagnostics;
+    native::FrameLog frame_log(native::log::write, !opt.budget_script.empty());
     native::TurnSettings configured_turns;
     native::RunRecorder recorder;
+    native::TasPlay tas;
     native::MenuHandover menu_handover;
     native::PracticeSegmented practice_segmented;
     native::RunLength run_length(bh_record_ranked_commands());
@@ -462,7 +467,7 @@ int run(const native::Options &opt) {
     native::AskAgain spectate_again;
     native::WatchedHud watched_hud;
     native::AutoRestart auto_restart;
-    native::LaterCard later_card;
+    native::FinishCard finish_card;
     native::RacePicker race_picker;
     native::StartPoints start_points;
     native::KeptCheckpoints kept_checkpoints;
@@ -500,6 +505,7 @@ int run(const native::Options &opt) {
     };
     auto apply_preferences = [&]() {
         prefs = native::Preferences::from_settings(preferences);
+        tas.settings(preferences);
         eye_camera.configure(
                 preferences.at("viewmodelLandSettle").get<bool>(), preferences.at("viewmodelSpeedFov").get<bool>()
         );
@@ -527,6 +533,7 @@ int run(const native::Options &opt) {
         camera_controls.separate_vertical = input.separate_vertical;
         camera_controls.invert_y = input.invert_y;
         hud.preferences(preferences);
+        hud.tas.bindings(input_timeline.binds());
         chat.line_seconds = preferences.at("hudChatSecs").get<double>();
         look_menu.refresh(preferences);
         audio.preferences(preferences);
@@ -666,6 +673,7 @@ int run(const native::Options &opt) {
         restart_guard.cancel();
     };
     auto capture = [&](bool on) {
+        const bool was_captured = captured;
         input_backend.capture(false);
         if (chat.active) {
             chat.close();
@@ -684,11 +692,13 @@ int run(const native::Options &opt) {
             ++frame_diagnostics.relative_mode_failures;
         } else
             captured = on;
+        frame_log.changed.capture |= captured != was_captured;
         native::set_raw_keyboard(captured);
         input_clock.reset();
     };
     // from_focus_loss: the window mode change waits until focus returns.
     auto show_menu = [&](bool on, bool from_focus_loss = false) {
+        frame_log.changed.pause |= menu && menu->visible() != on;
         if (on) hud_editor.close();
         if (on) menu_state.reset();
         if (on) {
@@ -779,6 +789,7 @@ int run(const native::Options &opt) {
     // The signed-in account's display name for replay headers (menu "playerName"), "player" until it says.
     std::string replay_player = "player";
     auto begin_record = [&]() {
+        tas.clock.restart();
         if (turn_admission.local_only) score_notice.clear();
         turn_admission.reset();
         recorder.input.stop();
@@ -938,7 +949,7 @@ int run(const native::Options &opt) {
         }
         BhRunState timing{};
         bh_run_state(core.get(), &timing);
-        practice.segment_status(bh_segment_loads(core.get()));
+        practice.segment_status(bh_segment_loads(core.get()), active_style == "tas");
         const bool flight_allowed = native::InfiniteFlight::allowed(core.get());
         if (bound && action != "toggle" && !practice.key_allowed(action, timing.status == 1, flight_allowed)) {
             if (practice.hinted_run != timing.start_tick) {
@@ -991,11 +1002,15 @@ int run(const native::Options &opt) {
             if (!deleted)
                 toast("No checkpoint yet. Press C to save one.");
             else if (action == "clear")
-                toast(deleted == 1 ? "Checkpoint deleted" : "All " + std::to_string(deleted) + " checkpoints deleted");
+                hud.echo(
+                        deleted == 1 ? "Checkpoint deleted" : "All " + std::to_string(deleted) + " checkpoints deleted"
+                );
             else
-                toast("Checkpoint " + std::to_string(number) + " deleted"
-                      + (practice.checkpoints.empty() ? std::string()
-                                                      : ", " + std::to_string(practice.checkpoints.size()) + " left"));
+                hud.echo(
+                        "Checkpoint " + std::to_string(number) + " deleted"
+                        + (practice.checkpoints.empty() ? std::string()
+                                                        : ", " + std::to_string(practice.checkpoints.size()) + " left")
+                );
             return;
         }
         if (action == "save") {
@@ -1011,11 +1026,11 @@ int run(const native::Options &opt) {
             );
             // A checkpoint saved where no run may submit taints a recording that later follows its path.
             const bool tainted = practice.spawn_used || practice.camera_used || practice.gun_used || practice.slowed
-                                 || turn_admission.local_only;
+                                 || turn_admission.local_only || native::style_speed(active_style) != 1;
             practice.save(core.get(), input, selected_style, active_style, active_track, tainted);
             if (prefs.practice_keep_checkpoints) kept_checkpoints.persist(practice, map_id);
             kept_checkpoints.flush(json_writer);
-            toast("Checkpoint " + std::to_string(practice.number()) + " saved");
+            hud.echo("Checkpoint " + std::to_string(practice.number()) + " saved");
             return;
         }
         if (action == "stage") {
@@ -1074,8 +1089,10 @@ int run(const native::Options &opt) {
                 if (!placed)
                     toast("You're stuck in a wall. Noclip, or teleport to another checkpoint.", 4000);
                 else
-                    toast("Checkpoint " + std::to_string(practice.number()) + " of "
-                          + std::to_string(practice.checkpoints.size()));
+                    hud.echo(
+                            "Checkpoint " + std::to_string(practice.number()) + " of "
+                            + std::to_string(practice.checkpoints.size())
+                    );
             } else {
                 // A Normal teleport keeping the checkpoint's speed follows its path (practice_segmented.hpp).
                 const bool may_follow = native::teleport_may_follow(
@@ -1084,15 +1101,21 @@ int run(const native::Options &opt) {
                         prefs.practice_keep_velocity
                 );
                 const auto restored = practice.restore(core.get(), may_follow);
+                if (cp.style == "tas")
+                    tas.clock.loaded();
+                else
+                    tas.clock.restart();
                 if (restored.followed) {
                     if (const auto notice = practice.activate(core.get(), "teleport")) toast(*notice, 5000);
                 }
                 if (practice.segmented || restored.followed) {
                     recorder.resume_segment(core.get());
                     // A Segmented run is measured from its last load: its finish still reports an FPS.
+                    frame_log.start_run();
                     recorder.diagnostics.start(SDL_GetTicksNS(), input_timeline.queue(), input_timeline.timed());
                     run_event(heartbeat.invalidate());
-                    if (practice.segmented) practice.segment_status(bh_segment_loads(core.get()));
+                    if (practice.segmented)
+                        practice.segment_status(bh_segment_loads(core.get()), active_style == "tas");
                 } else {
                     practice_use("teleport");
                 }
@@ -1108,8 +1131,10 @@ int run(const native::Options &opt) {
                 input.set_angles(
                         restored.view.pitch, restored.view.yaw, load ? native::yaw_set_teleport : native::yaw_set_spawn
                 );
-                toast("Checkpoint " + std::to_string(practice.number()) + " of "
-                      + std::to_string(practice.checkpoints.size()));
+                hud.echo(
+                        "Checkpoint " + std::to_string(practice.number()) + " of "
+                        + std::to_string(practice.checkpoints.size())
+                );
             }
         } else
             throw std::runtime_error("Unknown practice action");
@@ -1217,6 +1242,7 @@ int run(const native::Options &opt) {
                         const std::string &id,
                         const nlohmann::json &detail) {
         copy_starts.reset();
+        frame_log.changed.map_load = true;
         game.prepare_workers(path, content, detail);
         auto next = map_preparation.take(path, content, settings, detail);
         const auto &next_zones = next.zones;
@@ -1297,6 +1323,7 @@ int run(const native::Options &opt) {
         // stays until this map has loaded.
         if (backdrop) backdrop->cancel_loading();
         map_preparation.cancel();
+        frame_log.changed.map_load = true;
         map_download.start(id, cache, lock_cache);
     };
     // The scoreboard and vote are display only: a bad field there is logged and never stops a room event (a throw here
@@ -1634,6 +1661,34 @@ int run(const native::Options &opt) {
                         );
                     return;
                 }
+                if (action.starts_with("tas")) {
+                    if (!core
+                        || !native::tas_playing(
+                                active_style,
+                                viewer.active,
+                                room.spectator_target.has_value(),
+                                free_cameras.freecam.active()
+                        ))
+                        return;
+                    if (action == "tasStrafer") {
+                        preferences["tasStrafer"] = tas.next_mode();
+                        tas.settings(preferences);
+                        menu_state.settings_changed();
+                        json_writer.write(cache / "settings.json", preferences);
+                    } else if (action == "tasWatch") {
+                        if (recorder.ended && recorder.saved && !recorder.path.empty())
+                            request_replay(native::data_location::from_utf8(recorder.path), "play");
+                    } else {
+                        const bool finished = recorder.ended && recorder.saved && !recorder.path.empty();
+                        if ((action == "tasBack" || (action == "tasRewind" && !finished))
+                            && (practice.noclip || !tas.range(core.get())))
+                            toast(action == "tasBack" ? "Can't go back here. Load a checkpoint or restart first."
+                                                      : "Can't rewind here. Load a checkpoint or restart first.",
+                                  2500);
+                        tas.clock.key(action, finished);
+                    }
+                    return;
+                }
                 if (action == "jumpToggle") {
                     if (free_cameras.freecam.active()) {
                         toast("Hold jump is off in freecam.");
@@ -1645,7 +1700,7 @@ int run(const native::Options &opt) {
                         return;
                     }
                     input.jump_toggle = !input.jump_toggle;
-                    toast(input.jump_toggle ? "Hold jump on" : "Hold jump off");
+                    hud.echo(input.jump_toggle ? "Hold jump on" : "Hold jump off");
                     return;
                 }
                 if (action == "chat" || action == "commandChat") {
@@ -1715,7 +1770,7 @@ int run(const native::Options &opt) {
                         toast(native::third_person_line(key, counted), 4000);
                     } else {
                         if (timing.status == 0 && practice.tool == "camera" && !practice.mode) reset();
-                        toast("First person");
+                        hud.echo("First person");
                     }
                     return;
                 }
@@ -1750,8 +1805,10 @@ int run(const native::Options &opt) {
                     menu_state.settings_changed();
                     json_writer.write(cache / "settings.json", preferences);
                     apply_preferences();
-                    toast(std::string(action == "showTriggers" ? "Triggers" : "Player clips")
-                          + (on ? " shown" : " hidden"));
+                    hud.echo(
+                            std::string(action == "showTriggers" ? "Triggers" : "Player clips")
+                            + (on ? " shown" : " hidden")
+                    );
                     return;
                 }
                 if (action == "keysOverlay") {
@@ -1837,7 +1894,7 @@ int run(const native::Options &opt) {
                 if (const auto *guarded = instant ? nullptr : native::guarded_key(action)) {
                     BhRunState timing{};
                     if (core) bh_run_state(core.get(), &timing);
-                    if (core) practice.segment_status(bh_segment_loads(core.get()));
+                    if (core) practice.segment_status(bh_segment_loads(core.get()), active_style == "tas");
                     native::KeyGuardContext context;
                     context.run = {timing.status == 1 ? timing.seconds : 0, practice.active};
                     context.prefs = {prefs.hold_restart, prefs.hold_restart_after_minutes};
@@ -1871,7 +1928,7 @@ int run(const native::Options &opt) {
                         start_tutorial(tutorial_runner.lesson->lesson_id(), tutorial_runner.demo);
                     else {
                         if (action == "restartMain") active_track = 0;
-                        reset();
+                        room.restart_or_return(map_id, viewer.active, reset, request_map);
                     }
                 } else if (action == "restartBonus") {
                     std::set<uint32_t> tracks;
@@ -1880,12 +1937,12 @@ int run(const native::Options &opt) {
                     if (!tracks.empty()) {
                         auto next = tracks.upper_bound(active_track);
                         active_track = next == tracks.end() ? *tracks.begin() : *next;
-                        reset();
+                        room.restart_or_return(map_id, viewer.active, reset, request_map);
                     }
                 } else if (action == "cycleStyle") {
                     selected_style = std::string(native::next_menu_style(selected_style));
                     remember_style();
-                    reset();
+                    room.restart_or_return(map_id, viewer.active, reset, request_map);
                 } else if (action == "slot1" || action == "slot2" || action == "slot3")
                     input.pulse = (input.pulse & ~(3u << 14)) | (uint32_t(action.back() - '0') << 14);
                 else if (action == "lastWeapon")
@@ -1914,12 +1971,15 @@ int run(const native::Options &opt) {
                 if (room_bridge.voice().key(code, down, repeat)) return;
                 // On a finish: Enter goes to the next map, and the item a run unlocked has a key of its own.
                 if (down && !repeat && prefs.hud && !viewer.active && !hud_editor.active())
-                    if (const auto press = hud.result.press(code, double(SDL_GetTicksNS()) / 1e9)) {
-                        if (menu && menu_ready) menu->evaluate_js(native::result_press_script(*press));
+                    if (const auto press = native::FinishCard::press(hud, code, double(SDL_GetTicksNS()) / 1e9)) {
+                        if (menu && menu_ready) menu->evaluate_js(*press);
                         return;
                     }
                 std::string command_bind;
-                if (down && !repeat) {
+                // A menu or a map vote on screen has the digits, before any bind (web main.ts input.ownsKey).
+                const bool menus_key =
+                        numbered_menus.owns(code, down, room.vote_display.shown(), input_timeline.binds());
+                if (down && !repeat && !menus_key) {
                     const auto binds = preferences.find("cmdBinds");
                     if (binds != preferences.end() && binds->is_object()) {
                         const auto found = binds->find(code);
@@ -1952,7 +2012,10 @@ int run(const native::Options &opt) {
                                 open_chat(std::string(action) == "commandChat");
                                 return;
                             }
-                if (const auto pick = numbered_menus.copy_start.key(code, down, repeat); pick.handled) {
+                if (const auto digit = native::menu_key(code, input_timeline.binds()); digit && down && !repeat)
+                    hud.menu.press(unsigned(*digit));
+                const auto menu_code = native::menu_code(code, input_timeline.binds());
+                if (const auto pick = numbered_menus.copy_start.key(menu_code, down, repeat); pick.handled) {
                     if (pick.chosen && menu && menu_ready)
                         menu->evaluate_js(
                                 "window.bunnyhopNativeMenu?.onCopyStartPlayer?.("
@@ -1961,12 +2024,12 @@ int run(const native::Options &opt) {
                     return;
                 }
                 if (numbered_menus.closes_guns(code, down, repeat, input_timeline.binds())) return;
-                if (const auto action = trigger_menu.key(code, down, repeat)) {
+                if (const auto action = trigger_menu.key(menu_code, down, repeat)) {
                     if (!action->empty()) act(std::string(*action));
                     return;
                 }
-                if (gun_menu.open && down && !repeat && code.size() == 6 && code.starts_with("Digit")) {
-                    const auto picked = gun_menu.key(code.back() - '0', weapon_context());
+                if (gun_menu.open && down && !repeat && menu_code.starts_with("Digit")) {
+                    const auto picked = gun_menu.key(menu_code.back() - '0', weapon_context());
                     if (!picked.refusal.empty()) toast(picked.refusal);
                     if (picked.weapon) {
                         kept_weapons.cancel();
@@ -1976,10 +2039,10 @@ int run(const native::Options &opt) {
                     if (picked.handled) return;
                 }
                 if (native::handle_race_key(
-                            code, down, repeat, room_modes, race_picker, menu_script, menu.get(), menu_ready
+                            menu_code, down, repeat, room_modes, race_picker, menu_script, menu.get(), menu_ready
                     ))
                     return;
-                if (const auto pick = free_cameras.picker.key(code, down, repeat); pick.handled) {
+                if (const auto pick = free_cameras.picker.key(menu_code, down, repeat); pick.handled) {
                     if (pick.watch && !room.spectator_target) {
                         // Long run guard (run_guard.hpp): watching someone ends your run, so a long one picks twice.
                         BhRunState timing{};
@@ -1997,16 +2060,20 @@ int run(const native::Options &opt) {
                     return;
                 }
                 const auto vote_digit = native::menu_key(code, input_timeline.binds());
-                if (!practice.menu_open && !room.vote.is_null() && down && !repeat && vote_digit) {
+                if (room.vote_display.shown() && !look_menu.open() && down && !repeat && vote_digit) {
                     const int pick = *vote_digit;
-                    if (pick > 0 && room.vote.contains("options") && size_t(pick) <= room.vote.at("options").size()) {
+                    if (pick == 0) {
+                        room.hide_vote();
+                        return;
+                    }
+                    if (size_t(pick) <= room.vote_display.count) {
                         room.voted(pick - 1);
                         room_control({{"action", "vote"}, {"option", pick - 1}});
                         return;
                     }
                 }
-                if (practice.menu_open && down && !repeat && code.size() == 6 && code.starts_with("Digit")) {
-                    const int pick = code.back() - '0';
+                if (practice.menu_open && down && !repeat && menu_code.starts_with("Digit")) {
+                    const int pick = menu_code.back() - '0';
                     if (pick == 0) {
                         practice.menu_open = false;
                         return;
@@ -2023,7 +2090,7 @@ int run(const native::Options &opt) {
                         return;
                     }
                 }
-                if (const auto look = look_menu.key(code, down, repeat, preferences); look.handled) {
+                if (const auto look = look_menu.key(menu_code, down, repeat, preferences); look.handled) {
                     if (look.patch) {
                         preferences = native::patch_settings(preferences, *look.patch);
                         json_writer.write(cache / "settings.json", preferences);
@@ -2031,14 +2098,17 @@ int run(const native::Options &opt) {
                     }
                     return;
                 }
-                if (numbered_menus.owns(code, down, room.vote_display.count != 0, input_timeline.binds())) return;
+                if (numbered_menus.owns(code, down, room.vote_display.shown(), input_timeline.binds())) return;
                 if (room.spectator_target && down && !repeat
                     && free_cameras.spectator.changes_camera(code, input_timeline.binds())) {
                     free_cameras.spectator.cycle(free_look_input);
                     return;
                 }
                 if (!wheel) input.null_presses.edge(code, input_timeline.binds().of(code), down);
-                input_timeline.key(held_codes, code, down, wheel, stamp, SDL_GetTicksNS());
+                const auto received = SDL_GetTicksNS();
+                input_timeline.key(held_codes, code, down, wheel, stamp, received);
+                if (input_timeline.stamps().source(native::EventStamps::kKeys).trusted)
+                    frame_log.event(stamp, received);
                 input.held = 0;
                 uint32_t wheel_bits = 0, pressed_bits = 0;
                 const auto bindings = input_timeline.binds().snapshot();
@@ -2061,8 +2131,18 @@ int run(const native::Options &opt) {
                         else if (held)
                             input.held |= bit;
                         if (matching && down && !repeat && !wheel) pressed_bits |= bit;
-                    } else if (matching && down && !repeat)
+                    } else if (matching && down && !repeat) {
+                        if (native::tas_default_pause(binding.action, code)
+                            && native::tas_playing(
+                                    active_style,
+                                    viewer.active,
+                                    room.spectator_target.has_value(),
+                                    free_cameras.freecam.active()
+                            )
+                            && input_timeline.binds().is_bound("tasPause", code))
+                            continue;
                         act(binding.action, wheel);
+                    }
                 }
                 if (wheel_bits) input_timeline.pulse(input, wheel_bits, stamp, SDL_GetTicksNS());
                 // Key sounds play from the press itself, not the next tick, and only while you're the one moving.
@@ -2191,7 +2271,13 @@ int run(const native::Options &opt) {
     video_smoke.begin();
     while (running) {
         const auto frame_started = Clock::now();
-        frame_diagnostics.start_frame(SDL_GetTicksNS(), prefs.mouse_diagnostics);
+        const auto frame_ns = SDL_GetTicksNS();
+        frame_log.close_frame(frame_diagnostics, frame_ns, recorder.diagnostics.running());
+        frame_diagnostics.start_frame(frame_ns, prefs.mouse_diagnostics);
+        frame_log.changed.map_load = map_preparing || download.valid();
+        const auto presentation = low_latency.technique();
+        const bool vsync = prefs.vsync;
+        const auto latency_mode = native::low_latency_mode(prefs.low_latency_mode);
         recorder.diagnostics.frame(SDL_GetTicksNS(), input_timeline.queue());
         if (const auto failure = json_writer.take_error()) {
             std::cerr << "Could not save " << *failure << '\n';
@@ -2211,8 +2297,10 @@ int run(const native::Options &opt) {
         if (const auto failure = low_latency.take_failure()) toast("Low latency mode is off: " + *failure, 6000);
         play_priority.update(core && captured && focused && (!menu || !menu->visible()));
         // Reflex sleeps here, before input is read, and marks the input sample; InputTimeline reads it as before.
+        frame_diagnostics.mark(native::FrameDiagnostics::kOther, SDL_GetTicksNS());
         low_latency.frame_start();
         const uint64_t mouse_pump_start = SDL_GetTicksNS();
+        frame_diagnostics.mark(native::FrameDiagnostics::kGpuWait, mouse_pump_start);
         if (input_backend.begin(
                     prefs.input_backend,
                     captured && focused && !chat.active && !menu_cursor.held() && !viewer.active
@@ -2268,6 +2356,7 @@ int run(const native::Options &opt) {
                     }
                     break;
                 case SDL_EVENT_WINDOW_FOCUS_LOST:
+                    frame_log.changed.focus = true;
                     ++frame_diagnostics.focus_losses;
                     if (!menu || !menu->visible()) window_controller.focus_lost(preferences);
                     focused = false;
@@ -2275,6 +2364,7 @@ int run(const native::Options &opt) {
                     show_menu(true, true);
                     break;
                 case SDL_EVENT_WINDOW_FOCUS_GAINED:
+                    frame_log.changed.focus = true;
                     focused = true;
                     window_modes.resumed(preferences);
                     // Keyboard focus back to the open menu.
@@ -2293,11 +2383,13 @@ int run(const native::Options &opt) {
                 case SDL_EVENT_DISPLAY_CURRENT_MODE_CHANGED:
                 case SDL_EVENT_DISPLAY_ADDED:
                 case SDL_EVENT_DISPLAY_REMOVED:
+                    frame_log.changed.presentation = true;
                     window_modes.display_changed();
                     display_catalog.refresh(window.get());
                     break;
                 case SDL_EVENT_WINDOW_ENTER_FULLSCREEN:
                 case SDL_EVENT_WINDOW_LEAVE_FULLSCREEN:
+                    frame_log.changed.presentation = true;
                     display_catalog.refresh(window.get());
                     break;
                 case SDL_EVENT_KEY_DOWN:
@@ -2369,7 +2461,10 @@ int run(const native::Options &opt) {
                                         // The run clock first: typed commands that end or taint a long run ask first.
                                         BhRunState timing{};
                                         if (core) bh_run_state(core.get(), &timing);
-                                        if (core) practice.segment_status(bh_segment_loads(core.get()));
+                                        if (core)
+                                            practice.segment_status(
+                                                    bh_segment_loads(core.get()), active_style == "tas"
+                                            );
                                         menu->evaluate_js(
                                                 native::run_clock_script(
                                                         timing, practice, native::InfiniteFlight::allowed(core.get())
@@ -2485,6 +2580,7 @@ int run(const native::Options &opt) {
                     if (captured && focused && !pointer_out && !viewer.active && !room.spectator_target
                         && !input_timeline.diverted()) {
                         recorder.diagnostics.motion(motion_stamp, received, event.motion.xrel, event.motion.yrel);
+                        if (trusted_stamp) frame_log.event(motion_stamp, received);
                     }
                     if (mouse_diagnostics.active && captured && focused && !pointer_out) {
                         mouse_diagnostics.motion(motion_stamp, received);
@@ -2834,10 +2930,14 @@ int run(const native::Options &opt) {
                         );
                     } else if (type == "roomScoreboard" || type == "scoreboard")
                         room.display_contract(message);
+                    else if (type == "avatarPicture")
+                        hud.receive_avatar(message);
                     else if (type == "mapTier")
                         room.map_tier(message.at("map").get<std::string>(), message.value("tier", 0));
                     else if (type == "hudData")
                         hud.receive_data(message, heartbeat.generation, map_id, active_style, active_track);
+                    else if (type == "recordBand")
+                        hud.receive_record(message);
                     else if (type == "hudToast")
                         hud.receive_toast(message, double(SDL_GetTicksNS()) / 1e9);
                     else if (type == "chatSuggestions") {
@@ -2882,11 +2982,16 @@ int run(const native::Options &opt) {
                                     !room.id.empty(),
                                     map_id == native::TutorialRunner::map_id,
                                     !gauntlet_id.empty(),
-                                    active_style == "segmented"
+                                    active_style == "segmented",
+                                    native::style_speed(active_style)
                             };
                             const auto value = message.find("value");
-                            const auto reply = value != message.end() && value->is_number()
-                                                       ? practice.timescale.set(value->get<double>(), context)
+                            const auto scale = value != message.end() && value->is_number()
+                                                       ? std::optional(value->get<double>())
+                                                       : std::nullopt;
+                            const auto reply = active_style == "tas" && !viewer.active && !room.spectator_target
+                                                       ? tas.clock.timescale(scale)
+                                               : scale ? practice.timescale.set(*scale, context)
                                                        : practice.timescale.status(context);
                             chat.push(reply, "", "local", epoch_ms() / 1000.);
                             menu_state.reset();
@@ -2935,8 +3040,10 @@ int run(const native::Options &opt) {
                             menu_state.settings_changed();
                             json_writer.write(cache / "settings.json", preferences);
                             apply_preferences();
-                            toast(std::string(action == "showTriggers" ? "Triggers" : "Player clips")
-                                  + (on ? " shown" : " hidden"));
+                            hud.echo(
+                                    std::string(action == "showTriggers" ? "Triggers" : "Player clips")
+                                    + (on ? " shown" : " hidden")
+                            );
                         } else if (action == "openRoom") {
                             show_menu(true);
                             menu->evaluate_js("window.bunnyhopNativeMenu?.open?.('room')");
@@ -2950,7 +3057,7 @@ int run(const native::Options &opt) {
                                 if (!gauntlet_id.empty() && track)
                                     throw std::runtime_error("Gauntlets use the main track");
                                 active_track = track;
-                                reset();
+                                room.restart_or_return(map_id, viewer.active, reset, request_map);
                             } else if (action == "weapon") {
                                 const auto weapon = message.value("weapon", std::string());
                                 if (weapon == "menu" || weapon == "guns") {
@@ -3007,6 +3114,8 @@ int run(const native::Options &opt) {
                         try {
                             if (!core || !viewer.active || download.valid())
                                 throw std::runtime_error("Open a replay before continuing as practice.");
+                            if (!room.map_after_replay(map_id, viewer.active).empty())
+                                throw std::runtime_error("That replay is for another map than the room's.");
                             const auto tick = message.contains("tick")
                                                       ? std::optional<uint32_t>(message.at("tick").get<uint32_t>())
                                                       : std::nullopt;
@@ -3106,8 +3215,8 @@ int run(const native::Options &opt) {
                         const auto line = message.find("line");
                         daily_line = line != message.end() && line->is_string() ? line->get<std::string>() : "";
                     } else if (type == "restart" && core && !download.valid()) {
-                        reset();
-                        show_menu(false);
+                        // Back to the room's map, the menu stays up while it loads, as for any map.
+                        if (!room.restart_or_return(map_id, viewer.active, reset, request_map)) show_menu(false);
                     } else if (type == "restart") {
                         std::cerr << "Restart ignored: " << (core ? "a map is loading" : "no map is up") << '\n';
                     } else if (type == "consoleAction") {
@@ -3157,7 +3266,7 @@ int run(const native::Options &opt) {
                         // playDailyRoom).
                         if (message.value("remember", true)) remember_style();
                         active_track = 0;
-                        reset();
+                        room.restart_or_return(map_id, viewer.active, reset, request_map);
                     } else if (type == "settings") {
                         save_window();
                         auto changed = native::patch_settings(preferences, message.at("patch"));
@@ -3407,14 +3516,8 @@ int run(const native::Options &opt) {
                             viewer.hud = message.value("value", !viewer.hud);
                         else if (action == "viewer")
                             viewer.viewer_ui(message);
-                        else if (action == "stop") {
-                            // A replay of another map watched from a room goes back to the room's map; the room stayed.
-                            const auto room_map = room.map_after_replay(map_id);
-                            if (room_map.empty())
-                                reset();
-                            else
-                                request_map(room_map);
-                        }
+                        else if (action == "stop")
+                            room.restart_or_return(map_id, viewer.active, reset, request_map);
                     } else if (type == "sensitivity") {
                         preferences = native::patch_settings(preferences, {{"sensitivity", message.at("value")}});
                         menu_state.settings_changed();
@@ -3587,11 +3690,8 @@ int run(const native::Options &opt) {
                             || message.value("track", ~0u) != active_track)
                             continue;
                         hud.extras.leaderboard(message.value("place", 0u), message.value("topPercent", 0.));
-                    } else if (type == "runEarned" || type == "runStanding" || type == "runNext" || type == "runWorn") {
-                        const double seconds = double(SDL_GetTicksNS()) / 1e9;
-                        hud.result.earned_message(type, message, seconds, prefs.hud && !viewer.active);
-                    } else if (type == "runLater") {
-                        later_card.set(message);
+                    } else if (native::FinishCard::owns(type)) {
+                        finish_card.receive(hud, type, message, double(SDL_GetTicksNS()) / 1e9);
                     } else if (type == "runService") {
                         updater.service_status(
                                 message.value("generation", uint64_t(-1)), message.value("status", std::string())
@@ -3806,7 +3906,7 @@ int run(const native::Options &opt) {
         else if (leave_result == native::LeaveHold::Result::tap)
             toast("Hold Main menu key to leave");
         const auto spectator = core && room.map == map_id ? room.spectator_target : std::optional<unsigned>();
-        room_bridge.publish_practice(practice.active || practice.noclip);
+        room_bridge.publish_practice(practice.active || practice.noclip, practice.timescale.value());
         room_bridge.update_presence(
                 now, map_id, active_style, viewer.active, captured, menu && menu->visible(), tutorial_practice()
         );
@@ -3886,21 +3986,71 @@ int run(const native::Options &opt) {
                 !room.id.empty(),
                 map_id == native::TutorialRunner::map_id,
                 !gauntlet_id.empty(),
-                active_style == "segmented"
+                active_style == "segmented",
+                native::style_speed(active_style)
         };
-        const double timescale = practice.timescale.frame(timescale_context);
-        input_scheduler.frame(
-                mouse_pump_start, simulation_active, tick_ns, viewer.active ? viewer.speed : timescale, opt.frames != 0
-        );
+        double timescale = practice.timescale.frame(timescale_context);
+        const bool tooling =
+                native::tas_playing(active_style, viewer.active, spectator.has_value(), free_cameras.freecam.active());
+        const bool tas_active = tooling && simulation_active && !opt.frames;
+        if (tas_active) {
+            tas.advance(
+                    core.get(),
+                    input_scheduler,
+                    mouse_pump_start,
+                    tick_ns,
+                    input_timeline.binds(),
+                    held_codes,
+                    practice.noclip
+            );
+            timescale = tas.frame.rate;
+            if (tas.frame.watch) {
+                act("tasWatch");
+                continue;
+            }
+            if (tas.seek(core.get(), input, prev, curr)) {
+                stair_camera.reset();
+                if (recorder.ended) {
+                    BhRunState restored{};
+                    if (bh_run_state(core.get(), &restored) && restored.status != 2) {
+                        recorder.next_attempt();
+                        run_event(heartbeat.invalidate());
+                        heartbeat.restart();
+                        hud.result.reset();
+                    }
+                }
+            }
+            if (tas.frame.released) {
+                input_timeline.restart(input, held_codes);
+                reset_feedback(false, false, true);
+                audio.reset();
+                if (renderer) renderer->reset_presentation();
+            }
+        } else {
+            if (active_style == "tas") tas.clock.idle();
+            input_scheduler.frame(
+                    mouse_pump_start,
+                    simulation_active,
+                    tick_ns,
+                    viewer.active ? viewer.speed : timescale,
+                    opt.frames != 0
+            );
+        }
         frame_diagnostics.mark(native::FrameDiagnostics::kOther, SDL_GetTicksNS());
         uint64_t &sim_ns = input_scheduler.sim_ns;
-        input_timeline.begin_frame(input, simulation_active, now_ns);
+        const bool held_frame = tas_active && tas.frame.rate <= 0;
+        input_timeline.begin_frame(input, simulation_active && (!held_frame || tas.frame.single), now_ns);
         while (input_scheduler.due(tick_ns)) {
             const double counts_before = input.yaw_counts;
             input_scheduler.place_tick(tick_ns);
-            if (!viewer.active && timescale != 1) practice.slowed = true;
+            if (!viewer.active && !tas_active && timescale != timescale_context.speed) practice.slowed = true;
             if (!viewer.active && third_person) practice.camera_used = true;
-            input_timeline.take_tick(input, sim_ns, input_scheduler.real_tick_ns(tick_ns), opt.frames != 0);
+            input_timeline.take_tick(
+                    input,
+                    sim_ns,
+                    input_scheduler.real_tick_ns(tick_ns),
+                    opt.frames != 0 || (tas_active && tas.frame.single)
+            );
             const double mouse_counts = input.yaw_counts - counts_before;
             // A track-style switch restarts facing where this tick's mouse motion turned the view, and drops the
             // tick's command (website session.ts command).
@@ -4003,9 +4153,10 @@ int run(const native::Options &opt) {
                 } else {
                     const auto look = input.look_sample();
                     live_yaw = cmd.yaw;
-                    require(bh_step_look_v2(core.get(), &cmd, look ? &*look : nullptr, &curr),
-                            core.get(),
-                            "Stepping simulation");
+                    const auto *sample = look ? &*look : nullptr;
+                    const int stepped = tooling ? bh_tas_step(core.get(), &cmd, sample, &tas.options, &curr)
+                                                : bh_step_look_v2(core.get(), &cmd, sample, &curr);
+                    require(stepped, core.get(), "Stepping simulation");
                     require(bh_last_command(core.get(), &cmd), core.get(), "Reading filtered command");
                     input.events(curr);
                     if (const auto notice = practice.infinite_flight.observe(core.get(), curr))
@@ -4076,9 +4227,18 @@ int run(const native::Options &opt) {
                 toast("Run stopped: respawn. Return to start.", 3500);
             BhWeaponReport weapon{};
             bh_weapon_report(core.get(), &weapon);
-            if (!viewer.active) {
+            if (!viewer.active && (!tas_active || timescale == 1)) {
                 room_bridge.publish_tick(
-                        menu.get(), menu_ready, map_id, spectator.has_value(), curr, cmd, timing, weapon, active_style
+                        menu.get(),
+                        menu_ready,
+                        map_id,
+                        spectator.has_value(),
+                        curr,
+                        cmd,
+                        timing,
+                        weapon,
+                        active_style,
+                        timescale
                 );
             }
             BhAttackReport attack{};
@@ -4096,6 +4256,7 @@ int run(const native::Options &opt) {
                 if ((timing.update_flags & 1) && !recorder.path.empty()) {
                     const uint64_t started = SDL_GetTicksNS();
                     run_history.start(double(started) / run_second_ns);
+                    frame_log.start_run();
                     recorder.diagnostics.start(started, input_timeline.queue(), input_timeline.timed());
                 }
             }
@@ -4203,7 +4364,8 @@ int run(const native::Options &opt) {
                         practice.noclip || flight_tick,
                         feed_settings,
                         step_dt,
-                        feed_reports
+                        feed_reports,
+                        native::items_of(core.get())
                 );
             }
             if (const auto pitch =
@@ -4265,6 +4427,22 @@ int run(const native::Options &opt) {
                 break;
             }
         }
+        if (tas_active && tas.frame.samples && !room.id.empty()) {
+            const auto camera = input_timeline.preview(input);
+            const BhCmd view{0, 0, float(camera.yaw()), float(camera.pitch), 0};
+            room_bridge.tas_samples(
+                    menu.get(),
+                    menu_ready,
+                    map_id,
+                    core.get(),
+                    curr,
+                    view,
+                    tas.frame.samples,
+                    tas.frame.rate,
+                    tas.frame.ahead,
+                    step_dt
+            );
+        }
         room_bridge.send_poses(menu.get(), menu_ready, map_id);
         if (voice_load)
             voice_load->frame(epoch_ms(), audio.output_volume());
@@ -4283,7 +4461,7 @@ int run(const native::Options &opt) {
         if (core) {
             if (viewer.active || !zones.empty())
                 require(bh_run_state(core.get(), &run_state), core.get(), "Reading native timer");
-            practice.segment_status(bh_segment_loads(core.get()));
+            practice.segment_status(bh_segment_loads(core.get()), active_style == "tas");
             if (!viewer.active && !practice.active) {
                 const auto length = run_length.observe(run_state);
                 if (length.passed_ranked) toast(native::past_ranked_length_notice, native::run_length_notice_ms);
@@ -4319,8 +4497,8 @@ int run(const native::Options &opt) {
                     }
                 }
             }
-            if (!practice.active && !viewer.active && active_style != "segmented" && run_state.status == 1
-                && run_state.recording && !run_length.too_long(run_state)) {
+            if (!practice.active && !viewer.active && active_style != "segmented" && active_style != "tas"
+                && run_state.status == 1 && run_state.recording && !run_length.too_long(run_state)) {
                 const bool started_run = heartbeat.start != run_state.start_tick;
                 if (started_run) {
                     run_event(heartbeat.invalidate(native::RunHeartbeat::Reset::generation));
@@ -4338,12 +4516,20 @@ int run(const native::Options &opt) {
             if (just_finished) {
                 // A run started over in another track's start zone is compared with that track's best.
                 if (run_state.track != active_track) hud.context(replay_list, map_id, active_style, run_state.track);
-                hud.result.finish(
-                        heartbeat.generation,
-                        run_state.seconds,
-                        double(SDL_GetTicksNS()) / 1e9,
-                        hud.extras.personal_best,
-                        practice.counts() && !turn_admission.local_only && !run_too_short
+                const bool record_known = world_record_generation == heartbeat.generation;
+                finish_card.finish(
+                        hud,
+                        audio,
+                        {.attempt = heartbeat.generation,
+                         .run = run_state,
+                         .map = map_id,
+                         .style = active_style,
+                         .counts = practice.counts() && !turn_admission.local_only && !run_too_short,
+                         .world_record = record_known && !native::fun_style(active_style) ? known_world_record
+                                                                                          : std::nullopt,
+                         .on_map = run_history.total(activity, map_id),
+                         .reduced_motion = menu_reduced_motion,
+                         .now = double(SDL_GetTicksNS()) / 1e9}
                 );
                 if (run_too_short && practice.counts()) hud.result.too_short(native::too_short_line);
                 const bool best_here =
@@ -4461,14 +4647,17 @@ int run(const native::Options &opt) {
                         std::cout << "Native finish " << run_state.seconds << " seconds; replay " << recorder.path
                                   << '\n';
                     } catch (const std::exception &e) {
-                        hud.result.failed("Not submitted: this run's replay couldn't be made.");
+                        hud.result.failed(
+                                "Not submitted: this run's replay couldn't be made.", double(SDL_GetTicksNS()) / 1e9
+                        );
                         error = std::string("Replay was not submitted: ") + e.what();
                         std::cerr << error << '\n';
                     }
                 }
             }
             if (just_finished) recorder.carry_on(core.get());
-            if (hud.auto_restart_due(
+            if (active_style != "tas"
+                && hud.auto_restart_due(
                         auto_restart,
                         heartbeat.generation,
                         run_state,
@@ -4485,25 +4674,19 @@ int run(const native::Options &opt) {
                     act("restart", false, true);
             }
         }
-        // The result stays up until the next attempt; what the run earned lands on it one after another.
-        {
-            const double seconds = double(SDL_GetTicksNS()) / 1e9;
-            const bool menu_shown = menu && menu->visible();
-            const auto play_cue = [&](std::string_view id, float gain, float rate) {
-                audio.play(std::string(id), gain, rate);
-            };
-            if (hud.result.visible(seconds) && (!core || run_state.status != 2 || room.spectator_target))
-                hud.result.reset();
-            hud.result.earned.tick(seconds, menu_shown, menu_reduced_motion, play_cue);
-            if (const auto left = hud.result.earned.take_left(); left && menu && menu_ready)
-                menu->evaluate_js(native::earned_left_script(*left));
-            const bool run_going = core && run_state.status == 1;
-            if (later_card.take(seconds, core && !run_going && !menu_shown && !viewer.active && prefs.hud)) {
-                hud.toasts.push(later_card.text.view(), seconds, 5, native::ToastTone::unlock, later_card.title.view());
-                play_cue(later_card.cue.id.view(), later_card.cue.gain, later_card.cue.rate);
-                if (menu && menu_ready) menu->evaluate_js("window.bunnyhopNativeMenu?.onLaterTold?.()");
-            }
-        }
+        audio.card_plays_finish = !viewer.active;
+        const native::FinishCard::Turn card_turn{
+                .now = double(SDL_GetTicksNS()) / 1e9,
+                // The result stays up until the next attempt.
+                .finished = core && run_state.status == 2 && !room.spectator_target,
+                .running = core && native::hud_clock_going(run_state),
+                .covered = (menu && menu->visible()) || viewer.active || hud_editor.active() || !prefs.hud
+        };
+        finish_card.frame(hud, audio, card_turn, [&](const std::string &script) {
+            if (menu && menu_ready) menu->evaluate_js(script);
+        });
+        // Finish processing, including replay encoding, happens before the draw.
+        frame_diagnostics.mark(native::FrameDiagnostics::kOther, SDL_GetTicksNS());
         int width = 0, height = 0;
         SDL_GetWindowSizeInPixels(window.get(), &width, &height);
         const bool window_on_screen = native::window_on_screen(window.get(), focused);
@@ -4525,7 +4708,9 @@ int run(const native::Options &opt) {
                 );
         low_latency.render_start(width, height);
         if (renderer && !video.preparing()) {
-            const float blend = (opt.frames || !simulation_active) ? 1.0f : float(input_scheduler.seconds() / step_dt);
+            const float blend = held_frame                           ? float(tas.frame.blend)
+                                : (opt.frames || !simulation_active) ? 1.0f
+                                                                     : float(input_scheduler.seconds() / step_dt);
             float eye[3];
             for (int i = 0; i < 3; ++i)
                 eye[i] = prev.position[i] + (curr.position[i] - prev.position[i]) * blend;
@@ -4594,6 +4779,12 @@ int run(const native::Options &opt) {
                     state.player.view_offset_z = target->frame.view_offset_z;
                     state.player.grounded = !!(target->frame.flags & 2);
                     state.player.crouched = !!(target->frame.flags & 1);
+                    native::spectate_input::to_game_speed(
+                            state.player.velocity,
+                            watched_hud.speed(),
+                            room.game_speed(*spectator),
+                            room.in_tas(*spectator)
+                    );
                     // The speed graph draws the watched player's speed, a bar per tick of theirs, as on the website.
                     hud.tick(state.player);
                     BhRunState watched_run{};
@@ -4687,6 +4878,10 @@ int run(const native::Options &opt) {
             } else
                 eye_camera.skip_frame();
             if (spectator) room.spectator_run(display_run, display_style, *spectator, steady_seconds, epoch_ms());
+            hud.tas.active = tooling;
+            if (tooling) hud.tas.update(tas.clock.state(), tas.clock.speed(), tas.options.mode);
+            hud.extras.watched.on = spectator.has_value();
+            hud.extras.watched.practice = spectator && room.watched_line(*spectator, hud.extras.watched.line);
             if (!prefs.show_players) actors.clear();
             // The selected route also decides which actor route-only hides on this first frame.
             renderer->route_context(active_track, active_style, !viewer.active && !spectator && !tutorial_runner.demo);
@@ -4753,12 +4948,15 @@ int run(const native::Options &opt) {
             renderer->use_runner_view(viewer.active ? viewer.runner_view : std::nullopt);
             const float view_fov = viewer.active && viewer.runner_view ? float(viewer.runner_view->fov) : prefs.fov;
             const float own_fov = prefs.fov + float(eye_camera.fov());
-            renderer->set_camera_fov(local_scope ? scope.fov(own_fov) : view_fov);
+            const float still_fov = local_scope ? scope.fov(own_fov) : view_fov;
+            renderer->set_camera_fov(
+                    native::FinishCard::pushed_fov(hud.result, still_fov, double(SDL_GetTicksNS()) / 1e9)
+            );
             if (local_scope && scope.scoped()) renderer->set_viewmodel_visible(false);
             const bool world_record_finish =
                     !viewer.active && !spectator && !practice.active && !turn_admission.local_only
                     && display_run.recording_valid && world_record_generation == heartbeat.generation
-                    && known_world_record
+                    && known_world_record && !native::fun_style(display_style)
                     && native::score_ms(display_run.seconds) < native::score_ms(*known_world_record);
             renderer->set_zone_state(display_run.track, display_run, world_record_finish);
             renderer->set_flashlight(flashlight);
@@ -5021,7 +5219,8 @@ int run(const native::Options &opt) {
                         if (!still->error.empty()) throw std::runtime_error(still->error);
                         // A still that finished after the menu closed or moved to another map is stale.
                         if (menu->visible() && backdrop_source == "png" && still->tag == backdrop_shown) {
-                            backdrop_png = std::move(still->png);
+                            // The menu takes the data URI. Only the screenshot test needs the separate PNG.
+                            if (!opt.menu_smoke.empty()) backdrop_png = std::move(still->png);
                             backdrop_call = call(still->data_uri, still->tag);
                             backdrop_log = true;
                         }
@@ -5109,7 +5308,8 @@ int run(const native::Options &opt) {
             activity_time = now;
         }
         if (menu && menu_ready && (menu->visible() || !room.id.empty())
-            && (now - ui_time >= std::chrono::milliseconds(200) || !backdrop_call.empty()
+            && (now - ui_time >= std::chrono::milliseconds(200) || menu_state.needs_full(menu->visible())
+                || !backdrop_call.empty()
                 || (!opt.menu_smoke.empty() && (renderer || opt.menu_home_smoke) && !download.valid()
                     && !smoke_requested))) {
             const bool visible = menu->visible();
@@ -5379,8 +5579,12 @@ int run(const native::Options &opt) {
                 SDL_DelayNS,
                 SDL_DelayPrecise
         );
+        frame_log.changed.presentation |= presentation != low_latency.technique() || vsync != prefs.vsync
+                                          || latency_mode != native::low_latency_mode(prefs.low_latency_mode);
         frame_diagnostics.mark(native::FrameDiagnostics::kSleep, SDL_GetTicksNS());
     }
+    frame_log.close_frame(frame_diagnostics, SDL_GetTicksNS(), recorder.diagnostics.running());
+    frame_log.finish();
     if (renderer) paint_store.flush(renderer->paint_marks(), json_writer);
     save_window();
     if (!opt.frames && opt.runtime_smoke.empty()) {

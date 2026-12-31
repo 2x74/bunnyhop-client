@@ -5,6 +5,7 @@
 #include <cmath>
 #include <cstdint>
 #include <optional>
+#include <nlohmann/json.hpp>
 #include <span>
 #include <string_view>
 #include <vector>
@@ -56,6 +57,24 @@ inline float trail_hash(int64_t n, uint32_t salt) {
     return float(double(x) / 4294967296.);
 }
 
+// The colour can add Diamond Dust to any shape. These parameters come from Trail.specks.
+struct TrailDust {
+    float base, farDistance, spacing, cross;
+    std::array<float, 8> sizes;
+    std::array<float, 6> spread, mark;
+    std::array<float, 3> alpha;
+
+    explicit TrailDust(const nlohmann::json &data)
+        : base(data.at("base"))
+        , farDistance(data.at("far"))
+        , spacing(data.at("spacing"))
+        , cross(data.at("cross"))
+        , sizes(data.at("sizes").get<std::array<float, 8>>())
+        , spread(data.at("spread").get<std::array<float, 6>>())
+        , mark(data.at("mark").get<std::array<float, 6>>())
+        , alpha(data.at("alpha").get<std::array<float, 3>>()) {}
+};
+
 class TrailShapes {
 public:
     struct Colors {
@@ -73,9 +92,10 @@ public:
           float opacity,
           float width,
           int64_t phase,
-          Emit &&emit) {
+          Emit &&emit,
+          const TrailDust *dust = nullptr) {
         if (points.size() < 2) return;
-        frame(shape, points, eye, colors, opacity);
+        frame(shape, points, eye, colors, dust ? opacity * dust->base : opacity);
         switch (shape) {
             case TrailShape::ribbon:
                 strip(points, width, 0, ribbon_width, ribbon_alpha, std::nullopt, emit);
@@ -101,6 +121,7 @@ public:
                 clovers(points, width, phase, emit);
                 break;
         }
+        if (dust) specks(points, eye, width, phase, *dust, emit);
     }
 
 private:
@@ -242,6 +263,52 @@ private:
                     quad.corners[size_t(fan[size_t(corner)])][k] = centre[k] + length_axis[k] * u + width_axis[k] * v;
             }
             emit(quad);
+        }
+    }
+
+    // Sample numbers stay fixed as the tail advances. The same speck brightens when the
+    // viewer moves into its reflection. Website camera coordinates are (x, z, -y).
+    template <class Emit>
+    void specks(
+            std::span<const Vec3> points, const float eye[3], float width, int64_t phase, const TrailDust &dust,
+            Emit &emit
+    ) const {
+        constexpr std::array<float, 8> kite = {-.5f, 0, 0, -1, 0, 1, .5f, 0};
+        const auto &[chance, small, flare, grain, sizeJitter, shine, start, gain] = dust.sizes;
+        const auto &[side, drift, center, height, scatter, sink] = dust.spread;
+        const auto &[tilt, turn, thin, thick, white, bright] = dust.mark;
+        const auto &[opacity, glow, fade] = dust.alpha;
+        const auto count = points.size();
+        for (size_t i = count - 2; i-- > 0;) {
+            if (frames_[i].alpha < .01f) continue;
+            const float f = frames_[i].age, age = 1 - f;
+            const float grow = std::min(1.f, float(count - 2 - i) / 2);
+            const Vec3 v{eye[0] - points[i][0], eye[2] - points[i][2], points[i][1] - eye[1]};
+            const float distance = std::max(1e-6f, std::hypot(v[0], v[1], v[2]));
+            const int cap = distance > dust.farDistance ? 1 : 4;
+            const int marks = marks_on(points, i, phase + int64_t(i), width * dust.spacing, cap);
+            for (int s = 0; s < marks; ++s) {
+                const int64_t j = (phase + int64_t(i)) * 4 + s;
+                const float a = trail_hash(j, 31), b = trail_hash(j, 32), c = trail_hash(j, 33), h = trail_hash(j, 34);
+                const float lie = (v[0] * (a - .5f) + v[1] * (b - .5f) + v[2] * (c - .5f)) / distance;
+                const float lit = std::pow(.5f + .5f * std::cos(lie * 26 + h * 6.283f + age * 3), 5.f);
+                const bool star = h > chance;
+                const float size = width * (star ? small + flare * lit : grain + sizeJitter * c + shine * lit)
+                                   * grow * (start + gain * f);
+                Mark m{(float(s) + c) / float(marks),
+                       (a * 2 - 1) * width * (side + drift * age),
+                       0,
+                       width * ((b - center) * (height + scatter * age) + sink * age * age),
+                       star ? tilt : a * turn,
+                       size,
+                       size * (star ? thin : thick),
+                       white + bright * lit,
+                       (opacity + glow * lit) / dust.base * std::pow(f, fade)};
+                mark(points, i, m, kite, emit);
+                if (!star) continue;
+                m.turn = dust.cross;
+                mark(points, i, m, kite, emit);
+            }
         }
     }
 

@@ -39,6 +39,7 @@ import { isTextField, type Input } from "./input";
 import type { GuardAction } from "./run-guard";
 import { setPauseMenuVisible } from "./menu";
 import { enterPlay, isSafari } from "./play-enter";
+import { TOUCH_PLAY } from "./touch/mode";
 import { h } from "./ui/dom";
 import { keyLabel, prefs } from "./ui/settings";
 
@@ -72,7 +73,7 @@ interface KeyboardLockApi {
 const keyboard = (navigator as Navigator & { keyboard?: Partial<KeyboardLockApi> }).keyboard;
 /** Keyboard Lock exists (Chromium: Chrome, Edge, Opera, Brave). Firefox and Safari don't have it. */
 export const keyboardLockSupported = typeof keyboard?.lock === "function";
-const fullscreenSupported = () => !!document.fullscreenEnabled && typeof document.documentElement.requestFullscreen === "function";
+export const fullscreenSupported = () => !!document.fullscreenEnabled && typeof document.documentElement.requestFullscreen === "function";
 const isMac = () => /Mac|iPhone|iPad/i.test((navigator as Navigator & { userAgentData?: { platform?: string } }).userAgentData?.platform || navigator.platform || navigator.userAgent);
 /** True while the page has user activation (no API: assume yes and let the browser decide). */
 const activated = () => (navigator as Navigator & { userActivation?: { isActive: boolean } }).userActivation?.isActive ?? true;
@@ -83,6 +84,8 @@ const S = {
   attempt: null as (() => boolean) | null,
   /** Long run guard for menu actions (main.ts, run-guard.ts): the run's seconds when `a` should ask first, else null. */
   runGuard: null as ((a: GuardAction) => number | null) | null,
+  /** A phone's Controls panel over the game (touch/controls.ts closePanel): true when it was open. */
+  closePanel: null as (() => boolean) | null,
   /** Fullscreen this page asked for (vs F11 / none). */
   ownFullscreen: false,
   /** The player left fullscreen on purpose while paused: don't force it back on this map. */
@@ -157,6 +160,10 @@ export function attemptInProgress(): boolean {
   return !!S.attempt?.();
 }
 
+export function setPanelClose(fn: () => boolean): void {
+  S.closePanel = fn;
+}
+
 /** Deliberate navigation coming (room map change, leaving a room): no "Leave site?" prompt. */
 export function allowLeave(): void {
   S.leaving = true;
@@ -187,6 +194,34 @@ function enterFullscreen(): void {
   document.documentElement.requestFullscreen({ navigationUI: "hide" }).then(lockKeys, () => (S.ownFullscreen = false));
 }
 
+/**
+ * A phone: the first tap on any screen, menus too, takes the browser's bars away (they cover a third of a phone held
+ * sideways). Every map is a page of its own and a page leaves fullscreen, so each one asks again; a browser grants it
+ * only on a tap. Not while typing or in a dialog: it would turn the phone under the keyboard. Leaving it in a menu
+ * (Android's back gesture) holds for the page, as on a computer (onFullscreenChange).
+ */
+export function fullscreenOnTap(): void {
+  addEventListener(
+    "pointerup",
+    (e) => {
+      if (e.pointerType !== "touch" || document.fullscreenElement || modalOpen() || isTextField(e.target) || isTextField(document.activeElement)) return;
+      if (e.target instanceof Element && e.target.closest("[data-fullscreen]")) return; // the button's own (toggleFullscreen)
+      enterFullscreen();
+    },
+    true,
+  );
+}
+
+/** The front screen's button on a phone: in or out now, and kept as the setting, so the next tap doesn't undo it. */
+export function toggleFullscreen(): void {
+  const on = !document.fullscreenElement;
+  if (!on) exitFullscreen();
+  prefs.update((p) => (p.graphics.fullscreen = on));
+  if (!on) return;
+  S.userLeftFullscreen = false;
+  enterFullscreen();
+}
+
 function exitFullscreen(): void {
   S.exitingFullscreen = true;
   void document.exitFullscreen().catch(() => {}).finally(() => (S.exitingFullscreen = false));
@@ -203,6 +238,8 @@ function onFullscreenChange(): void {
   S.ownFullscreen = false;
   if (S.exitingFullscreen || !ours) return;
   if (locked()) {
+    // Android's Back leaves fullscreen first: with the Controls panel open it was meant for that.
+    if (S.closePanel?.()) return;
     // Lost while playing (browser UI, Firefox's Esc that also drops the lock): pause, pointer unlocked. Not a choice
     // to stay windowed: the next resume goes fullscreen again.
     document.exitPointerLock();
@@ -303,11 +340,13 @@ function showVeil(kind: "resume" | "start" = "resume", goal?: string): void {
     document.body.append(v);
     S.veil = v;
   }
-  const label = kind === "start" ? "Click to start" : "Click to resume";
+  const label = `${TOUCH_PLAY ? "Tap" : "Click"} to ${kind === "start" ? "start" : "resume"}`;
   if (S.veil.getAttribute("aria-label") !== label) {
     S.veil.setAttribute("aria-label", label);
     S.veil.classList.toggle("start", kind === "start");
-    S.veil.replaceChildren(kind === "start" ? h("p.rv-line", null, label, goal ? h("small", null, goal) : null) : h("div.rv-card", null, h("b", null, label), h("small", null, "Esc for the menu")));
+    // (A phone held upright is told to turn before the tap: phone/phone.css shows the line only then.)
+    const turn = TOUCH_PLAY ? h("small.rv-turn", null, "Turn your phone sideways to play") : null;
+    S.veil.replaceChildren(kind === "start" ? h("p.rv-line", null, label, goal ? h("small", null, goal) : null, turn) : h("div.rv-card", null, h("b", null, label), TOUCH_PLAY ? turn : h("small", null, "Esc for the menu")));
   }
   setPauseMenuVisible(false);
   S.veil.hidden = false;
@@ -352,7 +391,7 @@ function maybeShowCtrlWHint(): void {
   const p = prefs.get();
   const ctrl = p.binds.duck.filter((c) => c === "ControlLeft" || c === "ControlRight");
   const seen = localStorage.getItem(HINT_KEY);
-  if (!ctrl.length || !ctrlWUnblockable() || seen === "1" || Number(seen) >= HINT_SHOWS) return;
+  if (TOUCH_PLAY || !ctrl.length || !ctrlWUnblockable() || seen === "1" || Number(seen) >= HINT_SHOWS) return;
   const store = (v: string) => {
     try {
       localStorage.setItem(HINT_KEY, v);

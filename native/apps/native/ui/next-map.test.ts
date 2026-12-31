@@ -37,7 +37,6 @@ describe("the finish card's next map", () => {
     await f.next.finished(run);
     expect(f.sent).toHaveLength(1);
     expect(f.sent[0]).toMatchObject({ generation: 3, map: "bhop_easyhop", tier: "T1" });
-    expect(f.sent[0].detail).toBe("Next map, record 00:41.747");
     f.next.go();
     f.next.go();
     expect(f.opened).toEqual(["bhop_easyhop"]);

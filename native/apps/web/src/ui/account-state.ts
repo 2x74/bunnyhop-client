@@ -1,5 +1,7 @@
 import { appLocation } from "../platform/navigation";
 import { desktopNoticePending, touchOnly } from "../platform/touch";
+import { TOUCH_PLAY } from "../touch/mode";
+import { introForDevice } from "./intro-rules";
 import { WAVEDASH } from "../platform/env";
 import { setPBAccount, syncPBs } from "../pb";
 import { playerGlowRevision, setPlayerGlow } from "../player/cosmetics";
@@ -32,8 +34,9 @@ export function onboardingMaybeNeeded(): boolean {
   // The keyboard-and-mouse notice on a phone comes first (platform/touch.ts).
   if (desktopNoticePending()) return false;
   const forced = appLocation().searchParams.get("intro") === "1";
-  // On the site a phone never gets the intro by itself: it ends in a map a phone can't play.
-  if (!WAVEDASH && touchOnly() && !forced) return false;
+  // A phone that plays by touch has its own short one (phone/welcome.ts). Any other touch-only device never gets the
+  // intro by itself: it ends in a map it can't play.
+  if (!introForDevice({ wavedash: WAVEDASH, touchOnly: touchOnly(), touchPlay: TOUCH_PLAY, forced })) return false;
   return !localStorage.getItem(ONBOARDED_KEY) || forced;
 }
 

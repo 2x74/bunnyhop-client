@@ -23,10 +23,17 @@ import { uploadLimitMs } from "./uploads";
 import { GUEST_REFUSED_MS, resolveMe } from "./me-rules";
 import { landingRef } from "./landing-ref";
 import { WAVEDASH } from "./platform/env";
+import { glExtensions, gpuInfo } from "./gpu-info";
+import { TOUCH_PLAY } from "./touch/mode";
+import { pcTextures, phoneAgent, type PhoneReport } from "./touch/phone";
 import { wavedashCredentials, wavedashUserId } from "./platform/wavedash";
 import type { GiftTarget, GiftWallet, GiftPreview, GiftDelivery } from "./gifting";
 import { WIRE_STYLES, type RoomDaily } from "./net/protocol";
 import type { PrivacyRequestKind } from "./privacy-request";
+import type { Medal, MedalResult, MedalTimes } from "./medals";
+
+/** What a phone says about itself, with a run, and with a new guest when its browser calls itself a computer (an iPad). */
+const phoneReport = (): PhoneReport => ({ gpu: gpuInfo(true)?.renderer ?? "", points: navigator.maxTouchPoints, platform: navigator.platform, pc: pcTextures(glExtensions()) });
 
 /** Account-owned name badge selection and Prism appearance. */
 /** One of your map groups (map-groups.ts; GET / POST /me/map-groups). */
@@ -48,9 +55,15 @@ export interface GameStats {
 
 export interface MostWatchedEntry { rank: number; views: number; player: ApiPlayer }
 /** The Stats screen's player leaderboards (apps/api src/stat-boards.ts). */
-export type StatBoardId = "wrs" | "level" | "hardest" | "maps" | "finishes" | "playtime" | "views" | "gifts";
-/** value: the count (hardest clears: maps at `tier`, the highest tier cleared; level: the level, `xp` the total XP). */
-export interface StatBoardEntry { rank: number; value: number; tier?: number; xp?: number; player: ApiPlayer }
+export type StatBoardId = "wrs" | "level" | "hardest" | "maps" | "finishes" | "playtime" | "views" | "gifts" | "likes" | "likedruns" | MedalBoardId;
+/** Most medals: all of them, or of one kind. */
+export type MedalBoardId = "medals" | "medals-diamond" | "medals-gold" | "medals-silver" | "medals-bronze";
+/** Medals of one kind each: Diamond, Gold, Silver, Bronze. */
+export type MedalFour = [diamond: number, gold: number, silver: number, bronze: number];
+/** value: the count (hardest clears: maps at `tier`, the highest tier cleared; level: the level, `xp` the total XP; medals: all of them; diamonds: those, `medals` each kind). */
+export interface StatBoardEntry { rank: number; value: number; tier?: number; xp?: number; medals?: MedalFour; run?: StatBoardRun; player: ApiPlayer }
+/** The run of a row on the most liked runs board. */
+export interface StatBoardRun { id: string; map: string; tier: number | null; style: string; track: number; time: number; medal?: Medal; rank?: 1 }
 export interface StatBoardPage { total: number; offset: number; entries: StatBoardEntry[]; me: StatBoardEntry | null; matches?: number }
 
 export interface NameBadgeSettings {
@@ -215,6 +228,8 @@ export interface RunInfo {
   physics: number;
   date: string;
   rank: number | null;
+  /** Its map medal (medals.ts), when it has one. */
+  medal?: Medal;
 }
 
 export interface LeaderboardEntry {
@@ -238,6 +253,10 @@ export interface LeaderboardEntry {
    * on unrated maps, styles with no overall weight, and from servers before v0.0.36.
    */
   points?: number;
+  /** Hearts on the run (apps/api src/run-likes.ts). Absent when it has none. */
+  likes?: number;
+  /** Its map medal (medals.ts), when it has one. */
+  medal?: Medal;
 }
 
 /**
@@ -340,6 +359,8 @@ export interface Submission {
   /** How many players have each of those (achievement-share.ts shareHave says it); absent when there is nothing to say. */
   achievementShares?: import("./achievement-share").AchievementShares | null;
   level?: LevelView;
+  /** Verified, main course, on a map with medals in this style: its four times, and your medal before and after this run. */
+  medal?: MedalResult;
   /** POST /runs?gauntlet=<attemptId> only: whether the run became the attempt's next split (apps/api src/gauntlets.ts). */
   gauntlet?: GauntletSplitResult;
   /**
@@ -602,6 +623,21 @@ export interface MapBackgrounds {
   choice: { map: string; held: boolean; hero: string | null; card: string | null; dim: number } | null;
 }
 
+/** The orders of a player's runs (apps/api/src/profile.ts RUN_SORTS; newest is what it gives unasked). */
+export type RunSort = "newest" | "place" | "points" | "time" | "tier" | "likes";
+export interface RunsQuery {
+  offset?: number;
+  limit?: number;
+  pbOnly?: boolean;
+  style?: string | null;
+  map?: string;
+  sort?: RunSort;
+}
+export interface PlayerRuns {
+  total: number;
+  runs: RunCard[];
+}
+
 /** A verified run on a profile (featured, recent PBs, replay list). */
 export interface RunCard {
   runId: string;
@@ -621,8 +657,12 @@ export interface RunCard {
   pb: boolean;
   /** Counted replay views (absent from older APIs). */
   views?: number;
+  /** Hearts on the run, when it has any. */
+  likes?: number;
   /** v0.0.44, featured runs: the tile's rim (feat-edge.ts), absent when none applies. */
   edge?: import("./feat-edge").FeatEdge;
+  /** Its map medal (medals.ts), when it has one: the one the player holds for their best run, else what its time is good for. */
+  medal?: Medal;
 }
 
 /** GET /players/:id/points: the records giving the most points on a rank board (scope "all" or a style). */
@@ -642,6 +682,7 @@ export interface PointsRecord {
   counted: number;
   /** What the board's WR scores: the most the board gives (absent from servers before v0.0.36). */
   wr?: number;
+  medal?: Medal;
 }
 
 /** A page of a player's top points (GET /players/:id/points). `more`: rows after this page (servers from v0.0.36). */
@@ -659,8 +700,8 @@ export interface CompareBoard {
   style: string;
   track: number;
   players: number;
-  a: { ms: number; rank: number; runId: string } | null;
-  b: { ms: number; rank: number; runId: string } | null;
+  a: { ms: number; rank: number; runId: string; medal?: Medal } | null;
+  b: { ms: number; rank: number; runId: string; medal?: Medal } | null;
 }
 /** GET /players/:id/compare/:other. */
 export interface PlayerCompare {
@@ -674,6 +715,34 @@ export interface RankHistory {
   player: string;
   days: { day: string; rank: number; points: number }[];
   peak: { rank: number; day: string } | null;
+}
+
+/** GET /players/:id/history/:map: every finish of a player on one board, oldest first (api/src/run-history.ts). */
+export interface RunHistory {
+  player: string;
+  map: string;
+  style: string;
+  track: number;
+  runs: { id: string; ms: number; at: number }[];
+  /** This many at the start stand apart: finishes between them and the rest were left out. 0: all are here. */
+  apart: number;
+  /** There are finishes on an earlier build of the map or with earlier zones. */
+  older: boolean;
+}
+
+/** GET /me/gains: a run of yours where a better time gains the most points (api/src/point-gains.ts). */
+export interface PointGain {
+  map: string;
+  tier: number;
+  style: string;
+  track: number;
+  ms: number;
+  rank: number;
+  players: number;
+  runId: string;
+  /** What to aim for, and the medal it earns when it is one's time. */
+  to: { ms: number; rank: number; medal?: Medal };
+  gain: number;
 }
 
 export type CosmeticChoice = Record<"background" | "frame" | "title" | "ghost" | "trail" | "shape" | "outfit" | "knife" | "finish" | "glove" | "hilt" | "hat" | "body" | "camo" | "back" | "worn" | "hop" | "charm", string | null> & {
@@ -699,6 +768,8 @@ export type CosmeticChoice = Record<"background" | "frame" | "title" | "ghost" |
   charmSize?: number | null;
   charmSwing?: number | null;
   charmPommel?: boolean | null;
+  /** The sleeves drawn like the Wireframe gloves, kept for their owners; absent = the outfit's own. */
+  wireSleeves?: boolean | null;
   /** Knives (with their finishes) the game swaps between (progression.ts KnifePool); absent = none. */
   knifePool?: import("./progression").KnifePool | null;
   /** The overall Number One's title colour ("#rrggbb", ranking.ts shownRankColor); absent = the title's own. */
@@ -763,6 +834,8 @@ export interface Profile {
   level: LevelView;
   rank: RankView;
   styles: RankView[];
+  /** How many map medals of each kind in all styles; Normal's per tier (index 0: maps without one), and the other styles' that have any. Absent from older APIs. */
+  medals?: Record<Medal, number> & { tiers: MedalFour[]; styles?: Record<string, MedalFour> };
   stats: {
     clearsByTier: number[];
     rankedByTier: number[];
@@ -849,6 +922,21 @@ export interface MapSummary {
   runners?: number;
   /** When the map came to bunnyhop.lol, ms (absent from older APIs). */
   added?: number;
+  /** Hearts on the map, when it has any (apps/api src/map-likes.ts). */
+  likes?: number;
+  /** The medal times in ms of the style asked for, Diamond first (map-medals.ts medalTimes reads them). Absent: it has none there. */
+  medals?: [diamond: number | null, gold: number, silver: number, bronze: number];
+}
+
+/** Per style, the medal times of every map a list or a map's page was read for (map-medals.ts). */
+export const readMedalTimes = new Map<string, Map<string, MedalTimes>>();
+export function noteMedals(m: MapSummary, style: string): void {
+  let of = readMedalTimes.get(style);
+  if (!of) readMedalTimes.set(style, (of = new Map()));
+  const t = m.medals;
+  const isTime = (ms: unknown, i: number): boolean => Number.isFinite(ms) || (i === 0 && ms === null);
+  if (Array.isArray(t) && t.length === 4 && t.every(isTime)) of.set(m.name, { diamond: t[0], gold: t[1], silver: t[2], bronze: t[3] });
+  else of.delete(m.name);
 }
 
 /** GET /records/wrs: the home screen's recent world records (apps/api/src/recent-wrs.ts), newest first, every style. */
@@ -863,7 +951,18 @@ export interface RecentWr {
   ticks: number;
   /** ISO date the run was set. */
   date: string;
+  /** Hearts on the run, when it has any. */
+  likes?: number;
   player: ApiPlayer;
+  medal?: Medal;
+}
+/** One of the runs most liked this week, in the same answer (apps/api src/most-liked.ts): `week` of its `likes` are this week's. */
+export interface WeekRun extends RecentWr {
+  /** The record of its board: the medal wears the crown. */
+  rank?: 1;
+  track: number;
+  likes: number;
+  week: number;
 }
 
 /** Where a live stream is (apps/api src/live.ts): the platforms /live posts for. */
@@ -980,6 +1079,24 @@ export interface Friend extends ApiPlayer {
 /** Who may send you challenges (apps/api src/run-cards.ts); "nobody" turns messages off too. */
 export type Contact = "everyone" | "friends" | "nobody";
 
+/** A run's hearts as you see them (GET / POST /runs/:id/like, apps/api src/run-likes.ts). */
+export interface RunLike {
+  likes: number;
+  liked: boolean;
+  /** Your own run: its count is only to read. */
+  own?: boolean;
+}
+
+/** One of your runs and who likes it (GET /me/inbox?likes=1): one row a run, however many do. */
+export interface LikedRun {
+  run: { id: string; map: string; tier: number | null; style: string; track: number; time: number; medal?: Medal };
+  likes: number;
+  /** The newest, at most three. */
+  players: ApiPlayer[];
+  at: number;
+  unread: boolean;
+}
+
 /** A run sent to a player, or a challenge to beat it (GET /me/inbox?cards=1, {t:"card"} on the social socket). */
 export interface RunCardMsg {
   id: number;
@@ -989,7 +1106,7 @@ export interface RunCardMsg {
   at: number;
   /** The other player: who sent it, or who it went to. */
   player: ApiPlayer;
-  run: { id: string; map: string; tier: number | null; style: string; track: number; time: number; rank: number | null; by: { id: string; name: string } | null };
+  run: { id: string; map: string; tier: number | null; style: string; track: number; time: number; rank: number | null; by: { id: string; name: string } | null; medal?: Medal };
   state: "sent" | "open" | "beaten" | "over" | "gone";
   expiresAt: number | null;
   /** Challenges: the best verified time on the board since it was sent. */
@@ -1025,7 +1142,7 @@ export interface PlayerCommon {
   ahead: number;
   behind: number;
   level: number;
-  boards: { map: string; tier: number; style: string; track: number; players: number; you: { ms: number; rank: number; runId: string }; them: { ms: number; rank: number; runId: string } }[];
+  boards: { map: string; tier: number; style: string; track: number; players: number; you: { ms: number; rank: number; runId: string; medal?: Medal }; them: { ms: number; rank: number; runId: string; medal?: Medal } }[];
 }
 
 export interface FriendsView {
@@ -1131,8 +1248,8 @@ const countWrite = (init: RequestInit) => {
 /** Optional ownership fence around the actual fetch, after asynchronous headers. */
 export type RequestDispatch = ((send: () => Promise<Response>) => Promise<Response>) & {current?:()=>boolean};
 /** Recheck ownership after a streamed body, before any API cache effects. */
-export async function readOwnedJson(res:Response,dispatch?:RequestDispatch):Promise<unknown> {
-  const body=await res.json().catch(()=>null);
+export async function readOwnedJson(res:Response,dispatch?:RequestDispatch,init?:ApiRequestInit):Promise<unknown> {
+  const body=await (init?readBody(res,init):res.json().catch(()=>null));
   if(dispatch?.current&&!dispatch.current())throw new Error("Account changed. Reopen this profile.");
   return body;
 }
@@ -1157,9 +1274,24 @@ async function request(path: string, init: ApiRequestInit = {}, dispatch?: Reque
   return res;
 }
 
+/**
+ * A read whose body never came whole: the connection dropped, or the screen that asked moved on and aborted it (the map
+ * list, map after map). No answer, like a failed request; as `null` it passed for one, was kept for 30 s
+ * (shared-reads.ts) and broke whoever opened it. An empty body and a real JSON null stay null.
+ */
+async function readBody(res: Response, init: ApiRequestInit): Promise<unknown> {
+  try {
+    const text = await res.text();
+    return text ? JSON.parse(text) : null;
+  } catch {
+    if (res.ok && (init.method ?? "GET").toUpperCase() === "GET") throw new ApiUnavailable();
+    return null;
+  }
+}
+
 async function json<T>(path: string, init: ApiRequestInit = {}, dispatch?: RequestDispatch): Promise<T> {
   const res = await request(path, init, dispatch);
-  const body = (await readOwnedJson(res,dispatch)) as (T & { error?: string; message?: string }) | null;
+  const body = (await readOwnedJson(res, dispatch, init)) as (T & { error?: string; message?: string }) | null;
   if (!res.ok) throw new ApiError(res.status, body?.error ?? "error", body?.message ?? `HTTP ${res.status}`, (body ?? {}) as Record<string, unknown>);
   return body as T;
 }
@@ -1176,7 +1308,7 @@ async function jsonOr5xx<T>(path: string, init: ApiRequestInit, dispatch?:Reques
     if (e instanceof ApiUnavailable) throw e;
     throw new ApiUnavailable();
   }
-  const body = (await readOwnedJson(res,dispatch)) as (T & { error?: string; message?: string }) | null;
+  const body = (await readOwnedJson(res, dispatch, init)) as (T & { error?: string; message?: string }) | null;
   if (!res.ok) {
     if (!body?.error) throw new ApiUnavailable();
     throw new ApiError(res.status, body.error, body.message ?? `HTTP ${res.status}`, body as Record<string, unknown>);
@@ -1287,6 +1419,10 @@ export const api = {
   async personalBests(after: string | null = null): Promise<{ user: string; pbs: import("./pb").ServerPB[]; next: string | null }> {
     return json(`/me/pbs${after ? `?after=${encodeURIComponent(after)}` : ""}`);
   },
+  /** Your live place and time on every style's board of a map's track. */
+  async myPlaces(map: string, track: number): Promise<{ places: Record<string, { rank: number; ms: number }> }> {
+    return json(`/me/places/${encodeURIComponent(map)}${track ? `?track=${track}` : ""}`);
+  },
   available(): boolean {
     return API_URL !== null;
   },
@@ -1309,7 +1445,7 @@ export const api = {
         guest: () => {
           // A superseded lookup must never replace a newly signed-in session with a guest cookie.
           if (meCache !== pending || wavedashPlayer() || Date.now() < guestRefusedUntil) throw new ApiUnavailable();
-          return json<User>("/auth/guest", post({ ref: landingRef() }, true)).catch((e: unknown) => {
+          return json<User>("/auth/guest", post({ ref: landingRef(), ...(TOUCH_PLAY && !phoneAgent(navigator.userAgent) ? { phone: phoneReport() } : {}) }, true)).catch((e: unknown) => {
             if (e instanceof ApiError && e.status === 429) guestRefusedUntil = Date.now() + GUEST_REFUSED_MS;
             throw e;
           });
@@ -1341,6 +1477,10 @@ export const api = {
    * Full-page navigation target for "Save progress with Discord". Returns to `returnTo` with ?login=discord or
    * ?login_error=… (The community server rewards need nothing here: the API's bot looks the account up on sign-in.)
    */
+  /** The phone app's Discord sign-in: the code its browser came back with, and this page's secret (platform/app-signin.ts). */
+  async appSignIn(code: string, verifier: string): Promise<void> {
+    await json("/auth/discord/app", post({ code, verifier }));
+  },
   discordLoginUrl(returnTo: string): string {
     return `${base()}/auth/discord/login?returnTo=${encodeURIComponent(returnTo)}`;
   },
@@ -1375,9 +1515,9 @@ export const api = {
   },
   /**
    * Public site config: the community Discord invite (null = none, hide the links), and whether the community server's
-   * membership rewards can be earned (false / absent: hide them).
+   * membership rewards can be earned (false / absent: hide them). `phones` false: the Mobile beta is off for now.
    */
-  async config(): Promise<{ discordInvite: string | null; discordMembership?: boolean }> {
+  async config(): Promise<{ discordInvite: string | null; discordMembership?: boolean; phones?: boolean }> {
     return json("/config");
   },
   /** Profile links (Customise → Links): handles per platform + "show on my profile". */
@@ -1520,7 +1660,7 @@ export const api = {
    * `sync`: the player's average sync over their Normal PB runs, sent for your own stats and for a player who shows it
    * on their profile (else null). `syncPublic`: your own stats only, the "Show average sync on my profile" switch.
    */
-  async playerStats(id: string): Promise<{ totals: { verifiedRuns: number; jumps: number; playtimeSeconds: number; runTimeMs: number; mapsCompleted: number }; styles: { style: string; runs: number; maps: number }[]; maps: { map: string; runs: number }[]; activity: { at: number; runs: number }[]; sync?: { avg: number; runs: number } | null; syncPublic?: boolean }> {
+  async playerStats(id: string): Promise<{ totals: { verifiedRuns: number; jumps: number; playtimeSeconds: number; runTimeMs: number; mapsCompleted: number; likes?: number }; styles: { style: string; runs: number; maps: number }[]; maps: { map: string; runs: number }[]; activity: { at: number; runs: number }[]; sync?: { avg: number; runs: number } | null; syncPublic?: boolean }> {
     return json(`/players/${encodeURIComponent(id)}/stats`);
   },
   /** "Show average sync on my profile" (Stats, Your stats): off by default. */
@@ -1536,22 +1676,29 @@ export const api = {
     return json("/stats", { cache: "no-store" });
   },
   async maps(style = "autohop"): Promise<MapSummary[]> {
-    return json<MapSummary[]>(`/maps?style=${encodeURIComponent(style)}`);
+    const list = await json<MapSummary[]>(`/maps?style=${encodeURIComponent(style)}`);
+    for (const m of list) noteMedals(m, style);
+    return list;
   },
   /** Linked author names -> the player (apps/api src/mappers.ts), keyed by the lowercased author. */
   async mappers(): Promise<Record<string, { author: string; id: string; name: string }>> {
     return (await json<{ authors: Record<string, { author: string; id: string; name: string }> }>("/mappers")).authors;
   },
   /** Standing world records set lately, every style, newest first (the home screen's list). */
-  async recentWrs(limit = 8): Promise<{ at: number; records: RecentWr[] }> {
-    return json<{ at: number; records: RecentWr[] }>(`/records/wrs?limit=${limit}`);
+  /** `liked`: with the runs most liked this week (an older API leaves them out). */
+  async recentWrs(limit = 8, liked = false): Promise<{ at: number; records: RecentWr[]; liked?: WeekRun[] }> {
+    return json<{ at: number; records: RecentWr[]; liked?: WeekRun[] }>(`/records/wrs?limit=${limit}${liked ? "&liked=1" : ""}`);
   },
   /** Players streaming right now (the home screen's Live now, the LIVE marks in rooms: src/live.ts). */
   async live(): Promise<{ at: number; streams: LiveStream[] }> {
     return json<{ at: number; streams: LiveStream[] }>("/live");
   },
-  async mapDetail(name: string): Promise<MapDetail> {
-    return json<MapDetail>(`/maps/${encodeURIComponent(name)}`);
+  /** `style`: whose record, player count and medal times it carries. */
+  async mapDetail(name: string, style = "autohop"): Promise<MapDetail> {
+    // (Normal without a parameter: most pages share that one address at the edge.)
+    const d = await json<MapDetail>(`/maps/${encodeURIComponent(name)}${style === "autohop" ? "" : `?style=${encodeURIComponent(style)}`}`);
+    noteMedals(d, style);
+    return d;
   },
   /** Board of one track (0 = main, default; N = bonus N). */
   async leaderboard(map: string, style: string, opts?: BoardReadOptions & { track?: number }, init: RequestInit = {}): Promise<Leaderboard> {
@@ -1585,11 +1732,13 @@ export const api = {
     // With run-session tokens (run-clock.ts): multipart, the replay plus a `beats` field (JSON array). Without: the raw
     // bytes, as before.
     let init: RequestInit = { method: "POST", headers: { "content-type": "application/octet-stream" }, body: replay as Uint8Array<ArrayBuffer> };
-    if (opts.beats?.length || opts.mouse) {
+    if (opts.beats?.length || opts.mouse || TOUCH_PLAY) {
       const form = new FormData();
       form.append("replay", new Blob([replay as Uint8Array<ArrayBuffer>], { type: "application/octet-stream" }), "run.bhr");
       if (opts.beats?.length) form.append("beats", JSON.stringify(opts.beats));
       if (opts.mouse) form.append("mouse", JSON.stringify(opts.mouse));
+      // A Mobile run has to come from a phone (touch/phone.ts).
+      if (TOUCH_PLAY) form.append("phone", JSON.stringify(phoneReport()));
       init = { method: "POST", body: form };
     }
     const res = await request(path, { ...init, device: true, answerMs: uploadLimitMs(replay.byteLength) }, opts.dispatch);
@@ -1681,11 +1830,13 @@ export const api = {
   async profile(id: string): Promise<Profile> {
     return json<Profile>(`/players/${encodeURIComponent(id)}`, { cache: "no-cache" });
   },
-  /** Verified runs, newest first (pbOnly: current PBs only). */
-  async playerRuns(id: string, opts: { offset?: number; limit?: number; pbOnly?: boolean; style?: string | null } = {}): Promise<{ total: number; runs: RunCard[] }> {
-    const q = new URLSearchParams({ offset: String(opts.offset ?? 0), limit: String(opts.limit ?? 20) });
-    if (opts.pbOnly) q.set("pb", "1");
-    if (opts.style) q.set("style", opts.style);
+  /** Verified runs, newest first unless `sort` says otherwise (pbOnly: current PBs only; map: words of its name). */
+  async playerRuns(id: string, o: RunsQuery = {}): Promise<PlayerRuns> {
+    const q = new URLSearchParams({ offset: String(o.offset ?? 0), limit: String(o.limit ?? 20) });
+    if (o.pbOnly) q.set("pb", "1");
+    if (o.style) q.set("style", o.style);
+    if (o.map) q.set("q", o.map);
+    if (o.sort && o.sort !== "newest") q.set("sort", o.sort);
     return json(`/players/${encodeURIComponent(id)}/runs?${q}`);
   },
   /** Overall ("all") or per-style rank leaderboard. */
@@ -1805,11 +1956,12 @@ export const api = {
   async runInfo(id: string): Promise<RunInfo> {
     return json<RunInfo>(`/runs/${encodeURIComponent(id)}`);
   },
-  /** The run's player; `look`: also their bunny as it is now (colourway + loadout, for replays that don't record it). */
-  async runPlayer(id: string, look = false): Promise<{ id: string; name: string; playerGlow: PlayerGlow | null; look: { outfit: string; loadout: CosmeticLoadout } | null }> {
-    const p = (await json<{ player: { id: string; name: string; playerGlow?: PlayerGlow | null; look?: { outfit?: unknown; loadout?: unknown } } }>(`/runs/${encodeURIComponent(id)}${look ? "?look=1" : ""}`)).player;
+  /** The run's player and medal; `look`: also their bunny as it is now (colourway + loadout, for replays that don't record it). */
+  async runPlayer(id: string, look = false): Promise<{ id: string; name: string; playerGlow: PlayerGlow | null; look: { outfit: string; loadout: CosmeticLoadout } | null; medal: Medal | null; record: boolean }> {
+    const run = await json<{ medal?: Medal; rank?: number | null; player: { id: string; name: string; playerGlow?: PlayerGlow | null; look?: { outfit?: unknown; loadout?: unknown } } }>(`/runs/${encodeURIComponent(id)}${look ? "?look=1" : ""}`);
+    const p = run.player;
     const l = p.look && typeof p.look.outfit === "string" ? { outfit: p.look.outfit, loadout: cleanLoadout(p.look.loadout) } : null;
-    return { id: p.id, name: p.name, playerGlow: p.playerGlow ?? null, look: l?.loadout ? { outfit: l.outfit, loadout: l.loadout } : null };
+    return { id: p.id, name: p.name, playerGlow: p.playerGlow ?? null, look: l?.loadout ? { outfit: l.outfit, loadout: l.loadout } : null, medal: run.medal ?? null, record: run.rank === 1 };
   },
   /** The hover card's data (the server shares the public body a minute); revalidated like the profile. */
   /**
@@ -1832,6 +1984,12 @@ export const api = {
   },
   async playerRankHistory(id: string): Promise<RankHistory> {
     return json(`/players/${encodeURIComponent(id)}/rank-history`);
+  },
+  async runHistory(id: string, map: string, style: string, track = 0): Promise<RunHistory> {
+    return json(`/players/${encodeURIComponent(id)}/history/${encodeURIComponent(map)}?style=${encodeURIComponent(style)}${track ? `&track=${track}` : ""}`);
+  },
+  async myGains(): Promise<{ gains: PointGain[] }> {
+    return json("/me/gains");
   },
   /** A board row's stats card (cached at the edge; 404 for runs that aren't on a public board). */
   async runStats(runId: string, signal?: AbortSignal): Promise<RunStats> {
@@ -1879,12 +2037,12 @@ export const api = {
    * too often.
    */
   async inbox(): Promise<InboxView> {
-    return json<InboxView>("/me/inbox?cards=1", { cache: "no-store" });
+    return json<InboxView>("/me/inbox?cards=1&likes=1", { cache: "no-store" });
   },
   /** Just the counts (the menu badge poll): unread, and world records of yours that were taken and not told yet. */
-  async inboxCount(): Promise<{ unread: number; lost: number }> {
-    const r = await json<{ unread: number; lost?: number }>("/me/inbox?view=count&cards=1", { cache: "no-store" });
-    return { unread: r.unread, lost: r.lost ?? 0 };
+  async inboxCount(): Promise<{ unread: number; likes: number; lost: number }> {
+    const r = await json<{ unread: number; likes?: number; lost?: number }>("/me/inbox?view=count&cards=1&likes=1", { cache: "no-store" });
+    return { unread: r.unread, likes: r.likes ?? 0, lost: r.lost ?? 0 };
   },
   /** World records you lost in the last two weeks and haven't taken back; `onlyNew`: those not told yet. */
   async losses(onlyNew = false): Promise<LostRecords> {
@@ -1916,6 +2074,28 @@ export const api = {
     return (await json<{ card: RunCardMsg }>("/me/cards", post({ to, run, challenge }))).card;
   },
   /** The inbox was opened: runs, challenges and results are read. */
+  /** A run's hearts, and whether yours is one of them (`own`: it's your run). */
+  async runLike(runId: string): Promise<RunLike> {
+    return json<RunLike>(`/runs/${encodeURIComponent(runId)}/like`);
+  },
+  async setLike(runId: string, like: boolean): Promise<RunLike> {
+    return json<RunLike>(`/runs/${encodeURIComponent(runId)}/like`, post({ like }));
+  },
+  async setMapLike(map: string, like: boolean): Promise<RunLike> {
+    return json<RunLike>(`/maps/${encodeURIComponent(map)}/like`, post({ like }));
+  },
+  /** Ids of the runs you like, newest first (the server gives at most 1,000), and the names of the maps. */
+  async myLikes(): Promise<{ runs: string[]; maps: string[] }> {
+    const l = await json<{ runs: string[]; maps?: string[] }>("/me/likes", { cache: "no-store" });
+    return { runs: l.runs, maps: l.maps ?? [] };
+  },
+  /** Everybody who likes one of your runs, newest first. */
+  async runLikers(runId: string): Promise<{ likes: number; players: ApiPlayer[] }> {
+    return json(`/runs/${encodeURIComponent(runId)}/likes`, { cache: "no-store" });
+  },
+  async likesSeen(): Promise<void> {
+    await json("/me/likes/seen", post({}));
+  },
   async cardsSeen(): Promise<void> {
     await json("/me/cards/seen", post({}));
   },
@@ -2004,6 +2184,8 @@ export interface InboxView {
   threads: InboxThread[];
   /** Runs and challenges, newest first (absent from older APIs). */
   cards?: RunCardMsg[];
+  /** Your runs somebody likes, by the newest heart (absent from older APIs). */
+  likes?: LikedRun[];
 }
 
 export type { PrivacyRequestKind };

@@ -1,25 +1,12 @@
 // Menu events use the host mixer, sharing the same buses and custom sound pack.
 import { send, state } from "./bridge";
-import { SFX, type SfxId, type SoundSet } from "../../web/src/audio/catalog";
+import { SFX, type SetPart, type SfxId, type SoundSet } from "../../web/src/audio/catalog";
 export type { SfxId };
 import { setNotifySound } from "../../web/src/notify";
 import { prefs } from "../../web/src/ui/settings";
 import { installUiSounds, SWITCH_OFF, SWITCH_ON } from "./ui-sounds";
 import type { AnnouncerEvent, AnnouncerLine } from "./audio-settings";
 import type { MusicEntry } from "../../web/src/audio/assets";
-export const UI_CUES = [
-  "ui_hover",
-  "ui_press",
-  "ui_click",
-  "ui_confirm",
-  "ui_back",
-  "ui_card",
-  "ui_switch",
-  "ui_open",
-  "ui_close",
-  "ui_error",
-  "map_open",
-] as const;
 /** A cue within what the host takes. It plays it from the sound set in use (sound_sets.hpp). */
 export function hostCue(id: string, gain: number, rate: number): { id: string; gain: number; rate: number } {
   return { id, gain: Math.max(0, Math.min(1, gain)), rate: Math.max(0.25, Math.min(4, rate)) };
@@ -28,16 +15,6 @@ function sendCue(id: string, gain: number, rate: number): void {
   send({ type: "audioCue", ...hostCue(id, gain, rate) });
 }
 let installed = false;
-export function uiSound(id: unknown, gain = 1, rate = 1): void {
-  if (
-    typeof id !== "string" ||
-    !UI_CUES.includes(id as (typeof UI_CUES)[number]) ||
-    !Number.isFinite(gain) ||
-    !Number.isFinite(rate)
-  )
-    return;
-  sendCue(id, gain, rate);
-}
 /** The website's key sound and perfect jump sound players (audio/keysounds.ts): the host plays them at their own volumes. */
 const feedbackPlayer = {
   play(id: string, rate = 1): void {
@@ -51,6 +28,8 @@ export function sfx(id: unknown, gain = 1, rate = 1): void {
   if (typeof id !== "string" || !Object.hasOwn(SFX, id) || !Number.isFinite(gain) || !Number.isFinite(rate)) return;
   sendCue(id, gain, rate);
 }
+/** The website plays these in its menus only; here the menu page is the menu, so they are cues like any other. */
+export const uiSound = sfx;
 export function announce(
   event: AnnouncerEvent,
   id?: string,
@@ -89,15 +68,19 @@ export function installNativeUiAudio(): void {
 export const engine = {
   unlocked: true,
   loaded: Promise.resolve(),
-  get sounds(): SoundSet {
-    return prefs.get().audio.sounds === "old" ? "old" : "new";
+  get sounds(): Record<SetPart, SoundSet> {
+    const { moves, sounds } = prefs.get().audio;
+    return { moves: moves === "new" ? "new" : "old", rest: sounds === "old" ? "old" : "new" };
   },
 };
 const SPEED_NOTES_FROM = 400;
 /** Semitones over the first note, one per 100 u/s (web audio/index.ts SPEED_STEPS). */
 const SPEED_STEPS = [0, 2, 4, 7, 9, 12, 14, 16];
-/** Speed notes' preview in the website's Audio section. In a run the host plays them (run_cues.hpp). */
+/** Previews in the website's Audio section. In a run the host plays these (run_cues.hpp). */
 export const runSounds = {
+  split(delta: number | null): void {
+    sfx(delta === null ? "split" : delta <= 0 ? "split_ahead" : "split_behind");
+  },
   speed(speed: number): void {
     const semitones = SPEED_STEPS[Math.round((speed - SPEED_NOTES_FROM) / 100)];
     if (semitones !== undefined) sfx("speed_up", 1, 2 ** (semitones / 12));

@@ -19,8 +19,10 @@ namespace native::spectate_input {
 inline constexpr unsigned key_forward = 1, key_back = 2, key_left = 4, key_right = 8, key_jump = 16, key_duck = 32;
 inline constexpr unsigned state_grounded = 1, state_ladder = 2, state_jumped = 4, state_interrupted = 8,
                           state_reset = 16;
+// The tick before still going on (web 0.1.2): a slowed player's ticks last several of the room's.
+inline constexpr unsigned state_held = 64;
 inline constexpr unsigned gain_none = 0, gain_zero = 1, gain_loss = 2, gain_ok = 3, gain_good = 4, gain_perfect = 5;
-inline constexpr unsigned report_every = 1, report_sixth = 2, report_start_pre = 3;
+inline constexpr unsigned report_every = 1, report_sixth = 2, report_start_pre = 3, report_items = 4;
 inline constexpr size_t max_ticks = 40, max_reports = 8;
 // Every keyboard move is 0 or this (input.ts MOVE_SPEED); the block carries only its sign.
 inline constexpr float move_speed = 450;
@@ -28,6 +30,9 @@ inline constexpr float move_speed = 450;
 inline constexpr double feed_live_seconds = 1;
 // The most records and reports a spectator keeps waiting: a few seconds of play.
 inline constexpr size_t feed_tick_limit = 400, feed_report_limit = 64;
+
+// How often the items count is sent again unchanged, for a spectator who comes later (ITEMS_EVERY).
+inline constexpr unsigned items_every_ticks = 100;
 
 // The core's IN_* buttons that have a key bit, in protocol order.
 inline constexpr std::array<std::pair<uint32_t, unsigned>, 6> key_buttons = {{
@@ -112,11 +117,18 @@ struct Jump {
     std::optional<double> jss;
 };
 
+// What they have picked up of the map's items (hud_items.hpp); `of` is 0 while they have no count to show.
+struct Items {
+    unsigned have = 0, of = 0;
+    bool landed = false;
+};
+
 struct Report {
     uint32_t tick = 0;
     unsigned kind = report_every;
     Jump jump;
     std::optional<int> start_pre;
+    Items items = {};
 };
 
 struct Block {
@@ -140,24 +152,62 @@ public:
         if (waiting_.size() > max_reports) waiting_.erase(waiting_.begin());
     }
 
-    // The tick at net tick `net_tick`, with its trainer settings.
-    void record(Tick tick, uint32_t net_tick, const Settings &settings) {
+    // The map's items after a tick (web itemsTick): sent when the count changes, and now and then while there is one.
+    // `picks` goes up with every item picked up (BhItems).
+    void items(unsigned have, unsigned of, uint32_t picks) {
+        if (!on) return;
+        const Items now{of ? have : 0, of};
+        const bool changed = !sent_items_ || sent_items_->have != now.have || sent_items_->of != now.of;
+        const bool landed = of && changed && sent_items_ && sent_items_->of && picks > item_picks_;
+        item_picks_ = picks;
+        if (!changed && (!of || ++ticks_since_items_ < items_every_ticks)) return;
+        if (!of && !sent_items_) return;
+        sent_items_ = now;
+        ticks_since_items_ = 0;
+        Report count;
+        count.kind = report_items;
+        count.items = {now.have, now.of, landed};
+        report(std::move(count));
+    }
+
+    // The tick at net tick `net_tick`, with its trainer settings. `speed`: how fast the game runs. While it is slowed a
+    // tick lasts several net ticks, and the ones in between repeat the tick before (web InputRecorder.commit).
+    void record(Tick tick, uint32_t net_tick, const Settings &settings, double speed = 1) {
         if (!on) return;
         tick.tick = net_tick;
         if (reset_next_) tick.state |= state_reset;
         reset_next_ = false;
         // A block has one set of trainer settings: a restart into another style starts a new one.
-        const bool continues = !ticks_.empty() && settings_ == settings && ticks_.back().tick + 1 == net_tick;
-        if (!continues) ticks_.clear();
+        if (!(settings_ == settings)) {
+            ticks_.clear();
+            last_.reset();
+        }
         settings_ = settings;
-        ticks_.push_back(tick);
-        if (ticks_.size() > max_ticks) ticks_.erase(ticks_.begin());
+        if (last_ && speed < 1 && net_tick - last_->tick <= std::ceil(1 / speed)) {
+            Tick held = *last_;
+            held.state = (held.state & (state_grounded | state_ladder)) | state_held;
+            while (++held.tick < net_tick)
+                push(held);
+        }
+        push(tick);
         for (auto &report : waiting_) {
             report.tick = net_tick;
             reports_.push_back(std::move(report));
         }
         waiting_.clear();
         if (reports_.size() > max_reports) reports_.erase(reports_.begin(), reports_.end() - max_reports);
+    }
+
+    // TAS advances the room in real time even when the simulation stands still or goes backwards.
+    void hold(uint32_t net_tick, const float (&velocity)[3], float yaw) {
+        if (!on || !last_ || net_tick <= last_->tick) return;
+        Tick tick = *last_;
+        tick.tick = net_tick;
+        tick.yaw = yaw;
+        tick.vx = velocity[0];
+        tick.vy = velocity[1];
+        if (!late_) tick.state = (tick.state & (state_grounded | state_ladder)) | state_held;
+        push(tick);
     }
 
     // The block for the next batch, if there are records. Reports before its first record move to that one.
@@ -176,13 +226,36 @@ public:
         ticks_.clear();
         reports_.clear();
         waiting_.clear();
+        sent_items_.reset();
+        last_.reset();
+        late_ = false;
     }
 
 private:
+    // A block's records are consecutive net ticks.
+    void push(Tick tick) {
+        // Steps in the same net tick replace its keys, retaining one-shot events. If that tick
+        // was already sent, the next hold carries the step (web net/spectate-input.ts push).
+        const bool again = last_ && last_->tick == tick.tick;
+        if ((again || late_) && last_) tick.state |= last_->state & (state_jumped | state_interrupted | state_reset);
+        last_ = tick;
+        late_ = again && ticks_.empty();
+        if (late_) return;
+        if (again) ticks_.pop_back();
+        if (!ticks_.empty() && ticks_.back().tick + 1 != tick.tick) ticks_.clear();
+        ticks_.push_back(tick);
+        if (ticks_.size() > max_ticks) ticks_.erase(ticks_.begin());
+    }
+
     Settings settings_;
+    // The newest record, sent or not: what goes on while a slowed tick lasts.
+    std::optional<Tick> last_;
+    std::optional<Items> sent_items_;
+    uint32_t item_picks_ = 0;
+    unsigned ticks_since_items_ = 0;
     std::vector<Tick> ticks_;
     std::vector<Report> reports_, waiting_;
-    bool reset_next_ = false;
+    bool reset_next_ = false, late_ = false;
 };
 
 // Spectator: the watched player's blocks, played out by net tick.
@@ -237,6 +310,18 @@ private:
     double received_ = -std::numeric_limits<double>::infinity();
 };
 
+// The watched player's velocity in game speed, as their own HUD reads it (web net/slow-clock.ts watchedSpeed). In the
+// room it is per real second. A TAS player also stops time and goes back in it, which only the speed in their feed
+// tells.
+inline void to_game_speed(float (&velocity)[3], std::optional<float> feed_speed, double game_speed, bool tas) {
+    for (float &axis : velocity)
+        axis /= float(game_speed);
+    if (!feed_speed || (game_speed == 1 && !tas)) return;
+    const float drawn = std::hypot(velocity[0], velocity[1]);
+    velocity[0] = drawn > 0 ? velocity[0] / drawn * *feed_speed : *feed_speed;
+    velocity[1] = drawn > 0 ? velocity[1] / drawn * *feed_speed : 0;
+}
+
 // The block as the menu's encoder takes it (protocol.ts NetInput). Absent fields are null.
 inline nlohmann::json to_json(const Block &block) {
     using Json = nlohmann::json;
@@ -259,6 +344,17 @@ inline nlohmann::json to_json(const Block &block) {
     for (const auto &r : block.reports) {
         if (r.kind == report_start_pre) {
             reports.push_back({{"tick", r.tick}, {"kind", r.kind}, {"speed", optional(r.start_pre)}});
+            continue;
+        }
+        if (r.kind == report_items) {
+            const auto &items = r.items;
+            reports.push_back(
+                    {{"tick", r.tick},
+                     {"kind", r.kind},
+                     {"have", items.have},
+                     {"of", items.of},
+                     {"landed", items.landed}}
+            );
             continue;
         }
         const auto &s = r.jump.ssj;
@@ -324,6 +420,13 @@ inline std::optional<Report> read_report(const nlohmann::json &raw) {
         r.start_pre = number<int>(raw, "speed");
         return r;
     }
+    if (r.kind == report_items) {
+        const auto have = number<unsigned>(raw, "have"), of = number<unsigned>(raw, "of");
+        const auto landed = raw.find("landed");
+        if (!have || !of || landed == raw.end() || !landed->is_boolean()) return std::nullopt;
+        r.items = {*have, *of, landed->get<bool>()};
+        return r;
+    }
     const auto it = raw.find("ssj");
     if ((r.kind != report_every && r.kind != report_sixth) || it == raw.end() || !it->is_object()) return std::nullopt;
     const auto &s = *it;
@@ -371,7 +474,7 @@ inline std::optional<Block> from_json(const nlohmann::json &raw) {
 // The jump stats report your Jumps setting shows from a watched player's reports (web shownSsj): every jump from the
 // every-jump stream, the 6th or every Nth from the every-6th one.
 inline std::optional<SsjReport> shown_jump(const Report &report, SsjMode mode) {
-    if (report.kind == report_start_pre) return std::nullopt;
+    if (report.kind == report_start_pre || report.kind == report_items) return std::nullopt;
     const bool shown = mode == SsjMode::every ? report.kind == report_every
                                               : report.kind == report_sixth
                                                         && (mode == SsjMode::every_nth || report.jump.ssj.jump == 6);

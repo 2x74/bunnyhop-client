@@ -4,6 +4,7 @@
 // Plain DOM, no game code. User-supplied text (names, chat, reasons) is only ever set with textContent.
 
 import { glyph } from "./glyphs";
+import { dropRow } from "./motion";
 import { busy, toast, triggerOf, type ToastAction } from "./ui";
 import type { Permission } from "../moderation/staff";
 import type { StaffRole } from "../progression";
@@ -46,6 +47,18 @@ export const $ = <T extends HTMLElement>(id: string) => document.getElementById(
 export function fill(el: Element, ...children: Child[]): void {
   el.replaceChildren();
   append(el, children);
+}
+const sigs = new WeakMap<Element, string>();
+/** fill(), only when `sig` is another one than last time (what polls redraws nothing when nothing changed). */
+export function patch(el: Element, sig: unknown, make: () => Child[]): void {
+  const s = JSON.stringify(sig) ?? "";
+  if (sigs.get(el) === s) return;
+  sigs.set(el, s);
+  fill(el, ...make());
+}
+/** textContent, only when it is different. */
+export function say(el: Element, text: string): void {
+  if (el.textContent !== text) el.textContent = text;
 }
 export const reduced = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
 export const phone = () => matchMedia("(max-width: 56rem)").matches;
@@ -152,7 +165,110 @@ export const REQUEST_TIMEOUT_MS = 30_000;
 export const GET_RETRY_MS = [700, 2000];
 const RETRY_STATUS = new Set([500, 502, 503, 504]);
 
+/**
+ * The last answer of each GET, in this tab's memory only (never written to disk: it is staff data). A page you come back
+ * to paints from here at once and is checked behind you (main.ts, or swr below). Any POST that changes something empties
+ * it, so nothing is painted from before your own action. Two askers at once share one request.
+ */
+const kept = new Map<string, { at: number; text: string }>();
+const KEEP_MS = 10 * 60_000;
+const KEEP_CHARS = 8_000_000;
+const inflight = new Map<string, Promise<string>>();
+let generation = 0;
+/** Never answered from memory: who you are, and the live beat. */
+const NEVER_KEPT = /^\/admin\/(me|live)\b/;
+/** POSTs that only read. */
+const READS = new Set(["resolve", "preview"]);
+
+export function forgetAnswers(): void {
+  generation++;
+  kept.clear();
+  inflight.clear();
+}
+function keep(path: string, text: string): void {
+  if (NEVER_KEPT.test(path)) return;
+  kept.delete(path);
+  kept.set(path, { at: Date.now(), text });
+  let size = 0;
+  for (const k of kept.values()) size += k.text.length;
+  for (const [k, v] of kept) {
+    if (size <= KEEP_CHARS || k === path) break;
+    size -= v.text.length;
+    kept.delete(k);
+  }
+}
+const held = (path: string) => {
+  const k = kept.get(path);
+  return k && Date.now() - k.at < KEEP_MS ? k : null;
+};
+/** Answers without the clock in them, to tell whether anything really moved. */
+const still = (text: string) => text.replace(/"(?:now|computedAt)":\d+/g, "");
+
+/** While a page is being put together (main.ts), its GETs may be answered from memory; the paths that were. */
+let recall: Map<string, string> | null = null;
+export async function recalling<T>(run: () => Promise<T>): Promise<{ result: T; used: Map<string, string> }> {
+  const used = (recall = new Map<string, string>());
+  try {
+    return { result: await run(), used };
+  } finally {
+    if (recall === used) recall = null;
+  }
+}
+/** Whether any of these answers is different now (asks for each again; what comes back is kept). */
+export async function moved(used: Map<string, string>): Promise<boolean> {
+  const fresh = await Promise.all([...used].map(async ([path, text]) => still(await getText(path)) !== still(text)));
+  return fresh.some(Boolean);
+}
+
+/** The kept answer at once when there is one, then `onFresh` if the server says something else. Else the server's. */
+export async function swr<T>(path: string, onFresh: (d: T) => void): Promise<T> {
+  const k = held(path);
+  if (!k) return api<T>(path);
+  void getText(path).then((text) => still(text) !== still(k.text) && onFresh(JSON.parse(text) as T), (e) => void (e instanceof NotAdmin && showAuth()));
+  return JSON.parse(k.text) as T;
+}
+/** Asks ahead of a press (the next case, the next ticket); does nothing when it is already here. */
+export function prefetch(path: string): void {
+  if (!held(path)) void getText(path).catch(() => undefined);
+}
+/** Whether a path would be answered from memory (its page should then check behind itself). */
+export const isKept = (path: string): boolean => !!held(path);
+/** The kept answer of a path asked ahead (prefetch), up to `ms` old; else the server's. */
+export async function ahead<T>(path: string, ms = 20_000): Promise<T> {
+  const k = held(path);
+  return k && Date.now() - k.at < ms ? (JSON.parse(k.text) as T) : api<T>(path);
+}
+
+function getText(path: string): Promise<string> {
+  const going = inflight.get(path);
+  if (going) return going;
+  const gen = generation;
+  const p = request(path).then((text) => {
+    if (gen === generation) keep(path, text);
+    return text;
+  });
+  inflight.set(path, p);
+  const done = () => inflight.get(path) === p && inflight.delete(path);
+  p.then(done, done);
+  return p;
+}
+
 export async function api<T>(path: string, body?: unknown): Promise<T> {
+  if (body === undefined) {
+    const k = recall && !NEVER_KEPT.test(path) ? held(path) : null;
+    if (k) {
+      recall!.set(path, k.text);
+      return JSON.parse(k.text) as T;
+    }
+    return JSON.parse(await getText(path)) as T;
+  }
+  const text = await request(path, body);
+  if (!READS.has(String((body as { action?: unknown } | null)?.action))) forgetAnswers();
+  return JSON.parse(text) as T;
+}
+
+/** One request: the answer's JSON text ("null" when it isn't JSON), or an Error with the server's words. */
+async function request(path: string, body?: unknown): Promise<string> {
   const headers: Record<string, string> = {};
   const t = token();
   if (t) headers.authorization = `Bearer ${t}`;
@@ -169,6 +285,7 @@ export async function api<T>(path: string, body?: unknown): Promise<T> {
         await sleep(GET_RETRY_MS[attempt]);
         continue;
       }
+      if (!get) forgetAnswers();
       throw new Error((e as Error).name === "TimeoutError" ? "The server took too long to answer. Try again." : `Couldn't reach the server: ${(e as Error).message}`);
     }
     if (retry && RETRY_STATUS.has(res.status)) {
@@ -177,15 +294,25 @@ export async function api<T>(path: string, body?: unknown): Promise<T> {
     }
     break;
   }
+  const text = await res.text().catch(() => "");
+  // Only a failure is read here; a good answer is parsed once, by whoever asked for it.
+  const json = /^\s*[[{]/.test(text);
+  if (res.ok) return json || parsed(text) !== null ? text : "null";
+  const data = parsed(text) as { error?: string; message?: string } | null;
   if (res.status === 404 && path.startsWith("/admin/")) {
-    const e = await res.json().catch(() => ({}) as Record<string, string>);
     // requireStaff answers a bare 404 not_found; other 404s carry a message (no such player, unknown server).
-    if ((e as { error?: string }).error === "not_found" && !(e as { message?: string }).message?.includes(" ")) throw new NotAdmin();
-    throw new Error((e as { message?: string }).message ?? "not found");
+    if (data?.error === "not_found" && !data.message?.includes(" ")) throw new NotAdmin();
+    throw new Error(data?.message ?? "not found");
   }
-  const data = (await res.json().catch(() => null)) as (T & { error?: string; message?: string }) | null;
-  if (!res.ok) throw new Error(data?.message ?? data?.error ?? `HTTP ${res.status}`);
-  return data as T;
+  throw new Error(data?.message ?? data?.error ?? `HTTP ${res.status}`);
+}
+
+function parsed(text: string): unknown {
+  try {
+    return JSON.parse(text);
+  } catch {
+    return null;
+  }
 }
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -296,6 +423,25 @@ export function setRouter(route: () => void, auth: () => void): void {
   routeFn = route;
   authFn = auth;
 }
+/**
+ * The address follows what is on screen without opening a page again (the item open beside a list). `push`: a step of
+ * its own in the history (a phone's Back returns to the list).
+ */
+export function place(hash: string, push = false): void {
+  if (location.hash === hash) return;
+  if (push) left = { hash: location.hash, y: scrollY };
+  history[push ? "pushState" : "replaceState"](null, "", hash);
+  placedFn();
+}
+/** Where the page was scrolled to when a step was pushed over `hash`, asked for once on the way back; else null. */
+let left: { hash: string; y: number } | null = null;
+export function leftScroll(hash: string): number | null {
+  const y = left?.hash === hash ? left.y : null;
+  left = null;
+  return y;
+}
+let placedFn: () => void = () => undefined;
+export const onPlace = (fn: () => void) => void (placedFn = fn);
 /** Re-runs the current view (after an action that changes what it lists). */
 export const reroute = () => routeFn();
 export const showAuth = () => authFn();
@@ -330,6 +476,20 @@ export async function act<T = Record<string, unknown>>(path: string, body: unkno
   }
 }
 
+/** `run`, but a second press while it is still at work does nothing. */
+export function once(run: () => Promise<unknown>): () => Promise<void> {
+  let on = false;
+  return async () => {
+    if (on) return;
+    on = true;
+    try {
+      await run();
+    } finally {
+      on = false;
+    }
+  };
+}
+
 /** A quiet POST for an Undo: a toast says what came back, or why it couldn't. */
 export async function undoCall(path: string, body: unknown, done = "Undone"): Promise<boolean> {
   try {
@@ -343,14 +503,13 @@ export async function undoCall(path: string, body: unknown, done = "Undone"): Pr
 }
 
 /**
- * Optimistic removal: the row leaves at once (admin.css .leaving) while the request runs, and comes back if it failed
+ * Optimistic removal: the row leaves at once (motion.ts dropRow) while the request runs, and comes back if it failed
  * (the toast says why). Resolves with whether it worked.
  */
 export async function leaveRow(row: Element | null | undefined, work: Promise<unknown>): Promise<boolean> {
-  row?.classList.add("leaving");
+  const back = row instanceof HTMLElement ? dropRow(row) : null;
   const ok = !!(await work);
-  if (!ok) row?.classList.remove("leaving");
-  else setTimeout(() => row?.remove(), 280);
+  if (!ok) back?.();
   return ok;
 }
 export const rowOf = (e: Event) => (e.currentTarget as HTMLElement).closest("tr");
@@ -646,6 +805,7 @@ export function clearKeys(): void {
   keyHelp = [];
 }
 export const viewKeyHelp = () => keyHelp;
+const WALK = new Set(["j", "k", "ArrowDown", "ArrowUp"]);
 if (typeof document !== "undefined") document.addEventListener("keydown", (e) => {
   if (e.metaKey || e.ctrlKey || e.altKey || e.defaultPrevented) return;
   const t = e.target as HTMLElement;
@@ -655,6 +815,8 @@ if (typeof document !== "undefined") document.addEventListener("keydown", (e) =>
   if (e.key === "Enter" && t.closest?.("a[href], button")) return;
   const fn = keys[e.key] ?? keys[e.key.toLowerCase()];
   if (!fn) return;
+  // A held key only walks a list. Anything it does to a player, a run or a ticket needs a press of its own.
+  if (e.repeat && !WALK.has(e.key)) return e.preventDefault();
   e.preventDefault();
   fn(e);
 });

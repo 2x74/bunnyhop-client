@@ -41,6 +41,9 @@ export interface Dangle {
   max: number;
   /** Kept on this side of the body: dot(direction, n) >= min, bind space. */
   stop?: { n: V3; min: number };
+  /** Points of the body it stays outside of: the part `l` from the hinge is kept on the `n` side of `p`, both carried by
+   *  the body's own bones (`w`), so a belly that comes forward pushes it out. */
+  clear?: { l: number; p: V3; n: V3; w: Wt }[];
   /** A ripple in the wind: angle (rad) at 1000 u/s, turns a second, phase along the chain. */
   flutter?: [number, number, number];
 }
@@ -292,12 +295,69 @@ function relay(c: Ctx): void {
   }
 }
 
+/** Iced Out: clear stones, the carrot's ice blue, its leaves' hint of green, white gold (hat-detail.ts by colour). */
+const ICE = { stone: 0xe9f5ff, root: 0xaee2ff, leaf: 0xd8fbf2, gold: 0xc6ccd8 };
+
+/** A brilliant at `p` facing `n` (`u` along the chain): table, crown and a rim of white gold down to the chest. */
+function brilliant(b: Builder, p: V3, n: V3, u: V3, r: number, paint: Paint, w: Wt): void {
+  const v = cross(n, u), at = (rad: number, z: number, t = 0): V3[] => Array.from({ length: 8 }, (_, k) => { const a = ((k + 0.5 + t) * Math.PI) / 4; return add(add(add(p, scale(u, Math.cos(a) * rad)), scale(v, Math.sin(a) * rad)), scale(n, z)); });
+  const out = () => n;
+  b.surface([at(r * 1.18, -r * 0.55), at(r, r * 0.14)], { flat: true, paint: () => fixed(ICE.gold), weight: () => w, out: (_, k) => sub(at(1, 0)[k], p) });
+  b.surface([at(r, r * 0.14), at(r * 0.56, r * 0.55)], { flat: true, paint: () => paint, weight: () => w, out, capEnd: null });
+  const t = at(r * 0.56, r * 0.55), mid = add(p, scale(n, r * 0.55));
+  for (let k = 0; k < 8; k++) b.tri(mid, t[k], t[(k + 1) % 8], n, n, n, paint, w, w, w);
+}
+
+/**
+ * Iced Out. A row of set stones round the neck, out from under the hood and down the chest, and on it the Diamond medal's
+ * carrot, cut from one stone. The front of the chain hangs from the neck and the carrot from the chain, so both leave the
+ * chest on a hop and come back.
+ */
+function chain(c: Ctx): void {
+  const b = c.b, spine = c.B("Spine4"), OFF = 0.6, low = 53.8;
+  // Half the chain, from the back of the neck over the shoulder and down to the middle of the chest.
+  const half: [V3, V3][] = ([[0, 7.2, 65.4, 0, 0.7, 0.7], [2.9, 6.3, 65, 0.1, 0.5, 0.9], [4.4, 4.9, 64.7, 0.2, 0.2, 1], [5.1, 3, 64.5, 0.2, 0, 1], [5.2, 1, 64.45, 0.2, -0.1, 1], [5.15, -0.6, 63.7, 0.15, -0.5, 0.85], [5.05, -1.9, 62.2, 0.1, -0.85, 0.5]] as const).map(([x, y, z, a, n, d]) => [[x, y, z], norm([a, n, d])]);
+  for (let i = 0; i <= 9; i++) half.push(c.face(4.85 * Math.pow(1 - i / 9, 0.72), 61 + ((low - 61) * i) / 9, -1, OFF));
+  const ordered = [...half.slice(0, -1).map(([p, n]): [V3, V3] => [[-p[0], p[1], p[2]], [-n[0], n[1], n[2]]]), ...half.slice().reverse()];
+  // Even steps along it.
+  const len = [0];
+  for (let i = 1; i < ordered.length; i++) len.push(len[i - 1] + Math.hypot(...sub(ordered[i][0], ordered[i - 1][0])));
+  const N = Math.round(len[len.length - 1] / 1.62);
+  const out = (l: number, z: number, off: number) => { const [p, n] = c.face(0, z, -1, off); return { l, p, n, w: c.W(p) }; };
+  const front = c.hang({ carrier: spine, at: [0, -1.6, 61], dir: norm([0, -0.42, -1]), w: 10, z: 0.4, g: 0.35, wind: 0.25, jolt: 0.0018, max: 0.5, stop: { n: [0, -1, 0], min: 0.39 }, clear: [out(7.8, low, OFF)] });
+  const W = (p: V3): Wt => { const t = smoothstep(61.5, 56, p[2]) * (p[1] < 0 ? 1 : 0); return [[spine, 1 - t], [front, t]]; };
+  const seat = (d: number): [V3, V3, V3] => {
+    let i = 1;
+    while (i < ordered.length - 1 && len[i] < d) i++;
+    const f = (d - len[i - 1]) / (len[i] - len[i - 1] || 1);
+    return [lerp3(ordered[i - 1][0], ordered[i][0], f), norm(lerp3(ordered[i - 1][1], ordered[i][1], f)), norm(sub(ordered[i][0], ordered[i - 1][0]))];
+  };
+  for (let i = 0; i < N; i++) {
+    const [p, n0, u] = seat(((i + 0.5) / N) * len[len.length - 1]), n = norm(sub(n0, scale(u, n0[0] * u[0] + n0[1] * u[1] + n0[2] * u[2])));
+    brilliant(b, p, n, u, 0.8, fixed(ICE.stone), W(p));
+  }
+  // The carrot: a many-sided root under a white gold collar, three cut leaves, a bail over the chain.
+  const [top, tn] = c.face(0, low, -1, OFF + 0.5), pend = c.hang({ carrier: front, at: top, dir: norm([0, -0.14, -1]), w: 8.5, z: 0.28, g: 0.5, wind: 0.45, jolt: 0.003, max: 1.1, stop: { n: [0, -1, 0], min: 0.14 }, clear: [out(4.4, low - 4.4, 0.8), out(7.7, low - 7.6, 0.6), out(10.2, low - 10, 0.5)] });
+  const P: Wt = [[pend, 1]], down = norm([0, -0.14, -1]), o = add(top, scale(tn, 0.75)), at = (s: number): V3 => add(o, scale(down, s));
+  b.tube(Array.from({ length: 9 }, (_, i): V3 => { const a = (i / 8) * Math.PI * 2; return add(add(o, [0, Math.cos(a) * 0.75, 0]), [0, 0, Math.sin(a) * 0.85 + 0.1]); }), 0.24, 6, X, () => fixed(ICE.gold), () => P, false);
+  // Three leaves, splayed, up either side of the bail.
+  for (const [lean, l, y] of [[-0.85, 3, 0], [0.85, 3, 0], [0, 2.1, -0.3]] as const) {
+    const d = norm([Math.sin(lean), -0.1, Math.cos(lean)]), r0 = add(at(2.05), [0, y, 0]), sx = norm(cross(Y, d));
+    const rows = ([[0, 0.34, 0.26], [0.5, 0.86, 0.42], [0.82, 0.5, 0.28], [1, 0.03, 0.03]] as const).map(([s, w, h]) => ring(add(r0, scale(d, s * l)), sx, cross(d, sx), w, h, 6, 1.6));
+    b.surface(rows, { flat: true, paint: () => fixed(ICE.leaf), weight: () => P });
+  }
+  const ringAt = (s: number, r: number, turn: number): V3[] => Array.from({ length: 8 }, (_, k) => { const a = ((k + turn) * Math.PI) / 4; return add(at(s), [Math.cos(a) * r, Math.sin(a) * r * 0.62, 0]); });
+  b.surface([ringAt(1.75, 0.8, 0), ringAt(1.85, 1.3, 0), ringAt(2.3, 1.36, 0), ringAt(2.4, 1, 0)], { flat: true, paint: () => fixed(ICE.gold), weight: () => P, capStart: fixed(ICE.gold) });
+  b.surface([ringAt(2.25, 1.2, 0), ringAt(3, 2, 0.5), ringAt(4.1, 2.02, 0), ringAt(5.8, 1.55, 0.5), ringAt(7.7, 0.95, 0), ringAt(9.6, 0.36, 0.5), ringAt(10.2, 0.03, 0)], { flat: true, paint: () => fixed(ICE.root), weight: () => P });
+}
+
 const BUILD: Record<string, (c: Ctx) => void> = {
   "wear-cottontail": cottontail,
   "wear-odd-sock": oddSock,
   "wear-slippers": slippers,
   "wear-scarf": scarf,
   "wear-relay": relay,
+  "wear-chain": chain,
 };
 export const WEAR_IDS: string[] = Object.keys(BUILD);
 
@@ -443,6 +503,24 @@ export class WearMotion {
       if (b.stop) {
         const s = b.stop, c = bx * s.n[0] + by * s.n[1] + bz * s.n[2];
         if (c < s.min) bx += (s.min - c) * s.n[0], by += (s.min - c) * s.n[1], bz += (s.min - c) * s.n[2];
+      }
+      if (b.clear) {
+        const h = b.at, hx = A[a] * h[0] + A[a + 1] * h[1] + A[a + 2] * h[2] + A[a + 3], hy = A[a + 4] * h[0] + A[a + 5] * h[1] + A[a + 6] * h[2] + A[a + 7], hz = A[a + 8] * h[0] + A[a + 9] * h[1] + A[a + 10] * h[2] + A[a + 11];
+        for (const c of b.clear) {
+          let px = 0, py = 0, pz = 0, nx = 0, ny = 0, nz = 0;
+          for (const [bone, w] of c.w) {
+            const s = bone * 12, p = c.p, n = c.n;
+            px += w * (S[s] * p[0] + S[s + 1] * p[1] + S[s + 2] * p[2] + S[s + 3]), py += w * (S[s + 4] * p[0] + S[s + 5] * p[1] + S[s + 6] * p[2] + S[s + 7]), pz += w * (S[s + 8] * p[0] + S[s + 9] * p[1] + S[s + 10] * p[2] + S[s + 11]);
+            nx += w * (S[s] * n[0] + S[s + 1] * n[1] + S[s + 2] * n[2]), ny += w * (S[s + 4] * n[0] + S[s + 5] * n[1] + S[s + 6] * n[2]), nz += w * (S[s + 8] * n[0] + S[s + 9] * n[1] + S[s + 10] * n[2]);
+          }
+          const m = Math.hypot(bx, by, bz) || 1;
+          bx /= m, by /= m, bz /= m;
+          const dx = A[a] * bx + A[a + 1] * by + A[a + 2] * bz, dy = A[a + 4] * bx + A[a + 5] * by + A[a + 6] * bz, dz = A[a + 8] * bx + A[a + 9] * by + A[a + 10] * bz;
+          const in_ = (px - hx - c.l * dx) * nx + (py - hy - c.l * dy) * ny + (pz - hz - c.l * dz) * nz;
+          if (in_ <= 0) continue;
+          const k = in_ / c.l;
+          bx += k * (A[a] * nx + A[a + 4] * ny + A[a + 8] * nz), by += k * (A[a + 1] * nx + A[a + 5] * ny + A[a + 9] * nz), bz += k * (A[a + 2] * nx + A[a + 6] * ny + A[a + 10] * nz);
+        }
       }
       turn(A, a, b.dir, bx, by, bz, b.at, b.max, this.M, i * 12);
     }

@@ -119,6 +119,8 @@ function filterRows(pixels: Buffer, width: number, height: number): Buffer {
   return scan;
 }
 
+/** What the pictures may add to the menu page. */
+const CATALOG_BYTES = 4.5 * 1024 * 1024;
 const images: Record<string, string> = {};
 let pngBytes = 0;
 // Kept pictures stay in the catalog's order, still for items the website has; new ones follow.
@@ -135,7 +137,7 @@ for (const job of jobs) {
   // Keep high resolution where the original character crops were only ~70px wide.
   if (job.kind !== "actor") {
     // Catalogue additions are occasional. Keep their thumbnails smaller than the original hand-tuned catalog so
-    // Contributor and future role items fit the embedded 4 MiB menu limit without dropping previews.
+    // Contributor and future role items fit CATALOG_BYTES without dropping previews.
     const scale = missingOnly ? 8 : job.kind === "gunside" || job.loadout.split(";")[10] ? 4 : 2,
       outW = 1024 / scale,
       outH = 768 / scale;
@@ -189,7 +191,7 @@ for (const job of jobs) {
   pngBytes += png.length;
   images[job.id] = "data:image/png;base64," + png.toString("base64");
 }
-if (pngBytes > 4 * 1024 * 1024) throw Error("Authored preview catalog exceeds 4MiB budget");
+if (pngBytes > CATALOG_BYTES) throw Error("The Loadout pictures exceed what the menu page may carry");
 await writeFile(
   output,
   JSON.stringify({

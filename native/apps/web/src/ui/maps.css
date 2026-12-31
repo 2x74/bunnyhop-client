@@ -39,8 +39,9 @@
 /* ---- list + panel */
 .mb-body { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) minmax(24rem, 30rem); gap: var(--sp-6); }
 .mb-col { min-width: 0; min-height: 0; display: flex; flex-direction: column; container: mbcol / inline-size; }
-.mb-head, .mb-row { display: grid; grid-template-columns: 5.4rem minmax(0, 1fr) 2.2rem 3.6rem 5.4rem 5.6rem 3.8rem; align-items: center; column-gap: var(--sp-4); }
-.mb-head { padding: 0 1.3rem 0.4rem 0.5rem; font-size: var(--fs-xs); font-weight: 600; color: var(--faint); }
+.mb-head, .mb-row { display: grid; grid-template-columns: 5.4rem minmax(0, 1fr) 2.2rem 3.6rem 5.4rem 7.1rem 3.8rem; align-items: center; column-gap: var(--sp-4); }
+/* (The gutter: the list under it keeps room for its scrollbar, 15 px on Windows, and the words stand over their columns.) */
+.mb-head { padding: 0 1.3rem 0.4rem 0.5rem; overflow: hidden; scrollbar-gutter: stable; font-size: var(--fs-xs); font-weight: 600; color: var(--faint); }
 .mb-head > :first-child { grid-column: 1 / 3; }
 .mb-head :is(.mb-c-players, .mb-c-pb, .mb-c-wr, .mb-c-place) { text-align: right; color: inherit; font-size: inherit; }
 .mb-list { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 2px; overflow: hidden auto; overscroll-behavior: contain; padding-right: 0.4rem; scrollbar-gutter: stable; outline: none; }
@@ -109,23 +110,29 @@
 @keyframes mbd-art-out { to { opacity: 0; } }
 @media (prefers-reduced-motion: no-preference) { .mbd-inner:not(.skeleton) .mbd-main { animation: mbd-in 0.18s var(--ease) both; } }
 @keyframes mbd-in { from { opacity: 0; transform: translateY(4px); } }
-.mbd-inner > .mbd-art { flex: none; aspect-ratio: 16 / 7.5; }
+/* The picture gives its room first: the panel's words, the record's whole row and Play always fit (ui/map-board.ts fit). */
+.mbd-inner > .mbd-art { flex: 0 1 auto; min-height: 4.5rem; aspect-ratio: 16 / 7.5; }
 /* (The tutorial's picture is a drawing, not a map: a strip, so its lessons and board get the room.) */
 .mbd-tut > .mbd-art { aspect-ratio: 16 / 4.5; }
 .mbd-inner > .mbd-art::after { background: linear-gradient(180deg, transparent 70%, rgba(0, 0, 0, 0.35)); }
 .mbd-inner.skeleton { animation: mb-pulse 1.4s ease-in-out infinite; }
-.mbd-main { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: var(--sp-4); padding: var(--sp-4) var(--sp-5) var(--sp-5); }
+.mbd-main { flex: 1 0 auto; display: flex; flex-direction: column; gap: var(--sp-4); padding: var(--sp-4) var(--sp-5) var(--sp-5); }
 .mbd-title h3 { margin: 0; font-size: var(--fs-xl); font-weight: 750; letter-spacing: -0.01em; line-height: 1.2; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* The map's heart, at the end of its name's line (the star is with Play). */
+.mbd-name { display: flex; align-items: baseline; justify-content: space-between; gap: var(--sp-4); }
+.mbd-name h3 { min-width: 0; }
 .mbd-by-link { color: inherit; text-decoration: underline; text-decoration-color: color-mix(in srgb, currentColor 35%, transparent); text-underline-offset: 0.15em; }
 .mbd-by-link:hover { color: var(--cream); text-decoration-color: currentColor; }
 .mbd-meta { margin: 0.25rem 0 0; display: flex; flex-wrap: wrap; gap: 0.15rem 1.1rem; font-size: var(--fs-sm); color: var(--dim); line-height: 1.4; }
+/* (Then the facts keep to their first line.) */
+.mbd-inner.tight .mbd-meta { max-height: 1.4em; overflow: hidden; }
 .mbd-tier { font-weight: 650; color: var(--tc, var(--tier-x)); }
 .mbd-zone-warn { color: var(--amber); }
 
 .mbd-tracks { flex: none; margin-top: calc(-1 * var(--sp-2)); }
-.mbd-board { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: var(--sp-2); }
+.mbd-board { flex: 1 0 auto; display: flex; flex-direction: column; gap: var(--sp-2); }
 .mbd-yours { flex: none; margin-bottom: var(--sp-2); }
-.mbd-body { flex: 1 1 0; min-height: 0; overflow: hidden; display: flex; flex-direction: column; }
+.mbd-body { flex: 1 0 0; min-height: 2.2rem; overflow: hidden; display: flex; flex-direction: column; }
 .mbd-state { display: flex; flex-direction: column; gap: 0.3rem; padding: var(--sp-4); border-radius: var(--radius-sm); background: rgba(0, 0, 0, 0.2); font-size: var(--fs-sm); color: var(--dim); line-height: 1.45; }
 .mbd-state b { display: inline-flex; align-items: center; gap: 0.5rem; font-size: var(--fs-md); color: var(--text); }
 .mbd-state.unranked b::before, .mbd-state.offline b::before { content: ""; width: 7px; height: 7px; border-radius: 2px; background: var(--faint); }
@@ -145,11 +152,11 @@
 .tut-hide:hover { color: var(--text); }
 
 @container mbcol (max-width: 46rem) {
-  .mb-head, .mb-row { grid-template-columns: 5rem minmax(0, 1fr) 2.2rem 5.4rem 5.6rem 3.8rem; column-gap: var(--sp-3); }
+  .mb-head, .mb-row { grid-template-columns: 5rem minmax(0, 1fr) 2.2rem 5.4rem 7.1rem 3.8rem; column-gap: var(--sp-3); }
   .mb-c-players { display: none; }
 }
 @container mbcol (max-width: 36rem) {
-  .mb-head, .mb-row { grid-template-columns: 4.4rem minmax(0, 1fr) 2rem 5.2rem; column-gap: var(--sp-3); }
+  .mb-head, .mb-row { grid-template-columns: 4.4rem minmax(0, 1fr) 2rem 6.7rem; column-gap: var(--sp-3); }
   .mb-head { padding-right: 0.9rem; }
   .mb-c-wr, .mb-c-place { display: none; }
   .mb-row { padding-right: 0.7rem; }
@@ -175,7 +182,7 @@
   /* The sets scroll sideways in one line, the sort stays at its end. */
   .mb-filters .mb-set { flex-wrap: nowrap; overflow: auto hidden; scrollbar-width: none; }
   .mb-body { grid-template-columns: minmax(0, 1fr); }
-  .mb-head, .mb-row { grid-template-columns: 4.4rem minmax(0, 1fr) 2rem 5.2rem; column-gap: var(--sp-3); }
+  .mb-head, .mb-row { grid-template-columns: 4.4rem minmax(0, 1fr) 2rem 6.7rem; column-gap: var(--sp-3); }
   .mb-head { padding-right: 0.9rem; }
   .mb-c-players, .mb-c-wr, .mb-c-place { display: none; }
   .mb-row { padding-right: 0.7rem; }

@@ -1,3 +1,5 @@
+import { TOUCH_PLAY } from "../touch/mode";
+import type { PhoneViewerControls } from "../phone/viewer";
 import { ShowPos } from "../hud/showpos";
 import { appHref } from "../platform/navigation";
 import { ReplayWatchCount, replayWatchThreshold } from "./watch-count";
@@ -43,7 +45,7 @@ import { PlayerModel } from "../player/model";
 import { download, loadPBReplay } from "../pb";
 import { cosmeticBetween, decodeReplay, inspectBetween, replayFileName, replayStyle, type Replay } from "../replay";
 import { emitWeaponEvent } from "../viewmodel/events";
-import { setFinishClock } from "../viewmodel/finishes/shader";
+import { setChaseClock, setFinishClock } from "../viewmodel/finishes/shader";
 import { setFinishEnvironmentClock } from "../viewmodel/finishes/environment";
 import { FloorGuns } from "../viewmodel/guns/world";
 import type { WorldView } from "../render";
@@ -56,9 +58,13 @@ import { prefs } from "../ui/settings";
 import { trackName } from "../zones";
 import { CameraRig, CAM_MODES, CHASE_NEAR_FADE, directShots, freeSpeedStep, type CamMode, type TraceFn } from "./cameras";
 import { freeIntentFromCodes } from "../freecam";
-import type { CardInfo } from "./canvas-hud";
+import { styleTag, type CardInfo } from "./canvas-hud";
 import { openExportDialog, type ExportCam, type ExportSource } from "./export";
 import { runUrl, shareButton } from "../ui/share";
+import { likeButton, pressHeart, setLikeRun } from "../ui/like";
+import { medalMark } from "../ui/medal";
+import type { Medal } from "../medals";
+import { loadLike } from "../social/likes";
 import { ViewerHud } from "./hud";
 import { F_LANDED, F_TELEPORTED, finalRunTime, replayTicks, ReplayPlayer, sampleAt, type RunData, type ViewSample } from "./player";
 import { TickStepper, type TickSource } from "../player/tick-stepper";
@@ -233,6 +239,8 @@ export class ReplayViewer implements ExportSource {
   private lastNow = performance.now();
   private lastShown = -1;
   private lastRenderedTick = NaN;
+  /** Where the replay is, in seconds. */
+  private readonly replayTime = (): number => (Number.isFinite(this.lastRenderedTick) ? this.lastRenderedTick : 0) * (this.data?.interval ?? 0.01);
   /** The bunny on the simulation's clock (viewer/player.ts TickStepper), for the model and run it was made for. */
   private stepper = new TickStepper();
   private stepperFor: { model: PlayerModel; data: RunData; src: TickSource } | null = null;
@@ -284,6 +292,8 @@ export class ReplayViewer implements ExportSource {
   private timeline: Timeline;
   private loading: HTMLElement;
   private titleEl: HTMLElement;
+  /** "TAS" on the picture itself, for when nothing else there says it (viewer.css .rv-tag). */
+  private tagEl: HTMLElement;
   private subEl: HTMLElement;
   private noticeEl: HTMLElement;
   /** The clock and tick under the transport: text nodes, written when they change. */
@@ -293,11 +303,16 @@ export class ReplayViewer implements ExportSource {
   private shareBtn: HTMLButtonElement;
   /** Report the run's player (feedback form, "Report a player" with this run). Server runs that aren't yours. */
   private reportBtn: HTMLButtonElement;
+  private likeBtn: HTMLButtonElement;
+  /** The run the heart is for: a leaderboard run, once its hearts are read. */
+  private like: { run: string; own: boolean } | null = null;
   /** Server run being watched (its share link), else null. */
   private runId: string | null = null;
   /** The run's account name from the server, once loaded: the replay file's own name is whatever its client wrote (the
    * native client's replays say "native-player"). */
   private owner: string | null = null;
+  /** A leaderboard run's map medal, and whether it is the live record (GET /runs/:id). */
+  private medal: { medal: Medal | null; record: boolean } | null = null;
   private speedBtns: HTMLButtonElement[] = [];
   private camBtns = new Map<CamMode, HTMLButtonElement>();
   private hudBtn: HTMLButtonElement;
@@ -325,6 +340,7 @@ export class ReplayViewer implements ExportSource {
     this.loading = h("div.rv-loading", { role: "status", "aria-live": "polite" });
     this.titleEl = h("div.rv-title");
     this.subEl = h("div.rv-sub");
+    this.tagEl = h("div.rv-tag", { hidden: true });
     this.noticeEl = h("div.rv-notice", { hidden: true });
     const btn = (label: string, title: string, fn: () => void, cls = "") => h(`button.rv-btn${cls}`, { type: "button", title, "aria-label": title, onclick: fn }, label) as HTMLButtonElement;
     this.playBtn = btn("▶", "Play / pause (Space)", () => this.togglePlay(), ".rv-play");
@@ -337,6 +353,8 @@ export class ReplayViewer implements ExportSource {
     this.shareBtn.hidden = true;
     this.reportBtn = btn("Report", "Report this player", () => this.report(), ".rv-chip.rv-report");
     this.reportBtn.hidden = true;
+    this.likeBtn = likeButton("", { cls: ".rv-btn.rv-chip.rv-quiet", key: "L" });
+    this.likeBtn.hidden = true;
     this.hudBtn = btn("HUD", "Toggle HUD (H)", () => this.toggleHud(), ".rv-chip.on");
     this.weaponBtn = btn("Weapon", "Weapon in hand (V)", () => this.toggleWeapon(), ".rv-chip");
     this.cleanBtn = btn("Hide UI", "Hide UI", () => this.setClean(true), ".rv-chip");
@@ -374,6 +392,7 @@ export class ReplayViewer implements ExportSource {
             ["G", "side by side, stacked or ghost (head to head)"],
             ["X", "swap the runs (head to head)"],
             ["S", "stats panel on / off (not in free roam)"],
+            ["L", "like this run, or take it back"],
             ["J", "next jump (Shift: previous)"],
             ["Esc", "close"],
           ] as const
@@ -458,14 +477,16 @@ export class ReplayViewer implements ExportSource {
     for (const e of this.h2hOnly) e.hidden = true;
     const views = h("div.rv-group.rv-views", null, pop(this.speedTrigger, this.speedBtns), pop(this.camTrigger, [...this.camBtns.values()]), this.h2hGroup);
     const actions = h("div.rv-group.rv-right", null, compareWrap, more, exportBtn, this.shareBtn);
-    // Transport and clock on the left, everything else on the right.
-    const controls = h("div.rv-controls.rv-controls-a", null, h("div.rv-group.rv-left", null, transport, clock), h("div.rv-group.rv-right", null, views, actions));
+    // Transport and clock on the left, everything else on the right. (The heart first: a longer count moves nothing.)
+    const controls = h("div.rv-controls.rv-controls-a", null, h("div.rv-group.rv-left", null, transport, clock), h("div.rv-group.rv-right", null, this.likeBtn, views, actions));
     const panel = h("footer.rv-panel", null, this.timeline.el, controls);
     this.panel = panel;
-    this.root = h("div#rv", { hidden: true, role: "dialog", "aria-label": "Replay viewer" }, this.stage, this.hud.el, this.showPos.el, top, this.freeHint, this.loading, this.helpEl, panel);
+    this.root = h("div#rv", { hidden: true, role: "dialog", "aria-label": "Replay viewer" }, this.stage, this.hud.el, this.showPos.el, this.tagEl, top, this.freeHint, this.loading, this.helpEl, panel);
     // The HUD and whispers sit above the controls (viewer.css --rv-panel-h), not under them; 0 while Hide UI hides the panel.
     new ResizeObserver(() => document.body.style.setProperty("--rv-panel-h", `${panel.offsetHeight}px`)).observe(panel);
     document.body.append(this.root);
+    // A phone has controls of its own over the same viewer (phone/viewer.ts); this panel and the key hints are hidden there.
+    if (TOUCH_PLAY) void import("../phone/viewer").then((m) => m.phoneViewer(this.root, this.stage, this.phoneControls()));
     this.bindInput();
     prefs.watch(() => this.hud.applyPrefs());
     // A hidden tab draws nothing: the gap before its next frame isn't a stutter.
@@ -526,6 +547,7 @@ export class ReplayViewer implements ExportSource {
     this.gauntlet = req.gauntlet ? new GauntletLayer(req.gauntlet.plan, req.gauntlet.idx) : null;
     if (this.gauntlet) (this.panel.prepend(this.gauntlet.el), this.root.append(this.gauntlet.overlay));
     this.practiceBtn.hidden = !this.host.practiceFrom || !!this.gauntlet;
+    this.showLike(null);
     this.showShell();
     this.setLoading("Loading replay…");
     try {
@@ -555,6 +577,7 @@ export class ReplayViewer implements ExportSource {
       // Shareable link for leaderboard runs.
       this.runId = viewerRequestRunId(req);
       this.owner = null;
+      this.medal = null;
       // A replay without the colourway (all before v0.0.29): the account's bunny as it is now, with the trailer's knife /
       // finish / gloves when it has them.
       const askLook = !replay.loadout?.outfit;
@@ -563,6 +586,7 @@ export class ReplayViewer implements ExportSource {
         const acct = askLook ? p.look : null;
         this.applyLook({ loadout: replay.loadout ?? acct?.loadout ?? this.look.loadout, outfit: acct?.outfit ?? this.look.outfit, glow: p.playerGlow });
         this.owner = p.name;
+        this.medal = { medal: p.medal, record: p.record };
         this.updateTitle();
         this.reportBtn.hidden = !this.runId || !api.available() || p.id === lastKnownMe()?.id;
       }).catch(() => {});
@@ -572,6 +596,11 @@ export class ReplayViewer implements ExportSource {
         const tracker=new ReplayWatchCount(replayWatchThreshold(data.n*data.interval), token => api.recordReplayView(id,token));
         this.watchCount=tracker;
         void api.startReplayView(id).then(token => {if (my===this.seq) tracker.ready(token);}).catch(()=>{});
+      }
+      // Its hearts (ui/like.ts). Two runs side by side have none: it wouldn't say whose.
+      if (this.runId && !req.h2h) {
+        const run = this.runId;
+        void loadLike(run).then((l) => my === this.seq && l && this.showLike({ run, own: l.own, likes: l.state.likes }));
       }
       this.shareBtn.hidden = !this.runId;
       // Not on your own runs (the name the replay was recorded under; the server refuses them anyway).
@@ -605,9 +634,18 @@ export class ReplayViewer implements ExportSource {
     }
   }
 
+  /** The run whose heart shows, or none. Your own run's count is only there when it has one. */
+  private showLike(l: { run: string; own: boolean; likes: number } | null): void {
+    this.like = l && (!l.own || l.likes > 0) ? { run: l.run, own: l.own } : null;
+    this.likeBtn.hidden = !this.like;
+    if (this.like) setLikeRun(this.likeBtn, this.like.run, { own: this.like.own, name: this.playerName() });
+  }
+
   private showShell(): void {
     if (this.active) return;
     this.active = true;
+    // A phone's replays always open in first person, whatever the last one was left on.
+    if (TOUCH_PLAY) this.rig.mode = "eye";
     this.root.hidden = false;
     this.updateCleanKey();
     document.body.classList.add("viewer-open");
@@ -707,11 +745,16 @@ export class ReplayViewer implements ExportSource {
     const h0 = r.header;
     const d = this.player!.data;
     const time = d.endTick ? formatTime(finalRunTime(d)!) : "DNF";
-    this.titleEl.replaceChildren(h("b", null, this.playerName() || "unknown"), h("span.rv-time-big", null, time));
+    const tag = styleTag(replayStyle(h0));
+    this.titleEl.replaceChildren(h("b", null, this.playerName() || "unknown"), h("span.rv-time-big", null, medalMark(this.medal?.medal, { crown: this.medal?.record }), tag ? `${time} ${tag}` : time));
+    this.tagEl.textContent = tag;
+    this.tagEl.hidden = !tag;
     const track = d.runTrack || h0.track || 0;
     const loads = r.segments?.length ?? 0;
     const what = this.practice ? "teleport" : "load";
-    const style = styleLabel(replayStyle(h0)) + (loads ? ` (${loads} ${what}${loads === 1 ? "" : "s"})` : "");
+    const load = loads ? `${loads} ${what}${loads === 1 ? "" : "s"}` : "";
+    // (A TAS run says so beside its time.)
+    const style = tag ? load : styleLabel(replayStyle(h0)) + (load ? ` (${load})` : "");
     this.subEl.textContent = [h0.map, track ? trackName(track) : "", style, `${d.tickrate} tick`, this.label, new Date(h0.recordedAt).toLocaleDateString()].filter(Boolean).join(" · ");
     this.noticeEl.textContent = this.notice;
     this.noticeEl.hidden = !this.notice;
@@ -728,6 +771,7 @@ export class ReplayViewer implements ExportSource {
     this.setClean(false);
     this.logFrames();
     this.active = false;
+    setChaseClock(null);
     this.playerShadow.setEnabled(false);
     this.playing = false;
     this.sound.stop();
@@ -763,6 +807,26 @@ export class ReplayViewer implements ExportSource {
       history.replaceState(null, "", url.pathname + url.search);
     }
     this.host.onClose();
+  }
+
+  /** What a phone's own controls (phone/viewer.ts) read and drive. */
+  private phoneControls(): PhoneViewerControls {
+    return {
+      state: () => {
+        const d = this.data;
+        return {
+          active: this.active, ready: !!d && this.loading.hidden === true, playing: this.playing, t: this.t, start: d?.startTick ?? 0, end: d ? this.tEnd : 0, tickrate: d?.tickrate ?? 100,
+          speed: this.speed, cam: this.rig.mode, name: d ? this.playerName() : "", time: this.titleEl.querySelector(".rv-time-big")?.textContent ?? "", map: this.host.map,
+          like: this.like, medal: this.medal,
+        };
+      },
+      toggle: () => this.togglePlay(),
+      seek: (t) => this.seekTo(t, true),
+      setSpeed: (s) => this.setSpeed(s),
+      setCam: (m) => this.setCam(m),
+      orbit: (dx, dy) => this.rig.chase.orbit(dx, dy),
+      close: () => this.close(),
+    };
   }
 
   // -------------------------------------------------------------------------------------------
@@ -1103,6 +1167,7 @@ export class ReplayViewer implements ExportSource {
     this.bytes = m.bytes;
     this.runId = m.runId;
     this.owner = m.name;
+    this.medal = null;
     const d = m.player.data;
     this.trailHistory.clear();
     this.hud.reset();
@@ -1392,6 +1457,7 @@ export class ReplayViewer implements ExportSource {
       cut = true;
     }
     this.lastRenderedTick = t;
+    setChaseClock(this.replayTime);
     // Moving sprite trails are rebuilt from the brush history every frame (render.ts reconstructTrails). Playing (and
     // exporting), every tick the core steps through on the way is recorded, so playback never seeks back for it; the
     // first frame after a cut fills what's missing once. Scrubbing or paused, every frame is a cut: only the ticks the
@@ -1670,9 +1736,8 @@ export class ReplayViewer implements ExportSource {
     // The in-eye arms start from a clean presentation too (clocks, feel, both gun viewmodels): arms.reset at the next
     // frame (ReplayArms.reset: Viewmodel.idle, GunPresenter.reset); animated finishes run on the replay's time.
     this.armsTick = -1;
-    const replayTime = () => (Number.isFinite(this.lastRenderedTick) ? this.lastRenderedTick : 0) * (this.data?.interval ?? 0.01);
-    setFinishClock(replayTime);
-    setFinishEnvironmentClock(() => replayTime() * 1000);
+    setFinishClock(this.replayTime);
+    setFinishEnvironmentClock(() => this.replayTime() * 1000);
     this.sound.stop();
     this.playing = false;
     this.updateControls();
@@ -1698,6 +1763,7 @@ export class ReplayViewer implements ExportSource {
     this.armsLanded = 0;
     if (this.arms) {
       this.arms.ready = true;
+      this.arms.finishDress();
       // Already in hand when the clip starts or cuts to an in-eye shot.
       this.arms.deployOnShow = false;
     }
@@ -1981,6 +2047,10 @@ export class ReplayViewer implements ExportSource {
       case "KeyP":
         if (this.h2h) return false;
         this.practiceFromHere();
+        return true;
+      case "KeyL":
+        if (!this.like || this.like.own || this.clean) return false;
+        if (!e.repeat) pressHeart(this.likeBtn);
         return true;
       case "KeyG":
         if (!this.h2h) return false;

@@ -23,7 +23,7 @@ export function mouseFromPrefs(p: { sensitivity: number; mYaw?: number; dpi: num
  * "Own sensitivity for this style" (Settings → Mouse & view, prefs.styleSens): by style, 0 = the same as Sensitivity.
  * Every style is listed, so a saved setup, an import and the console (bh_sens_<style>) treat them like any setting.
  */
-export const DEFAULT_STYLE_SENS: Record<StyleId, number> = { autohop: 0, legit: 0, scroll: 0, wonly: 0, sideways: 0, hsw: 0, backwards: 0, adonly: 0, lowgrav: 0, segmented: 0, infinite: 0, autostrafe: 0 };
+export const DEFAULT_STYLE_SENS: Record<StyleId, number> = { autohop: 0, legit: 0, scroll: 0, wonly: 0, sideways: 0, hsw: 0, backwards: 0, adonly: 0, lowgrav: 0, segmented: 0, infinite: 0, autostrafe: 0, mobile: 0, slowmo: 0, tas: 0 };
 
 /**
  * The sensitivity `style` is played at. The session applies it when a run's style changes, which is always a restart

@@ -148,6 +148,8 @@ export class SegmentLog {
   /** Its tick-0 frame (replaced, never changed in place: marks share it). */
   private frame0: readonly number[] = [];
   private frame0Events = 0;
+  /** Where the log stood at the latest mark: no mark holds a tick from there on (rewind). */
+  private markedTo = 0;
   /** Marks not dropped yet (drop). */
   private held = new WeakSet<SegmentMark>();
   private marks = 0;
@@ -207,7 +209,7 @@ export class SegmentLog {
     }
     this.gen++;
     this.full = false;
-    this.pathFrom = 0;
+    this.pathFrom = this.markedTo = 0;
     this.begin([], 0);
   }
 
@@ -286,6 +288,7 @@ export class SegmentLog {
     this.held.add(m);
     this.marks++;
     this.markedSince = true;
+    this.markedTo = this.log.n;
     this.heldBytes += MARK_BYTES;
     return m;
   }
@@ -298,9 +301,60 @@ export class SegmentLog {
     this.release(m.tip);
   }
 
+  /**
+   * The current path is its first `n` ticks again (a TAS rewind, tas/rewind.ts): what came after never happened, loads
+   * included. No load is recorded for it: the recording is simply shorter, so rewinding as often as you like costs a
+   * replay nothing (MAX_SEGMENT_LOADS). The log takes back the ticks no mark holds. False (nothing changed) when the path
+   * is shorter than that already (a full log stopped before it).
+   */
+  rewind(n: number): boolean {
+    if (n > this.ticks || n < 0) return false;
+    if (n === this.ticks) return true;
+    this.commit();
+    let node = this.tip;
+    let ticks = this.ticks;
+    let loads = this.loads;
+    while (node && ticks > n) {
+      // (A load sits at the tick it went back to: one at `n` itself stays.)
+      const len = node.load ? 0 : node.to - node.from;
+      if (node.load) loads--;
+      else if (ticks - len < n) {
+        node = this.node(node.prev, node.from, node.to - (ticks - n), null);
+        ticks = n;
+        break;
+      }
+      ticks -= len;
+      node = node.prev;
+    }
+    this.setTip(node);
+    this.ticks = ticks;
+    this.loads = loads;
+    const keep = Math.max(this.marks ? this.markedTo : 0, lastTick(node) + 1);
+    this.truncate(keep);
+    this.pathFrom = Math.min(this.pathFrom, this.log.n);
+    if (this.log.n < MAX_LOG_TICKS) this.full = false;
+    return true;
+  }
+
   /** The mark belongs to this log (it wasn't cleared since), and one more load fits in a replay. */
   usable(m: SegmentMark): boolean {
     return m.gen === this.gen && !this.full && m.loadCount < MAX_SEGMENT_LOADS;
+  }
+
+  /**
+   * How many of `m`'s first ticks are the current path's too: up to there both are the same run. -1: another attempt
+   * (its own reset), or an earlier log's.
+   */
+  shared(m: SegmentMark): number {
+    if (m.gen !== this.gen || m.frame0 !== this.frame0) return -1;
+    this.commit();
+    const a = ranges(this.tip), b = ranges(m.tip);
+    let n = 0;
+    for (let i = 0; i < a.length && i < b.length && a[i][0] === b[i][0]; i++) {
+      n += Math.min(a[i][1], b[i][1]) - a[i][0];
+      if (a[i][1] !== b[i][1]) break;
+    }
+    return n;
   }
 
   /** Forgets the log's ticks from `from` on (no path holds them). */
@@ -445,6 +499,18 @@ export function asSegmented(replay: Replay): Replay {
 const retain = (n: PathNode | null): void => {
   if (n) n.refs++;
 };
+
+/** The path's log ranges, oldest first, ones that follow on joined. */
+function ranges(tip: PathNode | null): [number, number][] {
+  const out: [number, number][] = [];
+  for (let n = tip; n; n = n.prev) {
+    if (n.load || n.to <= n.from) continue;
+    const next = out[out.length - 1];
+    if (next && next[0] === n.to) next[0] = n.from;
+    else out.push([n.from, n.to]);
+  }
+  return out.reverse();
+}
 
 /** The log index of the path's last tick (-1: none). */
 function lastTick(n: PathNode | null): number {

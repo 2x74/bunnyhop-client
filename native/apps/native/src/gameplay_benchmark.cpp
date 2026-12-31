@@ -6,9 +6,17 @@
 #include "run_session.hpp"
 #include "frame_pacing.hpp"
 #include "frame_diagnostics.hpp"
+#include "frame_log.hpp"
 #include "low_latency.hpp"
 #include "play_priority.hpp"
 #include <iomanip>
+#include <iostream>
+#if defined(_WIN32)
+#include <windows.h>
+#include <psapi.h>
+#else
+#include <sys/resource.h>
+#endif
 
 namespace {
 using Json = nlohmann::json;
@@ -41,7 +49,8 @@ enum Phase : size_t {
 
 // Renderer sections summarised over every measured frame, outside the frame's own timing.
 constexpr std::array renderer_keys = {
-        "mapEffectsMs", "mapEffectParticles", "presentationBuildMs", "presentationSubmitMs", "drawSceneSubmitMs"
+        "mapEffectsMs", "mapEffectParticles", "presentationBuildMs", "presentationSubmitMs", "drawSceneSubmitMs",
+        "lightmapRefreshMs", "lightmapUploadMs", "waterReflectionMs", "viewmodelMs"
 };
 
 constexpr std::array<const char *, count> phase_names = {
@@ -65,7 +74,7 @@ struct Spec {
     bool vsync, queued, ordinary_sleep, play_priority;
     std::string low_latency;
     // Other players instead of ghosts: solid bunnies in this outfit and packed loadout (back items, hop effects).
-    bool solid_actors;
+    bool solid_actors, panels, follow_mouse;
     std::string actor_outfit, actor_loadout;
 
     explicit Spec(const char *file) {
@@ -82,6 +91,8 @@ struct Spec {
         hz = json.value("mouseHz", 2000);
         ghosts = json.value("ghosts", 3);
         solid_actors = json.value("solidActors", false);
+        panels = json.value("panels", true);
+        follow_mouse = json.value("followMouse", false);
         actor_outfit = json.value("actorOutfit", std::string("outfit-cream"));
         actor_loadout = json.value("actorLoadout", std::string());
         vsync = json.value("vsync", false);
@@ -128,11 +139,28 @@ struct Surface {
     }
 };
 
+double peak_memory_mib() {
+#ifdef _WIN32
+    PROCESS_MEMORY_COUNTERS counters{};
+    if (!GetProcessMemoryInfo(GetCurrentProcess(), &counters, sizeof counters)) return 0;
+    return double(counters.PeakWorkingSetSize) / (1024 * 1024);
+#else
+    rusage usage{};
+    if (getrusage(RUSAGE_SELF, &usage) != 0) return 0;
+#ifdef __APPLE__
+    return double(usage.ru_maxrss) / (1024 * 1024);
+#else
+    return double(usage.ru_maxrss) / 1024;
+#endif
+#endif
+}
+
 Json spread(std::vector<double> values) {
     std::sort(values.begin(), values.end());
     const double mean = std::accumulate(values.begin(), values.end(), 0.) / double(values.size());
     return {{"p50Ms", values[values.size() / 2]},
             {"p99Ms", values[std::min(values.size() - 1, size_t(values.size() * .99))]},
+            {"p999Ms", values[std::min(values.size() - 1, size_t(values.size() * .999))]},
             {"maxMs", values.back()},
             {"meanMs", mean},
             {"fps", mean > 0 ? 1000 / mean : 0}};
@@ -143,6 +171,7 @@ public:
     explicit Benchmark(const Spec &spec) : spec_(spec), surface_(spec), core_(bh_create(), bh_destroy) {
         gl_.load();
         if (!core_) throw std::runtime_error("Cannot create simulation");
+        const auto loading = Clock::now();
         require(bh_load_map(core_.get(), spec.path.c_str(), spec.content.empty() ? nullptr : spec.content.c_str()));
         bh_default_settings(&settings_);
         require(bh_set_settings(core_.get(), &settings_));
@@ -153,8 +182,14 @@ public:
         if (spec.json.contains("eye")) eye_ = spec.json.at("eye").get<std::array<float, 3>>();
         view_.set_angles(spec.json.value("pitch", 0.), spec.json.value("yaw", input_.yaw()));
         renderer_ = std::make_unique<native::Renderer>(gl_, core_.get());
-        renderer_->set_profiling(true);
-        renderer_->set_viewmodel_visible(true);
+        if (spec.json.contains("graphics")) {
+            renderer_->graphics_settings(spec.json.at("graphics"));
+            renderer_->set_water_quality(spec.json.value("waterQuality", 0));
+            renderer_->set_map_identity(std::filesystem::path(spec.path).stem().string(), "");
+        }
+        load_ms_ = std::chrono::duration<double, std::milli>(Clock::now() - loading).count();
+        renderer_->set_profiling(!spec.follow_mouse);
+        renderer_->set_viewmodel_visible(spec.json.value("viewmodel", true));
         hud_ = std::make_unique<native::NativeHud>(gl_, BUNNYHOP_NATIVE_ASSET_ROOT);
         auto preferences = native::default_settings();
         preferences = native::patch_settings(preferences, {{"strafeTrainer", true}});
@@ -165,6 +200,7 @@ public:
         for (auto &samples : phases_)
             samples.reserve(spec.frames);
         frames_.reserve(spec.frames);
+        if (spec.follow_mouse) deliveries_.reserve(spec.frames);
         actor_frames_.resize(spec.ghosts);
     }
 
@@ -183,53 +219,43 @@ public:
             const auto start = Clock::now();
             mark_ = start;
             current_.fill(0);
-            frame_diagnostics_.start_frame(SDL_GetTicksNS(), true);
+            const auto frame_ns = SDL_GetTicksNS();
+            frame_log_.close_frame(frame_diagnostics_, frame_ns, true);
+            if (frame == 0) frame_log_.start_run();
+            frame_diagnostics_.start_frame(frame_ns, true);
             presenter_.frame_start();
+            const auto previous_report = report_at_;
             frame_input();
             frame_ticks();
             frame_diagnostics();
             frame_heartbeat();
             frame_actors();
-            presenter_.render_start(spec_.width, spec_.height);
-            renderer_->draw(spec_.width, spec_.height, eye_.data(), view_, &snapshot_);
-            mark(world);
-            frame_hud();
-            mark(hud);
-            frame_diagnostics_.mark(native::FrameDiagnostics::kRender, SDL_GetTicksNS());
+            frame_render(started);
             if (presenter_.active())
                 presenter_.present(spec_.vsync);
             else
                 SDL_GL_SwapWindow(surface_.window);
             mark(swap);
-            frame_diagnostics_.mark(native::FrameDiagnostics::kSwap, SDL_GetTicksNS());
+            const auto swapped = SDL_GetTicksNS();
+            frame_diagnostics_.mark(native::FrameDiagnostics::kSwap, swapped);
+            if (spec_.follow_mouse && frame >= 0)
+                deliveries_.push_back({previous_report, report_at_, pump_ns_, swapped});
             pacer_.after_swap(gl_, spec_.queued);
             mark(gpu_wait);
             frame_diagnostics_.mark(native::FrameDiagnostics::kGpuWait, SDL_GetTicksNS());
-            limiter_.frame(
-                    true,
-                    false,
-                    true,
-                    false,
-                    false,
-                    true,
-                    false,
-                    false,
-                    std::chrono::duration<double>(Clock::now() - start).count(),
-                    SDL_DelayNS,
-                    spec_.ordinary_sleep ? SDL_DelayNS : SDL_DelayPrecise
-            );
-            mark(sleep);
-            frame_diagnostics_.mark(native::FrameDiagnostics::kSleep, SDL_GetTicksNS());
+            frame_limit(start);
             if (frame == -1) rasterized = hud_->rasterizations();
             if (frame >= 0) {
                 frames_.push_back(std::chrono::duration<double, std::milli>(Clock::now() - start).count());
                 for (size_t phase = 0; phase < count; ++phase)
                     phases_[phase].push_back(current_[phase]);
+                if (spec_.follow_mouse) continue;
                 const auto profile = renderer_->profile_json();
                 for (const char *key : renderer_keys)
                     renderer_samples_[key].push_back(profile.at(key).get<double>());
             }
         }
+        frame_log_.close_frame(frame_diagnostics_, SDL_GetTicksNS(), false);
         write(rasterized);
     }
 
@@ -245,6 +271,7 @@ private:
     native::InputScheduler scheduler_;
     native::RunDiagnostics diagnostics_;
     native::FrameDiagnostics frame_diagnostics_;
+    native::FrameLog frame_log_{[](std::string_view line) { std::clog << line << '\n'; }};
     native::MovementFeedback feedback_;
     native::FramePacer<native::Gl> pacer_;
     native::GraphicsMenuPacer limiter_;
@@ -263,6 +290,12 @@ private:
     std::set<std::string> held_;
     uint64_t report_at_ = 0, next_beat_ = 0;
     uint64_t ticks_ = 0, reports_ = 0;
+    struct Delivery {
+        uint64_t previous, last, pump, swap;
+    };
+    std::vector<Delivery> deliveries_;
+    uint64_t pump_ns_ = 0;
+    double load_ms_ = 0;
     bool right_ = false;
     Clock::time_point mark_;
     std::array<double, count> current_{};
@@ -333,11 +366,48 @@ private:
         heartbeat_.begin(0);
     }
 
+    void frame_render(uint64_t started) {
+        presenter_.render_start(spec_.width, spec_.height);
+        const double seconds = double(SDL_GetTicksNS() - started) / second_ns;
+        if (spec_.follow_mouse) {
+            const auto preview = timeline_.preview(input_);
+            renderer_->set_world_time(ticks_ * tick_seconds + scheduler_.seconds());
+            renderer_->draw(spec_.width, spec_.height, eye_.data(), preview, &snapshot_, seconds);
+        } else {
+            renderer_->draw(spec_.width, spec_.height, eye_.data(), view_, &snapshot_);
+        }
+        mark(world);
+        hud_->frame_begin(spec_.width, spec_.height, seconds, false);
+        frame_hud();
+        hud_->frame_end();
+        mark(hud);
+        frame_diagnostics_.mark(native::FrameDiagnostics::kRender, SDL_GetTicksNS());
+    }
+
+    void frame_limit(Clock::time_point start) {
+        limiter_.frame(
+                true,
+                false,
+                true,
+                false,
+                false,
+                true,
+                false,
+                false,
+                std::chrono::duration<double>(Clock::now() - start).count(),
+                SDL_DelayNS,
+                spec_.ordinary_sleep ? SDL_DelayNS : SDL_DelayPrecise
+        );
+        mark(sleep);
+        frame_diagnostics_.mark(native::FrameDiagnostics::kSleep, SDL_GetTicksNS());
+    }
+
     void frame_input() {
         SDL_Event event{};
         while (SDL_PollEvent(&event)) {
         }
         const uint64_t now = SDL_GetTicksNS();
+        pump_ns_ = now;
         auto pump_schedule = scheduler_;
         pump_schedule.frame(now, true, tick_ns);
         timeline_.begin_pump(input_, now, pump_schedule, tick_ns);
@@ -350,9 +420,13 @@ private:
                 timeline_.key(held_, right ? "KeyD" : "KeyA", true, false, report_at_, now);
                 right_ = right;
             }
-            const double counts = right ? 1 : -1;
+            // Keep the same turn speed across polling rates in the moving view.
+            constexpr double counts_per_second = 1000;
+            const double step = spec_.follow_mouse ? counts_per_second / spec_.hz : 1.;
+            const double counts = right ? step : -step;
             timeline_.motion(input_, report_at_, now, counts, 0);
             diagnostics_.motion(report_at_, now, counts, 0);
+            frame_log_.event(report_at_, now);
             ++reports_;
         }
         scheduler_.frame(now, true, tick_ns);
@@ -441,10 +515,11 @@ private:
             const auto &before = ghost_frames_[(tick + ghost_ticks - 1) % ghost_ticks];
             actor.frame = ghost_frames_[tick];
             actor.jumped = (before.flags & 2) && !(actor.frame.flags & 2) && actor.frame.velocity[2] > 0;
-            // Separate the ghosts in front of the fixed profiling camera so all draw every frame.
+            // Centre the line on spawn in the moving view. A large group can extend past the viewport.
             constexpr float forward_distance = 150, spacing = 45;
             const double radians = view_.yaw() * native::ssj_detail::pi / 180;
-            const float side = float(slot) * spacing;
+            const float centre = spec_.follow_mouse ? float(spec_.ghosts - 1) / 2 : 0;
+            const float side = (float(slot) - centre) * spacing;
             actor.frame.position[0] =
                     eye_[0] + float(std::cos(radians)) * forward_distance - float(std::sin(radians)) * side;
             actor.frame.position[1] =
@@ -477,12 +552,38 @@ private:
                 feedback_.strafe_reading,
                 true
         );
-        hud_->draw_chat_overlay(
-                spec_.width, spec_.height, chat_.visible(chat_seconds), "", "", {}, false, 0, overlay_scale
-        );
+        if (!spec_.panels) return;
+        hud_->draw_chat(spec_.width, spec_.height, overlay_scale, chat_, chat_seconds);
         hud_->scoreboard(
                 spec_.width, spec_.height, overlay_scale, board_, double(ticks_) * tick_seconds, 0, run_, "autohop"
         );
+    }
+
+    // Keep all per-report statistics and sorting out of the measured loop.
+    void summarize_input(Json &result) const {
+        std::vector<double> to_pump, to_swap;
+        const auto interval = second_ns / uint64_t(spec_.hz);
+        constexpr double ns_per_ms = 1e6;
+        for (size_t i = 0; i < deliveries_.size(); ++i) {
+            const auto &frame = deliveries_[i];
+            for (auto at = frame.previous + interval; at <= frame.last; at += interval) {
+                to_pump.push_back(double(frame.pump - at) / ns_per_ms);
+                to_swap.push_back(double(frame.swap - at) / ns_per_ms);
+                // Keep a single real frame breakdown. Phase percentiles need not belong to the same frame.
+                if (phases_[simulation][i] > 0 && !result.contains("exampleReport")) {
+                    auto &example = result["exampleReport"];
+                    example = {{"frame", i}, {"toPumpMs", to_pump.back()}, {"toSwapMs", to_swap.back()}};
+                    for (size_t phase = 0; phase < count; ++phase)
+                        example["phasesMs"][phase_names[phase]] = phases_[phase][i];
+                }
+            }
+        }
+        result["measuredReports"] = to_pump.size();
+        if (to_pump.empty()) return;
+        result["reportToPump"] = spread(std::move(to_pump));
+        result["reportToSwap"] = spread(std::move(to_swap));
+        result["reportToPump"].erase("fps");
+        result["reportToSwap"].erase("fps");
     }
 
     void write(uint64_t rasterized) {
@@ -500,20 +601,28 @@ private:
                 {"gpu", string(GL_RENDERER)},
                 {"driver", string(GL_VERSION)},
                 {"sdl", SDL_GetVersion()},
+                {"loadMs", load_ms_},
+                {"peakMiB", peak_memory_mib()},
                 {"frame", spread(frames_)},
                 {"framesMs", frames_},
                 {"ticks", ticks_},
                 {"reports", reports_},
                 {"runStatus", run_.status},
                 {"rasterizationsMeasured", hud_->rasterizations() - rasterized},
-                {"rendererLast", renderer_->profile_json()},
                 {"method",
-                 "Hidden fixed camera; real timed input, canonical simulation/recording, SSJ/trainer, "
-                 "run diagnostics, 4s heartbeat, cached ghost fixtures, HUD/chat/12-row scoreboard, swap/fence/cap. "
-                 "No menu, audio, network or real input devices; hidden swap is not display latency."}
+                 "Hidden swap, synthetic reports, timed input, simulation/recording and HUD. "
+                 "No menu, audio, network or real input devices. Swap return excludes scanout."}
         };
-        for (size_t phase = 0; phase < count; ++phase)
+        if (spec_.follow_mouse)
+            summarize_input(result);
+        else
+            result["rendererLast"] = renderer_->profile_json();
+        const auto worst = std::max_element(frames_.begin(), frames_.end()) - frames_.begin();
+        result["worstFrameIndex"] = worst;
+        for (size_t phase = 0; phase < count; ++phase) {
             result["phases"][phase_names[phase]] = spread(phases_[phase]);
+            result["worstFrameMs"][phase_names[phase]] = phases_[phase][worst];
+        }
         for (const auto &[key, samples] : renderer_samples_)
             result["renderer"][key] = spread(samples);
         if (gl_.GetError() != GL_NO_ERROR) throw std::runtime_error("Benchmark OpenGL error");

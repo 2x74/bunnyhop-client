@@ -1,8 +1,9 @@
 // Every sound the game plays: id -> bus, mix level and voice rules. The files themselves (variants, durations) come
 // from src/assets/audio/manifest.json (written by tools/audio/process.ts); ids missing there are silently skipped.
 //
-// Movement, menus, start, finish and records come in two sets (Settings → Audio → Game sounds): New (FELT, v0.1.0) and
-// Old. Everything else is the same in both.
+// Movement, menus, start, finish and records come in two sets, New (FELT, v0.1.0) and Old. Jumps and landings have their
+// own switch (Settings → Audio → Jumps and landings, Old by default); the rest follow Menus and runs (New by default).
+// Everything else is the same in both.
 
 import type { BusId } from "./engine";
 
@@ -37,6 +38,16 @@ export type SfxId =
   | "finish"
   | "finish_pb"
   | "finish_wr"
+  | "medal_pass_bronze"
+  | "medal_pass_silver"
+  | "medal_pass_gold"
+  | "medal_bronze"
+  | "medal_silver"
+  | "medal_gold"
+  | "medal_swell"
+  | "medal_diamond"
+  | "medal_crown"
+  | "medal_pop"
   | "place_up"
   | "rank_up"
   | "achievement"
@@ -56,6 +67,7 @@ export type SfxId =
   | "ui_switch"
   | "ui_open"
   | "ui_close"
+  | "ui_like"
   | "map_open"
   | "countdown_tick"
   | "countdown_go"
@@ -169,14 +181,15 @@ export const FELT: Partial<Record<SfxId, SfxDef>> = {
   count_tick: d("ui", 0.316, 2, 0.01, 0.05),
   stamp: d("ui", 0.293, 1, 0.04, 0.1),
   toast_pop: d("ui", 0.317, 1, 0.04, 0.15),
-  ui_hover: d("ui", 0.639, 2, 0.005, 0.035),
-  ui_press: d("ui", 0.592, 2, 0.03, 0.03),
-  ui_confirm: d("ui", 0.489, 1, 0, 0.05),
-  ui_back: d("ui", 0.624, 1, 0.02, 0.05),
-  ui_switch: d("ui", 0.45, 2, 0.01, 0.03),
-  ui_open: d("ui", 0.587, 1, 0.03, 0.12),
-  ui_error: d("ui", 0.854, 1, 0, 0.3),
-  map_open: d("ui", 0.945, 1, 0, 0.5),
+  ui_hover: d("menus", 0.639, 2, 0.005, 0.035),
+  ui_press: d("menus", 0.592, 2, 0.03, 0.03),
+  ui_confirm: d("menus", 0.489, 1, 0, 0.05),
+  ui_back: d("menus", 0.624, 1, 0.02, 0.05),
+  ui_switch: d("menus", 0.45, 2, 0.01, 0.03),
+  ui_open: d("menus", 0.587, 1, 0.03, 0.12),
+  ui_error: d("ui", 0.854, 1, 0, 0.3), // (an alert, in game too: a run that couldn't be sent)
+  // The map's name on the loading screen, level with the other menu sounds (until v0.1.2 it was 0.945, 14 dB over Old's).
+  map_open: d("menus", 0.53, 1, 0, 0.5),
 };
 
 export type SoundSet = "new" | "old";
@@ -184,6 +197,11 @@ export const SOUND_SETS: [SoundSet, string][] = [
   ["new", "New"],
   ["old", "Old"],
 ];
+
+/** Which of the two switches picks an id's set: `moves` (your jumps and landings) or `rest` (menus, start, finish, records). */
+export type SetPart = "moves" | "rest";
+const MOVES: readonly SfxId[] = ["jump", "land_soft", "land_hard"];
+export const setPart = (id: string): SetPart => ((MOVES as readonly string[]).includes(id) ? "moves" : "rest");
 
 /** What a set plays for an id it has no file for: another sound of that set at a level and pitch. */
 export interface StandIn {
@@ -245,6 +263,18 @@ export const SFX: Record<SfxId, SfxDef> = {
   finish: d("sfx", 0.7, 1, 0),
   finish_pb: d("sfx", 0.8, 1, 0),
   finish_wr: d("sfx", 0.85, 1, 0),
+  // The medal on the result (hud/medal.ts; tools/audio/medals.ts), the same in both sets: each a step louder than the one
+  // before, Diamond level with the record's sting. Fetched once a run starts that can earn one (LAZY_SFX).
+  medal_pass_bronze: d("sfx", 0.277, 1, 0),
+  medal_pass_silver: d("sfx", 0.303, 1, 0),
+  medal_pass_gold: d("sfx", 0.307, 1, 0),
+  medal_bronze: d("sfx", 0.933, 1, 0),
+  medal_silver: d("sfx", 1, 1, 0),
+  medal_gold: d("sfx", 0.977, 1, 0),
+  medal_swell: d("sfx", 0.361, 1, 0),
+  medal_diamond: d("sfx", 0.98, 1, 0),
+  medal_crown: d("sfx", 0.592, 1, 0),
+  medal_pop: d("sfx", 0.107, 2, 0),
   place_up: FELT.place_up!,
   achievement_rare: FELT.achievement_rare!,
   unlock: FELT.unlock!,
@@ -254,25 +284,27 @@ export const SFX: Record<SfxId, SfxDef> = {
   // UI "Foley" kit (tools/audio/foley.ts): slices of the game's own sounds, so the menus sound like the bunny moving.
   // Levels below are matched on the loudest 20 ms RMS (file level + gain): -17 to -26 dB, the old ui_* range.
   // ui_hover: tile footstep tap, pitched per row by audio/ui.ts (+2.5% a row), so almost no random jitter.
-  ui_hover: d("ui", 0.6, 2, 0.005, 0.035),
-  ui_click: d("ui", 0.4, 2, 0.02, 0.03),
+  ui_hover: d("menus", 0.6, 2, 0.005, 0.035),
+  ui_click: d("menus", 0.4, 2, 0.02, 0.03),
   // The two-tone chime with the soft landing 8 dB under it: you "land" on Play.
-  ui_confirm: { ...d("ui", 0.45, 1, 0, 0.05), layer: "ui_land" },
+  ui_confirm: { ...d("menus", 0.45, 1, 0, 0.05), layer: "ui_land" },
   // The same landing at 0.85 rate (baked), no chime.
-  ui_back: d("ui", 0.44, 1, 0.02, 0.05),
+  ui_back: d("menus", 0.44, 1, 0.02, 0.05),
   // Generated switch flick; still the sniper zoom click in game (viewmodel/weapons.ts). Menus use ui_switch.
   ui_toggle: d("ui", 0.4, 2, 0.02, 0.03),
   // Empty-gun click.
   ui_error: d("ui", 0.7, 1, 0.02, 0.3),
-  ui_card: d("ui", 0.4, 2, 0.02, 0.05),
+  ui_card: d("menus", 0.4, 2, 0.02, 0.05),
   // Jump "hup" attack, on pointerdown.
-  ui_press: d("ui", 0.43, 2, 0.03, 0.03),
-  ui_land: d("ui", 0.28, 1, 0.02, 0.05),
+  ui_press: d("menus", 0.43, 2, 0.03, 0.03),
+  ui_land: d("menus", 0.28, 1, 0.02, 0.05),
   // Gun fire-mode click; toggleSound() pitches it up for on, down for off.
-  ui_switch: d("ui", 0.65, 2, 0.01, 0.03),
+  ui_switch: d("menus", 0.65, 2, 0.01, 0.03),
   // 180 ms band-passed wind puff for screens opening; ui_close is it reversed.
-  ui_open: d("ui", 0.17, 1, 0.03, 0.12),
-  ui_close: d("ui", 0.17, 1, 0.03, 0.12),
+  ui_open: d("menus", 0.17, 1, 0.03, 0.12),
+  ui_close: d("menus", 0.17, 1, 0.03, 0.12),
+  // A heart on a run (ui/like.ts; tools/audio/like.ts), the same in both sets: under the other menu sounds.
+  ui_like: d("menus", 0.13, 3, 0, 0.04),
   map_open: FELT.map_open!,
   countdown_tick: d("ui", 0.5, 1, 0),
   countdown_go: d("ui", 0.6, 1, 0),
@@ -351,6 +383,9 @@ export const SFX: Record<SfxId, SfxDef> = {
 };
 
 export const SFX_IDS = Object.keys(SFX) as SfxId[];
+
+/** Not fetched with the rest but when something is about to need them (engine.need): the medals, 0.25 MB. */
+export const LAZY_SFX: readonly SfxId[] = SFX_IDS.filter((id) => id.startsWith("medal_") && id !== "medal_pop");
 
 /** Level and voice rules of a sound in a set. */
 export const soundDef = (id: SfxId, set: SoundSet): SfxDef => (set === "new" ? FELT[id] : undefined) ?? SFX[id];

@@ -13,14 +13,14 @@
 // week. Moving a card sets the ticket's status the same way the ticket page does.
 // What staff decided (stage, assignee, labels, comment count, pinned notes) comes from GET /admin/cases.
 
-import { act, age, api, ask, avatar, glyph, h, help, may, me, plural, reduced, setKeys, toast, when, type Person, type View, fill, type Child } from "./core";
+import { act, age, api, ask, avatar, glyph, h, help, may, me, plural, recalling, reduced, setKeys, toast, when, type Person, type View, fill, type Child } from "./core";
 import { mapArt } from "./art";
 import { ring } from "./charts";
 import { pinnedLine } from "./notes";
 import { caseAct, labelWords, reportStage, resolutionWord, STAGES, type CaseKind } from "./thread";
 import type { FlagPlayer, FlagRun } from "./cases";
-import { fbCategory, refreshFeedbackBadge, type FeedbackItem } from "./inbox";
-import { refreshQueueBadge } from "./queue";
+import { fbCategory, type FeedbackItem } from "./inbox";
+import { refreshFeedbackBadge, refreshQueueBadge } from "./badges";
 import { closePeek, focusPeek, openPeek, peekOpen, peekSubject, type PeekTarget } from "./peek";
 import { unread } from "./seen";
 import { onLive, type LiveParts } from "./watch";
@@ -353,7 +353,7 @@ function land(el: HTMLElement, was: DOMRect): void {
   const dx = was.left - now.left;
   const dy = was.top - now.top;
   if (Math.abs(dx) < 1 && Math.abs(dy) < 1) return;
-  el.animate([{ transform: `translate(${dx}px, ${dy}px)` }, { transform: "none" }], { duration: 260, easing: "cubic-bezier(0.34, 1.45, 0.64, 1)" });
+  el.animate([{ transform: `translate(${dx}px, ${dy}px)` }, { transform: "none" }], { duration: 180, easing: "cubic-bezier(0.2, 0.8, 0.2, 1)" });
 }
 
 const BOARD_KEYS: [string, string][] = [
@@ -371,7 +371,9 @@ const BOARD_KEYS: [string, string][] = [
  * builds the cards (again on every live change in `parts`); `peek` is a card's thread for the pane.
  */
 async function boardPage(root: HTMLElement, o: BoardOpts & { load: () => Promise<BoardData>; parts: (keyof LiveParts)[]; helpText: string; storeKey: string; peek: (c: Card) => PeekTarget; bindRefresh?: (refresh: () => void) => void }): Promise<() => void> {
-  let d = await o.load();
+  // The last answers at once, when there are any; then the server's, and only what changed is drawn again.
+  const { result: first, used } = await recalling(o.load);
+  let d: BoardData = first;
   let who = (sessionStorage.getItem(o.storeKey) as Who | null) ?? "all";
   let selected: string | null = null;
   const slot = h("div", { class: "kboard-wrap" });
@@ -460,6 +462,7 @@ async function boardPage(root: HTMLElement, o: BoardOpts & { load: () => Promise
   fill(root, h("div", { class: "view-bar" }, sub, h("div", { class: "tools" }, seg, help(o.helpText))), extra, slot);
   paintExtra();
   paint();
+  if (used.size) setTimeout(() => void refresh());
   const unlive = onLive((_s, changed) => o.parts.some((p) => changed.has(p)) && void refresh());
   return () => {
     unlive();

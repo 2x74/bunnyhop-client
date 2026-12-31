@@ -6,6 +6,7 @@
 // A notice id is an achievement id or a cosmetic id (progression.ts), or one of NOTICE_KEYS. "New" dots (viewed or not,
 // ui/unlocks.ts unseen) are a separate, per-device matter: a dot stays until you look; a celebration happens once.
 
+import { SETS } from "./achievement-set";
 import { achievement, COSMETICS } from "./progression";
 
 /**
@@ -15,9 +16,9 @@ import { achievement, COSMETICS } from "./progression";
 export const NOTICE_BASELINE = "baseline";
 /** Staff: "Everything unlocked", said once. */
 export const NOTICE_STAFF_ALL = "staff:all";
-/** "12 achievements from earlier runs" (achievement-set.ts, v0.1.0), said once. */
-export const NOTICE_CATCH_UP = "catchup:1";
-export const NOTICE_KEYS: readonly string[] = [NOTICE_BASELINE, NOTICE_STAFF_ALL, NOTICE_CATCH_UP];
+/** "12 achievements from earlier runs", said once for each set that came later (achievement-set.ts SETS, from 1). */
+export const noticeCatchUp = (set: number) => `catchup:${set}`;
+export const NOTICE_KEYS: readonly string[] = [NOTICE_BASELINE, NOTICE_STAFF_ALL, ...SETS.map((_, i) => noticeCatchUp(i + 1))];
 
 /** Most ids one POST /me/notices may carry (every achievement + cosmetic + the keys fits). */
 export const MAX_NOTICE_IDS = 1000;

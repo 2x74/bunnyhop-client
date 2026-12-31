@@ -30,7 +30,7 @@ import {
 import { isPrideFlag } from "../../web/src/countries";
 import type { ScoreHead, ScoreRow } from "../../web/src/net/scoreboard";
 import { nameFontOf, type NameFontId } from "../../web/src/supporter-looks";
-import { roomScoreboard, runningSeconds } from "./room-scoreboard";
+import { roomScoreboard, runningRate, runningSeconds } from "./room-scoreboard";
 import type { RoomView } from "./room-service";
 
 /** Name colour, effect and font (web marks.ts nameAttrs). Null colour: the default white; null font: the default. */
@@ -74,6 +74,8 @@ export interface HostScoreRow {
   host: boolean;
   /** Idle past the room's limit (the roster's `afk`): shown as AFK in the Time column. */
   afk: boolean;
+  /** Their picture as the host has it (avatar-feed.ts), or null: a bunny in their colour stands in. */
+  avatar: string | null;
 }
 
 const MAX_BADGES = 16;
@@ -151,8 +153,15 @@ export function hostFlag(code: unknown): string | null {
   return /^[a-z]{2}$/i.test(code) ? code.toLowerCase() : null;
 }
 
-/** `seconds`: the run time while it runs; `at`: when that was (Unix ms). */
-export function hostScoreRow(row: ScoreRow, seconds: number | null, at: number, afk = false): HostScoreRow {
+/** `seconds`: the run time while it runs; `at`: when that was (Unix ms); `rate`: how fast it runs (1: real time). */
+export function hostScoreRow(
+  row: ScoreRow,
+  seconds: number | null,
+  at: number,
+  afk = false,
+  avatar: string | null = null,
+  rate = 1,
+): HostScoreRow {
   return {
     slot: row.slot,
     you: row.you,
@@ -164,11 +173,12 @@ export function hostScoreRow(row: ScoreRow, seconds: number | null, at: number, 
     style: row.style,
     status: row.status,
     statusKind: row.statusKind,
-    running: seconds === null ? null : { seconds, at },
+    running: seconds === null ? null : { seconds, at, ...(rate === 1 ? {} : { rate }) },
     pb: row.pb,
     ping: row.ping,
     host: !!row.host,
     afk,
+    avatar,
   };
 }
 
@@ -181,23 +191,36 @@ export interface HostScoreboard {
 
 /**
  * The Tab board for the room you're in (room-scoreboard.ts, the menu's own room screen), or an empty one outside a
- * room. `clockNow` / `serverNow`: the room service's clocks; `at`: Unix ms for the running times.
+ * room. `clockNow` / `serverNow`: the room service's clocks; `at`: Unix ms for the running times. `avatarOf`: the
+ * host's name for a player's picture, by account id.
  */
 export function hostScoreboard(
   view: RoomView | null,
   clock: { now: number; server: number; ping: number | null; at: number },
   chatKey: string | null = null,
+  avatarOf: (id: string) => string | null = () => null,
 ): HostScoreboard {
   if (!view?.id) return { type: "scoreboard", head: null, rows: [] };
   const board = roomScoreboard(view, clock.now, clock.server, clock.ping);
   const idle = new Set(view.players.filter((player) => player.afk === true).map((player) => player.slot));
+  const ids = new Map(view.players.map((player) => [player.slot, player.id] as const));
   const rows = board.rows.map((row) =>
-    hostScoreRow(row, runningSeconds(view, row.slot, clock.now), clock.at, idle.has(row.slot)),
+    hostScoreRow(
+      row,
+      runningSeconds(view, row.slot, clock.now),
+      clock.at,
+      idle.has(row.slot),
+      avatarOf(ids.get(row.slot) ?? ""),
+      runningRate(view, row.slot),
+    ),
   );
   return { type: "scoreboard", head: { ...board.head, chatKey }, rows };
 }
 
-/** Sends the board when it changes; a running time ticking on its own isn't a change (the host advances it). */
+/**
+ * Sends the board when it changes. A running time isn't a change: the host advances it, a TAS player's by their
+ * reports.
+ */
 export class ScoreboardFeed {
   /** Starts at the empty board: nothing is sent until there's a room, then the empty board once you leave it. */
   private last = JSON.stringify([null, []]);
@@ -205,7 +228,10 @@ export class ScoreboardFeed {
   constructor(private readonly post: (board: HostScoreboard) => void) {}
 
   update(board: HostScoreboard): void {
-    const steady = board.rows.map((row) => (row.running ? { ...row, status: "", running: null } : row));
+    const steady = board.rows.map((row) => {
+      if (!row.running) return row;
+      return { ...row, status: "", running: null };
+    });
     const key = JSON.stringify([board.head, steady]);
     if (key === this.last) return;
     this.last = key;

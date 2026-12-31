@@ -6,9 +6,12 @@
 // days (tutorialOnHome); after that it's at the top of the map list (tutorial/learn.ts), and the quiet links under the
 // menu keep a way to it for players who hid it there.
 
+import { TOUCH_PLAY } from "../touch/mode";
 import { itemSlug } from "./item-slug";
 import { api, type MapSummary } from "../api";
 import { getPB, onPBChange } from "../pb";
+import { myMedal, myRecord } from "../map-medals";
+import { medalMark } from "./medal";
 import { clampTier, tierLabel, tierName, tierNum } from "../tiers";
 import { formatTime } from "../timer";
 import { accountChip, me, myProfile } from "./account";
@@ -151,7 +154,7 @@ function mapTile(a: HomeActions, m: MapEntry, o: MapSummary | null, first: boole
   const personal = h("span");
   const paintPB = () => {
     const pb = getPB(m.name, STYLE);
-    personal.replaceChildren(...(pb ? [h("small", null, "PB"), h("b", null, formatTime(pb.time))] : []));
+    personal.replaceChildren(...(pb ? [h("small", null, "PB"), medalMark(myMedal(m.name, STYLE), { crown: myRecord(m.name, STYLE) }), h("b", null, formatTime(pb.time))].filter((x) => x !== null) : []));
     personal.hidden = !pb;
     personal.title = "Your personal best";
   };
@@ -192,7 +195,7 @@ const dailyActions = (a: HomeActions) => ({
 function homeTop(a: HomeActions, onFirst: (name: string) => void): HTMLElement {
   const box = h("div.home-top");
   const grid = () => box.replaceChildren(mapsToTry(a, onFirst));
-  if (!DAILY_ON_HOME || !api.available() || !a.daily || dailyHiddenByCss()) return grid(), box;
+  if (TOUCH_PLAY || !DAILY_ON_HOME || !api.available() || !a.daily || dailyHiddenByCss()) return grid(), box;
   // The block's place is held when the last visit had a daily; a first visit sees the maps to try until the answer.
   if (dailySeen()) {
     box.replaceChildren(homeDailyWait());

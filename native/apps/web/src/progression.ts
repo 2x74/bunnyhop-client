@@ -13,10 +13,13 @@
 //     the owner's own items stay the owner's: staffGrant); their achievements and XP still come only from playing.
 
 import { clampTier, MAX_TIER, TIERS, tierLabel, tierNum, type Tier } from "./tiers";
-import { earnsProgression, isStyleId, STYLE_DEFS } from "./styles";
+import { earnsProgression, isFunStyle, isStyleId, STYLE_DEFS } from "./styles";
 import { rankColorOf } from "./ranking";
 import { SET_ACHIEVEMENTS, type SetStats } from "./achievement-set";
+import { TIME_SET, timeGoal, type TimeGoal } from "./time-goals";
 import { ITEM_SET } from "./item-set";
+import { MEDAL_SET, type MedalsHeld } from "./medal-goals";
+import { MEDAL_ITEMS } from "./medal-items";
 
 // ---------------------------------------------------------------------------------------------
 // XP
@@ -40,6 +43,8 @@ export interface XpRunInput {
   improvedPB: boolean;
   /** Main-track first clear and the player had no main-track clear of this tier before (any style). */
   firstOfTier: boolean;
+  /** The style's share of the XP (xpShare; 1 when absent). */
+  share?: number;
 }
 
 export const XP_RULES = {
@@ -57,6 +62,23 @@ export const XP_RULES = {
    * half a map's own first clear, on top of the runs' XP. The 3-map weekly ≈ 150, the 20-map classic ≈ 1,800. */
   gauntletPerTier: 25,
 } as const;
+
+/**
+ * The styles with a ranking of their own give part of the XP (owner, 2026-12-30: "all modes should give some XP for
+ * overall player progression"); every other style gives all of it. Mobile gives more because a phone has no other style, and
+ * TAS less because its tools can finish any map. XP only: they still count for no clears, achievements or first-of-tier.
+ */
+export const STYLE_XP: Readonly<Record<string, number>> = { autostrafe: 0.2, lowgrav: 0.2, segmented: 0.2, infinite: 0.2, slowmo: 0.2, tas: 0.1, mobile: 0.5 };
+
+/** Runs in those styles count from here on. Older ones earned nothing, so a rebuild gives them nothing either, and the first
+ * finish of a map after it is the first clear. Set it to the hour v0.1.2 is built. */
+export const STYLE_XP_FROM = Date.UTC(2026, 11, 31, 2);
+
+/** The share of the usual XP a run in `style`, submitted at `at` (ms), earns: 0 to 1. */
+export function xpShare(style: string, at: number): number {
+  if (earnsProgression(style)) return 1;
+  return at >= STYLE_XP_FROM ? (STYLE_XP[style] ?? 0) : 0;
+}
 
 /** XP for a gauntlet's first clear: XP_RULES.gauntletPerTier per (clamped) map tier, an unrated map counting half. */
 export function gauntletXp(tiers: readonly (number | null)[]): number {
@@ -78,7 +100,7 @@ export function runXp(r: XpRunInput): { kind: XpKind; amount: number }[] {
   const rep = repeatFactor(r.finishesToday);
   const out: { kind: XpKind; amount: number }[] = [];
   const add = (kind: XpKind, v: number) => {
-    const amount = Math.floor(v);
+    const amount = Math.floor(v * (r.share ?? 1) + 1e-9); // 1e-9: 0.2 of 15 is 3, not 2.999…
     if (amount > 0) out.push({ kind, amount });
   };
   add("finish", XP_RULES.finishPerTier * tierUnits * trackF * rep);
@@ -102,9 +124,12 @@ export interface XpRun {
   jumps: number;
   /** Submission time (ms): defines "earlier" and the UTC day. */
   at: number;
+  /** xpShare of its style (1 when absent). A run with 0 earns nothing and is no earlier clear for another one. */
+  share?: number;
 }
 
 const DAY_MS = 86_400_000;
+const shareOf = (r: XpRun) => r.share ?? 1;
 const before = (a: XpRun, b: XpRun) => a.at < b.at || (a.at === b.at && a.id < b.id);
 /** A run's score for PB comparisons: its time in whole milliseconds, as the boards rank (v0.0.29). */
 const scoreMs = (r: XpRun) => Math.round(r.time * 1000);
@@ -114,7 +139,7 @@ const scoreMs = (r: XpRun) => Math.round(r.time * 1000);
  * runs on the same board and main-track runs matter, so callers may pass just those.
  */
 export function xpContext(prior: XpRun[], run: XpRun): XpRunInput {
-  const earlier = prior.filter((p) => p.id !== run.id && before(p, run)).sort((a, b) => (before(a, b) ? -1 : 1));
+  const earlier = prior.filter((p) => p.id !== run.id && shareOf(p) > 0 && before(p, run)).sort((a, b) => (before(a, b) ? -1 : 1));
   const day = Math.floor(run.at / DAY_MS);
   const same = earlier.filter((p) => p.board === run.board);
   let best = Infinity;
@@ -133,12 +158,15 @@ export function xpContext(prior: XpRun[], run: XpRun): XpRunInput {
     pbsToday,
     firstClear: same.length === 0,
     improvedPB: same.length > 0 && scoreMs(run) < best,
-    firstOfTier: run.track === 0 && t !== null && !earlier.some((p) => p.track === 0 && clampTier(p.tier) === t),
+    // A tier's first clear is one in a style that counts as a clear; the others neither earn it nor use it up.
+    firstOfTier: shareOf(run) === 1 && run.track === 0 && t !== null && !earlier.some((p) => shareOf(p) === 1 && p.track === 0 && clampTier(p.tier) === t),
+    share: shareOf(run),
   };
 }
 
 /** XP ledger rows for a run (`ref` dedupes first clears / first-of-tier when accounts merge). */
 export function xpEvents(prior: XpRun[], run: XpRun): { kind: XpKind; amount: number; ref: string | null }[] {
+  if (shareOf(run) <= 0) return [];
   const ctx = xpContext(prior, run);
   return runXp(ctx).map((e) => ({ ...e, ref: e.kind === "first_clear" ? run.board : e.kind === "first_tier" ? `t${clampTier(run.tier)}` : null }));
 }
@@ -207,6 +235,8 @@ export interface ProgressStats {
    * classic styles; not Auto-strafe or the separate modes), for the time goals that take any of them (anyStyle).
    */
   bestClassic?: Record<string, number>;
+  /** The same times by map and then style, for the time goals of one style or several. */
+  bestByStyle?: Record<string, Partial<Record<string, number>>>;
   /** Best sync % on a main-track finish of tier >= 2. */
   bestSync: number;
   /** Maps with a main-track finish in a progression style (Home Turf and the map-set goals). Absent = none known. */
@@ -235,6 +265,8 @@ export interface ProgressStats {
   beatMapper?: number;
   /** What the v0.1.0 achievements read (achievement-set.ts). Absent = nothing yet. */
   set?: SetStats;
+  /** Map medals held now, a better one counting for the colours below it too (medal-goals.ts). Absent = none. */
+  medals?: MedalsHeld;
 }
 
 /**
@@ -270,7 +302,7 @@ export const MINI_GAUNTLET = "classic-mini";
 /** "Under Five Hours": the classic's ranked total (the sum of the runs) under this. */
 export const CLASSIC_FAST_SECONDS = 5 * 3600;
 
-export type AchievementGroup = "start" | "tier" | "sweep" | "maps" | "records" | "style" | "time" | "lifetime" | "level" | "social" | "gauntlet" | "event";
+export type AchievementGroup = "start" | "tier" | "sweep" | "maps" | "records" | "style" | "time" | "lifetime" | "level" | "social" | "phone" | "gauntlet" | "event" | "medals";
 /** Ring colour of the badge token (hatchdle-style ladders): bronze, silver, gold, prism. */
 export type Ring = 0 | 1 | 2 | 3;
 
@@ -315,11 +347,8 @@ const tierWords = (t: Tier) => `tier ${tierNum(t)}`;
 /** The Santa Hat's map (TIME_GOALS "Sleigh Ride"): the code-built Christmas remix of bhop_ambience. */
 export const SANTA_MAP = "bhop_ambience_xmas";
 
-/**
- * Time goals ("Sub-X on bhop_eazy"). Thresholds need tuning against real WRs (see research/RANKS.md open questions).
- * `anyStyle`: any style that earns progression counts (bestClassic), not only Normal.
- */
-export const TIME_GOALS: { map: string; seconds: number; name: string; ring: Ring; title?: string; id?: string; anyStyle?: boolean }[] = [
+/** Time goals ("Sub-X on bhop_eazy") from before v0.1.2; the rest, and what a time goal is: time-goals.ts. */
+export const TIME_GOALS: readonly TimeGoal[] = [
   // Was under 30 s, which nobody could earn (the Normal WR was 31.77 s in 2026-10). Owner, 2026-10-21: under 60 s. The
   // id stays the old one (user_achievements rows carry it). That made Eazy Does It (time_bhop_eazy_60, under 60 s, no
   // items) the same goal, so it's retired: rows that carry it stay in D1 but no longer show or pay XP; whoever had it
@@ -462,8 +491,6 @@ export const SUPPORTER_MIN_USD = 5;
 
 /** Distinct main-track clears (progression styles) of maps at tier `t` or higher. */
 const clearsFrom = (s: ProgressStats, t: Tier) => TIERS.filter((x) => x >= t).reduce((n, x) => n + (s.clearsByTier[x] ?? 0), 0);
-
-const fmtGoal = (s: number) => (s >= 60 ? `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}` : `${s}s`);
 
 export const ACHIEVEMENTS: AchievementDef[] = [
   { id: "country_flag", name: "Flying the Flag", desc: "Set a country flag on your profile", goal: "Set a profile flag", group: "social", icon: "flag", ring: 0, event: true, progress: () => [0, 1] },
@@ -658,22 +685,7 @@ export const ACHIEVEMENTS: AchievementDef[] = [
     secretHint: "Where it all started.",
     progress: (s) => at(s.eazyAfterL25 ? 1 : 0, 1),
   },
-  ...TIME_GOALS.map(
-    (g): AchievementDef => ({
-      id: g.id ?? `time_${g.map}_${g.seconds}`,
-      name: g.name,
-      desc: `Finish ${g.map} under ${fmtGoal(g.seconds)} (${g.anyStyle ? "any style that earns XP" : "Normal"})`,
-      goal: g.anyStyle ? `${g.map} under ${fmtGoal(g.seconds)}` : undefined,
-      group: "time",
-      icon: "clock",
-      ring: g.ring,
-      title: g.title,
-      progress: (s) => {
-        const best = (g.anyStyle ? s.bestClassic : s.bestNormal)?.[g.map];
-        return at(best !== undefined && best < g.seconds ? 1 : 0, 1);
-      },
-    }),
-  ),
+  ...TIME_GOALS.map(timeGoal),
   { id: "sync_90", name: "In Sync", desc: "Finish a T2+ map with 90% sync or better", group: "time", icon: "sync", ring: 1, progress: (s) => at(s.bestSync >= 90 ? 1 : 0, 1) },
   { id: "jumps_1k", name: "Bunny", desc: "1,000 jumps in finished runs", group: "lifetime", icon: "jump", ring: 0, progress: (s) => at(s.jumps, 1_000) },
   { id: "jumps_10k", name: "Jackrabbit", desc: "10,000 jumps in finished runs", group: "lifetime", icon: "jump", ring: 1, progress: (s) => at(s.jumps, 10_000) },
@@ -918,8 +930,8 @@ ACHIEVEMENTS.push({
   progress: (s) => at(s.beatMapper ?? 0, 1),
 });
 
-// v0.1.0: the missing steps (achievement-set.ts).
-ACHIEVEMENTS.push(...SET_ACHIEVEMENTS);
+// v0.1.0: the missing steps (achievement-set.ts). v0.1.2: more finishes under a time (time-goals.ts), and map medals (medal-goals.ts).
+ACHIEVEMENTS.push(...SET_ACHIEVEMENTS, ...TIME_SET, ...MEDAL_SET);
 
 const ACH_BY_ID = new Map(ACHIEVEMENTS.map((a) => [a.id, a]));
 export const achievement = (id: string) => ACH_BY_ID.get(id) ?? null;
@@ -1871,6 +1883,8 @@ COSMETICS.push(
 // v0.1.0: the worn slot (a tail, a sock, slippers, a scarf, leg warmers) and new hats, back items, knives, finishes and
 // charms. Names and how each is earned: item-set.ts, the one place to change either.
 COSMETICS.push(...ITEM_SET);
+// v0.1.2: what the medal goals unlock (medal-items.ts), once each is drawn.
+COSMETICS.push(...MEDAL_ITEMS);
 for (const c of COSMETICS) if (c.slot === "hop" && c.set) {
   const st = SUPPORTER_SETS.find((x) => x.id === c.set);
   if (st && !st.items.includes(c.id)) (st.items as string[]).push(c.id);
@@ -1978,7 +1992,8 @@ export function isUnlocked(
       case "rank":
         if (u.scope === "all") return (ranks.all ?? Infinity) <= u.max;
         // Any style's ranking, Auto-strafe's too (since 0.0.15; it still adds nothing to the overall rank or the crown).
-        return Object.entries(ranks).some(([scope, r]) => isStyleId(scope) && Number.isInteger(r) && r >= 1 && r <= u.max);
+        // Not the fun styles': their boards count for nothing (styles.ts isFunStyle).
+        return Object.entries(ranks).some(([scope, r]) => isStyleId(scope) && !isFunStyle(scope) && Number.isInteger(r) && r >= 1 && r <= u.max);
       case "role":
         return holdsRole(u.role, staff);
     }
@@ -2046,6 +2061,8 @@ export type CosmeticChoice = Record<CosmeticSlot, string | null> & {
   charmSize?: number | null;
   charmSwing?: number | null;
   charmPommel?: boolean | null;
+  /** The sleeves drawn like the Wireframe gloves (WIRE_GLOVE), kept for their owners (true; absent = the outfit's own). */
+  wireSleeves?: boolean | null;
   knifePool?: KnifePool | null;
   /** The overall Number One's title colour ("#rrggbb", ranking.ts shownRankColor). Set only while #1, kept after. */
   rankColor?: string | null;
@@ -2232,6 +2249,12 @@ export const charmSwingOf = (v: unknown) => onSteps(CHARM_SWING, v);
 const CHARM_OPTIONS = { charmLength: [CHARM_LENGTH, charmLengthOf], charmSize: [CHARM_SIZE, charmSizeOf], charmSwing: [CHARM_SWING, charmSwingOf] } as const;
 const ownsCharm = (level: number, achievements: readonly string[], ranks: HeldRanks, staff: Holder) =>
   COSMETICS.some((c) => c.slot === "charm" && isUnlocked(c, level, achievements, ranks, staff));
+/** The gloves drawn as lines (item-set.ts): with them on, the first-person sleeves can be too (CosmeticChoice.wireSleeves). */
+export const WIRE_GLOVE = "glove-wireframe";
+const ownsWireGlove = (level: number, achievements: readonly string[], ranks: HeldRanks, staff: Holder) => {
+  const c = cosmetic(WIRE_GLOVE);
+  return !!c && isUnlocked(c, level, achievements, ranks, staff);
+};
 const ownsHair = (level: number, achievements: readonly string[], ranks: HeldRanks, staff: Holder) =>
   HAIR_HATS.some((id) => {
     const c = cosmetic(id);
@@ -2282,6 +2305,7 @@ export function cleanCosmetics(raw: unknown, level: number, achievements: readon
     }
     if (r.charmPommel === true) out.charmPommel = true;
   }
+  if (r.wireSleeves === true && ownsWireGlove(level, achievements, ranks, staff)) out.wireSleeves = true;
   const pool = knifePoolOf(r.knifePool, (c) => isUnlocked(c, level, achievements, ranks, staff));
   if (pool) out.knifePool = pool;
   // Kept while not #1 (it only shows on the Number One title), so it's back when the place is.
@@ -2348,6 +2372,12 @@ export function cosmeticsProblem(raw: unknown, level: number, achievements: read
         if (of(v) === null) return { slot, reason: `expected a multiple of ${range.step} from ${range.min} to ${range.max}` };
       }
       if (!ownsCharm(level, achievements, ranks, staff)) return { slot, reason: `locked (${unlockHint(COSMETICS.find((c) => c.slot === "charm")!)})` };
+      continue;
+    }
+    if (slot === "wireSleeves") {
+      if (v === null || v === false) continue;
+      if (v !== true) return { slot, reason: "expected true or false" };
+      if (!ownsWireGlove(level, achievements, ranks, staff)) return { slot, reason: `locked (${unlockHint(cosmetic(WIRE_GLOVE)!)})` };
       continue;
     }
     if (slot === "rankColor") {

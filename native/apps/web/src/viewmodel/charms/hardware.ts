@@ -11,10 +11,13 @@
 // post to hang it from). Sized to read at about 60 px a unit: the cord 5 px across at 1080p, the rings 12.
 
 import { KMAT } from "../knives/types";
+import type { Paint } from "../../player/bunny/builder";
 import { add, norm, scale, sub, cross, BRASS, BRASS_DARK, CB, P, type CharmCtx, type V3 } from "./kit";
 
 /** Where the charm's top meets the bail's cap (charm-local z; the loop the cord ends at is the origin). */
 export const BAIL_BOTTOM = -0.24;
+/** Where the top of a charm's own eye hangs in the ring (CharmDef.ring). */
+export const EYE_TOP = -0.055;
 /** The cord (its radius), the ring through the bail. */
 export const CORD_R = 0.042;
 export const LOOP = { R: 0.1, r: 0.026 } as const;
@@ -48,8 +51,9 @@ export const mountKey = (m: MountSpec | null): string => {
   return `${m.kind}:${m.loop.length}:${h >>> 0}:${m.normal.map((v) => v.toFixed(1))}`;
 };
 
-/** The bail on the charm's top and the ring through it (bone CB.body, charm-local: built at size 1). */
-export function bail(c: CharmCtx): void {
+/** The bail on the charm's top and the ring through it; for a charm with an eye of its own the ring alone, in its metal (bone CB.body, charm-local: built at size 1). */
+export function bail(c: CharmCtx, own?: Paint): void {
+  if (own) return c.torus([0, 0, 0], LOOP.R, LOOP.r, [0, 1, 0], own, CB.body, 14, 6);
   // The cap: a small dome with a collar, sitting on the charm.
   c.turned([[0.045, -0.128], [0.08, -0.142], [0.11, -0.172], [0.125, -0.207], [0.137, -0.215], [0.137, -0.245], [0.11, -0.255]], { paint: (p) => (p[2] < -0.21 ? BRASS_DARK : BRASS), seg: 10, sub: 1 });
   // Its loop, edge on to the viewer, and the ring through it, face on.

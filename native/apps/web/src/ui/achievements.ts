@@ -53,10 +53,11 @@ function lineRow(p: From, l: AchievementLine): HTMLElement {
   const cls = `${l.top ? ".got" : ""}${next ? "" : ".done"}`;
   const detail = shareDetail(p.achievementShares, shown.a.id);
   const more = l.steps.length > 1;
-  if (!more && !detail) return h(`div.ach-line${cls}`, null, ...cells);
+  const at = { "data-line": l.steps.map((s) => s.a.id).join(" ") };
+  if (!more && !detail) return h(`div.ach-line${cls}`, at, ...cells);
   // Which one the count is about is only a question when the line has several.
   const count = detail ? h("p.ach-count", null, more ? `${shown.a.name}: ${lower(detail)}` : detail, ".") : null;
-  return h(`details.ach-line.ach-more${cls}`, null, h("summary", null, ...cells), more ? h("ol.ach-steps", null, ...l.steps.map((s) => stepRow(p, s, s === next ? counted : null))) : null, count);
+  return h(`details.ach-line.ach-more${cls}`, at, h("summary", null, ...cells), more ? h("ol.ach-steps", null, ...l.steps.map((s) => stepRow(p, s, s === next ? counted : null))) : null, count);
 }
 
 /** Goals start with a capital ("Clear 25 maps"); names after "Next:" don't. A key like "T4+" keeps its own. */
@@ -112,6 +113,18 @@ export function achievementsPanel(p: From): HTMLElement {
   const seg = p.achievementShares && earned > 3 ? h("div.pf-seg", { role: "group", "aria-label": "Order" }, ...buttons) : null;
   draw(false);
   return h("div.pf-ov.ach", null, h("div.ach-top", null, h("span", null, p.mine ? `${earned} of ${total} earned` : `${earned} earned`), seg), body);
+}
+
+/** Goes to one achievement in the list (achievementsPanel), its line opened. */
+export function showAchievement(panel: HTMLElement, id: string): void {
+  const find = () => panel.querySelector<HTMLElement>(`[data-group] [data-line~="${id}"]`);
+  // (Rarest first has only what's earned.)
+  if (!find()) panel.querySelector<HTMLElement>(".pf-seg button")?.click();
+  const line = find();
+  if (!line) return;
+  if (line instanceof HTMLDetailsElement) line.open = true;
+  line.scrollIntoView({ block: "center" });
+  line.querySelector<HTMLElement>("summary")?.focus({ preventScroll: true });
 }
 
 /**

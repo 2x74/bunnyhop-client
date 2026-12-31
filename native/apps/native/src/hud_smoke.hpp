@@ -1,6 +1,7 @@
 #pragma once
 #include "hud_result_fixture.hpp"
 #include "hud.hpp"
+#include "menu_backdrop.hpp"
 #include "hud_editor_layout.hpp"
 #include "look_menu.hpp"
 #include "room_state.hpp"
@@ -188,9 +189,7 @@ draw_hud_layout_fixture(NativeHud &hud, Chat &chat, int width, int height, const
             nullptr,
             fixture.percent
     );
-    hud.draw_chat_overlay(
-            width, height, chat.visible(2), "", "", {}, false, 0, fixture.percent, &chat, chat.viewport(2)
-    );
+    hud.draw_chat(width, height, fixture.percent, chat, 2);
 }
 
 // Fails when two elements overlap or one leaves the screen, at the sizes and HUD scales players use (2560x1441 is a
@@ -382,22 +381,63 @@ constexpr std::array<std::string_view, name_font_ids.size() + 1> supporter_font_
         "Сова"
 };
 
+// The finish card at the moments that matter: on its way, a medal's hit, the crown, a record without a medal, a popup.
 template <class Clear, class Save>
-void earned_rows_smoke(NativeHud &hud, int width, int height, Clear clear, Save save) {
-    auto result = earned_smoke_result();
+void result_smoke(NativeHud &hud, int width, int height, Clear clear, Save save) {
+    constexpr double finish_at = 1, verdict_at = 2.2;
+    double now = finish_at;
+    auto &result = hud.result;
     const auto silent = [](std::string_view, float, float) {
     };
-    double now = 2;
-    for (const auto &[at, name] :
-         {std::pair{3.3, "hud-result-place"},
-          std::pair{4.5, "hud-result-title-hop"},
-          std::pair{12., "hud-result-earned"}}) {
-        for (; now < at; now += .02)
-            result.earned.tick(now, false, false, silent);
+    const auto picture = [&](double at, const char *name) {
+        now = at;
+        const ResultFrame frame{.width = width, .height = height, .now = now};
         clear();
-        draw_result(hud, width, height, 100, result, now);
+        ResultView::draw_dark(hud, result, frame);
+        hud.result_card.draw(hud, result, frame);
+        const float bottom = hud.result_card.bottom(result, frame);
+        draw_corner_pops(hud, width, height, 100, now, ResultView::card_box(HudGeometry(width, height, 100), bottom));
         save(name);
-    }
+    };
+    const auto finish = [&](ResultRun run) {
+        hud.result = {};
+        hud.result_card = {};
+        result.restart_bind("KeyR");
+        result.finish(run, finish_at, false);
+    };
+    const auto verify = [&](nlohmann::json verdict) {
+        result.service(verdict, verdict_at);
+        result.message("runNext", sample_next(), verdict_at);
+        result.message("runEarned", sample_earned(), verdict_at);
+    };
+    ResultRun run = sample_run();
+    finish(run);
+    picture(1.2, "hud-result-flight");
+    picture(result.medal().hit() + .05, "hud-result-gold");
+    verify(sample_verdict());
+    picture(5, "hud-result-settled");
+    hud.pops.receive(sample_pops());
+    hud.pops.step(now, ResultPops::Gate::result, silent);
+    picture(6, "hud-result-pop");
+    run.seconds = 14.106;
+    finish(run);
+    picture(result.medal().leaves() + .5, "hud-result-dark");
+    picture(result.medal().hit() + .1, "hud-result-diamond");
+    auto record = sample_verdict();
+    record["announcer"] = "wr";
+    record["rank"] = 1u;
+    verify(record);
+    picture(result.medal().crown_lands() + .1, "hud-result-crown");
+    run.medals.reset();
+    finish(run);
+    picture(2, "hud-result-pending");
+    verify(record);
+    picture(3.5, "hud-result-wr");
+    const auto rasterizations = hud.rasterizations();
+    picture(3.5, "hud-result-wr");
+    if (hud.rasterizations() != rasterizations)
+        throw std::runtime_error("Unchanged result strings were rasterized again");
+    hud.result = {};
 }
 
 // Supporter name fonts where the host draws names: the Tab board, chat, a player's tag and the spectator bar.
@@ -436,7 +476,7 @@ void supporter_names_smoke(NativeHud &hud, int width, int height, Clear clear, S
     draw_scoreboard(hud, width, height, 100, board, 1, 0);
     save("hud-supporter-fonts-board");
     clear();
-    hud.draw_chat_overlay(width, height, chat.visible(2), "", "", {}, true, 0, 100, &chat, chat.viewport(2));
+    hud.draw_chat(width, height, 100, chat, 2);
     save("hud-supporter-fonts-chat");
     clear();
     hud.overlay_begin(width, height, 100);
@@ -451,7 +491,7 @@ void supporter_names_smoke(NativeHud &hud, int width, int height, Clear clear, S
     bar.name = supporter_font_names[8];
     bar.hint = "Mouse 1 and 2 switch players";
     bar.look = watched_name_look(host_name_appearance(supporter_font_look(8), marks), 8);
-    draw_spectator_bar(hud, width, height, 100, bar);
+    hud.spectator_bar.draw(hud, width, height, 100, bar);
     save("hud-supporter-fonts-tags");
 }
 
@@ -565,27 +605,10 @@ void hud_parity_smoke(Gl &gl, NativeHud &hud, int width, int height, Save save) 
             )
     );
     clear();
-    hud.draw_chat_overlay(width, height, chat.visible(2), "", "", {}, true, 0, 100, &chat, chat.viewport(2));
+    hud.draw_chat(width, height, 100, chat, 2);
     save("hud-chat");
     supporter_names_smoke(hud, width, height, clear, save);
-    HudResult result;
-    result.restart_bind("KeyR");
-    result.finish(1, 16.731, 1, 17.421, true);
-    clear();
-    draw_result(hud, width, height, 100, result, 3.5);
-    save("hud-result-pending");
-    result.service({{"generation", 1}, {"status", "verified"}, {"announcer", "wr"}, {"rank", 1u}}, 3.2);
-    clear();
-    draw_result(hud, width, height, 100, result, 3.5);
-    save("hud-result-wr");
-    earned_rows_smoke(hud, width, height, clear, save);
-    clear();
-    draw_result(hud, width, height, 100, result, 3.5);
-    const auto rasterizations = hud.rasterizations();
-    clear();
-    draw_result(hud, width, height, 100, result, 3.5);
-    if (hud.rasterizations() != rasterizations)
-        throw std::runtime_error("Unchanged result strings were rasterized again");
+    result_smoke(hud, width, height, clear, save);
     clear();
     RoomState room;
     room.vote = {
@@ -598,20 +621,26 @@ void hud_parity_smoke(Gl &gl, NativeHud &hud, int width, int height, Save save) 
     };
     room.refresh_vote();
     room.voted(1);
-    draw_vote(hud, width, height, 100, room.vote_display, 2000);
+    MenuContent menu;
+    fill_vote(menu, room.vote_display, 12, 2000);
+    hud.menu.show_still(hud, {width, height, 100, 0}, menu);
     RaceDisplay race;
     race.state = RaceDisplay::State::challenge;
     race.recipient = true;
     race.opponent.assign("Bunny");
-    race.board.assign("Autohop | Main track");
+    race.map.assign("bhop_eazy");
+    race.board.assign("Autohop, Main track");
     race.deadline = 14000;
-    draw_race(hud, width, height, 100, race, 2000);
-    save("hud-vote-race");
+    save("hud-vote");
+    clear();
+    fill_race_challenge(menu, race, 2000);
+    hud.menu.show_still(hud, {width, height, 100, 0}, menu);
+    save("hud-race-challenge");
     Toasts toasts;
     toasts.push("New hat unlocked", 1, 5, ToastTone::unlock, "Level 12");
     toasts.push("Bunny: ready for another race?", 1, 5, ToastTone::whisper);
     clear();
-    draw_toasts(hud, width, height, 100, toasts, 2);
+    hud.notices.show_still(hud, {width, height, 100, 2}, toasts);
     hud.overlay_begin(width, height);
     float top = 270;
     for (std::string_view preset : {"beginner", "standard", "strict"}) {
@@ -636,20 +665,21 @@ void hud_parity_smoke(Gl &gl, NativeHud &hud, int width, int height, Save save) 
     clear();
     draw_trainer_looks(hud, width, height);
     save("hud-trainer-looks");
-    NativeTriggerMenu trigger_menu;
-    trigger_menu.toggle();
     clear();
-    trigger_menu.draw(hud, width, height, 100, true, false);
+    NativeTriggerMenu::fill(menu, true, false);
+    hud.menu.show_still(hud, {width, height, 100, 0}, menu);
     save("hud-trigger-menu");
     // !bright over the game with its cursor on Brighter, after Brighter twice on this map.
     LookMenu look_menu;
     auto look_settings = default_settings();
     look_settings[std::string(map_looks_key)] = {{"bhop_lol_tutorial", {{"brightness", 1.1}}}};
     look_menu.toggle("bhop_lol_tutorial", look_settings);
-    const auto look_rows = look_menu.rows(width, height, 100);
+    const auto look_rows = menu_layout_of(look_menu, width, height, 100).rows;
     const auto brighter = look_rows.rows[LookMenu::brighter - 1];
+    look_menu.fill(menu);
     clear();
-    look_menu.draw(hud, width, height, 100, std::array<float, 2>{look_rows.left + 60, brighter.top + 4});
+    const std::array<float, 2> cursor{look_rows.left + 60, brighter.top + 4};
+    hud.menu.show_still(hud, {width, height, 100, 0, cursor}, menu);
     save("hud-look-menu");
     auto preferences = default_settings();
     preferences["hudMovementLj"] = true;

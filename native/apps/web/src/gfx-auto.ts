@@ -39,6 +39,13 @@ const GPU_CLASSES: [RegExp, GpuClass][] = [
   [/geforce|rtx|gtx|quadro|nvidia|radeon|\barc\b|apple m\d/i, "capable"],
 ];
 
+/** A phone lost its picture: Low, or Lowest when it was already drawing light. Never up. */
+export function easeGraphics(again: boolean): void {
+  const now = graphicsPreset(prefs.get().graphics), to = again ? "lowest" : "low";
+  if (now === to || now === "lowest") return;
+  prefs.update((p) => applyGraphicsPreset(p.graphics, to));
+}
+
 /** The class of a WebGL renderer string. */
 export function gpuClass(renderer: string): GpuClass {
   for (const [re, c] of GPU_CLASSES) if (re.test(renderer)) return c;

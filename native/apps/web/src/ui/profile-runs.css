@@ -38,3 +38,31 @@
   .pfc .pfb-acts { grid-column: 1 / -1; }
 }
 .pf-challenges .rcm-row { padding-inline: 0 0.3rem; }
+
+/* Profile → Runs (ui/profile-runs.ts): which runs and the search, then style, order and a note, then the list. */
+.pf-runs-q { flex: 0 1 15rem; width: auto; min-width: 9rem; }
+.pf-runs-list { transition: opacity var(--t-step); }
+.pf-runs-list[aria-busy="true"] { opacity: 0.5; transition-delay: 0.12s; }
+.pf-run-map small b { margin-right: 0.45rem; color: var(--tc, var(--tier-x)); font-size: inherit; font-weight: 750; }
+/* Where a row has no room for both, sorted by points it shows those in the place's column. */
+@container (max-width: 44rem) {
+  .pf-runs-list[data-sort="points"] .pf-run-place { display: none; }
+  .pf-runs-list[data-sort="points"] .pf-run-pts { display: block; }
+}
+@media (max-width: 60rem), (max-height: 31rem) {
+  .pf-runs-list[data-sort="points"] .pf-run-place { display: none; }
+  .pf-runs-list[data-sort="points"] .pf-run-pts { display: block; }
+}
+/* A phone: the search has its own line, and a row is two lines, the name beside the time and the place, the style beside
+   the buttons (in one line the buttons left the name six letters). */
+@container (max-width: 34rem) {
+  .pf-runs-q { flex: 1 1 100%; }
+  .pf-runs .pf-vlist { --row-n: 3.4; }
+  .pf-runs .pf-run { --cols: minmax(0, 1fr) 6.3rem 5.3rem; column-gap: 0.5rem; row-gap: 0; }
+  .pf-runs .pf-run:not(.pf-run-head) { --row: 3.4rem; grid-template-rows: 1fr 1fr; padding-block: 0.35rem; }
+  .pf-runs .pf-run-map { display: contents; }
+  .pf-runs .pf-run-map > :first-child { grid-area: 1 / 1; min-width: 0; }
+  .pf-runs .pf-run-map > small { grid-area: 2 / 1; }
+  .pf-runs .pf-run-acts { grid-area: 2 / 2 / auto / 4; }
+  .pf-runs .pf-run-head > :last-child { display: none; }
+}

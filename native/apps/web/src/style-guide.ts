@@ -38,13 +38,21 @@ export const STYLE_GUIDE: Record<StyleId, string> = {
     "Save a checkpoint ({cpSave}) whenever a part goes well. After a mistake, load it ({cpTeleport}): the timer and the replay go back to it too, so you can try that part again as often as you like.",
   infinite:
     "Press jump again in the air to rise again and keep your speed, as many times as you like. Holding jump only hops on the ground. The start has no speed limit, so you can come flying through it.",
+  slowmo:
+    "Play it like Normal, with twice as long to think: hold jump, and turn with A and D as you would. Your mouse isn't slowed, so every turn needs half the hand speed. Good for learning a hard jump.",
   autostrafe:
     "Hold jump and turn the mouse left and right in smooth, even turns: the game presses A and D for you. Hold W to move forward while the mouse is still. Hold A, D or S to strafe by hand.",
+  tas:
+    "Hold jump and look where you want to go: the game strafes for you. After a mistake, hold rewind ({tasRewind}) until you're back before it. Pause ({tasPause}) stops time, and one tick ({tasStep}) moves it on bit by bit.",
+  mobile:
+    "Push the stick to run, tap Jump to keep hopping, and swipe the view left and right in smooth, even turns: the game strafes for you, whatever the stick does. Pull the stick back to slow down, and slide up from it onto Crouch to crouch as you jump.",
 };
 
+export type GuideKey = "cpSave" | "cpTeleport" | "tasRewind" | "tasPause" | "tasStep";
+
 /** The text for `id`, with the player's own keys in it. `key` gives an action's key, or null when it has none. */
-export function styleGuide(id: StyleId, key: (action: "cpSave" | "cpTeleport") => string | null): string {
-  return STYLE_GUIDE[id].replace(/ \(\{(cpSave|cpTeleport)\}\)/g, (_, a: "cpSave" | "cpTeleport") => {
+export function styleGuide(id: StyleId, key: (action: GuideKey) => string | null): string {
+  return STYLE_GUIDE[id].replace(/ \(\{(\w+)\}\)/g, (_, a: GuideKey) => {
     const k = key(a);
     return k ? ` (${k})` : "";
   });

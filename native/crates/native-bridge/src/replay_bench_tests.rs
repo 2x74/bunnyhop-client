@@ -2,6 +2,8 @@
 //! recording costs in memory. Run them in release with `--ignored --nocapture`:
 //!   BH_REPLAY_BENCH=/path/map.bsp:/path/run.bhr cargo test --release -p bunnyhop-native-bridge replay_bench
 //!   BH_RECORD_BENCH_TICKS=2880000 cargo test --release -p bunnyhop-native-bridge recording_memory_bench
+//! And real replays played to the end, one JSON line each with what the client then shows of the run:
+//!   BH_REPLAY_SET="map.bsp:run.bhr;map.bsp:other.bhr" cargo test -p bunnyhop-native-bridge real_replays_play
 use super::*;
 use std::mem::size_of;
 use std::time::Instant;
@@ -203,4 +205,51 @@ fn recording_memory_bench() {
         eprintln!("decoded {} commands in {:?}", decoded.commands.len(), started.elapsed());
         bh_destroy(c);
     }
+}
+
+/// Every replay of the set plays to its end: a tick that differs from the recording's checkpoints fails the step.
+#[test]
+#[ignore]
+fn real_replays_play() {
+    let set = std::env::var("BH_REPLAY_SET").expect("BH_REPLAY_SET=map.bsp:run.bhr;...");
+    let mut failed = 0;
+    for spec in set.split(';').filter(|spec| !spec.is_empty()) {
+        let (map, replay) = spec.split_once(':').unwrap();
+        let (map, path) = (CString::new(map).unwrap(), CString::new(replay).unwrap());
+        unsafe {
+            let c = bh_create();
+            let error = || std::ffi::CStr::from_ptr(bh_last_error(c)).to_string_lossy().into_owned();
+            assert_eq!(bh_load_map(c, map.as_ptr(), ptr::null()), 1, "{}", error());
+            let mut problem = String::new();
+            let mut run = BhRunState::default();
+            let mut played = 0;
+            let mut total = 0;
+            let mut style = String::new();
+            if bh_replay_load(c, path.as_ptr()) == 1 {
+                let playback = (*c).map.as_ref().unwrap().playback.as_ref().unwrap();
+                total = playback.data.commands.len();
+                style = playback.data.style.clone();
+                let mut out = BhSnapshot::default();
+                while played < total {
+                    if bh_replay_step(c, &mut out) != 1 {
+                        problem = error();
+                        break;
+                    }
+                    played += 1;
+                }
+                assert_eq!(bh_run_state(c, &mut run), 1, "{}", error());
+            } else {
+                problem = error();
+            }
+            failed += u32::from(!problem.is_empty());
+            println!(
+                "{}",
+                serde_json::json!({"replay": replay, "style": style, "played": played, "total": total, "status": run.status,
+                    "ticks": run.end_tick - run.start_tick, "jumps": run.jumps, "strafes": run.strafes,
+                    "sync": run.sync_percent, "problem": problem})
+            );
+            bh_destroy(c);
+        }
+    }
+    assert_eq!(failed, 0);
 }

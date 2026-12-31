@@ -1,5 +1,6 @@
 import { videoGrade, VIDEO_LIMITS, type VideoGrade } from "../video-settings";
 import { verticalFov } from "../fov";
+import { autoScale } from "../graphics/auto-scale";
 import { sanitizeMapLooks, type MapLook } from "../map-look";
 import { DEFAULT_MENU_MAPS, sanitizeMenuMaps, type MenuMapsPrefs } from "../menu-maps";
 import { ANGLE_SPEED_KEY_RANGE, YAW_SPEED_RANGE } from "../turn-binds";
@@ -8,6 +9,7 @@ import type { LightingProfileId } from "../graphics/profiles";
 import { graphicsPreset as lookPreset, MODEL_LIGHTING_MODES, type GraphicsPreset as LookPreset, type ModelLighting } from "../graphics/presets";
 import { DEFAULT_MOUSE_DPI, DEFAULT_STYLE_SENS } from "../mouse-settings";
 import type { StyleId } from "../styles";
+import { isStraferMode, type TasOptions } from "../tas/modes";
 import { M_YAW, M_YAW_RANGE } from "../sens-convert";
 import { sanitizeAliases, sanitizeCmdBinds } from "../console/bind-store";
 // Client preferences (localStorage, applied live). Landfix is recorded on every command; movement constants
@@ -128,6 +130,14 @@ export type Action =
   | "cpTeleport"
   | "cpPrev"
   | "cpNext"
+  // The TAS style's tools (tas/): in every other style their keys do nothing.
+  | "tasRewind"
+  | "tasPause"
+  | "tasBack"
+  | "tasStep"
+  | "tasSlower"
+  | "tasFaster"
+  | "tasStrafer"
   | "turnLeft"
   | "turnRight"
   | "turnFast"
@@ -175,7 +185,7 @@ export interface VoicePrefs {
 export type MusicMode = "always" | "menus" | "off";
 
 /** See AudioPrefs.rev. 1 (0.0.25): Wind defaults to off. */
-export const AUDIO_REV = 1;
+export const AUDIO_REV = 2;
 
 /** Sound options (apps/web/src/audio). Bus levels multiply the master `volume`. */
 export type AnnouncerLine = "off" | "perfect" | "godlike" | "holyshit";
@@ -196,28 +206,35 @@ export interface AudioPrefs {
   perfectSound: PerfectSoundPrefs;
   music: number;
   sfx: number;
+  /** Chat, votes, level ups and what a run earned. */
   ui: number;
+  /** The menus' own sounds: hover, clicks, panels, the map's name on the loading screen (0.1.2; part of `ui` before). */
+  menus: number;
   ambience: number;
   /** What the map plays (audio/map-sounds.ts). */
   map: number;
   /** Global mute (the mute key / speaker buttons). */
   muted: boolean;
   /** Per-bus mutes. */
-  mute: { music: boolean; sfx: boolean; ui: boolean; ambience: boolean; map: boolean };
+  mute: { music: boolean; sfx: boolean; ui: boolean; menus: boolean; ambience: boolean; map: boolean };
   musicMode: MusicMode;
   shuffle: boolean;
-  /** Game sounds: the New set (0.1.0: movement, menus, start, finish, records) or the Old one (audio/catalog.ts FELT). */
+  /** Menus, the start, splits, finishes and records: the New set (0.1.0) or the Old one (audio/catalog.ts FELT). */
   sounds: SoundSet;
+  /** Jumps and landings: the same choice, Old by default since 0.1.2. */
+  moves: SoundSet;
   /** Use the original CS:S footstep / landing / water / knife sounds when the hosted CS:S content has them. */
   classic: boolean;
   footsteps: boolean;
   /** Wind that rises with speed (off by default since 0.0.25). */
   wind: boolean;
+  /** A sound as a run reaches a stage or a checkpoint (session.ts onSplit, audio/replay.ts). */
+  splits: boolean;
   /** A soft note on each 100 u/s a run reaches, from 400 to 1,100 (hud.ts); off by default. */
   speedNotes: boolean;
   /**
    * Revision of the audio defaults these values were saved under (AUDIO_REV): migrateAudio moves players from before it
-   * to the new defaults once (0.0.25: Wind off), and keeps every choice made after.
+   * to the new defaults once (0.0.25: Wind off, 0.1.2: menus on their own level), and keeps every choice made after.
    */
   rev: number;
   /** Other players in rooms (positional). */
@@ -590,6 +607,8 @@ export interface Prefs {
   holdRestartAfter: number;
   /** Auto restart (auto-restart.ts): once a run passes your PB / the WR / the custom ghost, restart it or play a sound. Off by default. */
   autoRestart: { when: AutoRestartWhen; action: AutoRestartAction };
+  /** The TAS style's tools (tas/modes.ts): the strafer, the ground start, the edge jump. Nothing reads them in another style. */
+  tas: TasOptions;
   /**
    * How `binds` name mouse buttons: MOUSE_NAMES = Source's (Mouse2 right, Mouse3 middle; binds.ts mouseCode). Absent in
    * prefs saved before 0.0.12, whose Mouse2 / Mouse3 were the DOM's middle / right (migrateMouseNames).
@@ -642,6 +661,13 @@ export const ACTIONS: { id: Action; label: string }[] = [
   { id: "cpTeleport", label: "Teleport to checkpoint" },
   { id: "cpPrev", label: "Previous checkpoint" },
   { id: "cpNext", label: "Next checkpoint" },
+  { id: "tasRewind", label: "Rewind (hold)" },
+  { id: "tasPause", label: "Pause" },
+  { id: "tasBack", label: "One tick back" },
+  { id: "tasStep", label: "One tick on" },
+  { id: "tasSlower", label: "Slower" },
+  { id: "tasFaster", label: "Faster" },
+  { id: "tasStrafer", label: "Change strafer" },
   { id: "turnLeft", label: "Turn left (+left)" },
   { id: "turnRight", label: "Turn right (+right)" },
   { id: "turnFast", label: "Fast turn (+speed)" },
@@ -723,6 +749,9 @@ export function trainerPreset(t: TrainerPrefs): TrainerPreset | null {
 /** Bounds of hud.chat.secs, how long a chat line stays up (Settings → HUD → Chat, hud_saytext_time). */
 export const CHAT_SECS = [3, 60] as const;
 
+/** The Interface volume's default, which menus played at too before 0.1.2 (migrateAudio). */
+const UI_LEVEL = 0.6;
+
 export const DEFAULT_PREFS: Prefs = {
   paint: { ...DEFAULT_PAINT },
   sensitivity: 2,
@@ -753,17 +782,20 @@ export const DEFAULT_PREFS: Prefs = {
     perfectSound: { set: "ping", volume: 0.6, streak: true, length: "long" },
     music: 0.5,
     sfx: 0.8,
-    ui: 0.6,
+    ui: UI_LEVEL,
+    menus: 0.4,
     ambience: 0.7,
     map: 0.5,
     muted: false,
-    mute: { music: false, sfx: false, ui: false, ambience: false, map: false },
+    mute: { music: false, sfx: false, ui: false, menus: false, ambience: false, map: false },
     musicMode: "always",
     shuffle: true,
     sounds: "new",
+    moves: "old",
     classic: false,
     footsteps: true,
     wind: false,
+    splits: true,
     speedNotes: false,
     rev: AUDIO_REV,
     others: true,
@@ -799,6 +831,7 @@ export const DEFAULT_PREFS: Prefs = {
   holdRestart: false,
   holdRestartAfter: HOLD_AFTER_DEFAULT,
   autoRestart: { when: "off", action: "restart" },
+  tas: { strafer: "max", ground: true, edge: false },
   mouseNames: MOUSE_NAMES,
   bonusBindRevision: 1,
 };
@@ -842,6 +875,8 @@ function migrate(raw: Record<string, unknown>, partial = false): Record<string, 
     if (typeof v !== "number" || !Number.isFinite(v)) delete raw[key];
     else raw[key] = Math.max(lo, Math.min(hi, v));
   }
+  const tas = raw.tas as Record<string, unknown> | undefined;
+  if (tas && typeof tas === "object" && !isStraferMode(tas.strafer)) delete tas.strafer;
   if (raw.holdRestartAfter !== undefined) {
     const v = raw.holdRestartAfter;
     if (typeof v !== "number" || !Number.isFinite(v)) delete raw.holdRestartAfter;
@@ -906,11 +941,20 @@ function migrateViewmodel(raw: Record<string, unknown>, partial: boolean): void 
  * Audio prefs saved before AUDIO_REV 1 (0.0.25) had Wind on by default, and the whole store is saved on any change, so
  * a stored `wind: true` can't tell a choice from the old default: it turns off once, like for new players. Off stays off.
  * Marked current either way, so turning Wind back on afterwards sticks.
+ *
+ * Before AUDIO_REV 2 (0.1.2) menus played on the Interface volume. A player who set it, muted it, or picked the Old
+ * sounds keeps their menus exactly as loud as they were; everyone else gets the new, lower default. (Jumps and landings
+ * become Old for everyone: the default was New and is saved with any change, so a stored "new" isn't a choice.)
  */
 function migrateAudio(raw: Record<string, unknown>): void {
   const a = raw?.audio as Record<string, unknown> | undefined;
-  if (!a || typeof a !== "object" || Array.isArray(a) || (typeof a.rev === "number" && a.rev >= AUDIO_REV)) return;
-  if (a.wind === true) a.wind = false;
+  if (!a || typeof a !== "object" || Array.isArray(a)) return;
+  const rev = typeof a.rev === "number" ? a.rev : 0;
+  if (rev >= AUDIO_REV) return;
+  if (rev < 1 && a.wind === true) a.wind = false;
+  if (typeof a.ui === "number" && a.menus === undefined && (a.ui !== UI_LEVEL || a.sounds === "old")) a.menus = a.ui;
+  const mute = a.mute as Record<string, unknown> | undefined;
+  if (mute && typeof mute === "object" && mute.ui === true) mute.menus ??= true;
   a.rev = AUDIO_REV;
 }
 
@@ -1230,7 +1274,18 @@ export function keyLabel(code: string): string {
     ArrowDown: "↓",
     ArrowLeft: "←",
     ArrowRight: "→",
+    // Without the layout (Firefox, Safari): what a US keycap says.
     Backquote: "`",
+    Minus: "-",
+    Equal: "=",
+    BracketLeft: "[",
+    BracketRight: "]",
+    Backslash: "\\",
+    Semicolon: ";",
+    Quote: "'",
+    Comma: ",",
+    Period: ".",
+    Slash: "/",
     CapsLock: "Caps",
     Tab: "Tab",
   };
@@ -1250,10 +1305,10 @@ export function bindLabel(action: Action): string | null {
 
 /**
  * The game's render pixel ratio: the screen's, capped at Pixel density (maxPixelRatio, 1x in Potato mode), times the
- * resolution scale.
+ * resolution scale, and on a phone what it set itself (touch/phone-picture.ts).
  */
 export function gamePixelRatio(g: Prefs["graphics"]): number {
-  return Math.min(devicePixelRatio, g.potato ? 1 : g.maxPixelRatio) * g.resolutionScale;
+  return Math.min(devicePixelRatio, g.potato ? 1 : g.maxPixelRatio) * g.resolutionScale * autoScale.value;
 }
 
 /** The preset these graphics settings match, or null (custom). */

@@ -7,9 +7,8 @@ import type { MapSummary } from "../../web/src/api";
 import { offersNextMap, type FinishKind } from "../../web/src/next-maps";
 import { boardsInHand } from "../../web/src/shared-reads";
 import { tierColor, tierLabel } from "../../web/src/tiers";
-import { formatTime } from "../../web/src/timer";
 import { pickNextMaps, type TileMap } from "../../web/src/ui/map-tile";
-import { clipUtf8 } from "./run-earned";
+import { clipUtf8 } from "./host-text";
 
 /** The map list waits this long after the map opens, so it never competes with the first seconds of play. */
 const READ_AFTER_MS = 5000;
@@ -21,7 +20,6 @@ export interface NextMapMessage {
   map: string;
   tier: string;
   tierColor: string;
-  detail: string;
   behind: string;
 }
 type Index = Parameters<typeof pickNextMaps>[0];
@@ -125,7 +123,6 @@ export class NativeNextMap {
       map: next?.name ?? "",
       tier: next ? tierLabel(next.tier) : "",
       tierColor: next ? tierColor(next.tier) : "",
-      detail: next ? (next.record === null ? "Next map" : `Next map, record ${formatTime(next.record)}`) : "",
       behind: behindText(behind),
     });
   }

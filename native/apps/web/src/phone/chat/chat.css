@@ -1,0 +1,187 @@
+/* The chat, players, commands, spectating and menus on a phone (phone/chat/*.ts). Loaded on phones only. */
+
+:is(#phone-chat, #phone-quick, #phone-watch, .pm) {
+  color: var(--text); font-family: var(--font-ui); font-size: 15px; line-height: 1.3;
+  -webkit-tap-highlight-color: transparent; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; touch-action: manipulation;
+}
+:where(#phone-chat, #phone-quick, #phone-watch, .pm) button { margin: 0; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; }
+:is(#phone-chat, #phone-quick, #phone-watch, .pm)[hidden], #phone-chat [hidden], #phone-quick [hidden], .pm [hidden] { display: none; }
+
+/* ---------------------------------------------------------------- the buttons at the top, with something unread */
+.phc-btn { position: relative; }
+.phc-new { position: absolute; right: 0.1rem; top: 0.1rem; width: 0.7rem; height: 0.7rem; border-radius: 50%; background: var(--amber); }
+.phc-mic.on { background: var(--gain); color: var(--ink-0); }
+
+/* ---------------------------------------------------------------- the panel: hung from the top middle, over the keys */
+:is(#phone-chat, #phone-quick) {
+  position: fixed; left: 0; right: 0; top: 0; height: 100%; z-index: 12; display: flex; align-items: flex-start; justify-content: center;
+  padding: env(safe-area-inset-top) env(safe-area-inset-right) 0 env(safe-area-inset-left);
+}
+.phc-panel { position: relative; box-sizing: border-box; width: min(34rem, 100% - 7.5rem); height: 100%; display: flex; flex-direction: column; border-radius: 0 0 var(--r-3) var(--r-3); overflow: hidden; background: color-mix(in srgb, var(--ink-0) 96%, transparent); }
+/* Chatting, never taller than what is left over any phone's keys. */
+#phone-chat[data-view="chat"] .phc-panel { height: auto; max-height: min(100%, 15rem); }
+/* The rest of the screen, the game still in it: a tap goes back. */
+.phc-out { position: absolute; inset: 0; display: flex; justify-content: flex-end; align-items: flex-start; padding: var(--tc-top) var(--tc-right) 0 0 !important; }
+
+.phc-words { display: flex; gap: 1.25rem; padding: 0.35rem 1rem 0; }
+.phc-words:empty { display: none; }
+.phc-words button { min-height: 2.6rem; color: var(--dim); font-weight: 700; border-bottom: 3px solid transparent; }
+.phc-words button.on { color: var(--text); border-color: var(--amber); }
+
+.phc-body { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.phc-log { flex: 1; min-height: 0; display: flex; flex-direction: column; justify-content: flex-end; }
+#phone-chat .chat-lines { justify-content: flex-start; max-height: 100%; padding: 0.4rem 1rem; overflow-y: auto; overscroll-behavior: contain; touch-action: pan-y; pointer-events: auto; text-shadow: none; mask: none; -webkit-mask: none; }
+#phone-chat .chat-line { opacity: 1; animation: none; padding: 0.12rem 0; font-size: 15px; text-shadow: none; user-select: text; -webkit-user-select: text; }
+
+.phc-sugs { flex: 0 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; touch-action: pan-y; padding: 0.25rem 0; }
+#phone-chat .phc-sug { display: flex; align-items: baseline; gap: 0.5rem; width: 100%; min-height: 2.6rem; padding: 0.6rem 1rem; white-space: nowrap; }
+.phc-sug b { font-weight: 750; }
+.phc-args { color: var(--amber); }
+.phc-note { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--dim); }
+#phone-chat :is(.phc-sug, .phc-cmd, .phc-player):active { background: var(--ink-3); }
+
+.phc-line { flex: none; padding: 0.4rem 0.5rem; }
+#phone-chat .chat-form { display: flex; align-items: center; gap: 0.4rem; margin: 0; padding: 0; border: 0; background: none; }
+#phone-chat .chat-prompt { display: none; }
+/* 16 px and up: iOS zooms the page to a smaller field. */
+:is(#phone-chat, #phone-quick) :is(.chat-input, .phc-search) {
+  flex: 1; min-width: 0; height: 2.75rem; margin: 0; padding: 0 0.85rem; border: 0; border-radius: var(--r-2); outline: 0; appearance: none; -webkit-appearance: none;
+  background: var(--ink-3); color: var(--text); font: 500 16px var(--font-ui); user-select: text; -webkit-user-select: text; pointer-events: auto; box-shadow: none;
+}
+#phone-chat .phc-book { flex: none; width: 2.75rem; height: 2.75rem; display: grid; place-items: center; font-size: 1.35rem; color: var(--cream-2); }
+:is(#phone-chat, #phone-quick) .phc-send { flex: none; height: 2.75rem; padding: 0 1.1rem; border-radius: var(--r-2); background: var(--amber); color: var(--amber-ink); font-weight: 750; }
+
+/* The keys are up: the line, and as many rows as fit. */
+#phone-chat.tight .phc-words { display: none; }
+#phone-chat.tight .phc-line { padding: 0.3rem 0.4rem; }
+#phone-chat.tight .phc-sug { min-height: 2.25rem; padding-block: 0.4rem; }
+#phone-chat:not([data-view="chat"]) .phc-line { display: none; }
+#phone-chat[data-view="book"] .phc-words { display: none; }
+
+/* ---------------------------------------------------------------- the book */
+.phc-bookview { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.phc-bookview header { display: flex; align-items: center; gap: 0.25rem; padding: 0.4rem 0.6rem 0.4rem 0.25rem; }
+:is(#phone-chat, #phone-quick) .phc-back { flex: none; width: 2.75rem; height: 2.75rem; display: grid; place-items: center; }
+.phc-cmds, .phc-players { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; touch-action: pan-y; padding-bottom: calc(0.5rem + env(safe-area-inset-bottom)); }
+.phc-cmds h3 { margin: 0; padding: 0.9rem 1rem 0.2rem; font-size: 15px; font-weight: 750; color: var(--amber); }
+.phc-cmds h3:first-child { padding-top: 0.3rem; }
+:is(#phone-chat, #phone-quick) .phc-cmd { display: flex; align-items: baseline; justify-content: space-between; gap: 1rem; width: 100%; min-height: 2.6rem; padding: 0.55rem 1rem; }
+.phc-cmd b { flex: none; font-weight: 650; color: var(--dim); }
+.phc-none { padding: 0.6rem 1rem; margin: 0; color: var(--dim); }
+
+/* ---------------------------------------------------------------- quick actions (quick.ts) */
+#phone-quick .phc-panel { height: auto; max-height: 100%; }
+#phone-quick[data-view="add"] .phc-panel { height: 100%; }
+.phq-body { min-height: 0; height: 100%; display: flex; flex-direction: column; }
+.phq-body header { flex: none; display: flex; align-items: center; gap: 0.4rem; padding: 0.4rem 0.6rem; }
+.phq-body h2 { flex: 1; margin: 0; padding-left: 0.4rem; font-size: 16px; font-weight: 750; }
+#phone-quick .phq-word { min-height: 2.75rem; padding: 0 0.6rem; font-weight: 700; color: var(--amber); }
+#phone-quick[data-view="add"] header { padding-left: 0.1rem; }
+#phone-quick header .phc-search:first-of-type { flex: 1.5; }
+.phq-grid { min-height: 0; overflow-y: auto; overscroll-behavior: contain; touch-action: pan-y; display: grid; grid-template-columns: repeat(auto-fill, minmax(7.4rem, 1fr)); gap: 0.4rem; padding: 0 0.7rem 0.7rem; }
+#phone-quick .phq-act { position: relative; display: flex; flex-direction: column; justify-content: center; gap: 0.1rem; min-width: 0; min-height: 3.5rem; padding: 0.4rem 0.7rem; border-radius: var(--r-2); background: var(--ink-3); }
+.phq-act b { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; font-weight: 700; line-height: 1.15; }
+.phq-act small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; color: var(--dim); }
+[data-view="edit"] .phq-act { padding-right: 1.7rem !important; }
+[data-view="edit"] .phq-act > svg { position: absolute; right: 0.5rem; top: 0.5rem; color: var(--loss); }
+#phone-quick .phq-add { flex-direction: row; align-items: center; justify-content: flex-start; background: none; box-shadow: inset 0 0 0 1.5px var(--ink-4); }
+.phq-add svg { flex: none; width: 1.1rem; height: 1.1rem; }
+#phone-quick .phq-act.lit { box-shadow: inset 0 0 0 2px var(--amber); }
+#phone-quick .phq-act:active { background: var(--amber); color: var(--amber-ink); }
+
+/* ---------------------------------------------------------------- players */
+.phc-playersview { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.phc-room { margin: 0; padding: 0.5rem 1rem 0.3rem; color: var(--dim); font-size: 14px; }
+#phone-chat .phc-player { display: flex; align-items: center; gap: 0.7rem; width: 100%; min-height: 3.1rem; padding: 0.35rem 1rem; }
+.phc-slot { flex: none; width: 0.3rem; height: 1.7rem; border-radius: 2px; }
+.phc-who { flex: 1; min-width: 0; display: flex; align-items: center; flex-wrap: wrap; column-gap: 0.4rem; }
+.phc-who b { min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 700; }
+.phc-who small { flex-basis: 100%; font-size: 13px; color: var(--dim); }
+.phc-time { flex: none; color: var(--dim); font-variant-numeric: tabular-nums; }
+.phc-players .open { background: var(--ink-2); }
+.phc-acts { display: flex; flex-wrap: wrap; padding: 0 0.4rem 0.4rem 1.4rem; }
+#phone-chat .phc-acts button { min-height: 2.6rem; padding: 0 0.75rem; font-weight: 700; color: var(--amber); }
+#phone-chat .phc-acts button.bad { color: var(--loss); }
+
+/* ---------------------------------------------------------------- spectating */
+#phone-watch {
+  position: fixed; left: 50%; bottom: calc(0.7rem + env(safe-area-inset-bottom)); translate: -50% 0; z-index: 11;
+  display: flex; align-items: stretch; width: min(36rem, 100vw - env(safe-area-inset-left) - env(safe-area-inset-right) - 1.2rem); height: 3.25rem; overflow: hidden;
+  border-radius: var(--r-2); background: color-mix(in srgb, var(--ink-0) 76%, transparent); font-weight: 700;
+}
+#phone-watch .pw-side { flex: none; min-width: 7rem; padding: 0 1rem; text-align: center; }
+#phone-watch .pw-play { background: var(--amber); color: var(--amber-ink); }
+.pw-mid { flex: 1; min-width: 0; display: flex; }
+#phone-watch .pw-step { flex: none; width: 3.25rem; display: grid; place-items: center; }
+.pw-who { flex: 1; min-width: 0; display: flex; flex-wrap: wrap; align-content: center; justify-content: center; align-items: center; column-gap: 0.4rem; }
+.pw-who b { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 17px; }
+.pw-who small { flex-basis: 100%; text-align: center; font-weight: 500; font-size: 13px; opacity: 0.8; }
+#phone-watch button:not(.pw-play):active { background: var(--ink-3); }
+
+/* ---------------------------------------------------------------- the numbered menus as rows (menu.ts) */
+#mp-menu.pm {
+  position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%); z-index: 11; box-sizing: border-box; pointer-events: auto;
+  width: min(32rem, 100vw - 1.5rem); min-width: 0; max-width: none; max-height: calc(100dvh - 1.5rem); display: flex; flex-direction: column;
+  padding: 0; border: 0; border-radius: var(--r-3); overflow: hidden; background: color-mix(in srgb, var(--ink-0) 92%, transparent); text-shadow: none; font-size: 15px;
+}
+#mp-menu.pm[hidden] { display: none; }
+.pm-head { flex: none; display: flex; align-items: center; gap: 0.6rem; padding: 0.35rem 0.35rem 0.35rem 1rem; }
+.pm-head > div { flex: 1; min-width: 0; }
+.pm-title { display: block; font-weight: 750; font-size: 16px; }
+.pm-sub { display: block; color: var(--dim); font-size: 13px; }
+.pm .pm-x { flex: none; width: 2.75rem; height: 2.75rem; display: grid; place-items: center; font-size: 1.1rem; color: var(--dim); }
+.pm-list { min-height: 0; overflow-y: auto; overscroll-behavior: contain; touch-action: pan-y; padding-bottom: 0.4rem; }
+.pm-list[data-n="2"] { display: grid; grid-template-columns: 1fr 1fr; }
+.pm .pm-row { display: flex; align-items: center; justify-content: space-between; gap: 0.6rem; width: 100%; min-width: 0; min-height: 2.75rem; padding: 0.4rem 1rem; }
+.pm-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 650; }
+.pm-detail { flex: none; color: var(--dim); font-variant-numeric: tabular-nums; }
+.pm-row.sel { background: color-mix(in srgb, var(--amber) 20%, transparent); }
+.pm-row.quiet .pm-label { color: var(--dim); }
+.pm-row:disabled { opacity: 0.45; }
+.pm-row:active:not(:disabled) { background: var(--ink-3); }
+
+/* On their own over the game: under the round buttons, where neither a thumb nor the timer is. */
+#mp-menu.pm.strip { left: auto; right: var(--tc-right); top: calc(var(--tc-top) + 3.3rem); transform: none; width: 17.5rem; }
+.strip .pm-head { padding-left: 0.85rem; gap: 0.3rem; }
+.strip .pm-title { font-size: 15px; }
+.strip[data-menu="vote"] :is(.pm-title, .pm-sub) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pm .pm-open { flex: none; min-height: 2.5rem; padding: 0 1rem; border-radius: var(--r-2); background: var(--amber); color: var(--amber-ink); font-weight: 750; }
+.folded .pm-list { display: none; }
+.strip[data-menu="race-prompt"] .pm-list { display: grid; grid-template-columns: 1fr 1fr; padding: 0; }
+.strip[data-menu="race-prompt"] .pm-row { justify-content: center; font-weight: 750; }
+.strip[data-menu="race-prompt"] .pm-row:first-child { background: var(--amber); color: var(--amber-ink); }
+
+/* !cp stays up while you play: two rows under the map's name, over Crouch and left of the round buttons. */
+#mp-menu.pm.cp-menu { left: calc(0.6rem + env(safe-area-inset-left)); top: calc(2.1rem + env(safe-area-inset-top)); transform: none; width: min(27rem, 100vw - 16.75rem); background: color-mix(in srgb, var(--ink-0) 70%, transparent); font-size: 13px; line-height: 1.15; }
+.cp-menu .pm-head { padding: 0 0 0 0.6rem; }
+.cp-menu .pm-title { font-size: 14px; }
+.cp-menu .pm-sub { display: none; }
+.pm.cp-menu .pm-x { height: 2rem; }
+.cp-menu .pm-list { grid-template-columns: repeat(4, 1fr); padding: 0; }
+.pm.cp-menu .pm-row { min-height: 2.6rem; padding: 0.2rem 0.6rem; gap: 0.3rem; }
+.cp-menu .pm-label { white-space: normal; }
+body:has(> #mp-menu:not(.cp-menu):not([hidden])) #mp-menu.cp-menu { display: none; }
+
+/* ---------------------------------------------------------------- the HUD's own parts, clear of the thumbs */
+/* Said while you play: the last few lines under the map's name, over the stick's top. */
+body.touch-play #hud .hud-el[data-el="chat"] { left: 0.6rem !important; top: 2.3rem !important; translate: none !important; margin: 0 !important; width: min(19rem, 50vw - 5.6rem); }
+body.touch-play #hud .hud-el[data-el="chat"] .chat-lines { max-height: 6.2rem; font-size: 14px; overflow: hidden; }
+body.touch-play #hud .hud-el[data-el="voice"] { left: 0.6rem !important; top: 8.9rem !important; translate: none !important; margin: 0 !important; }
+/* A menu over the game (the pause menu): the last chat lines would show through it. */
+body.touch-play.menu-open #hud .hud-el:is([data-el="chat"], [data-el="voice"]) { visibility: hidden; }
+
+/* A race: its clock over the other racer, between the chat and the round buttons. */
+body.touch-play #mp-race:not(.result) { top: 0.5rem; flex-direction: column; align-items: center; gap: 0; font-size: 13px; }
+body.touch-play #mp-race:not(.result) .rc-what { display: none; }
+body.touch-play #mp-banner { top: 0.6rem; min-width: 0; padding-inline: 2em; font-size: 13px; }
+/* Who watches you, under the PB. */
+body.touch-play #hud .hud-el[data-el="spectators"] { left: auto !important; right: calc(var(--tc-right) - env(safe-area-inset-right)) !important; top: calc(var(--tc-top) + 5rem) !important; translate: none !important; margin: 0 !important; text-align: right; }
+body.touch-play:has(> #mp-menu.strip:not([hidden])) #hud .hud-el:is([data-el="pb"], [data-el="spectators"]) { visibility: hidden; }
+body.touch-play:has(#mp-menu.cp-menu:not([hidden])) #hud .hud-el:is([data-el="chat"], [data-el="voice"]) { visibility: hidden; }
+
+/* The panel has the screen: nothing of the game's own under or over it. */
+body.phone-chat-open :is(#mp-menu, #phone-watch, #phone-finish) { visibility: hidden; }
+body:has(#phone-chat[data-view="chat"]:not([hidden]), #phone-quick:not([hidden])) :is(#nt-toasts, #nt-whispers) { visibility: hidden; }
+/* (its way back sits where Pause is) */
+body:has(#phone-quick:not([hidden])) :is(#hud, .tc-bar > [aria-label="Pause"]) { visibility: hidden; }
+body.menu-open :is(#phone-chat, #phone-quick, #phone-watch) { display: none; }

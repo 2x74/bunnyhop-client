@@ -161,19 +161,7 @@ inline nlohmann::json presentation_smoke(
     chat.composition = "入力";
     chat.suggestions = {"/help", "/restart"};
     draw("Canonical shots / reload / inspect / Unicode");
-    hud.draw_chat_overlay(
-            width,
-            height,
-            chat.visible(seconds),
-            chat.input,
-            chat.composition,
-            chat.suggestions,
-            true,
-            0,
-            100,
-            &chat,
-            chat.viewport(seconds)
-    );
+    hud.draw_chat(width, height, 100, chat, seconds);
     evidence["unicodeChatImage"] = save("unicode-chat");
     evidence["glError"] = 0;
     evidence["simulationSeconds"] = seconds;

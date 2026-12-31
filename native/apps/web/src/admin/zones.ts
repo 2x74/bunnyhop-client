@@ -16,7 +16,7 @@ interface RawZone {
   maxs: number[];
 }
 
-interface Proposal {
+export interface Proposal {
   id: number;
   map: string;
   author: { id: string; name: string };
@@ -88,7 +88,8 @@ export function preview(p: Proposal): SVGSVGElement {
   return svg;
 }
 
-function card(p: Proposal): HTMLElement {
+/** One proposal. `after`: a decision landed (the Queue moves on; the page draws again). */
+export function zoneCard(p: Proposal, after: (word: string) => void = () => reroute()): HTMLElement {
   const open = p.status === "open";
   const liveStages = p.live.filter((z) => z.kind === "stage").length;
   // A new build can't take them (the server refuses); zones changed since is fine (merged onto the live set).
@@ -102,7 +103,7 @@ function card(p: Proposal): HTMLElement {
     const v = await ask({ ...words, fields: [{ name: "note", label: "Note (optional)", kind: "text" }], danger: action !== "approve" });
     if (!v) return;
     const done = { approve: `${p.map} stages live`, reject: "Rejected", revert: `${p.map} stages put back` }[action];
-    if (await act("/admin/zones", { action, id: p.id, note: v.note }, done)) reroute();
+    if (await act("/admin/zones", { action, id: p.id, note: v.note }, done)) after({ approve: "Approved", reject: "Rejected", revert: "Reverted" }[action]);
   };
   return h(
     "section",
@@ -151,6 +152,6 @@ export const zonesView: View = async (root, params) => {
   fill(
     root,
     h("div", { class: "view-bar" }, h("span", { class: "sub" }, done ? `Last ${plural(proposals.length, "decision")}` : plural(proposals.length, "proposal")), h("div", { class: "tools" }, seg)),
-    proposals.length ? proposals.map(card) : emptyLine(done ? "Nothing decided yet." : "No stage zones waiting. Contributors send them with !zones in game."),
+    proposals.length ? proposals.map((p) => zoneCard(p)) : emptyLine(done ? "Nothing decided yet." : "No stage zones waiting. Contributors send them with !zones in game."),
   );
 };

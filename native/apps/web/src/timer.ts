@@ -62,6 +62,10 @@ export interface TimerUpdate {
   split?: Split;
 }
 
+// Source IN_* bits (input.ts; this file stays free of it).
+const IN_MOVELEFT = 1 << 9;
+const IN_MOVERIGHT = 1 << 10;
+
 export interface TimerOptions {
   /** Horizontal speed cap applied on the run's first tick (bhoptimer-style prespeed limit). null = off. */
   prespeedCap: number | null;
@@ -70,7 +74,7 @@ export interface TimerOptions {
   /** shavit_misc_prespeed 2: zero velocity on a landing-tick jump inside a start zone. */
   blockPrehops?: boolean;
   /** Keys that count as strafes (style dependent, see styles.strafeKeys). Default "ad". */
-  strafeKeys?: "ad" | "ws" | "w" | "press";
+  strafeKeys?: "ad" | "ws" | "w" | "press" | "held";
   /** Start-zone rules version (TIMER_RULES_*). Default TIMER_RULES (the current rules). */
   rules?: number;
   /**
@@ -567,7 +571,10 @@ export class RunTimer {
       // Strafes (bhoptimer strafe_count_*): A/D changes, W/S changes on Sideways, fresh W presses on W-Only, fresh A or D
       // presses on A/D-Only ("press").
       const keys = this.options.strafeKeys ?? "ad";
-      const axis = keys === "ad" || keys === "press" ? (cmd.side > 0 ? 1 : cmd.side < 0 ? -1 : 0) : cmd.forward > 0 ? 1 : cmd.forward < 0 ? -1 : 0;
+      // ("held", TAS: the A and D buttons themselves. Its strafer pushes left and right by the tick without them.)
+      const held = keys === "held";
+      const axis = held ? ((cmd.buttons & IN_MOVERIGHT) !== 0 ? 1 : 0) - ((cmd.buttons & IN_MOVELEFT) !== 0 ? 1 : 0)
+        : keys === "ad" || keys === "press" ? (cmd.side > 0 ? 1 : cmd.side < 0 ? -1 : 0) : cmd.forward > 0 ? 1 : cmd.forward < 0 ? -1 : 0;
       if (keys === "w") {
         if (axis > 0 && this.lastSide <= 0) this.strafes++;
         this.lastSide = axis;
@@ -579,7 +586,7 @@ export class RunTimer {
         if (axis !== 0) this.lastSide = axis;
       }
       const lead = this.leadYaw === this.leadYaw;
-      if (!s.grounded && (lead || this.prevYaw === this.prevYaw)) {
+      if (!s.grounded && (lead || this.prevYaw === this.prevYaw) && (!held || axis !== 0)) {
         let d = lead ? this.leadYaw - cmd.yaw : cmd.yaw - this.prevYaw;
         if (d > 180) d -= 360;
         else if (d < -180) d += 360;

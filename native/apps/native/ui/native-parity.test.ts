@@ -21,10 +21,12 @@ const INDEX = {
 };
 type Msg = { type: string; [key: string]: unknown };
 const messages = (page: Page) => page.evaluate(() => (window as any).messages as Msg[]);
+// What the page tells the host by itself, whenever its own loading gets that far: never the answer to a click.
+const BY_ITSELF = ["cosmetics", "menuAppearance", "menuBackdrop", "audioCue", "playerName", "mapTier", "pendingUpload"];
 const sent = async (page: Page, from: number) =>
   (await messages(page))
     .slice(from)
-    .filter((m) => !["cosmetics", "menuAppearance", "menuBackdrop", "audioCue", "playerName"].includes(m.type))
+    .filter((m) => !BY_ITSELF.includes(m.type))
     // The viewer reports its bars as layout settles; that isn't a playback command.
     .filter((m) => m.type !== "replayControl" || m.action !== "viewer");
 const count = async (page: Page) => (await messages(page)).length;

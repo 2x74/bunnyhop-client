@@ -64,10 +64,23 @@ function giftLines(message: Extract<ServerMsg, { t: "gift" }>, youId: string | n
   return lines;
 }
 
+const announcedStyle = (a: Announcement) => (a.style !== "autohop" ? ` (${styleLabel(a.style)})` : "");
+const announcedWhere = (a: Announcement) => `${a.map}${a.track ? ` ${trackName(a.track)}` : ""}`;
+
+/** The band across the top of the screen for a record set in the room; null for the lesser kinds (net/mp.ts announce). */
+export function recordBand(a: Announcement): { kind: "wr" | "sr"; title: string; sub: string } | null {
+  if (a.kind !== "wr" && a.kind !== "sr") return null;
+  return {
+    kind: a.kind,
+    title: a.kind === "wr" ? "New world record" : "New server record",
+    sub: `${a.name} on ${announcedWhere(a)}, ${formatTime(a.time)}${announcedStyle(a)}`,
+  };
+}
+
 /** A verified record or PB in the room (net/mp.ts announce). */
 export function announceLine(a: Announcement): RoomChatLine {
-  const style = a.style !== "autohop" ? ` (${styleLabel(a.style)})` : "";
-  const where = `${a.map}${a.track ? ` ${trackName(a.track)}` : ""}`;
+  const style = announcedStyle(a);
+  const where = announcedWhere(a);
   const time = formatTime(a.time);
   const rank = a.rank ? ` · rank ${rankText(a)}` : "";
   const prev = a.prev ? ` (was ${formatTime(a.prev)})` : "";

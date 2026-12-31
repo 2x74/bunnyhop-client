@@ -105,6 +105,113 @@ void check_recorder() {
     check(block && block->ticks.size() == input::max_ticks && block->ticks.front().tick == 110, "newest 40 records");
 }
 
+// Slowed, the room's clock goes on faster than the game: the ticks in between repeat the last one, marked as held.
+void check_slowed_recorder() {
+    Recorder recorder;
+    recorder.on = true;
+    const Settings normal{.01, 250, 1000};
+    constexpr double half_speed = .5;
+    Tick jump = held(input::key_jump);
+    jump.state = input::state_grounded | input::state_jumped;
+    recorder.record(jump, 10, normal, half_speed);
+    recorder.record(held(input::key_left), 12, normal, half_speed);
+    auto block = recorder.take();
+    check(block && block->ticks.size() == 3, "no gap while slowed");
+    const auto &between = block->ticks[1];
+    check(between.tick == 11 && between.keys == input::key_jump, "the last tick's keys go on");
+    check(between.state == (input::state_grounded | input::state_held), "held, and no second jump");
+    check(!(block->ticks[2].state & input::state_held), "the next tick is a new one");
+    recorder.record(held(1), 14, normal, half_speed);
+    block = recorder.take();
+    check(block && block->ticks.size() == 2 && block->ticks[0].tick == 13, "goes on from the block before");
+    recorder.record(held(1), 20, normal, half_speed);
+    block = recorder.take();
+    check(block && block->ticks.size() == 1 && block->ticks[0].tick == 20, "a longer gap isn't one tick");
+}
+
+// Their speed as their own HUD reads it: in the room it is per real second, and TAS time also stands still.
+void check_tas_hold() {
+    Recorder recorder;
+    recorder.on = true;
+    const float velocity[] = {700, -11, 0};
+    recorder.record(held(input::key_left), 5, {});
+    recorder.hold(6, velocity, 80);
+    auto block = recorder.take();
+    check(block && block->ticks.size() == 2, "one real tick, one held");
+    const auto &last = block->ticks.back();
+    check(last.keys == input::key_left && last.state == input::state_held, "pause holds the keys");
+    check(last.vx == 700 && last.vy == -11 && last.yaw == 80, "rewind carries speed and view");
+    recorder.record(held(input::key_jump), 6, {});
+    recorder.hold(7, velocity, 90);
+    block = recorder.take();
+    check(block && block->ticks.size() == 1 && block->ticks[0].keys == input::key_jump,
+          "a step after the last batch arrives at the next net tick");
+    check(!(block->ticks[0].state & input::state_held), "count the single step once");
+}
+
+void check_watched_speed() {
+    const auto speed_of = [](float drawn, std::optional<float> feed, double game_speed, bool tas) {
+        float velocity[3] = {0, drawn, -100};
+        input::to_game_speed(velocity, feed, game_speed, tas);
+        return std::hypot(velocity[0], velocity[1]);
+    };
+    check(speed_of(300, 280, 1, false) == 300, "full speed: what the room draws");
+    check(speed_of(300, std::nullopt, .5, false) == 600, "slowed without a feed");
+    check(speed_of(300, 610, .5, false) == 610, "slowed with a feed");
+    check(speed_of(30, 400, 1, true) == 400 && speed_of(0, 400, 1, true) == 400, "TAS, slowed and stopped");
+    check(speed_of(300, std::nullopt, 1, true) == 300, "TAS without a feed");
+}
+
+std::vector<Report> reports_of(Recorder &recorder) {
+    auto block = recorder.take();
+    check(block.has_value(), "a block for the ticks");
+    return block ? block->reports : std::vector<Report>{};
+}
+
+// As the website's itemsTick: on a change, and now and then for a spectator who comes later.
+void check_items() {
+    Recorder recorder;
+    const Settings normal{.01, 250, 1000};
+    uint32_t net_tick = 100;
+    const auto tick = [&](unsigned have, unsigned of, uint32_t picks) {
+        recorder.items(have, of, picks);
+        recorder.record(held(1), net_tick++, normal);
+    };
+    recorder.on = true;
+    tick(0, 0, 0);
+    check(reports_of(recorder).empty(), "nothing to say before the room");
+    tick(4, 11, 4);
+    auto reports = reports_of(recorder);
+    check(reports.size() == 1 && reports[0].kind == input::report_items && reports[0].items.have == 4
+                  && reports[0].items.of == 11 && !reports[0].items.landed,
+          "the count someone starts watching at doesn't land");
+    tick(5, 11, 5);
+    reports = reports_of(recorder);
+    check(reports.size() == 1 && reports[0].items.landed, "an item picked up lands");
+    tick(4, 11, 5);
+    reports = reports_of(recorder);
+    check(reports.size() == 1 && !reports[0].items.landed, "a loaded checkpoint only counts");
+    size_t repeats = 0;
+    for (unsigned i = 0; i < 2 * input::items_every_ticks; ++i) {
+        tick(4, 11, 5);
+        repeats += reports_of(recorder).size();
+    }
+    check(repeats == 2, "unchanged, it is sent every hundred ticks");
+    tick(0, 0, 5);
+    reports = reports_of(recorder);
+    check(reports.size() == 1 && reports[0].items.of == 0, "behind the door it goes");
+    tick(0, 0, 5);
+    check(reports_of(recorder).empty(), "once");
+
+    tick(3, 3, 6);
+    const input::Block sent{normal, {held(1)}, reports_of(recorder)};
+    const auto back = input::from_json(input::to_json(sent));
+    check(back && back->reports.size() == 1 && back->reports[0].items.have == 3 && back->reports[0].items.of == 3,
+          "the count crosses as JSON");
+    check(!input::shown_jump(back->reports[0], native::SsjMode::every) && !input::jhud_of(back->reports[0]),
+          "and is no jump");
+}
+
 void check_feed() {
     Feed feed;
     const auto v1 = *input::from_json(nlohmann::json::parse(vector_v1));
@@ -132,6 +239,10 @@ int main() {
     check_refused_blocks();
     check_keys_and_bands();
     check_recorder();
+    check_slowed_recorder();
+    check_tas_hold();
+    check_watched_speed();
+    check_items();
     check_feed();
     return 0;
 }

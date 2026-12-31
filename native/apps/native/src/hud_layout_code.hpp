@@ -11,12 +11,13 @@ namespace native {
 // in the website's order [on << 7 | anchor] [x int16, 1e-4] [y int16] [scale / 50], then the keys overlay's
 // [style] [opacity * 100] [rows] [pressed rgb] [idle rgb]. A code copied on either side imports on the other.
 inline constexpr std::string_view hud_layout_code_prefix = "bhl1.";
-inline constexpr unsigned hud_layout_code_version = 11;
+inline constexpr unsigned hud_layout_code_version = 12;
 inline constexpr std::array<std::string_view, 3> hud_keys_styles = {"classic", "keycaps", "minimal"};
 
-// Elements each older code version carries, in the website's order; the rest keep their default place.
+// Elements each older code version carries, in the website's order; the rest keep their default place, and the items
+// count goes beside the code's timer.
 inline size_t hud_layout_code_elements(unsigned version) {
-    constexpr std::array<size_t, 11> counts = {14, 15, 16, 17, 18, 21, 22, 23, 25, 26, web_hud_elements.size()};
+    constexpr std::array<size_t, 12> counts = {14, 15, 16, 17, 18, 21, 22, 23, 25, 26, 27, web_hud_elements.size()};
     return version >= 1 && version <= counts.size() ? counts[version - 1] : 0;
 }
 
@@ -135,6 +136,7 @@ inline std::optional<Json> decode_hud_layout(std::string_view code) {
         if ((place[0] & 15) > 8) return std::nullopt;
         layout[std::string(web_hud_elements[i])] = read_hud_code_place(place);
     }
+    if (elements < web_hud_elements.size()) layout["items"] = items_place(layout.at("timer"), default_hud_layout_web());
     Json patch = {{"hudLayoutWeb", std::move(layout)}};
     const size_t keys_at = 1 + elements * place_bytes;
     if (raw->size() >= keys_at + keys_bytes) patch.update(read_hud_code_keys(bytes + keys_at));

@@ -1,7 +1,7 @@
 import { closeMenus } from "../../web/src/social/menu";
 import { roomRaceTag } from "./room-race";
 import { NativeRaceGhosts } from "./race-ghosts";
-import { loadPBReplay } from "../../web/src/pb";
+import { getPB, loadPBReplay } from "../../web/src/pb";
 import { base64Bytes } from "./base64";
 import { applyHostSkies } from "./sky-settings";
 import { applySemanticPalette } from "./semantic-palette";
@@ -24,9 +24,10 @@ import { equipNow } from "../../web/src/equip-now";
 import { noteVerifiedRun } from "../../web/src/ui/share";
 import { lastKnownMe } from "../../web/src/api";
 import { NativeRunEarned } from "./run-earned";
+import { NativeMapMedals, verdictMedal } from "./map-medals";
 import { finishOf, NativeNextMap } from "./next-map";
 import { TUTORIAL_MAP } from "./tutorial-entry";
-import { localName } from "../../web/src/ui/account";
+import { localName, me } from "../../web/src/ui/account";
 import { h } from "../../web/src/ui/dom";
 import { fetchMapIndex, mapBrowser, closeMapPanel, mapTier, onlineMaps } from "../../web/src/ui/maps";
 import { MapZoneWarning } from "./map-zone-warning";
@@ -60,6 +61,7 @@ import { applyReplayHostState, applyReplayTimeline } from "./replay-host";
 import { applyVideoQueueState } from "./video-queue";
 import { practiceFromReplay } from "./replay-practice";
 import { applyChatFeatures } from "./chat-features";
+import { AvatarFeed, decodeAvatar, listServers } from "./avatar-feed";
 import { hostScoreboard, ScoreboardFeed } from "./host-decoration";
 import { legalLinks } from "../../web/src/ui/legal";
 import { installMuteButton } from "./mute-button";
@@ -75,6 +77,8 @@ import { keyLabel, prefs } from "../../web/src/ui/settings";
 import { setLookMapNow } from "../../web/src/map-look";
 import { roomPanel } from "./rooms-panel";
 import { safeNativeChatUrl } from "./chat-links";
+import { installLobbyPaste, openRoom } from "./lobby-links";
+import { lobbyIdFromParam } from "../../web/src/net/lobby";
 import { NativeChatService, type ChatAction } from "./chat-service";
 import { RoomAccountBoundary } from "./room-account";
 import { installNativeUiAudio } from "./audio";
@@ -514,7 +518,10 @@ function render(): void {
               send({ type: "resume" });
             },
             timescale:
-              state.practice.timescale !== undefined && !roomService.view.id && state.style !== "segmented"
+              state.practice.timescale !== undefined &&
+              !roomService.view.id &&
+              state.style !== "segmented" &&
+              state.style !== "tas"
                 ? {
                     value: state.practice.timescale,
                     set: (value: number) => sendChatAction({ type: "chatAction", action: "timescale", value }),
@@ -829,6 +836,12 @@ const nativeWorldRecord = new NativeWorldRecord(worldRecord, (context, seconds) 
   send({ type: "worldRecord", ...context, seconds }),
 );
 const hudLeaderboard = new NativeHudLeaderboard(placeBoard, (message) => send(message));
+const mapMedals = new NativeMapMedals({
+  map: async (map, style) => (await onlineMaps(style))?.get(map),
+  best: (map, style) => getPB(map, style),
+  send,
+});
+window.addEventListener("bunnyhop:pbs", () => mapMedals.refresh());
 /** After your own verified run or an account change the cached board's `me` row is out of date. */
 function refreshHudLeaderboard(): void {
   forgetBoards();
@@ -858,7 +871,9 @@ function receive(value: unknown): void {
   if (board !== undefined) {
     nativeWorldRecord.update(board);
     // The tutorial has no board (the website's HUD skips it too).
-    hudLeaderboard.update(board && board.map !== "bhop_lol_tutorial" ? board : null);
+    const ranked = board && board.map !== "bhop_lol_tutorial" ? board : null;
+    hudLeaderboard.update(ranked);
+    mapMedals.update(ranked);
   }
 
   if (value && typeof value === "object" && (value as { type?: string }).type === "auth") {
@@ -1051,15 +1066,37 @@ roomService.subscribe(() => {
 });
 // The Tab board the host draws in game: the room screen's rows (host-decoration.ts).
 const scoreboardFeed = new ScoreboardFeed((board) => send(board));
-roomService.subscribe(() => {
+const avatarFeed = new AvatarFeed(
+  { listing: listServers, decode: decodeAvatar, post: (picture) => send(picture), now: () => performance.now() },
+  sendScoreboard,
+);
+function sendScoreboard(): void {
   const clock = {
     now: roomService.clockNow(),
     server: roomService.serverNow(),
     ping: roomService.ping(),
     at: Date.now(),
   };
-  scoreboardFeed.update(hostScoreboard(roomService.view, clock, chatKeyLabel()));
+  scoreboardFeed.update(hostScoreboard(roomService.view, clock, chatKeyLabel(), (id) => avatarFeed.nameOf(id)));
+}
+roomService.subscribe(() => {
+  const view = roomService.view;
+  if (view.id) {
+    avatarFeed.update(
+      view.players.map((player) => player.id),
+      !view.room?.private,
+    );
+  }
+  sendScoreboard();
 });
+function sendOwnAvatar(): void {
+  void me().then(
+    (user) => avatarFeed.yours(user),
+    () => undefined,
+  );
+}
+window.addEventListener("bunnyhop:account", sendOwnAvatar);
+sendOwnAvatar();
 onBeforeSend((message) => {
   // Replay playback and !spec keep the room transport alive. The native viewer overlays the current screen;
   // detaching the room here made every replay opened from a room look like an explicit leave.
@@ -1131,7 +1168,7 @@ const gauntlet = new NativeGauntlet({
 const gameBinds = () => ({ binds: state.settings.binds, cmdBinds: state.settings.cmdBinds });
 // The overall place and rank title before a run: every fresh own profile says them (web online.ts).
 onMyProfile(noteStanding);
-/** The rows of a verified run on the finish card. */
+/** What a verified run earned, on the finish card and in the popups after it. */
 const runEarned = new NativeRunEarned({
   send,
   profile: myProfile,
@@ -1184,6 +1221,7 @@ const runService = new NativeRunService({
   holdGauntlet: (attempt, generation) => gauntlet.holds(attempt, generation),
   verified: (generation, result, run) => {
     void runEarned.verified(generation, result);
+    mapMedals.verdict(run, verdictMedal(result));
     noteSubmittedRun(result.id);
     if (!run) return;
     noteVerifiedRun({
@@ -1281,14 +1319,13 @@ window.bunnyhopNativeMenu = {
     roomService.command(value);
   },
   onRunClock: (value) => runGuard.update(value),
-  onRoomPractice: (value) => roomService.practice(value === true),
+  onRoomPractice: (value, speed) => roomService.practice(value === true, typeof speed === "number" ? speed : 1),
   onVoiceUp: (value) => void roomService.voice.up(value),
   // A friend pressed Join on your Discord activity. The host has already checked the secret.
   settle,
   onLeaveMap: teardownMap,
   onReplayTimeline: applyReplayTimeline,
-  onEarnedLeft: (value) => runEarned.onLeft(value),
-  onLaterTold: () => runEarned.onTold(),
+  onPop: (id, shown) => runEarned.onPop(id, shown),
   onResultEquip: (id) => void runEarned.onEquip(id),
   onResultNext: () => nextMap.go(),
   onCopyStartResult: (value) => chatService.copyStart.receive(value),
@@ -1379,6 +1416,7 @@ document.addEventListener("keydown", (event) => {
   else if (state.map && !state.loading) send({ type: "resume" });
 });
 watchForAntipiracy();
+installLobbyPaste(notice);
 window.addEventListener("bunnyhop:tutorial", () => show("tutorial"));
 window.addEventListener("bunnyhop:navigate", (event) => {
   let url: URL;
@@ -1396,7 +1434,13 @@ window.addEventListener("bunnyhop:navigate", (event) => {
     openAuth(url.href);
     return;
   }
-  const room = url.searchParams.get("server") ?? url.searchParams.get("lobby");
+  const room = url.searchParams.get("server");
+  // An invite (/?lobby=<code>, from chat or a message): asked for first, then it comes back here as its room.
+  const lobby = room ? null : lobbyIdFromParam(url.searchParams.get("lobby"));
+  if (lobby) {
+    void openRoom(lobby, notice);
+    return;
+  }
   if (room) {
     void runGuard.menu("menuLeave", () => {
       show("room");

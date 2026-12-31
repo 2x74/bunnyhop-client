@@ -20,11 +20,11 @@
 
 import { supporterGiftWave } from "./gift";
 import { UnlockPress } from "./unlock-press";
-import { inSets, SFX, SFX_IDS, soundDef, STAND_INS, type SfxId, type SoundSet } from "./catalog";
+import { inSets, LAZY_SFX, setPart, SFX, SFX_IDS, soundDef, STAND_INS, type SetPart, type SfxDef, type SfxId, type SoundSet } from "./catalog";
 import { assetUrl, manifest, otherFormat, preferredFormat, sfxPath, type AudioFormat } from "./assets";
 import { mergeDuck, type DuckState } from "./wr-music";
 
-export type BusId = "music" | "sfx" | "ui" | "ambience" | "map";
+export type BusId = "music" | "sfx" | "ui" | "menus" | "ambience" | "map";
 
 /**
  * The world record tune replaces the finish_wr sting, so it plays where the sting would: the Effects level times the
@@ -32,7 +32,7 @@ export type BusId = "music" | "sfx" | "ui" | "ambience" | "map";
  * tune sits with the sting at any slider setting.
  */
 export const wrSongGain = (levels: { sfx: number }): number => levels.sfx * SFX.finish_wr.gain;
-export const BUSES: BusId[] = ["music", "sfx", "ui", "ambience", "map"];
+export const BUSES: BusId[] = ["music", "sfx", "ui", "menus", "ambience", "map"];
 
 interface Voice {
   src: AudioBufferSourceNode | null;
@@ -54,7 +54,7 @@ export interface LoopHandle {
 /** Linear slider value (0..1) to gain: a gentle curve so the lower half of a slider is usable. */
 export const sliderGain = (v: number) => (v <= 0 ? 0 : Math.pow(Math.min(1, v), 1.7));
 
-const POOL = { sfx: 20, ui: 8, ambience: 4 } as const;
+const POOL = { sfx: 20, ui: 6, menus: 6, ambience: 4 } as const;
 const GESTURES = ["pointerdown", "mousedown", "pointerup", "mouseup", "click", "keydown", "keyup", "touchend"];
 const SPATIAL_POOL = 14;
 
@@ -105,15 +105,16 @@ export class AudioEngine {
   private songSrc: AudioBufferSourceNode | null = null;
   /** Shipped sounds: id -> decoded variants. */
   private bank = new Map<string, AudioBuffer[]>();
-  /** The sounds that differ between the sets (Settings → Audio → Game sounds), each set loaded when first used. */
+  /** The sounds that differ between the sets, each part of a set (catalog.ts setPart) loaded when first used. */
   private setBanks: Record<SoundSet, Map<string, AudioBuffer[]>> = { new: new Map(), old: new Map() };
-  private setLoads: Partial<Record<SoundSet, Promise<void>>> = {};
-  private wantedSet: SoundSet = "new";
-  /** The set that plays. */
-  sounds: SoundSet = "new";
+  private setLoads: Partial<Record<`${SoundSet} ${SetPart}`, Promise<void>>> = {};
+  private needed = new Set<SfxId>();
+  private wantedSets: Record<SetPart, SoundSet> = { moves: "old", rest: "new" };
+  /** The set each part plays. */
+  sounds: Record<SetPart, SoundSet> = { moves: "old", rest: "new" };
   /** Replacements (Classic CS:S sounds): id -> variants. */
   private override = new Map<string, AudioBuffer[]>();
-  private pools = {} as Record<"sfx" | "ui" | "ambience", Voice[]>;
+  private pools = {} as Record<keyof typeof POOL, Voice[]>;
   private spatial: Voice[] = [];
   private lastStart: Record<string, number> = {};
   private lastVariant: Record<string, number> = {};
@@ -121,7 +122,7 @@ export class AudioEngine {
   private stateFns: (() => void)[] = [];
   /** The gesture that got the context running (the speaker button doesn't also mute on that press). */
   readonly unlockPress = new UnlockPress();
-  private levels = { master: 1, music: 1, sfx: 1, ui: 1, ambience: 1, map: 1 };
+  private levels = { master: 1, music: 1, sfx: 1, ui: 1, menus: 1, ambience: 1, map: 1 };
   /** Where setListener last put the listener (Source units). */
   listenerX = 0;
   listenerY = 0;
@@ -138,7 +139,7 @@ export class AudioEngine {
   /** Starts fetching + decoding every shipped SFX, creates the context and arms the first-gesture unlock. Call once. */
   init(): void {
     if (!LiveCtx) return;
-    this.sounds = this.wantedSet;
+    this.sounds = { ...this.wantedSets };
     this.loaded = this.loadBank();
     // Every event that counts as a user activation somewhere (Safari wants click / touchend; Chrome takes
     // pointerdown / keydown). Capture phase on window: nothing a screen does (stopPropagation) can swallow it. The
@@ -186,6 +187,12 @@ export class AudioEngine {
     else this.ran();
   }
 
+  /** All sound stops where it is (`on`), or carries on. For a phone whose game isn't on the screen. */
+  hold(on: boolean): void {
+    if (!this.ctx) return;
+    void (on ? this.ctx.suspend() : this.ctx.resume()).catch(() => undefined); // (refused: the next touch resumes it)
+  }
+
   /** The context's state changed: run what waited for audio once it's running. */
   private ran(): void {
     if (this.ctx?.state === "running") {
@@ -208,8 +215,8 @@ export class AudioEngine {
     this.duckNode.connect(this.master);
     this.song = ctx.createGain();
     this.song.connect(this.master);
-    for (const b of ["sfx", "ui", "ambience", "map"] as const) this.buses[b].connect(this.master);
-    for (const b of ["sfx", "ui", "ambience"] as const) {
+    for (const b of ["sfx", "ui", "menus", "ambience", "map"] as const) this.buses[b].connect(this.master);
+    for (const b of ["sfx", "ui", "menus", "ambience"] as const) {
       this.pools[b] = [];
       for (let i = 0; i < POOL[b]; i++) {
         const gain = ctx.createGain();
@@ -251,8 +258,9 @@ export class AudioEngine {
     return jobs;
   }
 
-  private setJobs(set: SoundSet): (() => Promise<void>)[] {
-    return set === "new" ? this.jobs(this.setBanks.new, Object.keys(manifest.felt ?? {}), true) : this.jobs(this.setBanks.old, SFX_IDS.filter(inSets));
+  private setJobs(set: SoundSet, part: SetPart): (() => Promise<void>)[] {
+    const mine = (id: string) => setPart(id) === part;
+    return set === "new" ? this.jobs(this.setBanks.new, Object.keys(manifest.felt ?? {}).filter(mine), true) : this.jobs(this.setBanks.old, SFX_IDS.filter((id) => inSets(id) && mine(id)));
   }
 
   private async load(jobs: (() => Promise<void>)[]): Promise<void> {
@@ -264,24 +272,35 @@ export class AudioEngine {
   }
 
   private loadBank(): Promise<void> {
-    const all = this.load([...this.setJobs(this.sounds), ...this.jobs(this.bank, SFX_IDS.filter((id) => !inSets(id)))]);
-    this.setLoads[this.sounds] = all;
+    const { moves, rest } = this.sounds;
+    const all = this.load([...this.setJobs(moves, "moves"), ...this.setJobs(rest, "rest"), ...this.jobs(this.bank, SFX_IDS.filter((id) => !inSets(id) && !LAZY_SFX.includes(id)))]);
+    this.setLoads[`${moves} moves`] = this.setLoads[`${rest} rest`] = all;
     return all;
   }
 
-  /** The New or the Old sounds. A change fetches the other set and swaps it in once it's all there. */
-  useSounds(set: SoundSet): void {
-    if (set === this.wantedSet) return;
-    this.wantedSet = set;
-    if (!this.setLoads[this.sounds]) return; // before init(): it loads the one wanted
-    const swap = (this.setLoads[set] ??= this.load(this.setJobs(set))).then(() => {
-      if (!this.setBanks[set].size) {
+  /** Fetches sounds that aren't loaded with the rest (catalog.ts LAZY_SFX), once. */
+  need(ids: readonly SfxId[]): void {
+    const missing = LiveCtx ? ids.filter((id) => !this.needed.has(id)) : [];
+    if (!missing.length) return;
+    for (const id of missing) this.needed.add(id);
+    // (What didn't arrive is asked for again next time.)
+    void this.load(this.jobs(this.bank, missing)).then(() => missing.forEach((id) => this.bank.has(id) || this.needed.delete(id)));
+  }
+
+  /** The New or the Old sounds for one part. A change fetches the other set's files and swaps them in once they're all there. */
+  useSounds(part: SetPart, set: SoundSet): void {
+    if (set === this.wantedSets[part]) return;
+    this.wantedSets[part] = set;
+    if (!this.setLoads[`${this.sounds[part]} ${part}`]) return; // before init(): it loads the one wanted
+    const key = `${set} ${part}` as const;
+    const swap = (this.setLoads[key] ??= this.load(this.setJobs(set, part))).then(() => {
+      if (![...this.setBanks[set].keys()].some((id) => setPart(id) === part)) {
         // Nothing arrived (offline): the sounds in use stay, and the next change of settings tries again.
-        delete this.setLoads[set];
-        if (this.wantedSet === set) this.wantedSet = this.sounds;
+        delete this.setLoads[key];
+        if (this.wantedSets[part] === set) this.wantedSets[part] = this.sounds[part];
         return;
       }
-      if (this.wantedSet === set) this.sounds = set;
+      if (this.wantedSets[part] === set) this.sounds[part] = set;
     });
     this.loaded = Promise.all([this.loaded, swap]).then(() => undefined);
   }
@@ -293,7 +312,12 @@ export class AudioEngine {
 
   /** Shipped variants only. */
   shipped(id: string): AudioBuffer[] | null {
-    return this.setBanks[this.sounds].get(id) ?? this.bank.get(id) ?? null;
+    return this.setBanks[this.sounds[setPart(id)]].get(id) ?? this.bank.get(id) ?? null;
+  }
+
+  /** Level and voice rules of a sound as it plays right now. */
+  def(id: SfxId): SfxDef {
+    return soundDef(id, this.sounds[setPart(id)]);
   }
 
   setOverride(id: string, buffers: AudioBuffer[] | null): void {
@@ -319,7 +343,7 @@ export class AudioEngine {
   // Levels
 
   /** Master / bus levels (already curved gains) and mutes; smoothed. */
-  setLevels(l: { master: number; music: number; sfx: number; ui: number; ambience: number; map: number }): void {
+  setLevels(l: { master: number; music: number; sfx: number; ui: number; menus: number; ambience: number; map: number }): void {
     this.levels = l;
     this.applyLevels(0.03);
   }
@@ -359,8 +383,8 @@ export class AudioEngine {
     g.setTargetAtTime(1, d.until, 0.5);
   }
 
-  /** Plays a world record tune at the sting's level, past the duck; a new one cuts the one before. */
-  playSong(buffer: AudioBuffer): boolean {
+  /** Plays a world record tune `after` seconds from now at the sting's level, past the duck; a new one cuts the one before. */
+  playSong(buffer: AudioBuffer, after = 0): boolean {
     const ctx = this.ctx;
     if (!ctx || !this.song || !this.unlocked) return false;
     this.stopSong();
@@ -371,7 +395,7 @@ export class AudioEngine {
       src.disconnect();
       if (this.songSrc === src) this.songSrc = null;
     };
-    src.start();
+    src.start(ctx.currentTime + after);
     this.songSrc = src;
     return true;
   }
@@ -410,7 +434,7 @@ export class AudioEngine {
     return free ?? oldest;
   }
 
-  private start(v: Voice, id: string, buf: AudioBuffer, gain: number, rate: number, now: number): void {
+  private start(v: Voice, id: string, buf: AudioBuffer, gain: number, rate: number, now: number, after = 0): void {
     const ctx = this.ctx!;
     const old = v.src;
     if (old) {
@@ -429,17 +453,17 @@ export class AudioEngine {
     src.connect(v.panner ?? v.gain);
     v.gain.gain.cancelScheduledValues(now);
     v.gain.gain.value = gain;
-    src.start(now);
+    src.start(now + after);
     v.src = src;
     v.id = id;
     v.level = gain;
-    v.started = now;
-    v.ends = now + buf.duration / rate + 0.02;
+    v.started = now + after;
+    v.ends = now + after + buf.duration / rate + 0.02;
   }
 
   /** True if `id` may start now (debounce gap); records the start. */
   private gate(id: SfxId, now: number): boolean {
-    const gap = soundDef(id, this.sounds).gap ?? 0;
+    const gap = this.def(id).gap ?? 0;
     if (gap > 0 && now - (this.lastStart[id] ?? -1) < gap) return false;
     this.lastStart[id] = now;
     return true;
@@ -471,8 +495,20 @@ export class AudioEngine {
     }
   }
 
-  /** Plays a non-positional sound. `gain` scales the catalogue level; `rate` multiplies the pitch. */
-  play(id: SfxId, gain = 1, rate = 1): void {
+  /** Fades out the sounds `which` picks, among them any that are still to start (play's `after`): silent within 40 ms. */
+  cut(which: (id: string) => boolean): void {
+    const now = this.now;
+    for (const v of this.pools.sfx ?? []) {
+      if (v.ends <= now || !v.src || !which(v.id)) continue;
+      v.gain.gain.cancelScheduledValues(now);
+      v.gain.gain.setTargetAtTime(0, now, 0.008);
+      try { v.src.stop(now + 0.05); } catch { /* already ended */ }
+      v.ends = now + 0.05;
+    }
+  }
+
+  /** Plays a non-positional sound. `gain` scales the catalogue level; `rate` multiplies the pitch; `after`: seconds from now. */
+  play(id: SfxId, gain = 1, rate = 1, after = 0): void {
     const ctx = this.ctx;
     if (!ctx || ctx.state !== "running" || gain <= 0) return;
     if (id === "supporter_gift" && !this.bank.has(id)) {
@@ -481,18 +517,18 @@ export class AudioEngine {
       buffer.copyToChannel(supporterGiftWave(ctx.sampleRate), 0);
       this.bank.set(id, [buffer]);
     }
-    const other = STAND_INS[this.sounds][id];
-    if (other) return this.play(other.id, gain * other.gain, rate * other.rate);
+    const other = STAND_INS[this.sounds[setPart(id)]][id];
+    if (other) return this.play(other.id, gain * other.gain, rate * other.rate, after);
     const bufs = this.buffers(id);
     if (!bufs) return;
-    const def = soundDef(id, this.sounds);
+    const def = this.def(id);
     const now = ctx.currentTime;
     if (!this.gate(id, now)) return;
     const pool = this.pools[def.bus === "music" || def.bus === "map" ? "ui" : def.bus];
     const buf = bufs[this.pickVariant(id, bufs.length)];
     const r = rate * (1 + (this.random() * 2 - 1) * def.jitter);
-    this.start(this.voice(pool, id, def.max, now), id, buf, def.gain * gain, r, now);
-    if (def.layer && def.layer !== id) this.play(def.layer, gain, rate);
+    this.start(this.voice(pool, id, def.max, now), id, buf, def.gain * gain, r, now, after);
+    if (def.layer && def.layer !== id) this.play(def.layer, gain, rate, after);
   }
 
   /** Plays a positional sound at Source coordinates (other players, ghosts). */
@@ -501,7 +537,7 @@ export class AudioEngine {
     if (!ctx || ctx.state !== "running" || gain <= 0) return;
     const bufs = this.buffers(id);
     if (!bufs) return;
-    const def = soundDef(id, this.sounds);
+    const def = this.def(id);
     const now = ctx.currentTime;
     const v = this.voice(this.spatial, id, def.max + 2, now);
     const p = v.panner!;

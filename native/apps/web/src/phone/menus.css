@@ -1,0 +1,481 @@
+/* The phone menus (phone/*.ts), loaded with them on a phone only. One screen per place: a pane never scrolls as a
+   whole, a list scrolls inside its own box. Sizes are in px: the root size is tuned for desktop windows (style.css html). */
+
+body.touch-play #menu:has(> .ph-host) { display: block; inset: 0; height: auto; min-height: 0; padding: 0; overflow: hidden; mask-image: none; -webkit-mask-image: none; }
+/* The dock's buttons and the speaker sat on the bottom row of every screen: Friends and the bell are rows of You, the
+   volume is in Settings. An open Friends panel takes the corner. */
+body.touch-play:has(#menu > .ph-host) :is(.fd-bar, #audio-btn, #music-now) { display: none; }
+body.touch-play:has(#menu > .ph-host) .fdock { right: max(8px, env(safe-area-inset-right)); bottom: 8px; }
+body.touch-play:has(#menu > .ph-host) .fd-panel { width: min(23rem, calc(100vw - 16px)); max-height: calc(100dvh - 16px); margin-right: 0; }
+/* The screens a phone shares with the computer (Profile, Loadout, Gauntlets, Stats): clear of the camera and the home
+   bar, no bars under rows that scroll sideways (Android's WebView doesn't know scrollbar-width), and Inspect out from under the hand. */
+body.touch-play #menu:has(> .panel) { padding: max(4.5vh, env(safe-area-inset-top)) max(4.5vw, env(safe-area-inset-right) + 10px) max(3vh, env(safe-area-inset-bottom)) max(4.5vw, env(safe-area-inset-left) + 10px); }
+body.touch-play ::-webkit-scrollbar:horizontal { display: none; }
+body.touch-play :is(.pf-tabs, .pp-tabs) { overflow-y: hidden; }
+/* The knife pool's bar ends at the screen's edge: no strip of knives under it. */
+body.touch-play .pf-panel[data-tab="loadout"] .lo-opts { --edge: max(3vh, env(safe-area-inset-bottom)); bottom: calc(-1 * var(--edge)); padding-bottom: var(--edge); }
+body.touch-play .lo-insp { top: 12px; bottom: auto; }
+body.touch-play .lo-insp kbd { display: none; }
+/* Their small crosses, dots and buttons at a thumb's size: Friends, the bell, the Inbox, the account. */
+body.touch-play :is(.fd-x, .acct-close, .fd-more-btn) { min-width: 44px; min-height: 44px; }
+body.touch-play .fd-x { margin: -8px -8px -8px auto; }
+body.touch-play .acct-head { padding-right: 0.5rem; }
+body.touch-play :is(.fd-panel, .acct-dialog) .btn-sm { min-height: 40px; }
+.ph-host { position: absolute; inset: 0; }
+.ph {
+  position: absolute; inset: 0; box-sizing: border-box; font-size: 15px; line-height: 1.25; color: var(--cream);
+  -webkit-tap-highlight-color: transparent; -webkit-text-size-adjust: 100%; text-size-adjust: 100%; touch-action: manipulation; user-select: none; -webkit-user-select: none;
+}
+.ph button { font-family: inherit; cursor: pointer; }
+.ph h2, .ph h3, .ph p { margin: 0; }
+.ph :focus-visible { outline: 2px solid var(--amber); outline-offset: -2px; }
+.ph-time { font-variant-numeric: tabular-nums; font-weight: 700; }
+.ph-skel { background: var(--raise); border-radius: var(--r-2); }
+
+/* ------------------------------------------------------------------ the shell: the front screen, or a section */
+.ph-shell.swap > * { animation: ph-pane-in 150ms var(--ease-glide) both; }
+@keyframes ph-pane-in { from { opacity: 0; transform: translateY(6px); } }
+@media (prefers-reduced-motion: reduce) { .ph-shell.swap > * { animation: none; } }
+
+/* The front screen: the desktop menu's own entries (style.css .home-item) over the menu's map, sized for a thumb. */
+.ph-front {
+  position: absolute; inset: 0; display: grid; grid-template-rows: auto minmax(0, 1fr); box-sizing: border-box;
+  padding: max(14px, env(safe-area-inset-top)) max(20px, env(safe-area-inset-right)) max(12px, env(safe-area-inset-bottom)) max(24px, env(safe-area-inset-left));
+  text-shadow: var(--scene-edge);
+}
+/* The words stay readable on any map: the side they stand on is darkened, the rest is the picture. */
+.ph-front::before { content: ""; position: absolute; inset: 0; z-index: -1; background: linear-gradient(90deg, rgba(9, 9, 12, 0.82), rgba(9, 9, 12, 0.5) 42%, rgba(9, 9, 12, 0.08) 78%), linear-gradient(180deg, rgba(9, 9, 12, 0.5), transparent 30%); }
+.ph-front-art { position: absolute; inset: 0; z-index: -2; overflow: hidden; transition: opacity 0.5s ease; }
+.ph-front-art .ph-front-pic { position: absolute; inset: 0; width: 100%; height: 100%; aspect-ratio: auto; border-radius: 0; }
+.ph-front-art .ph-front-pic::after { display: none; }
+/* (Once the menu scene is drawn it is the picture.) */
+body.attract-live .ph-front-art { opacity: 0; }
+.ph-front-top { display: flex; align-items: center; justify-content: space-between; gap: 16px; min-height: 44px; }
+.ph-front .wordmark { font-size: 27px; text-shadow: none; }
+.ph-front-side { display: flex; align-items: center; gap: 14px; min-width: 0; }
+.ph-full { flex: none; display: flex; align-items: center; justify-content: center; gap: 8px; min-width: 44px; min-height: 44px; padding: 0 10px; border: 0; background: none; color: var(--cream); font-size: 14.5px; font-weight: 700; text-shadow: inherit; }
+.ph-full:active { color: #fff; }
+@media (max-width: 640px) { .ph-full span { display: none; } }
+.ph-me-row { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.ph-signin { flex: none; text-shadow: none; }
+.ph-me { display: flex; align-items: center; gap: 9px; min-width: 0; min-height: 44px; padding: 0 2px; border: 0; background: none; color: var(--cream); text-align: left; text-shadow: inherit; }
+.ph-me .avatar { flex: none; width: 30px; height: 30px; }
+.ph-me-text { display: grid; min-width: 0; line-height: 1.15; }
+.ph-me-text b { max-width: 11em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 14.5px; font-weight: 700; }
+.ph-me-text small { font-size: 12.5px; font-weight: 600; color: var(--cream-2); }
+.ph-me:active { color: #fff; }
+.ph-front .ph-menu { align-self: center; display: flex; flex-direction: column; gap: 0; width: min(100%, 430px); max-width: none; margin: 0; padding: 0; }
+.ph-menu-lead { display: flex; gap: 8px; margin-bottom: 6px; }
+.ph-front .home-item { box-sizing: border-box; min-height: 44px; padding: 0 6px; touch-action: manipulation; }
+.ph-front .home-item .mb-title { font-size: 23px; }
+.ph-front .home-item small { font-size: 13.5px; }
+.ph-front .home-item:active:not(:disabled) { transform: translateX(6px); color: #fff; }
+.ph-front .home-item.primary { flex: 1 1 0; min-width: 0; min-height: 56px; margin: 0; padding: 0 16px; }
+.ph-front .home-item.primary .mb-title { font-size: 25px; }
+.ph-front .home-item.primary:active:not(:disabled) { transform: translateY(2px); }
+/* The easy room: its name over its map and who is playing. */
+.ph-front .home-item[data-item="easy-room"] { flex: 1.35 1 0; }
+.ph-front .home-item[data-item="easy-room"] .mb-label { display: grid; gap: 1px; min-width: 0; }
+.ph-front .home-item[data-item="easy-room"] .mb-title { font-size: 18px; letter-spacing: -0.01em; }
+.ph-front .home-item[data-item="easy-room"] small { display: flex; gap: 9px; min-width: 0; font-size: 13px; }
+.ph-front .home-item[data-item="easy-room"] small span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.ph-front .home-item[data-item="easy-room"] small b { flex: none; font-weight: 700; color: var(--amber); }
+.ph-front .home-item[hidden] { display: none; }
+@media (orientation: landscape) and (max-height: 400px) {
+  .ph-front { padding-top: max(8px, env(safe-area-inset-top)); padding-bottom: max(6px, env(safe-area-inset-bottom)); }
+  .ph-front .home-item.primary { min-height: 52px; }
+}
+/* The browser's bars still there: the rows under Play stand two a line. */
+@media (orientation: landscape) and (max-height: 335px) {
+  .ph-front .ph-menu { display: grid; grid-template-columns: 1fr 1fr; column-gap: 8px; }
+  .ph-front .ph-menu-lead { grid-column: 1 / -1; }
+}
+/* Mobile beta, Feedback, Discord (phone/beta.ts): the front screen's free corner; a pair of halves in the pause menu. */
+.ph-beta { display: flex; align-items: center; gap: 8px; text-shadow: none; }
+.ph-beta > span { margin-right: 6px; white-space: nowrap; font-size: 15px; font-weight: 700; color: var(--cream); text-shadow: var(--scene-edge); }
+.ph-beta .ph-btn { display: flex; align-items: center; justify-content: center; gap: 8px; box-sizing: border-box; padding: 0 14px; text-decoration: none; }
+.ph-beta .ph-btn[hidden] { display: none; }
+.ph-beta svg { flex: none; color: var(--cream-2); }
+.ph-front .ph-beta { position: absolute; right: max(20px, env(safe-area-inset-right)); bottom: max(14px, env(safe-area-inset-bottom)); }
+.ph-beta .ph-btn { background: color-mix(in srgb, var(--ink-0) 72%, transparent); }
+.ph-pause .ph-beta .ph-btn { flex: 1 1 0; min-width: 0; background: color-mix(in srgb, var(--ink-0) 55%, var(--press-2)); }
+.ph-beta .ph-btn:active, .ph-pause .ph-beta .ph-btn:active { background: var(--press-2-hi); }
+/* An iPhone: how to play without Safari's bars (phone/home-screen.ts). In the corner the menu leaves free, over the beta's line. */
+.ph-tip { position: absolute; right: max(20px, env(safe-area-inset-right)); bottom: calc(max(14px, env(safe-area-inset-bottom)) + 54px); display: flex; align-items: flex-start; gap: 4px; max-width: 320px; padding: 12px 4px 13px 16px; border-radius: var(--r-3); background: color-mix(in srgb, var(--ink-0) 90%, transparent); color: var(--cream); text-shadow: none; }
+.ph-tip b { font-size: 16px; font-weight: 750; }
+.ph-tip p { margin: 4px 0 0; font-size: 14.5px; line-height: 1.4; color: var(--cream-2); }
+.ph-tip p svg { display: inline-block; vertical-align: -0.16em; color: var(--cream); }
+.ph-tip-x { flex: none; display: grid; place-items: center; width: 44px; height: 44px; margin: -10px 0; padding: 0; border: 0; background: none; color: var(--cream-2); }
+.ph-tip-x:active { color: #fff; }
+/* Upright, beside Sign in, there is room for the picture alone. */
+@media (max-width: 560px) { .ph-me-row.guest .ph-me-text { display: none; } .ph-me-row.guest .ph-me { flex: none; } }
+/* Upright on most phones: the name, the music and Sign in share one line. */
+@media (max-width: 560px) {
+  .ph-front .wordmark { font-size: 22px; }
+  .ph-front-top { gap: 8px; }
+  .ph-front-side { gap: 4px; }
+  .ph-front-side .ph-full, .ph-front-side .ph-music { width: 36px; min-width: 0; padding: 0; }
+  .ph-front-side .ph-me-row { gap: 6px; }
+  .ph-front-side .ph-signin { padding: 0 12px; }
+}
+@media (max-width: 401px) { .ph-front .wordmark { font-size: 20px; } }
+/* (A small Android's browser, which has the full screen button as well.) */
+@media (max-width: 385px) { .ph-front-top:has(.ph-full) .wordmark { font-size: 17px; } .ph-front-side .ph-signin { padding: 0 9px; } }
+@media (orientation: portrait) {
+  .ph-front { padding: max(18px, env(safe-area-inset-top)) 20px max(26px, env(safe-area-inset-bottom)); }
+  .ph-front::before { background: linear-gradient(0deg, rgba(9, 9, 12, 0.88), rgba(9, 9, 12, 0.6) 48%, rgba(9, 9, 12, 0.12) 78%), linear-gradient(180deg, rgba(9, 9, 12, 0.6), transparent 22%); }
+  .ph-tip { top: calc(max(18px, env(safe-area-inset-top)) + 58px); bottom: auto; left: 20px; right: 20px; max-width: none; justify-content: space-between; }
+  /* The entries sit low, where a thumb is. */
+  .ph-front .ph-menu { align-self: end; width: 100%; }
+  .ph-menu-lead { flex-direction: column; margin-bottom: 10px; }
+  .ph-front .home-item { min-height: 50px; }
+  .ph-front .home-item.primary { flex: none; min-height: 60px; }
+  .ph-front .home-item[data-item="easy-room"] { flex: none; }
+  .ph-front { grid-template: auto minmax(0, 1fr) auto / minmax(0, 1fr); }
+  .ph-front .ph-beta { position: static; margin-top: 12px; padding-left: 6px; }
+  .ph-front .ph-beta > span { margin-right: auto; }
+  .ph-front .ph-beta .ph-btn { padding: 0 11px; }
+}
+
+/* A section: Back and its name, the section's own controls beside them, one pane under. */
+.ph-shell[data-place]:not([data-place="front"]) { background: color-mix(in srgb, var(--ink-0) 88%, transparent); }
+.ph-sec { position: absolute; inset: 0; display: grid; grid-template-rows: auto minmax(0, 1fr); padding: env(safe-area-inset-top) env(safe-area-inset-right) 0 env(safe-area-inset-left); }
+.ph-bar { display: flex; align-items: center; gap: 4px; min-width: 0; min-height: 48px; padding: 2px 10px 0 4px; }
+.ph-title { flex: none; margin: 0 14px 0 0; font-size: 20px; font-weight: 780; letter-spacing: -0.015em; }
+.ph-tools { flex: 1; display: flex; align-items: center; justify-content: flex-end; gap: 6px; min-width: 0; }
+.ph-pane { position: relative; min-width: 0; min-height: 0; overflow: hidden; container: phpane / inline-size; }
+@media (orientation: portrait) {
+  .ph-bar { flex-wrap: wrap; }
+  .ph-tools:not(:empty) { flex: 1 0 100%; justify-content: flex-start; padding-left: 6px; }
+  .ph-sec[data-title="Multiplayer"] .ph-tools { flex: 1; justify-content: flex-end; padding-left: 0; }
+}
+
+/* ------------------------------------------------------------------ shared pieces */
+/* Words that switch what a box shows (tiers, Players / Maps, Times / Controls): the picked one has the amber line. */
+.ph-words { display: flex; min-width: 0; overflow-x: auto; scrollbar-width: none; }
+.ph-words::-webkit-scrollbar { display: none; }
+.ph-words button { position: relative; flex: none; min-width: 44px; min-height: 44px; padding: 0 11px; border: 0; background: none; color: var(--cream-3); font-size: 15px; font-weight: 700; }
+.ph-words button.on { color: var(--cream); }
+.ph-words button::after { content: ""; position: absolute; left: 11px; right: 11px; bottom: 7px; height: 2px; border-radius: 1px; background: var(--amber); transform: scaleX(0); transition: transform var(--t-hop) var(--ease-land); }
+.ph-words button.on::after { transform: none; }
+/* The one thing to press. */
+.ph-go {
+  display: flex; align-items: center; justify-content: center; gap: 9px; min-height: 56px; padding: 0 18px; border: 0; border-radius: var(--r-2);
+  background: var(--press); color: var(--press-ink); font-size: 19px; font-weight: 780; letter-spacing: -0.01em; transition: transform var(--t-tick);
+}
+.ph-go:active { transform: translateY(2px); background: var(--press-hi); }
+.ph-btn { min-height: 44px; padding: 0 16px; border: 0; border-radius: var(--r-2); background: var(--press-2); color: var(--cream); font-size: 15px; font-weight: 700; white-space: nowrap; }
+.ph-btn:active { background: var(--press-2-hi); }
+.ph-btn-main { background: var(--press); color: var(--press-ink); }
+.ph-back { flex: none; display: grid; place-items: center; width: 44px; height: 44px; padding: 0; border: 0; border-radius: var(--r-2); background: none; color: var(--cream); }
+/* A row of a list: a hairline over it, the value at its right end. */
+.ph-row { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 46px; box-sizing: border-box; padding: 0 6px; border: 0; border-top: 1px solid var(--line); background: none; color: var(--cream); font-size: 15px; text-align: left; }
+.ph-row:active { background: var(--raise-2); }
+.ph-row b { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 650; }
+.ph-row-sub { flex: none; font-size: 13px; color: var(--cream-3); font-variant-numeric: tabular-nums; }
+.ph-row .ph-time, .ph-row > svg { margin-left: auto; flex: none; }
+.ph-row > svg { color: var(--cream-3); }
+.ph-sec-head { display: flex; align-items: baseline; gap: 10px; min-height: 30px; }
+.ph-sec-head h3, .ph-set-part h3 { font-size: 15px; font-weight: 750; }
+.ph-state { display: grid; justify-items: center; align-content: center; gap: 4px; box-sizing: border-box; min-height: 100%; padding: 18px 12px; text-align: center; font-size: 14px; color: var(--cream-2); }
+.ph-state b { font-size: 17px; font-weight: 750; color: var(--cream); }
+.ph-state .ph-btn { margin-top: 10px; }
+.ph .seg.ph-seg { flex-wrap: nowrap; }
+.ph .ph-seg button { min-height: 44px; padding: 0 14px; font-size: 14px; }
+.ph-count:not(:empty) { flex: none; min-width: 20px; height: 20px; box-sizing: border-box; padding: 0 6px; border-radius: 10px; background: var(--amber); color: var(--amber-ink); font-size: 12px; font-weight: 800; line-height: 20px; text-align: center; }
+.ph-select {
+  height: 44px; max-width: 9.5em; padding: 0 30px 0 12px; border: 0; border-radius: var(--r-2); appearance: none; -webkit-appearance: none;
+  background: var(--raise-2) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20' fill='none' stroke='%23b8b1a4' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M5.5 8l4.5 4.5L14.5 8'/%3E%3C/svg%3E") right 8px center / 16px no-repeat;
+  color: var(--cream); font-size: 14px; font-weight: 650; text-overflow: ellipsis;
+}
+
+/* ------------------------------------------------------------------ a board: switch, list in its own box, your place */
+.ph-board { display: flex; flex-direction: column; min-width: 0; min-height: 0; height: 100%; }
+.ph-board-head { flex: none; display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 46px; padding-bottom: 4px; }
+.ph-switch { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.ph-board-count { flex: none; font-size: 13px; color: var(--cream-3); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.ph-board-list { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; outline: none; }
+.ph .ph-rows { --pr-row: 44px; font-size: 14px; }
+.ph .ph-rows tr:first-child td { border-top-color: transparent; }
+.ph .ph-rows .rb-av { width: 24px; height: 24px; }
+/* (boards.css's line is 1.5rem, 21 px here, and cut the avatar's foot off.) */
+.ph .ph-rows .rb-pwrap { height: 24px; }
+/* (The name's room after this size of avatar and flag: boards.css counts in rem, and a name a hair too wide wrapped out of sight.) */
+.ph .ph-rows .rb-name { max-width: calc(100% - 34px); }
+.ph .ph-rows .rb-pwrap:has(.country-flag) .rb-name { max-width: calc(100% - 64px); }
+.ph .ph-rows .pr-time { width: 6.4em; font-size: 15px; }
+.ph .ph-rows .pr-time small { font-size: 12px; font-weight: 500; color: var(--cream-3); }
+.ph .ph-rows .pr-gap { width: 5em; padding-left: 0; font-size: 13px; }
+.ph .ph-rows td.rb-rank { width: 2.9em; }
+/* A run people like: the heart at the end of the name's place. */
+.ph .ph-rows td.rb-player:has(.like-btn) { position: relative; padding-right: 52px; }
+.ph .ph-rows .like-btn { position: absolute; inset: 0 0 0 auto; width: 48px; --lk: 15px; gap: 4px; font-size: 13px; color: var(--cream-3); }
+/* Upright a board is narrow: the gap and place columns give the names their room. */
+@media (orientation: portrait) { .ph .ph-rows .pr-gap { width: 4.1em; } .ph .ph-rows td.rb-rank { width: 2.2em; } .ph .ph-rows .pr-time { width: 6em; } }
+/* A board with medals: room for one beside the time, so a time without one ends where the others do. */
+.ph .ph-rows:has(.pr-time .medal-mark) .pr-time { width: 7em; padding-right: 0; }
+.ph-board-you { flex: none; display: flex; align-items: center; gap: 10px; min-height: 44px; margin-top: 4px; padding: 0 12px; border-radius: var(--r-2); background: var(--you-row); box-shadow: inset 3px 0 0 var(--amber); font-size: 14px; }
+.ph-board-you span:first-child { color: var(--cream-2); }
+.ph-board-you .ph-time { margin-left: auto; font-size: 15px; }
+.ph-more { display: block; width: 100%; min-height: 46px; border: 0; border-top: 1px solid var(--line); background: none; color: var(--cream-2); font-size: 14px; font-weight: 650; }
+
+/* ------------------------------------------------------------------ Maps */
+.ph-maps { display: flex; flex-direction: column; height: 100%; }
+.ph-search { flex: 0 1 15em; display: flex; align-items: center; gap: 8px; min-width: 0; height: 44px; box-sizing: border-box; padding: 0 12px; border-radius: var(--r-2); background: var(--raise-2); color: var(--cream-2); }
+.ph-search input { flex: 1; min-width: 0; height: 100%; padding: 0; border: 0; background: none; outline: none; color: var(--cream); font-size: 16px; user-select: text; -webkit-user-select: text; }
+.ph-search input::placeholder { color: var(--cream-3); }
+.ph-search:focus-within { box-shadow: inset 0 0 0 2px var(--amber); }
+.ph-tiers { flex: 0 1 auto; }
+.ph-tiers button { padding: 0 9px; }
+.ph-tiers button::after { left: 9px; right: 9px; }
+.ph-tiers button.on:is(.t1, .t2, .t3, .t4, .t5, .t6) { color: var(--tc); }
+.ph-tiers .t1 { --tc: var(--tier-1); } .ph-tiers .t2 { --tc: var(--tier-2); } .ph-tiers .t3 { --tc: var(--tier-3); }
+.ph-tiers .t4 { --tc: var(--tier-4); } .ph-tiers .t5 { --tc: var(--tier-5); } .ph-tiers .t6 { --tc: var(--tier-6); }
+.ph-tiers button:is(.t1, .t2, .t3, .t4, .t5, .t6)::after { background: var(--tc); }
+.ph-maps-list { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; padding: 6px 10px 14px; }
+.ph-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(148px, 1fr)); gap: 14px 10px; }
+.ph-grid .map-tile-name { font-size: 14.5px; }
+.ph-grid .map-tile-sub { font-size: 12.5px; }
+.ph-grid .map-tile.ph-skel { aspect-ratio: 16 / 12; }
+.ph-none { padding: 28px 0; text-align: center; color: var(--cream-2); }
+.ph-sentinel { height: 1px; }
+@media (orientation: portrait) {
+  .ph-search { flex: 1 1 100%; margin-right: 6px; }
+  .ph-sec[data-title="Maps"] .ph-tools { flex-wrap: wrap; row-gap: 0; }
+  .ph-sec[data-title="Maps"] .ph-bar { position: relative; }
+  .ph-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+/* The map list, the ranks and the rooms opened over a map (the pause menu's Maps and Rooms). */
+.ph-over { background: var(--ink-0); }
+
+/* ------------------------------------------------------------------ a map's sheet */
+.ph-sheet {
+  position: absolute; inset: 0; z-index: 5; box-sizing: border-box; display: grid; grid-template-columns: minmax(0, 43%) minmax(0, 1fr); gap: 14px;
+  padding: 10px max(12px, env(safe-area-inset-right)) 10px max(10px, env(safe-area-inset-left)); background: var(--ink-0);
+  animation: ph-sheet-in 180ms var(--ease-glide) both;
+}
+@keyframes ph-sheet-in { from { opacity: 0; transform: translateY(14px); } }
+.ph-sheet-main { display: flex; flex-direction: column; gap: 8px; min-width: 0; min-height: 0; }
+.ph-sheet-art { position: relative; flex: 1 1 0; min-height: 0; overflow: hidden; border-radius: var(--r-3); background: var(--ink-2); }
+.ph-sheet-art .ph-sheet-pic { position: absolute; inset: 0; width: 100%; height: 100%; aspect-ratio: auto; }
+.ph-sheet-art .ph-sheet-pic::after { display: none; }
+.ph-sheet-close { position: absolute; left: 6px; top: 6px; display: grid; place-items: center; width: 44px; height: 44px; padding: 0; border: 0; border-radius: 50%; background: rgba(12, 12, 15, 0.62); color: #fff; }
+.ph-sheet-save { position: absolute; top: 8px; right: 8px; display: flex; align-items: center; gap: 7px; min-height: 40px; padding: 0 13px; border: 0; border-radius: var(--r-2); background: color-mix(in srgb, var(--ink-0) 78%, transparent); color: var(--cream); font-size: 14px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.ph-sheet-save[hidden] { display: none; }
+.ph-sheet-info { flex: none; min-width: 0; }
+.ph-sheet-info h2 { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 21px; font-weight: 800; letter-spacing: -0.015em; }
+.ph-sheet-info p { display: flex; flex-wrap: wrap; gap: 0 10px; margin-top: 2px; font-size: 13.5px; color: var(--cream-2); }
+.ph-sheet-info p b { color: var(--amber); font-variant-numeric: tabular-nums; }
+.ph-sheet-by a { color: inherit; }
+/* The map's heart, at the end of its name's two lines: a thumb high. */
+.ph-sheet-info { position: relative; }
+.ph-sheet-info > .map-like { position: absolute; top: 0; right: 0; height: 44px; padding: 0 6px; font-size: 14.5px; --lk: 22px; color: var(--cream-2); }
+.ph-sheet-info:has(> .map-like) :is(h2, p) { padding-right: 104px; }
+.ph-sheet > .ph-go { flex: none; }
+.ph-sheet-main > .ph-go { flex: none; }
+@media (orientation: portrait) {
+  .ph-sheet { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto auto minmax(0, 1fr) auto; gap: 10px; padding: calc(10px + env(safe-area-inset-top)) 12px calc(12px + env(safe-area-inset-bottom)); }
+  .ph-sheet-main { display: contents; }
+  .ph-sheet-art { flex: none; aspect-ratio: 16 / 9; max-height: 30vh; width: 100%; }
+  @media (max-height: 700px) { .ph-sheet-art { max-height: 21vh; } }
+  .ph-sheet .ph-board { grid-row: 3; }
+  .ph-sheet-main > .ph-go { grid-row: 4; }
+}
+
+/* ------------------------------------------------------------------ Ranks */
+.ph-ranks { position: relative; display: flex; flex-direction: column; height: 100%; box-sizing: border-box; padding: 0 12px 8px; }
+.ph-ranks-body { flex: 1; min-height: 0; }
+.ph-rk-split { display: grid; grid-template-columns: 196px minmax(0, 1fr); gap: 14px; height: 100%; }
+.ph-rk-maps { display: flex; flex-direction: column; min-height: 0; overflow-y: auto; scrollbar-width: none; }
+.ph-rk-map { flex: none; display: flex; align-items: center; gap: 9px; min-height: 44px; padding: 3px 8px 3px 4px; border: 0; border-radius: var(--r-2); background: none; color: var(--cream-2); font-size: 13.5px; text-align: left; }
+.ph-rk-map b { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 650; }
+.ph-rk-map.on { background: var(--raise-2); color: var(--cream); box-shadow: inset 3px 0 0 var(--amber); }
+.ph-rk-map .ph-rk-art { flex: none; width: 60px; border-radius: var(--r-1); }
+.ph-rk-map .ph-rk-art::after { display: none; }
+.ph-rk-all { padding-left: 12px; justify-content: space-between; }
+.ph-rk-board { min-width: 0; min-height: 0; }
+@media (orientation: portrait) {
+  .ph-rk-split { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); gap: 6px; }
+  .ph-rk-maps { flex-direction: row; gap: 8px; overflow: auto hidden; margin: 0 -12px; padding: 0 12px; }
+  .ph-rk-map { flex-direction: column; align-items: stretch; gap: 4px; width: 108px; padding: 4px 4px 6px; }
+  .ph-rk-map .ph-rk-art { width: 100%; }
+  .ph-rk-map.on { box-shadow: inset 0 -3px 0 var(--amber); }
+  .ph-rk-all { justify-content: center; align-items: center; flex-direction: row; width: auto; padding: 0 12px; }
+}
+
+/* ------------------------------------------------------------------ You */
+.ph-you {
+  display: grid; grid-template: "id id" auto "times links" minmax(0, 1fr) / minmax(0, 1fr) minmax(0, 1.2fr); gap: 8px 20px;
+  height: 100%; box-sizing: border-box; padding: 10px 12px;
+}
+.ph-you-id { grid-area: id; display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 12px; }
+.ph-you-id .avatar { width: 48px; height: 48px; font-size: 20px; }
+.ph-you-name b { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 19px; font-weight: 800; letter-spacing: -0.012em; }
+.ph-you-sub { display: flex; gap: 8px; font-size: 13.5px; color: var(--cream-2); white-space: nowrap; }
+.ph-you-sub:empty { display: none; }
+.ph-you-acts { display: flex; gap: 8px; }
+.ph-you-times { grid-area: times; min-height: 0; display: flex; flex-direction: column; }
+.ph-you-tabs { display: flex; align-items: center; justify-content: space-between; margin-left: -11px; }
+.ph-goal { height: auto; padding-block: 8px; }
+.ph-goal > span:first-child { flex: 1; min-width: 0; }
+.ph-goal b { display: block; }
+.ph-goal small { display: block; font-size: 13px; color: var(--cream-2); }
+.ph-goal-n { flex: none; font-size: 13.5px; font-weight: 700; color: var(--cream-2); font-variant-numeric: tabular-nums; }
+.ph-goal.done .ph-goal-n { color: var(--amber); }
+.ph-you-list { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; }
+.ph-you-list .ph-row:first-child { border-top-color: transparent; }
+.ph-you-links { grid-area: links; align-self: start; display: grid; grid-template-columns: 1fr 1fr; column-gap: 16px; min-height: 0; max-height: 100%; overflow-y: auto; overscroll-behavior: contain; padding-top: 30px; }
+.ph-you-links .ph-row:nth-child(-n + 2) { border-top-color: transparent; }
+@media (orientation: portrait) {
+  .ph-you { grid-template: "id" auto "times" minmax(0, 1fr) "links" auto / minmax(0, 1fr); gap: 10px; }
+  .ph-you-id { grid-template-columns: auto minmax(0, 1fr); }
+  .ph-you-acts { grid-column: 1 / -1; }
+  .ph-you-acts .ph-btn { flex: 1; }
+  .ph-you-links { padding-top: 0; }
+}
+
+/* ------------------------------------------------------------------ Settings */
+.ph-set { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); gap: 20px; height: 100%; box-sizing: border-box; padding: 8px 12px; }
+.ph-tools .ph-set-words { display: none; }
+.ph-set-part { min-width: 0; min-height: 0; overflow-y: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; }
+.ph-set-part h3 { display: flex; align-items: center; min-height: 30px; }
+.ph .touch-panel { font-size: 14px; }
+.ph .tp-slider { min-height: 46px; }
+.ph .tp-switch { min-height: 44px; }
+.ph .tp-actions .btn { min-height: 44px; }
+.ph .quick-set .set-row { min-height: 46px; padding-left: 0; background: none; font-size: 14px; }
+.ph .quick-set .set-row { padding-top: 3px; padding-bottom: 3px; }
+.ph .quick-set .seg { flex-wrap: nowrap; }
+.ph .quick-set .seg button { min-height: 44px; padding: 0 10px; }
+.ph .quick-set .num-input, .ph .quick-set .num-input input { min-height: 44px; box-sizing: border-box; }
+/* A pane too narrow for both (upright, or a small phone held sideways): one at a time, picked by the words. */
+@container phpane (max-width: 640px) {
+  .ph-set { grid-template-columns: minmax(0, 1fr); gap: 0; padding-top: 2px; }
+  .ph-set-part h3 { display: none; }
+  .ph-set[data-part="controls"] #ph-set-game, .ph-set[data-part="game"] #ph-set-controls { display: none; }
+}
+/* (The words that pick one are in the bar, outside the pane: the same width, by the screen's.) */
+@media (max-width: 660px) { .ph-tools .ph-set-words { display: flex; } }
+
+/* ------------------------------------------------------------------ the pause menu */
+.ph-pause {
+  display: grid; grid-template-columns: clamp(222px, 36%, 330px) minmax(0, 1fr); gap: 12px;
+  padding: 10px max(12px, env(safe-area-inset-right)) 10px max(12px, env(safe-area-inset-left));
+}
+.ph-pause-left { overflow-y: auto; overscroll-behavior: contain; display: flex; flex-direction: column; justify-content: safe center; gap: 8px; min-width: 0; min-height: 0; text-shadow: var(--scene-edge); }
+.ph-pause-head { padding: 0 2px 2px; }
+.ph-music { flex: none; display: flex; align-items: center; justify-content: center; width: 44px; height: 44px; padding: 0; border: 0; background: none; color: var(--cream); }
+.ph-music[data-on="false"] { color: var(--cream-3); }
+.ph-music:active { color: #fff; }
+.ph-pause-head .ph-music { float: right; margin-left: 4px; }
+.ph-sound .set-row { min-height: 50px; }
+.ph-track { display: flex; align-items: center; gap: 8px; min-height: 50px; }
+.ph-track[hidden] { display: none; }
+.ph-track b { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 14px; }
+.ph-track .ph-btn { flex: none; display: flex; align-items: center; justify-content: center; width: 48px; padding: 0; }
+.ph-sound-panel .set-row { grid-template-columns: 84px minmax(0, 1fr); }
+.ph-sound-panel .range { width: 100%; }
+.ph-sound-panel .range-track { flex: 1; width: auto; }
+.ph-pause-head h2 { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 22px; font-weight: 800; letter-spacing: -0.015em; }
+.ph-pause-head p { display: flex; flex-wrap: wrap; gap: 0 10px; margin-top: 2px; font-size: 14px; color: var(--cream-2); }
+.ph-pause-head p b { color: var(--amber); font-variant-numeric: tabular-nums; }
+.ph-pause .ph-go { min-height: 62px; font-size: 21px; text-shadow: none; }
+.ph-tracks { align-self: flex-start; text-shadow: none; }
+.ph-acts { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.ph-act { display: flex; align-items: center; gap: 8px; min-width: 0; min-height: 54px; padding: 0 10px; border: 0; border-radius: var(--r-2); background: color-mix(in srgb, var(--ink-0) 55%, var(--press-2)); color: var(--cream); font-size: 15.5px; text-align: left; text-shadow: none; }
+.ph-act:active { background: var(--press-2-hi); }
+.ph-act svg { flex: none; color: var(--cream-2); }
+.ph-act span { display: grid; min-width: 0; }
+.ph-act b { font-weight: 700; white-space: nowrap; }
+.ph-act small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12.5px; color: var(--cream-2); }
+.ph-act.ph-leave { background: color-mix(in srgb, var(--loss) 14%, color-mix(in srgb, var(--ink-0) 60%, transparent)); color: color-mix(in srgb, var(--loss) 45%, var(--cream)); }
+.ph-act.ph-leave svg { color: inherit; }
+.ph-pause-right { display: flex; flex-direction: column; min-width: 0; min-height: 0; padding: 2px 10px 10px; border-radius: var(--r-3); background: var(--panel); container: phright / inline-size; }
+.ph-pause-tabs { position: relative; z-index: 1; flex: none; width: fit-content; min-height: 48px; margin-left: -8px; }
+.ph-pause-body { flex: 1; min-height: 0; }
+.ph-pause-body:is([data-panel="controls"], [data-panel="view"], [data-panel="sound"]) { overflow-y: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; }
+/* The browser's bars still there: the buttons give up a little height each. */
+@media (orientation: landscape) and (max-height: 345px) { .ph-pause .ph-go { min-height: 50px; } .ph-pause .ph-act { min-height: 46px; } .ph-pause-left { gap: 7px; } }
+/* Held sideways the board's switch shares the line of Times / Controls / View / Sound (not in a room, where Players is there too). */
+@media (orientation: landscape) {
+  .ph-pause:not(.in-room) .ph-pause-body[data-panel="board"] .ph-board { margin-top: -48px; height: calc(100% + 48px); }
+  .ph-pause:not(.in-room) .ph-pause-body[data-panel="board"] .ph-board-head { align-self: flex-end; min-height: 48px; padding-bottom: 0; max-width: calc(100% - 270px); }
+}
+@container phright (max-width: 410px) {
+  .ph-pause-tabs .ph-words button { padding: 0 7px; }
+  .ph-pause-tabs .ph-words button::after { left: 7px; right: 7px; }
+  .ph-pause:not(.in-room) .ph-pause-body[data-panel="board"] .ph-board-head { max-width: calc(100% - 238px); }
+}
+/* Who is in the room. */
+.ph-players .ph-board-head { gap: 10px; }
+.ph-players-room { margin-right: auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 700; }
+.ph-player { gap: 10px; }
+.ph-player .avatar { flex: none; width: 28px; height: 28px; }
+.ph-players-foot { flex: none; display: flex; flex-wrap: wrap; gap: 8px; padding-top: 6px; }
+.ph-players-foot:empty { display: none; }
+.ph-players-foot .ph-btn small { margin-left: 8px; font-weight: 600; color: var(--cream-2); font-variant-numeric: tabular-nums; }
+/* A narrow box has no room on that line for everything: the count goes first, then the list of PC boards (PC is Normal). */
+@container phright (max-width: 520px) { .ph-board-head:has(.ph-select:not([hidden])) .ph-board-count { display: none; } }
+@container phright (max-width: 450px) { .ph-board-head .ph-select, .ph-board-head .ph-board-count { display: none; } }
+/* The game's own corner lines (map, PB) would show through beside the menu's. */
+body.touch-play.menu-open:has(.ph-pause) #hud .hud-el:is([data-el="map"], [data-el="pb"], [data-el="wr"], [data-el="fps"]) { visibility: hidden; }
+/* A line the game was saying as the menu opened (the track's name) stands under the buttons, not on the times. */
+@media (orientation: landscape) { body.touch-play.menu-open:has(.ph-pause) .nt-whisper:not(.at) { left: max(14px, env(safe-area-inset-left)); bottom: 12px; translate: none; } }
+@media (orientation: portrait) {
+  .ph-pause { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); padding: calc(12px + env(safe-area-inset-top)) 12px calc(12px + env(safe-area-inset-bottom)); }
+  .ph-pause-left { justify-content: flex-start; }
+  .ph-pause .ph-go { min-height: 54px; }
+  .ph-pause .ph-act { min-height: 48px; }
+  .ph-pause .tp-slider { min-height: 44px; }
+}
+
+/* ------------------------------------------------------------------ Watch on a run's row */
+.ph-watch { display: inline-flex; align-items: center; justify-content: center; gap: 5px; min-width: 44px; min-height: 44px; padding: 0 8px; border: 0; border-radius: var(--r-2); background: none; color: var(--cream); font-size: 13.5px; font-weight: 700; }
+.ph-watch:active { background: var(--raise-2); }
+.ph-watch svg { flex: none; }
+.ph .ph-rows td.ph-watch-cell { width: 88px; padding: 0 0 0 2px; text-align: right; white-space: nowrap; }
+/* A narrow list keeps the mark and drops the word (the button is named for the run). */
+@container phright (max-width: 470px) { .ph-watch span { display: none; } .ph .ph-rows td.ph-watch-cell { width: 46px; } }
+@container phpane (max-width: 560px) { .ph-watch span { display: none; } .ph .ph-rows td.ph-watch-cell { width: 46px; } }
+.ph-sheet .ph-watch span, .ph-rk-split .ph-watch span { display: none; }
+:is(.ph-sheet, .ph-rk-split) .ph-rows td.ph-watch-cell { width: 46px; }
+@media (max-width: 720px) { .ph-you-times .ph-watch span { display: none; } }
+/* Where the list is narrow the name matters more than the gap to the record. */
+@media (max-width: 720px) { :is(.ph-sheet, .ph-rk-split) .ph-rows .pr-gap { display: none; } }
+@container phright (max-width: 470px) { .ph .ph-rows .pr-gap { display: none; } }
+@media (max-width: 960px) { .ph-sheet .ph-rows:has(.pr-time > .medal-mark) .pr-gap { display: none; } }
+.ph-run { display: flex; align-items: center; gap: 2px; min-width: 0; }
+.ph-run > .ph-row { flex: 1; min-width: 0; }
+
+/* ------------------------------------------------------------------ Multiplayer: the rooms */
+.ph-rooms { display: flex; flex-direction: column; height: 100%; box-sizing: border-box; padding: 0 12px; }
+.ph-rooms-note { flex: none; margin: 0; padding: 2px 4px 6px; font-size: 13.5px; color: var(--cream-2); }
+.ph-rooms-list { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; padding-bottom: max(10px, env(safe-area-inset-bottom)); }
+.ph-room { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 68px; box-sizing: border-box; padding: 6px 10px 6px 6px; border: 0; border-top: 1px solid var(--line); background: none; color: var(--cream); font-size: 14px; text-align: left; }
+.ph-room:first-child { border-top: 0; }
+.ph-room:active:not(:disabled) { background: var(--raise-2); }
+.ph-room:disabled { color: var(--cream-3); }
+.ph-room.ph-skel { min-height: 62px; margin-bottom: 6px; border: 0; }
+.ph-room-art { flex: none; width: 96px; }
+.ph-room-art .ph-room-pic { width: 100%; border-radius: var(--r-1); }
+.ph-room-art .ph-room-pic::after { display: none; }
+.ph-room-text { flex: 1; display: grid; gap: 1px; min-width: 0; }
+.ph-room-text b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 16px; font-weight: 750; }
+.ph-room-map { display: flex; align-items: baseline; gap: 9px; min-width: 0; color: var(--cream); }
+.ph-room-map > span:first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ph-room-who { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; color: var(--cream-2); }
+.ph-room-count { flex: none; font-variant-numeric: tabular-nums; color: var(--cream-2); }
+.ph-room-count b { font-size: 16px; color: var(--cream); }
+.ph-room-go { flex: none; min-width: 52px; text-align: right; font-weight: 750; color: var(--cream); }
+.ph-room:not(:disabled):not(.here) .ph-room-go { display: grid; place-items: center; min-width: 68px; min-height: 40px; border-radius: var(--r-2); background: var(--press); color: var(--press-ink); }
+.ph-room.here { box-shadow: inset 3px 0 0 var(--amber); }
+.ph-room.here .ph-room-go { color: var(--amber); }
+@media (max-width: 480px) {
+  .ph-room { gap: 10px; }
+  .ph-room-art { width: 72px; }
+  .ph-room-count { display: none; }
+}
+
+.ph-saved-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 2px 0 8px; font-size: 14px; color: var(--cream-2); }
+.ph-saved-row[hidden] { display: none; }
+.ph-set-note { margin: 0; padding: 10px 0; font-size: 14px; color: var(--cream-2); }

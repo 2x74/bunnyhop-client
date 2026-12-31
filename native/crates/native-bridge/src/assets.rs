@@ -621,8 +621,13 @@ impl Map {
     /// Recomposes the atlas when a switchable light's style changed value; true when the atlas changed.
     pub(super) fn refresh_light_styles(&mut self) -> bool {
         let Some(styles) = self.assets.light_styles.as_mut() else { return false };
+        let first = self.assets.light_switches.is_none();
         let switches = self.assets.light_switches.get_or_insert_with(|| LightSwitches::new(&self.game));
         let now = switches.read(&self.game);
+        if first {
+            let on = now.levels.map(|level| level.map(|v| v.on));
+            styles.prepare_switches(&now.values, &on, self.mesh.lightmap.hdr);
+        }
         if !switches.take(&now.values) {
             return false;
         }
@@ -647,6 +652,20 @@ impl Map {
         }
     }
 }
+/// Read after the first bh_lightmap call. Only maps with precomputed light changes need a warm spare.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn bh_lightmap_has_switch_cache(ctx: *mut BhContext) -> c_int {
+    let mut prepared = false;
+    let success = unsafe {
+        call(ctx, |c| {
+            let styles = c.map()?.assets.light_styles.as_ref();
+            prepared = styles.is_some_and(|s| s.has_switch_cache());
+            Ok(())
+        })
+    };
+    c_int::from(success == 1 && prepared)
+}
+
 /// Returns an updated atlas only when a switchable light changed. Zero means the caller keeps its texture.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn bh_lightmap_update(ctx:*mut BhContext,out:*mut BhImage)->c_int {
@@ -661,11 +680,33 @@ pub unsafe extern "C" fn bh_lightmap_update_rects(
     rects: *mut *const u32,
     rect_count: *mut usize,
 ) -> c_int {
+    unsafe { lightmap_rects(ctx, out, rects, rect_count, true) }
+}
+
+/// Borrow the last completed atlas and its rectangles again, without reading newer switch states.
+/// The view ends at the next bridge call, just like bh_lightmap_update_rects.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn bh_lightmap_last_rects(
+    ctx: *mut BhContext,
+    out: *mut BhImage,
+    rects: *mut *const u32,
+    rect_count: *mut usize,
+) -> c_int {
+    unsafe { lightmap_rects(ctx, out, rects, rect_count, false) }
+}
+
+unsafe fn lightmap_rects(
+    ctx: *mut BhContext,
+    out: *mut BhImage,
+    rects: *mut *const u32,
+    rect_count: *mut usize,
+    refresh: bool,
+) -> c_int {
     let mut changed = 0;
     let status = unsafe {
         call(ctx, |c| {
             let m = c.map()?;
-            if !m.refresh_light_styles() {
+            if refresh && !m.refresh_light_styles() {
                 return Ok(());
             }
             let changed_rects = m.changed_lightmap_rects();

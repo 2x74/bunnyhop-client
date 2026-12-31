@@ -11,6 +11,7 @@ import { styleLabel } from "../styles";
 import { formatTime } from "../timer";
 import { trackName } from "../zones";
 import { h } from "./dom";
+import { medalMark } from "./medal";
 import { navigate } from "./nav";
 import { placeLabel } from "./profile";
 import { pointsRun } from "./points-run";
@@ -48,7 +49,7 @@ export function bestRuns(p: Profile, a: { watch: (r: RunCard, player: string) =>
       { "data-run": r.runId },
       runArt(r.map),
       h("span.pfb-map", null, h("button.link-btn", { type: "button", onclick: () => navigate({ screen: "maps", focus: r.map }), title: `Open ${r.map} (tier ${r.tier})` }, r.map), h("small", null, h("b", null, `T${r.tier}`), tags)),
-      h(`span.pfb-num${r.rank === 1 ? ".is-wr" : ""}`, null, r.ms ? h("b", null, formatTime(r.ms / 1000)) : null, h("small", null, placeLabel(r))),
+      h(`span.pfb-num${r.rank === 1 ? ".is-wr" : ""}`, null, r.ms ? h("b", null, medalMark(r.medal, { crown: r.rank === 1 }), formatTime(r.ms / 1000)) : null, h("small", null, placeLabel(r))),
       h("span.pfb-num.pfb-pts", { title: counts }, h("b", null, `${fmtPoints(r.points)} pts`), h("small", null, r.counted < r.points ? `adds ${fmtPoints(r.counted)}` : "")),
       h(
         "span.pfb-acts",

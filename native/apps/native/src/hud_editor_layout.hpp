@@ -14,12 +14,14 @@ struct HudEditorElement {
     bool web;
 };
 
-inline constexpr std::array<HudEditorElement, 30> hud_editor_elements = {{
+inline constexpr std::array<HudEditorElement, 32> hud_editor_elements = {{
         {"map", "Map / style", true},
         {"fps", "FPS", true},
         {"pb", "Personal best", true},
         {"wr", "World record", true},
         {"timer", "Timer", true},
+        {"items", "Items collected", true},
+        {"tas", "TAS tools", true},
         {"status", "Run status", false},
         {"speed", "Speed", true},
         {"stats", "Run stats", true},
@@ -116,6 +118,10 @@ inline Json hud_preset(std::string_view id, const Json &settings = default_setti
     const auto set = [&](const char *element, unsigned anchor, double x, double y, double scale = 1) {
         layout[element] = {{"on", layout[element].value("on", true)}, {"a", anchor}, {"x", x}, {"y", y}, {"s", scale}};
     };
+    const auto timer_and_items = [&](const TimerAndItems &places) {
+        set("timer", places.timer.anchor, places.timer.x, places.timer.y, places.timer.scale);
+        set("items", places.items.anchor, places.items.x, places.items.y, places.items.scale);
+    };
     // The run status has no website entry; it is placed with the native layout.
     const auto status = [&](unsigned anchor, double x, double y) {
         native["status"] = {{"on", true}, {"a", anchor}, {"x", x}, {"y", y}, {"s", 1}};
@@ -124,7 +130,7 @@ inline Json hud_preset(std::string_view id, const Json &settings = default_setti
         // One small column under the crosshair, with what sits beside the timer and speed beside them here too.
         set("speed", 4, 0, .09, .85);
         set("startPre", 4, -.1, .09, .85);
-        set("timer", 4, 0, .135, .8);
+        timer_and_items(minimal_timer_and_items);
         set("stage", 4, -.1, .135, .85);
         status(4, .1, .135);
         set("ghostSpeed", 4, .1, .09, .85);
@@ -141,7 +147,7 @@ inline Json hud_preset(std::string_view id, const Json &settings = default_setti
         set("speed", 7, 0, -.15, 1.25);
         set("ghostSpeed", 7, .12, -.15, 1.05);
         set("voice", 0, .015, .07);
-        set("timer", 7, 0, -.075, 1.2);
+        timer_and_items(streamer_timer_and_items);
         set("stats", 7, 0, -.02);
         set("sync", 7, 0, -.045);
         set("split", 1, 0, .12);
@@ -162,7 +168,7 @@ inline Json hud_preset(std::string_view id, const Json &settings = default_setti
     layout["strafeTrainer"]["on"] = strafe_trainer_enabled(settings);
     // Like the website's personal elements, these keep their switch: a preset doesn't turn them off behind your back.
     const auto &current = settings.at("hudLayoutWeb");
-    for (const char *personal : {"jhud", "ghostSpeed", "wr"}) {
+    for (const char *personal : {"jhud", "ghostSpeed", "wr", "tas"}) {
         if (current.contains(personal)) layout[personal]["on"] = current.at(personal).value("on", false);
     }
     return {{"hudLayoutWeb", std::move(layout)}, {"hudLayout", std::move(native)}};

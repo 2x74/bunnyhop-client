@@ -3,10 +3,12 @@
 
 import type { MapSummary } from "../api";
 import { moveUp, moveUpText, nextMaps } from "../next-maps";
+import { medalTimes, myMedal, myRecord } from "../map-medals";
 import { clearedMaps } from "../pb";
 import { clampTier, tierLabel, tierName, tierNum } from "../tiers";
 import { formatTime } from "../timer";
 import { h } from "./dom";
+import { medalMark } from "./medal";
 import { mapArt } from "./thumbs";
 import "./map-tile.css";
 
@@ -34,21 +36,27 @@ export function tierWord(tier: number | null): HTMLElement {
   return h(`span.tier-word.${t ? `t${t}` : "tx"}`, { title: t ? `Tier ${tierNum(t)}, ${tierName(t)}` : "Unrated: no tier yet" }, tierLabel(t));
 }
 
-/** "110 players, record 00:41.747", or what's known of it. */
-export function tileFacts(m: TileMap, o: { players?: boolean } = {}): string {
+/** "110 players, record 00:41.747", or what's known of it (`record: false`: the players alone, a phone's narrow tiles). */
+export function tileFacts(m: TileMap, o: { players?: boolean; record?: boolean } = {}): string {
   const players = o.players !== false && m.players ? `${m.players.toLocaleString("en-US")} ${m.players === 1 ? "player" : "players"}` : "";
-  const record = m.record !== null ? `record ${formatTime(m.record)}` : "";
+  const record = o.record !== false && m.record !== null ? `record ${formatTime(m.record)}` : "";
   return [players, record].filter(Boolean).join(", ");
 }
 
-/** The tile. `note` replaces the line under the name ("Played last, #107 of 603"); without it: the tier and its facts. */
-export function mapTile(m: TileMap, o: { onPick: () => void; note?: string | null; players?: boolean; title?: string; eager?: boolean }): HTMLButtonElement {
+/**
+ * The tile. `note` replaces the line under the name ("Played last, #107 of 603"); without it: the tier and its facts.
+ * Your medal on the map in `style` (Normal without one) stands before it; `outline` (the maps screen) draws one where you
+ * have none yet.
+ */
+export function mapTile(m: TileMap, o: { onPick: () => void; note?: string | null; players?: boolean; record?: boolean; title?: string; eager?: boolean; style?: string; outline?: boolean }): HTMLButtonElement {
+  const style = o.style ?? "autohop";
+  const mark = medalMark(myMedal(m.name, style), { crown: myRecord(m.name, style), empty: o.outline && !!medalTimes(m.name, style) });
   return h(
     "button.map-tile",
     { type: "button", "data-name": m.name, title: o.title ?? `Play ${m.name}`, onclick: o.onPick },
     mapArt(m.name, m.thumbnail, { className: "map-tile-art", eager: o.eager }),
     h("b.map-tile-name", null, m.name),
-    h("span.map-tile-sub", null, ...(o.note ? [o.note] : [tierWord(m.tier), " ", tileFacts(m, o)])),
+    h("span.map-tile-sub", null, mark, ...(o.note ? [o.note] : [tierWord(m.tier), " ", tileFacts(m, o)])),
   ) as HTMLButtonElement;
 }
 

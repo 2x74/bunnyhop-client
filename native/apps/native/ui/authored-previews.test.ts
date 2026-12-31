@@ -5,7 +5,7 @@ import { COSMETICS, staffItem } from "../../web/src/progression";
 test("embedded authored previews cover every shipped knife, finish, glove, outfit, headwear and ghost without network or placeholder geometry", () => {
   expect(catalog.version).toBe(1);
   expect(catalog.source).toBe("native original meshes/poses/cosmetic shaders");
-  expect(catalog.pngBytes).toBeLessThan(4 * 1024 * 1024);
+  expect(catalog.pngBytes).toBeLessThan(4.5 * 1024 * 1024);
   const images = catalog.images as Record<string, string>;
   for (const knife of KNIVES) expect(images[knife.cosmeticId]).toStartWith("data:image/png;base64,");
   for (const c of COSMETICS.filter(

@@ -41,7 +41,7 @@
 // - Everything is a pure function of (tier, track, style, ticks, wrTicks, rank, players), recomputed for a whole board when
 //   a run on it is verified, and for a whole map when its tier/version/pinned zones change.
 
-import { clampTier, type Tier } from "./tiers";
+import { clampTier, tierLabel, type Tier } from "./tiers";
 
 export const TIER_BASE: Record<Tier, number> = { 1: 10, 2: 30, 3: 60, 4: 100, 5: 150, 6: 210, 7: 280, 8: 360, 9: 450, 10: 550 };
 export const BONUS_TRACK_FACTOR = 0.25;
@@ -106,19 +106,32 @@ export const TIER_PLACEMENT: Record<Tier, number> = Object.fromEntries(
  * "harder Normal" and keeps most; the key-restricted styles count 0.6. Every style also has its own ranking
  * (unweighted raw points), so style specialists get a board of their own.
  */
-export const STYLE_WEIGHT: Record<string, number> = { autohop: 1, legit: 0.8, scroll: 0.8, wonly: 0.6, sideways: 0.6, hsw: 0.6, autostrafe: 0, lowgrav: 0, segmented: 0, infinite: 0.2, backwards: 0.6, adonly: 0.6 };
+export const STYLE_WEIGHT: Record<string, number> = { autohop: 1, legit: 0.8, scroll: 0.8, wonly: 0.6, sideways: 0.6, hsw: 0.6, autostrafe: 0, lowgrav: 0, segmented: 0, infinite: 0.2, backwards: 0.6, adonly: 0.6, mobile: 0, slowmo: 0, tas: 0 };
 // Auto-strafe (assisted: the game presses A/D from your mouse) is a separate scored mode: its own boards, WRs and
 // style ranking (raw points, like every style), but weight 0, so it adds nothing to the overall rank (bhoptimer's
 // convention for assisted/TAS styles: rankingmultiplier 0). Styles missing here (none today; stale ids) earn nothing.
+// Mobile likewise (assisted, and a computer can open the touch controls): to give it a share of the overall rank, change its
+// number here; the points SQL, WR notices, snipes, the card note and the points guide all read it (records already on
+// Mobile boards need their maps marked maps.points_dirty = 1 once; the hourly flush then re-scores them).
 // Segmented likewise: bhoptimer's default shavit-styles.cfg gives it "rankingmultiplier" "0.0" (records and replays, no
 // points) because its checkpoint loads let a run be assembled from retried pieces (research/SEGMENTED.md).
 // Low Gravity changes the movement itself, so its times don't compare with the other styles: own boards and style
 // ranking, weight 0. Infinite (air jumps, no prespeed cap; v0.0.36) too, but the owner gave it a small multiplier, 0.2
-// (11-04): its records count a little towards the overall rank. It still earns no XP or clear achievements
+// (11-04): its records count a little towards the overall rank. It still earns only a share of the XP and no clear achievements
 // (styles.ts separate): air jumps make hard maps easy.
+// Slow-Mo and TAS (v0.1.2) are fun styles (styles.ts isFunStyle): weight 0, and nothing else counts them either.
 // Backwards (v0.0.36) is a key-restricted style like W-Only: plain movement, keys limited by the view, so 0.6.
 // A/D-Only (v0.0.37) too: plain movement, one side key, so 0.6 (bhoptimer's rankingmultiplier puts it at 1.5 against
 // W-Only's 1.33 and Sideways' 1.30; ours keep every key-restricted style level).
+
+/** What a style's records give the Overall rank, in a sentence (the pause menu's style list, How to play each style). */
+export function stylePointsLine(style: string, track = 0): string {
+  if (track > 0 && BONUS_MAX_TIER < 1) return "Bonuses give no points.";
+  const w = Object.hasOwn(STYLE_WEIGHT, style) ? STYLE_WEIGHT[style] : 0;
+  if (w <= 0) return "Own board only, no Overall points.";
+  const cap = Object.hasOwn(STYLE_MAX_TIER, style) ? `, with every map scored as ${tierLabel(STYLE_MAX_TIER[style])} at most` : "";
+  return `${w === 1 ? "Gives full Overall points" : `Gives ${Math.round(w * 100)}% of the Overall points`}${cap}.`;
+}
 
 /** True if records in this style earn (style-ranking) points: the style has its own ranking. */
 export const isRankedStyle = (style: string): boolean => Object.hasOwn(STYLE_WEIGHT, style);

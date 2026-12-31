@@ -5,6 +5,7 @@ import { rankChange } from "../../web/src/hud/rank-change";
 import type { Submission, RequestDispatch, GauntletSplitResult } from "../../web/src/api";
 import { parseMouseSettings, type MouseSettings } from "../../web/src/mouse-settings";
 import { isStyleId, type StyleId } from "../../web/src/styles";
+import { verdictMedal, type VerdictMedal } from "./map-medals";
 import {
   RETRY_ATTEMPTS,
   expired,
@@ -72,6 +73,8 @@ export interface RunServiceStatus {
   /** The Daily Challenge line under a verified run's result, and whether the run counted for the day. */
   daily?: string;
   dailyGood?: boolean;
+  /** Your medal on the map before and after this run, and the times the server went by. */
+  medal?: VerdictMedal;
 }
 /** Where a finished run is submitted for: a room, a race, a gauntlet attempt (?gauntlet=). */
 export interface RunContext {
@@ -505,7 +508,7 @@ export class NativeRunService {
       this.kept(session, ACCOUNT_CHANGED);
       return;
     }
-    if (event.style === "segmented" && event.type === "beat") return;
+    if ((event.style === "segmented" || event.style === "tas") && event.type === "beat") return;
     if (!validIdentity(event)) {
       if (event.type === "finish") {
         session.finished = true;
@@ -1074,6 +1077,7 @@ export class NativeRunService {
     if (status === "verified" && result.pb) this.dependencies.verifiedBest?.();
     const announcer = result.announcer === "pb" || result.announcer === "wr" ? { announcer: result.announcer } : {};
     const daily = this.dependencies.dailyLine?.(result, session.identity) ?? null;
+    const medal = status === "verified" ? verdictMedal(result) : null;
     this.status(session, status, {
       id: result.id,
       progress: result.progress,
@@ -1087,8 +1091,9 @@ export class NativeRunService {
       message: result.reason,
       ...(result.gauntlet ? { gauntlet: result.gauntlet } : {}),
       ...(daily ? { daily: daily.text, dailyGood: daily.good } : {}),
+      ...(medal ? { medal } : {}),
     });
-    // After its status: the card says "world record" before the rows start.
+    // After its status: the card takes the place first, then the points and the XP.
     if (status === "verified" && !session.quiet && !session.accountBlocked && this.active(session))
       this.dependencies.verified?.(session.generation, result, session.identity);
   }

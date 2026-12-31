@@ -3,6 +3,11 @@
 // (apps/api src/stats.ts: `sync` isn't sent to anyone else before that). On Stats the line beside the switch says how
 // many PBs it is over; a profile has that as the figure's tooltip. No DOM here (tests).
 
+import { toolStrafed } from "../tas/modes";
+
+/** One run's sync ("91.3%"). Null for a TAS run its tool strafed: "0.0%" would only read as a mistake (tas/modes.ts). */
+export const runSync = (r: { style: string; strafes?: number | null; sync: number }): string | null => (toolStrafed(r.style, r.strafes ?? -1) ? null : `${r.sync.toFixed(1)}%`);
+
 export interface SyncStat {
   avg: number;
   runs: number;

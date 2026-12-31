@@ -98,6 +98,8 @@ export const COLOURWAYS: Record<string, Colourway> = {
   "outfit-riptide": { hoodie: 0x0e2a4a, trim: 0x4fb8ff, pants: 0x0a1a30, pantsTrim: 0x4fb8ff, shoe: 0xeaf6ff, face: 0x040a14, glove: 0x0e2a4a, detail: 0xd8f0ff, accent: 0x4fb8ff },
   // Whiteout (First T10): white all over with pale silver trim, a near-black visor, a cold white glow.
   "outfit-whiteout": { hoodie: 0xf4f6fb, trim: 0xd9deea, pants: 0xe9ecf3, pantsTrim: 0xc4cbda, shoe: 0xffffff, face: 0x0d1018, glove: 0xf4f6fb, detail: 0xffffff, accent: 0xf2f4ff },
+  // Diamond (5 Diamond medals): a coat cut from clear stone, joggers from a smoky one, white gold trim, a black visor.
+  "outfit-diamond": { hoodie: 0xf4f9ff, trim: 0xe4eaf4, pants: 0xb4c6e2, pantsTrim: 0xe4eaf4, shoe: 0xeaf4ff, face: 0x0b0f18, glove: 0x1a2030, detail: 0xffffff, accent: 0xbfe6ff },
   "outfit-palmera": { hoodie: 0x2bb6b0, trim: 0xff7ac0, pants: 0x6f58b8, pantsTrim: 0xff7ac0, shoe: 0xfff0f6, face: 0x1a1030, glove: 0x2bb6b0, detail: 0xffe9a8, accent: 0xffa04a },
 };
 
@@ -118,6 +120,8 @@ const PATTERNS: Record<string, GarmentPattern> = {
   "outfit-geode": { kind: "facets", colors: [0x7a5ce8, 0x5ff2df], cells: 12, p: [0.55, 0.04, 0.42, 0] },
   // High Roller (camo-highroller): argyle in a deeper felt green with gold lines.
   "outfit-highroller": { kind: "argyle", colors: [0x0a3f28, 0xe0b13a], cells: 16, p: [0.3, 0.026, 0, 0] },
+  // Diamond: the coat, joggers and shoes are cut stone (viewmodel/chase/diamond.ts); cells: how many facets go round.
+  "outfit-diamond": { kind: "diamond", colors: [0xffffff, 0xffffff], cells: 13, p: [0, 0, 0, 0], legs: true },
   // Lapis (camo-lapis): the stone's gold veins.
   "outfit-lapis": { kind: "veins", colors: [0xd9b45a, 0x4a58c8], cells: 9, p: [3, 1.2, 0.1, 0.5], legs: true },
 };

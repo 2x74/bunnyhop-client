@@ -20,6 +20,8 @@ public:
         capped = false;
     }
 
+    uint64_t elapsed_ns(uint64_t now) const { return std::min(max_frame_ns, now - std::min(now, last_frame_ns_)); }
+
     // `speed`: game time per real time (a replay's playback speed, practice timescale). 1 is real time.
     void frame(uint64_t now, bool active, uint64_t tick_ns, double speed = 1, bool frames_mode = false) {
         const uint64_t elapsed = now - std::min(now, last_frame_ns_);

@@ -1,5 +1,5 @@
 import { test, expect } from "bun:test";
-import { roomChatLines, type RoomChatContext } from "./room-chat-lines";
+import { recordBand, roomChatLines, type RoomChatContext } from "./room-chat-lines";
 import type { RosterPlayer, ServerMsg } from "../../web/src/net/protocol";
 
 const context: RoomChatContext = { you: 0, youId: "me", room: null, host: null, changing: false };
@@ -62,6 +62,18 @@ test("records are announce lines with the record's tone", () => {
       text: "★ NEW WORLD RECORD by Glowy on bhop_eazy Bonus 1: 00:16.731 (Legit Scroll) (was 00:17.000)",
     },
   ]);
+});
+
+test("only records get a band across the screen", () => {
+  const run = { name: "Glowy", map: "bhop_eazy", time: 16.731, style: "scroll", track: 1 };
+  expect(recordBand({ kind: "wr", ...run } as never)).toEqual({
+    kind: "wr",
+    title: "New world record",
+    sub: "Glowy on bhop_eazy Bonus 1, 00:16.731 (Legit Scroll)",
+  });
+  expect(recordBand({ kind: "sr", ...run } as never)?.title).toBe("New server record");
+  expect(recordBand({ kind: "top10", ...run } as never)).toBeNull();
+  expect(recordBand({ kind: "pb", ...run } as never)).toBeNull();
 });
 
 test("welcome greets once and introduces a private lobby once", () => {

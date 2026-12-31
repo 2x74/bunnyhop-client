@@ -131,9 +131,27 @@ test("paint colour, size and paint keys reach the host", () => {
 test("keys the native client can't read never reach the host", () => {
   const before = clone(DEFAULT_PREFS);
   const after = clone(DEFAULT_PREFS);
-  after.binds.jump = [...after.binds.jump, "Numpad0"];
+  after.binds.jump = [...after.binds.jump, "PageUp"];
   const patch = patchBetween(nativeView(before, host()), nativeView(after, host()));
   expect(patch).toEqual({});
+  // The numpad's keys do, since v0.9.12.
+  after.binds.jump = [...before.binds.jump, "Numpad0", "NumpadEnter"];
+  expect(patchBetween(nativeView(before, host()), nativeView(after, host()))).toEqual({
+    binds: { jump: [...before.binds.jump, "Numpad0", "NumpadEnter"] },
+  });
+});
+
+test("a layout change goes without the elements the game doesn't have, which would have it refused", () => {
+  const before = clone(DEFAULT_PREFS);
+  const after = clone(DEFAULT_PREFS);
+  after.hud.layout.timer.y = -0.3;
+  const { items, timer } = DEFAULT_PREFS.hud.layout;
+  const game = host({ hudLayoutWeb: { items, timer } });
+  state.settingsKeys = [...Object.keys(state.settings), "hudLayoutWeb"];
+  expect(before.hud.layout.tas).toBeDefined();
+  expect(patchBetween(nativeView(before, game), nativeView(after, game))).toEqual({
+    hudLayoutWeb: { items, timer: { ...timer, y: -0.3 } },
+  });
 });
 
 test("a host without a website key gets no patch for it, and its rows wait", () => {
@@ -380,4 +398,31 @@ test("Keep checkpoints (cl_cp_keep) defaults ON, crosses the bridge and shows it
   pullHost(p, host({ practiceKeepCheckpoints: true }));
   expect(p.practice.keepCheckpoints).toBe(true);
   expect(WEB_ROWS["practice/Checkpoints/Keep checkpoints"]).toEqual({ needs: ["practiceKeepCheckpoints"] });
+});
+
+test("a TAS profile carries the tools, key choices and private panel in both directions", () => {
+  state.settingsKeys = [...Object.keys(state.settings), "tasStrafer", "tasGround", "tasEdge", "hudLayoutWeb"];
+  const panel = { ...DEFAULT_PREFS.hud.layout.tas, on: false, s: 1.2, y: 0.08 };
+  const current = host({
+    tasStrafer: "keys",
+    tasGround: false,
+    tasEdge: true,
+    binds: { tasPause: ["F8"], tasStep: ["Period"] },
+    hudLayoutWeb: { tas: panel },
+  });
+  const p = clone(DEFAULT_PREFS);
+  pullHost(p, current);
+  expect(p.tas).toEqual({ strafer: "keys", ground: false, edge: true });
+  expect(p.hud.layout.tas).toEqual(panel);
+  expect(p.binds.tasPause).toEqual(["F8"]);
+  p.tas.strafer = "off";
+  p.hud.layout.tas.on = true;
+  p.binds.tasStep = ["F9"];
+  expect(nativeView(p, current)).toMatchObject({
+    tasStrafer: "off",
+    tasGround: false,
+    tasEdge: true,
+    hudLayoutWeb: { tas: { ...panel, on: true } },
+    binds: { tasPause: ["F8"], tasStep: ["F9"] },
+  });
 });

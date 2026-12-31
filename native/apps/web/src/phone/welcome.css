@@ -1,0 +1,39 @@
+/* A phone's first visit (phone/welcome.ts): one column where the front screen's menu stands, over the same picture.
+   The name sits at the top, clear of a keyboard that covers the lower half; the two ways on are under it. px, as the
+   phone menus are. */
+dialog.ph-welcome {
+  position: fixed; inset: 0; width: 100vw; height: 100dvh; max-width: none; max-height: none; margin: 0; border: 0; box-sizing: border-box;
+  padding: max(14px, env(safe-area-inset-top)) max(24px, env(safe-area-inset-right)) max(12px, env(safe-area-inset-bottom)) max(24px, env(safe-area-inset-left));
+  background: transparent; color: var(--cream); font-size: 15px; line-height: 1.25; overflow-y: auto; overscroll-behavior: contain;
+  -webkit-tap-highlight-color: transparent; -webkit-text-size-adjust: 100%; text-size-adjust: 100%; touch-action: manipulation;
+}
+dialog.ph-welcome::backdrop { background: rgba(9, 9, 12, 0.8); }
+.ph-wel { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; width: min(100%, 430px); }
+.ph-wel h2:focus { outline: none; }
+.ph-wel .wordmark { min-height: 44px; display: flex; align-items: center; font-size: 27px; }
+.ph-wel h2 { margin: 0; font-size: 24px; font-weight: 800; line-height: 1.1; letter-spacing: -0.01em; color: #fff; }
+.ph-wel .name-field { gap: 4px; }
+/* (16 px and up: an iPhone zooms the page into a smaller field.) */
+.ph-wel .nf-input { box-sizing: border-box; width: 100%; min-width: 0; height: 52px; padding: 0 58px 0 14px; font-size: 20px; font-weight: 700; }
+.ph-wel .nf-dice { flex: none; width: 52px; height: 52px; padding: 0; display: grid; place-items: center; }
+.ph-wel .nf-msg { min-height: 18px; font-size: 13.5px; }
+.ph-wel-look { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.ph-wel-look h3 { flex: none; margin: 0; font-size: 16px; font-weight: 700; }
+.ph-wel-dots { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 4px; }
+.ph-wel-dot { width: 48px; height: 48px; padding: 0; border: 0; border-radius: 50%; background: radial-gradient(circle, var(--sw) 0 16px, rgba(255, 255, 255, 0.35) 16.5px 17px, transparent 17.5px); }
+.ph-wel-dot.on { box-shadow: inset 0 0 0 2.5px var(--amber); }
+.ph-wel-ways { display: flex; gap: 8px; }
+.ph-wel-ways .ph-go { flex: 1 1 0; min-width: 0; font-family: inherit; }
+.ph-wel-ways .ph-go:disabled { opacity: 0.6; }
+.ph-go.ph-wel-play { background: var(--press-2); color: var(--cream); }
+.ph-go.ph-wel-play:active { background: var(--press-2-hi); }
+.ph-wel-alt { display: grid; gap: 8px; justify-items: start; }
+.ph-wel-already { min-height: 44px; padding: 0; border: 0; background: none; color: var(--cream-2); font: inherit; font-weight: 600; }
+.ph-wel-already:active { color: #fff; }
+.ph-wel-signin { display: grid; gap: 8px; width: 100%; }
+.ph-wel-signin:empty { display: none; }
+.ph-wel-signin input { font-size: 16px; }
+/* Held sideways with the browser's bars there is no room for the name of the game over the question. */
+@media (max-height: 30rem) and (orientation: landscape) { .ph-wel { gap: 10px; } }
+@media (max-height: 350px) and (orientation: landscape) { .ph-wel .wordmark { display: none; } }
+@media (prefers-reduced-motion: no-preference) { dialog[open].ph-welcome { animation: ob-in var(--t-air) var(--ease-glide); } }

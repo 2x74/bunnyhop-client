@@ -116,6 +116,8 @@
 .fd-more summary:hover { color: var(--text); }
 .fd-more .fd-list { padding: 0; }
 .fd-rec > .fd-act { margin-right: 0.5rem; }
+/* (One width, so the hearts are under each other.) */
+.fd-rec > .like-btn { flex: none; width: 2.9rem; height: 2rem; font-size: var(--fs-sm); --lk: 1.2em; }
 .fd-foot { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 0 1rem; margin-top: auto; padding: 0 1rem; color: var(--dim); font-size: var(--fs-sm); }
 .fd-hide { display: flex; align-items: center; gap: 0.6rem; padding: 0.7rem 0 0.85rem; cursor: pointer; }
 .fd-contact { white-space: nowrap; }
@@ -165,6 +167,9 @@ body.potato .sm-menu { animation: none; }
   border: 0; border-radius: var(--r-2); background: none; color: var(--cream); font: inherit; font-size: var(--fs-sm); font-weight: 600; text-align: left; cursor: pointer;
 }
 .sm-item small { color: var(--cream-3); font-weight: 500; font-variant-numeric: tabular-nums; }
+/* (A checked row's tick keeps its place in the others, so their numbers line up.) */
+.sm-item:has(small) > span { flex: 1; }
+.sm-item[aria-checked="false"]:has(small)::after { content: ""; flex: none; width: 1rem; }
 .sm-item:hover, .sm-item:focus-visible { outline: none; background: var(--ink-3); color: #fff; }
 .sm-item.bad { color: var(--loss); }
 .sm-item:disabled { color: var(--cream-3); cursor: default; background: none; }

@@ -124,7 +124,7 @@ class ActorWarmup {
             gl.Viewport(0, 0, 32, 32);
             gl.DepthMask(GL_TRUE);
             gl.Clear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
-            models->draw_actor(actor, projection, eye, 2.);
+            if (models->actor_draw_needed(actor)) models->draw_actor(actor, projection, eye, 2.);
             fence = gl.FenceSync(GL_SYNC_GPU_COMMANDS_COMPLETE, 0);
             if (!fence) throw std::runtime_error("Player warm-up fence creation failed");
             return false;

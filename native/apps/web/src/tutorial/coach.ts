@@ -5,14 +5,17 @@
 import type { LessonId } from "./data";
 import { EVENT_TELEPORTED, type StrafeMeter, type TickInfo } from "./goals";
 
-export type Nudge = "forward" | "opposite" | "mouse-left" | "mouse-right" | "key-left" | "key-right" | "slower" | "keep-holding" | "scroll-on-land" | "edge";
+export type Nudge = "forward" | "opposite" | "mouse-left" | "mouse-right" | "key-left" | "key-right" | "slower" | "keep-holding" | "scroll-on-land" | "edge" | "jump-first" | "run-first";
 
 /** Ticks a condition must hold before its nudge shows, and ticks a nudge stays up after. */
-const HOLD: Partial<Record<Nudge, number>> = { forward: 20, opposite: 25, "mouse-left": 45, "mouse-right": 45, "key-left": 45, "key-right": 45, slower: 60 };
+const HOLD: Partial<Record<Nudge, number>> = { forward: 20, opposite: 25, "mouse-left": 45, "mouse-right": 45, "key-left": 45, "key-right": 45, slower: 60, "jump-first": 30 };
 const LINGER = 160;
 /** Event nudges (a broken hop chain, a fall) stay this long. */
 const EVENT_TICKS = 260;
 const TURNING = 25; // degrees per second of smoothed mouse turn that counts as turning
+/** A phone hopping on the spot for this many ticks is told how to get going. */
+const SPOT_TICKS = 150;
+const SPOT_SPEED = 60;
 
 export class Coach {
   nudge: Nudge | null = null;
@@ -22,13 +25,19 @@ export class Coach {
   private candidate: Nudge | null = null;
   private count = 0;
   private left = 0;
+  /** A phone: ticks hopping without going anywhere. */
+  private spot = 0;
 
-  constructor(private legit = false) {}
+  /** `touch`: thumbs on a phone (touch/controls.ts). The style strafes with the swipe, so nothing here is about keys. */
+  constructor(
+    private legit = false,
+    private touch = false,
+  ) {}
 
   reset(): void {
     this.nudge = null;
     this.candidate = null;
-    this.count = this.left = this.idleTicks = 0;
+    this.count = this.left = this.idleTicks = this.spot = 0;
   }
 
   /** Shows `n` for `ticks` (replaces a lingering one). */
@@ -48,13 +57,27 @@ export class Coach {
       return;
     }
     if (lesson === "jump") {
-      if (!done && m.breaks > breaksBefore && m.jumps > 1) this.show(this.legit ? "scroll-on-land" : "keep-holding", EVENT_TICKS);
-      return;
+      // (A phone that stopped hopping on the spot did the right thing: Jump off, to run.)
+      if (!done && m.breaks > breaksBefore && m.jumps > 1 && (!this.touch || m.speed > SPOT_SPEED)) this.show(this.legit ? "scroll-on-land" : "keep-holding", EVENT_TICKS);
+      if (!this.touch) return;
     }
-    const c = this.condition(lesson, m, done);
+    const c = this.touch ? this.touchCondition(lesson, m, done) : this.condition(lesson, m, done);
     this.count = c && c === this.candidate ? this.count + 1 : c ? 1 : 0;
     this.candidate = c;
     if (c && this.count >= (HOLD[c] ?? 1)) this.show(c);
+  }
+
+  /** A phone: swiping on the ground does nothing (the hopping is off), and a swipe can be too fast to gain. */
+  private touchCondition(lesson: LessonId, m: StrafeMeter, done: boolean): Nudge | null {
+    // With Jump on, the stick can't run (touch/go.ts): hopping on the spot is stuck until it is off. Any lesson, done or not.
+    this.spot = m.speed < SPOT_SPEED && (!m.grounded || m.chain > 0) ? this.spot + 1 : 0;
+    if (this.spot > SPOT_TICKS) return "run-first";
+    // Done as told: the line goes at once (it would otherwise stand over the run it asked for).
+    if ((this.nudge === "run-first" && this.spot === 0) || (this.nudge === "jump-first" && !m.grounded)) this.nudge = null;
+    if (done || lesson === "final" || lesson === "jump") return null;
+    if (m.grounded) return m.groundTicks > 30 && Math.abs(m.turnRate) > TURNING / 2 ? "jump-first" : null;
+    if (m.airborne && m.key !== 0 && m.band > 1.4 && m.gain < 0) return "slower";
+    return null;
   }
 
   private condition(lesson: LessonId, m: StrafeMeter, done: boolean): Nudge | null {

@@ -83,12 +83,18 @@ struct HudFrame {
     void draw() const;
 
 private:
+    ResultFrame result_frame() const;
     void draw_status(const BhCmd &shown, const BhWeaponReport &weapon) const;
+    void count_items() const;
     void draw_layout_editor() const;
     void draw_diagnostics() const;
     void draw_playback() const;
     void draw_chat() const;
     void draw_panels() const;
+    void draw_menu(bool board_open) const;
+    bool fill_menu(MenuContent &content) const;
+    void fill_race_screen(RaceContent &content, double epoch) const;
+    bool fill_band(BandContent &band, double epoch) const;
     void draw_notifications() const;
 };
 

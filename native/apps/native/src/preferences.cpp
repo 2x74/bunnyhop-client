@@ -38,6 +38,7 @@ Preferences Preferences::from_settings(const nlohmann::json &settings) {
     preferences.practice_keep_checkpoints = settings.at("practiceKeepCheckpoints").get<bool>();
     preferences.hold_restart = settings.at("holdRestart").get<bool>();
     preferences.hold_restart_after_minutes = settings.at("holdRestartAfter").get<int>();
+    preferences.potato = settings.at("graphicsPotato").get<bool>();
     preferences.show_hop_fx = settings.at("showHopFx").get<bool>();
     preferences.show_players = settings.at("showPlayers").get<bool>();
     preferences.first_person_robe = settings.at("firstPersonRobe").get<bool>();

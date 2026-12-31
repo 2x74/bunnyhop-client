@@ -1,0 +1,99 @@
+/* touch/controls.ts: the thumb controls over the game. Quiet until touched, so the map stays the picture. */
+#touch { position: fixed; inset: 0; z-index: 10; touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; -webkit-tap-highlight-color: transparent; }
+#touch[hidden], #touch [hidden] { display: none; }
+#touch.tuning, #touch.editing { z-index: calc(var(--z-toast) + 1); }
+.tc-safe { position: absolute; inset: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); pointer-events: none; }
+
+/* The stick, Jump and Duck: circles of radius --r, put at their middle by translate (layout.ts). */
+.tc-play { opacity: var(--tc-o, 0.6); pointer-events: none; color: var(--cream); font-weight: var(--w-head); line-height: 1; text-shadow: var(--scene-edge); }
+.tc-play > div {
+  position: absolute; left: calc(-1 * var(--r)); top: calc(-1 * var(--r)); width: calc(2 * var(--r)); height: calc(2 * var(--r));
+  display: grid; place-items: center; border-radius: 50%; will-change: translate;
+  border: 1.5px solid color-mix(in srgb, var(--cream) 55%, transparent); background: color-mix(in srgb, var(--ink-0) 34%, transparent);
+}
+.tc-jump { font-size: calc(var(--r) * 0.34); }
+.tc-duck { font-size: calc(var(--r) * 0.4); }
+.tc-swing svg { width: calc(var(--r) * 1.1); height: calc(var(--r) * 1.1); }
+.tc-gun svg { width: calc(var(--r) * 1.05); height: calc(var(--r) * 1.05); }
+#touch:not(.has-gun, .editing) .tc-gun { display: none; }
+.tc-play > .tc-gun.lit { border-color: var(--amber); color: var(--amber); }
+.tc-play > .tc-gun.on { color: var(--cream); }
+.tc-inspect svg { width: calc(var(--r) * 0.95); height: calc(var(--r) * 0.95); }
+.tc-play > .on:not(.tc-stick) { border-color: var(--amber); background: color-mix(in srgb, var(--amber) 45%, transparent); }
+.tc-knob { grid-area: 1 / 1; width: 46%; height: 46%; border-radius: 50%; background: color-mix(in srgb, var(--cream) 62%, transparent); will-change: translate; }
+.tc-stick.on .tc-knob { background: var(--cream); }
+/* The four marks light with the keys being sent, which in the air are A and D. */
+.tc-stick i { position: absolute; width: 9%; height: 9%; border: solid currentColor; border-width: 2px 0 0 2px; opacity: 0.6; }
+.tc-stick .w { top: 9%; rotate: 45deg; }
+.tc-stick .d { right: 9%; rotate: 135deg; }
+.tc-stick .s { bottom: 9%; rotate: 225deg; }
+.tc-stick .a { left: 9%; rotate: 315deg; }
+.tc-stick.fw .w, .tc-stick.bk .s, .tc-stick.lt .a, .tc-stick.rt .d { color: var(--amber); opacity: 1; border-width: 3px 0 0 3px; }
+
+/* The top right corner, clear of a screen's round corner and of a case's edge: past the notch or 1.6rem in, whichever is more.
+   The HUD's own places under and beside the buttons go by the same two (below, phone/chat/chat.css). */
+body.touch-play { --tc-top: max(env(safe-area-inset-top) + 0.6rem, 1.15rem); --tc-right: max(env(safe-area-inset-right) + 0.6rem, 1.75rem); }
+.tc-bar { position: absolute; top: var(--tc-top); right: var(--tc-right); display: flex; gap: 0.5rem; }
+.tc-btn {
+  width: 2.75rem; height: 2.75rem; padding: 0; display: grid; place-items: center; border: 0; border-radius: 50%;
+  color: var(--cream); background: color-mix(in srgb, var(--ink-0) 48%, transparent); touch-action: none;
+}
+.tc-btn svg { width: 1.25rem; height: 1.25rem; }
+/* Restart, the one pressed mid-run: larger, by itself under the others. */
+.tc-btn[aria-label="Restart"] { position: absolute; right: 0; top: calc(100% + 0.65rem); width: 3.7rem; height: 3.7rem; }
+.tc-btn[aria-label="Restart"] svg { width: 1.65rem; height: 1.65rem; }
+.tc-btn.on, .tc-btn:active { background: var(--amber); color: var(--amber-ink); }
+
+/* Spectating (watching()): the thumbs' places are the spectate bar's. */
+#touch.watching .tc-play, #touch.watching .tc-bar > :is([aria-label="Controls"], [aria-label="Restart"]) { display: none; }
+
+/* The settings over the game: the middle of the screen, so a swipe beside it tries the new sensitivity. */
+.tc-panel {
+  position: absolute; left: 50%; top: 50%; translate: -50% -50%; width: min(38rem, 100vw - env(safe-area-inset-left) - env(safe-area-inset-right) - 1rem);
+  max-height: calc(100dvh - 1rem); overflow-y: auto; overscroll-behavior: contain; touch-action: pan-y;
+  padding: 0.75rem 1rem 0.9rem; border-radius: var(--r-3); background: var(--panel-solid); color: var(--text); box-shadow: var(--shadow);
+}
+.tc-panel header { display: flex; align-items: center; justify-content: space-between; margin-bottom: 0.5rem; }
+.tc-panel h2 { margin: 0; font-size: var(--fs-lg); font-weight: var(--w-head); }
+
+.touch-panel { container-type: inline-size; font-size: var(--fs-sm); }
+.tp-cols { display: grid; gap: 0.4rem 1.75rem; }
+.tp-sliders, .tp-side { display: grid; align-content: start; gap: 0.15rem; }
+.tp-slider { display: grid; grid-template-columns: 1fr auto; align-items: center; column-gap: 0.5rem; min-height: 3.1rem; }
+.tp-slider[hidden], .tp-note[hidden] { display: none; }
+.tp-note { margin: 0 0 0.4rem; color: var(--dim); font-size: var(--fs-sm); }
+.tp-slider output { font-variant-numeric: tabular-nums; color: var(--dim); }
+.tp-slider input { grid-column: 1 / -1; width: 100%; height: 1.9rem; touch-action: pan-y; }
+.tp-switch { display: flex; align-items: center; justify-content: space-between; gap: 0.75rem; min-height: 2.75rem; }
+.tp-actions { display: flex; flex-wrap: wrap; gap: 0.5rem; padding-top: 0.6rem; }
+.tp-actions .btn { min-height: 2.5rem; }
+@container (min-width: 27rem) { .tp-cols { grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); } }
+
+/* Moving the controls (editor.ts). */
+.tc-edit { position: absolute; inset: 0; touch-action: none; }
+#touch.editing { background: color-mix(in srgb, var(--ink-0) 45%, transparent); }
+#touch.editing.over-menu { background: var(--ink-0); }
+.editing .tc-bar { visibility: hidden; }
+.editing .tc-play { opacity: 1; }
+.editing .tc-play > div { border-style: dashed; }
+.editing .tc-play > .picked { border-style: solid; border-color: var(--amber); }
+.tc-tools { position: absolute; left: 50%; top: calc(env(safe-area-inset-top) + 0.75rem); translate: -50% 0; display: grid; gap: 0.6rem; padding: 0.7rem 0.9rem; border-radius: var(--r-3); background: var(--panel-solid); color: var(--text); }
+.tc-tools > div { display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; }
+.tc-tools b { min-width: 4rem; }
+.tc-tools output { min-width: 3rem; text-align: center; font-variant-numeric: tabular-nums; }
+.tc-tools .btn { min-height: 2.5rem; }
+.tc-tools > div:last-child .btn { flex: 1; }
+.tc-tools svg { width: 1rem; height: 1rem; }
+
+#touch-turn { display: none; position: fixed; inset: 0; z-index: 30; place-items: center; background: var(--ink-0); color: var(--cream); font-size: var(--fs-xl); }
+@media (orientation: portrait) { body.touch-play:has(#touch:not([hidden])) #touch-turn { display: grid; } }
+/* Pinned to what is on screen: 100vh counts a status bar iOS keeps at the top of a turned phone, which cut the bottom off and let the page scroll. */
+body.touch-play { position: fixed; inset: 0; width: auto; height: auto; overscroll-behavior: none; }
+body.touch-play:not(.game-bars) #game { position: fixed; inset: 0; width: 100%; height: 100%; }
+
+/* The HUD on a phone: no keyboard hints, the PB clear of the buttons, everything clear of the notch. */
+body.touch-play #hud { left: env(safe-area-inset-left); right: env(safe-area-inset-right); }
+body.touch-play #hud .hud-el[data-el="practice"] { display: none; }
+body.touch-play #hud .hud-el[data-el="pb"] { margin-top: calc(var(--tc-top) + 2.8rem); margin-left: calc(env(safe-area-inset-right) - var(--tc-right) - 3.7rem); }
+
+body.touch-play .mb-hint { display: none; }

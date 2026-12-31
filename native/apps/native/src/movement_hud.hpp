@@ -123,6 +123,15 @@ struct HudPreferences {
     bool net_graph = false;
     // "C save · X load · Z noclip", or empty when it is off or none of the keys is bound.
     std::string practice_keys;
+    // The items count is at the place it comes with for this layout's timer, so it keeps clear of it.
+    bool items_beside_timer = false;
+
+    static bool items_kept_beside_timer(const Json &layout) {
+        const auto items = layout.find("items"), timer = layout.find("timer");
+        if (items == layout.end() || timer == layout.end()) return false;
+        const auto beside = items_place(*timer, default_hud_layout_web());
+        return !web_place_moved(*items, beside) && items->value("s", 1.) == beside.value("s", 1.);
+    }
 
     static std::string practice_keys_line(const Json &binds) {
         constexpr std::array<std::array<const char *, 2>, 3> actions = {
@@ -141,6 +150,7 @@ struct HudPreferences {
     static HudPreferences from(const Json &settings) {
         HudPreferences result;
         result.layout = read_hud_layout(settings);
+        result.items_beside_timer = items_kept_beside_timer(settings.at("hudLayoutWeb"));
         result.crosshair_style = settings.at("crosshairStyle");
         result.crosshair_color = name_color(settings.at("crosshairColor").get<std::string>());
         result.crosshair_color[3] = settings.at("crosshairAlpha");
@@ -228,6 +238,11 @@ inline std::optional<double> trainer_jump_sound(const HudPreferences &prefs, std
 inline double hud_clock_seconds(const BhRunState &run, double tick_interval) {
     if (run.status != 0 || run.pending_start == 0) return run.seconds;
     return double(run.last_tick - run.pending_start) * tick_interval;
+}
+
+// The clock is going, whether the run is announced yet or not: nothing may come up over the game now.
+inline bool hud_clock_going(const BhRunState &run) {
+    return run.status == 1 || (run.status == 0 && run.pending_start != 0);
 }
 
 // How long each key on the overlay stays lit after a press. Restarts and replay seeks move the tick backwards, and a
@@ -636,6 +651,15 @@ struct HudExtras {
     size_t spectator_count = 0;
     // Freecam's status line, quiet in the practice slot (the run still counts, so not practice's colours).
     HudLabel<96> freecam_line;
+    // The player you watch in a room (RoomState::watched_line): their practice line instead of yours.
+    struct Watched {
+        bool on = false;
+        bool practice = false;
+        HudLabel<48> line;
+        // Their count of the map's items, and whether one landed since it was last drawn (hud_items.hpp).
+        unsigned items_have = 0, items_of = 0;
+        bool item_landed = false;
+    } watched;
     // Infinite's noclip while the core flies, quiet in the practice slot for the same reason.
     HudLabel<32> flight_line;
     uint32_t ghost_buttons = 0;
@@ -793,7 +817,8 @@ void draw_movement_widgets(
         bool practice,
         unsigned checkpoint,
         bool editing = false,
-        std::string_view segmented = {}
+        std::string_view segmented = {},
+        bool tool_strafed = false
 ) {
     constexpr NameColor cream = {.94f, .91f, .86f, 1};
     constexpr NameColor dim = {.63f, .65f, .70f, 1};
@@ -833,7 +858,7 @@ void draw_movement_widgets(
         label.format("Stage / CP %u", run.split_count);
         line("stage", label.view(), width / 2 - beside_column, height - timer_line_from_bottom, true);
     }
-    if (wanted("sync", false)) {
+    if (!tool_strafed && wanted("sync", false)) {
         const auto point = at("sync", width / 2, height - sync_bar_from_bottom);
         hud.overlay_rect(point[0] - 90, point[1], 180, 4, {.08f, .08f, .10f, .7f});
         hud.overlay_rect(
@@ -862,6 +887,9 @@ void draw_movement_widgets(
     }
     if (!extras.freecam_line.empty()) {
         line("practice", extras.freecam_line.view(), width / 2, height / 2 + 28, true);
+    } else if (extras.watched.on) {
+        const auto color = extras.watched.practice ? dim : cream;
+        line("practice", extras.watched.line.view(), width / 2, height / 2 + 28, true, color);
     } else if (!segmented.empty()) {
         line("practice", segmented, width / 2, height / 2 + 28, true, cream);
     } else if (!extras.flight_line.empty() && !practice) {

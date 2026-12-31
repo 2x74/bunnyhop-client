@@ -87,6 +87,7 @@ fn switched_lights_leave_the_same_lightmap_bytes() {
         assert!(texture == reference.rgba);
         let (mut updates, mut partial, mut model_only, mut upload_texels, mut upload_calls) = (0, 0, 0, 0, 0);
         let mut seen_values = Vec::<[f32; 64]>::new();
+        let mut pending = None;
         for tick in 0..TICKS {
             if tick == RESET_AT {
                 assert_eq!(bh_reset(c), 1);
@@ -94,6 +95,13 @@ fn switched_lights_leave_the_same_lightmap_bytes() {
             let mut state = BhState::default();
             assert_eq!(bh_step(c, &BhCmd::default(), &mut state), 1);
             let (mut rects, mut rect_count) = (ptr::null::<u32>(), usize::MAX);
+            // A step or reset can intervene between preparation and the draw. Read only the prior update.
+            if let Some(prior) = pending.take() {
+                assert_eq!(crate::assets::bh_lightmap_last_rects(c, &mut image, &mut rects, &mut rect_count), 1);
+                assert!(std::slice::from_raw_parts(image.rgba, image.byte_count) == reference.rgba);
+                let list = std::slice::from_raw_parts(rects, rect_count * 4);
+                assert!(list == prior);
+            }
             let changed = bh_lightmap_update_rects(c, &mut image, &mut rects, &mut rect_count);
             assert!(changed >= 0);
             let map = (*c).map.as_ref().unwrap();
@@ -105,6 +113,7 @@ fn switched_lights_leave_the_same_lightmap_bytes() {
                 let atlas = std::slice::from_raw_parts(image.rgba, image.byte_count);
                 let changed_rects =
                     if rect_count == 0 { &[][..] } else { std::slice::from_raw_parts(rects, rect_count * 4) };
+                pending = Some(changed_rects.to_vec());
                 let mut uploaded_texels = 0;
                 for rect in changed_rects.chunks_exact(4) {
                     let [x, y, w, h] = [rect[0], rect[1], rect[2], rect[3]];
@@ -142,6 +151,93 @@ fn switched_lights_leave_the_same_lightmap_bytes() {
         assert!(updates >= 10, "the map's light should switch several times in {TICKS} ticks");
         assert!(seen_values.len() >= 2);
         assert!(partial > 0, "a switch should touch only part of the atlas");
+        bh_destroy(c);
+    }
+}
+
+#[test]
+fn every_switch_transition_keeps_exact_bytes_and_rectangles() {
+    let Some(path) = std::env::var_os("BH_ALL_SWITCH_MAP") else { return };
+    let bsp = bunnyhop_core::parse_bsp(&std::fs::read(&path).unwrap()).unwrap();
+    let mut normal = StyleAtlas::new(&bsp).unwrap();
+    let mut cached = StyleAtlas::new(&bsp).unwrap();
+    unsafe {
+        let c = bh_create();
+        let name = CString::new(path.to_str().unwrap()).unwrap();
+        assert_eq!(bh_load_map(c, name.as_ptr(), ptr::null()), 1);
+        let map = (*c).map.as_ref().unwrap();
+        let loaded = &map.mesh.lightmap;
+        let atlas = || Atlas {
+            width: loaded.width,
+            height: loaded.height,
+            hdr: loaded.hdr,
+            scale: loaded.scale,
+            rgba: loaded.rgba.clone(),
+        };
+        let mut plain = atlas();
+        let mut fast = atlas();
+        let mut gpu = loaded.rgba.clone();
+        let (initial, levels) = reference_levels(&map.game);
+        let mut ids: Vec<usize> = levels.keys().copied().collect();
+        ids.sort_unstable();
+        assert!(ids.len() <= 6);
+        let on = std::array::from_fn(|i| levels.get(&i).map(|v| v[2]));
+        let start = std::time::Instant::now();
+        let bytes = cached.prepare_switches(&initial, &on, loaded.hdr);
+        let took = start.elapsed();
+        let (width, height, hdr) = (loaded.width, loaded.height, loaded.hdr);
+        eprintln!("{width}x{height} hdr={hdr} styles={ids:?} bytes={bytes} prepare={took:?}");
+        assert!(bytes > 0 && bytes <= 16 * 1024 * 1024);
+        let values = |state: usize| {
+            let mut v = initial;
+            for (bit, &style) in ids.iter().enumerate() {
+                v[style] = if state & (1 << bit) == 0 { 0. } else { on[style].unwrap() };
+            }
+            v
+        };
+        // Compare each state with the original independent per-sample compositor, including every gutter.
+        let mut reference = atlas();
+        let mut oracle = StyleAtlas::new(&bsp).unwrap();
+        let mut check = |v: &[f32; 64]| {
+            let changed = normal.apply(&mut plain, v);
+            assert_eq!(cached.apply(&mut fast, v), changed);
+            assert_eq!(cached.changed_rects(), normal.changed_rects());
+            if changed {
+                for &rect in cached.changed_rects() {
+                    copy_rect(&mut gpu, &fast.rgba, fast.width, rect);
+                }
+            }
+            assert!(fast.rgba == plain.rgba);
+            assert!(gpu == plain.rgba);
+        };
+        let states = 1 << ids.len();
+        for state in 0..states {
+            let v = values(state);
+            assert!(oracle.recompose_all(&mut reference, &v));
+            let mut simple = StyleAtlas::new(&bsp).unwrap();
+            let mut copy = atlas();
+            assert!(simple.apply(&mut copy, &v));
+            assert!(copy.rgba == reference.rgba, "uncached reference failed at state {state}");
+        }
+        for from in 0..states {
+            for to in 0..states {
+                check(&values(from));
+                check(&values(to));
+            }
+        }
+        let mut varied = initial;
+        for value in [0.25, 0.5, -1., f32::NAN, f32::INFINITY] {
+            varied[ids[0]] = value;
+            check(&varied);
+            check(&initial);
+        }
+        varied[0] = 0.77;
+        check(&varied);
+        check(&initial);
+        let mut image = BhImage::default();
+        assert_eq!(bh_lightmap(c, &mut image), 1);
+        assert_eq!(crate::assets::bh_lightmap_has_switch_cache(c), 1);
+        eprintln!("{states} states, {} transitions and fallback passed", states * states);
         bh_destroy(c);
     }
 }

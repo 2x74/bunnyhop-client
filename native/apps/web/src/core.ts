@@ -585,6 +585,7 @@ interface Exports {
   prop_anim_serial?: () => number;
   prop_anim_states?: () => number;
   prop_anim_names_len?: () => number;
+  player_extras?: () => number;
   map_sound_commands?: () => number;
   overlay_volumes?: () => number;
   overlay_states?: () => number;
@@ -599,6 +600,18 @@ interface WasmLoaders {
   instantiateStreaming(source: Response | Promise<Response>, imports: object): Promise<{ instance: WebAssembly.Instance }>;
 }
 const wasmLoaders = WebAssembly as unknown as WasmLoaders;
+
+/**
+ * Something whose own state goes with the simulation's (collectibles.ts counts a map's items): told after every tick,
+ * when the map starts over, and when a saved state is taken, loaded or dropped.
+ */
+export interface CoreFollower {
+  stepped(events: number): void;
+  cleared(): void;
+  saved(handle: number): void;
+  loaded(handle: number): void;
+  freed(handle: number): void;
+}
 
 export class Core {
   private constructor(private x: Exports) {}
@@ -623,6 +636,9 @@ export class Core {
   }
 
   dispose(): void { this.nativeDispose?.(); this.nativeDispose = undefined; }
+
+  /** Follows this core's simulation (null on nearly every map). */
+  follower: CoreFollower | null = null;
 
   /** From wasm bytes, a fetch Response, or an already compiled module (Workers can't compile bytes at runtime). */
   static async create(source: BufferSource | WebAssembly.Module | Response | Promise<Response>): Promise<Core> {
@@ -1108,12 +1124,23 @@ export class Core {
 
   reset(): void {
     this.x.reset();
+    this.follower?.cleared();
   }
 
   step(forward: number, side: number, yaw: number, pitch: number, buttons: number): number {
     const events = this.x.step(forward, side, yaw, pitch, buttons);
     if (events === 0xffffffff) throw new Error(this.lastError());
+    this.follower?.stepped(events);
     return events;
+  }
+
+  /** The player's targetname, as the map's outputs set it ("" to begin with). */
+  playerName(): string {
+    if (!this.x.player_extras) return "";
+    this.x.player_extras();
+    // (That returns how many numbers it left; prop_anim_names_len is the length of whatever scratch_str holds.)
+    const len = this.x.prop_anim_names_len?.() ?? 0;
+    return len ? this.str(this.x.scratch_str_ptr(), len) : "";
   }
 
   state(): PlayerState {
@@ -1693,6 +1720,7 @@ export function setPosition(core: Core, x: number, y: number, z: number, yaw: nu
   if (!e.set_position) throw new Error("wasm build lacks set_position export; rebuild with tools/scripts/build-wasm.sh");
   e.set_position(x, y, z, yaw);
   RESTART_NAMES.delete(core);
+  core.follower?.cleared(); // (a fresh player)
 }
 
 /**
@@ -1780,15 +1808,20 @@ export function hasStateSnapshots(core: Core): boolean {
  * the continuous run (crates/core/tests/snapshot.rs).
  */
 export function snapshotState(core: Core): number {
-  return viewerExports(core).state_snapshot?.() ?? 0;
+  const handle = viewerExports(core).state_snapshot?.() ?? 0;
+  if (handle) core.follower?.saved(handle);
+  return handle;
 }
 
 export function restoreState(core: Core, handle: number): boolean {
-  return viewerExports(core).state_restore?.(handle) === 1;
+  const ok = viewerExports(core).state_restore?.(handle) === 1;
+  if (ok) core.follower?.loaded(handle);
+  return ok;
 }
 
 export function freeState(core: Core, handle: number): void {
   viewerExports(core).state_free?.(handle);
+  core.follower?.freed(handle);
 }
 
 /**

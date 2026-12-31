@@ -24,7 +24,7 @@ import { STYLE_DEFS } from "../styles";
 import { prefs } from "./settings";
 
 /** Hand-picked: they look good from the menu camera and download fast. */
-const CURATED = ["bhop_choice", "bhop_danmark", "bhop_metal_v2", "bhop_eazy", "bhop_bless"];
+const CURATED = ["bhop_lol_aria", "bhop_lol_canyon", "bhop_lol_updraft", "bhop_choice", "bhop_danmark", "bhop_metal_v2", "bhop_eazy", "bhop_bless"];
 
 export const forced = () => appLocation().searchParams.get("attract");
 

@@ -15,7 +15,7 @@ import { statsScreen } from "./ui/stats-screen";
 import { homeScreen } from "./ui/home";
 import { itemSlug } from "./ui/item-slug";
 import { leaderboardPanel } from "./ui/leaderboard";
-import { closeMapPanel, fetchMapIndex, mapBrowser, onlineMaps, type MapEntry } from "./ui/maps";
+import { closeMapPanel, fetchMapIndex, mapBrowser, mapHeartButton, onlineMaps, type MapEntry } from "./ui/maps";
 import { queueLine, readQueue } from "./map-queue";
 import { mapArt, mapImages } from "./ui/thumbs";
 import { cancelBindCapture, settingsPanel } from "./ui/settings-panel";
@@ -43,7 +43,14 @@ import { gauntletResult, gauntletScreen, gauntletsScreen, leaveGauntletUrl, type
 import { dailyScreen, leaveDailyUrl } from "./ui/daily";
 import { leaveRecapUrl, recapScreen } from "./ui/recap";
 import { dailyPlayHref } from "./daily/state";
-import { STYLE_DEFS, STYLE_LINES, styleForTrack, styleLabel, trackStyleLocked, type StyleId } from "./styles";
+import { stylePointsLine } from "./ranking";
+import { OPEN_STYLES, playableStyles, STYLE_LINES, styleForTrack, styleLabel, trackStyleLocked, type StyleId } from "./styles";
+import { gpuInfo } from "./gpu-info";
+import { probedGpu, TOUCH_PLAY } from "./touch/mode";
+import { hiddenDraws } from "./graphics/hidden-draws";
+import { startLightModels } from "./graphics/light-models";
+import type { PausePanel, PhoneHost, PhonePlace, PhoneScreen } from "./phone/index";
+import { askStart } from "./phone/start";
 import { chatCommands } from "./chat-commands";
 import { helpPanelGroups } from "./chat-help";
 import { trackName } from "./zones";
@@ -168,6 +175,8 @@ const S = {
   loading: null as { root: HTMLElement; title: HTMLElement; stage: HTMLElement; bar: HTMLElement; detail: HTMLElement; fill: HTMLElement; dot: HTMLElement; art: HTMLElement; sub: HTMLElement } | null,
   /** Leaving for a map (startLeave): the background keeps rendering for the camera's push until the art covers it. */
   leaveLive: false,
+  /** A phone's menus (phone/shell.ts, phone/pause.ts): the place on show, the map whose sheet is open, the pause panel. */
+  phone: { tab: "front" as PhonePlace, focus: null as string | null, pauseTab: "players" as PausePanel },
 };
 
 const overlay = () => document.getElementById("overlay")!;
@@ -260,7 +269,67 @@ function header(title: string, sub?: string | HTMLElement | null, inner?: () => 
   return h("header.screen-head", null, back, h("div.screen-title", null, h("h2", null, title), sub ? (typeof sub === "string" ? h("small", null, sub) : sub) : null));
 }
 
+// ---------------------------------------------------------------------------------------------
+// Phones (TOUCH_PLAY): the main menu, the pause menu and the map list and ranks opened over another screen are screens
+// of their own (phone/index.ts), loaded on a phone only. Every other screen is the one below.
+
+// (The Loadout from the front menu, where main.ts never runs. An iPhone isn't asked for its chip: they are all alike.)
+if (TOUCH_PLAY) (hiddenDraws.on = false), startLightModels(probedGpu() || (/Android/.test(navigator.userAgent) ? gpuInfo(true)?.renderer : "") || "");
+const loadPhone = TOUCH_PLAY ? import("./phone/index") : null;
+
+function phoneHost(): PhoneHost {
+  return {
+    inGame: S.inGame,
+    started: S.started,
+    actions: S.actions,
+    tier: S.tier,
+    room: roomPresence() ? roomActions() : null,
+    get tab() { return S.phone.tab; },
+    set tab(t) { S.phone.tab = t; },
+    get focus() { return S.phone.focus; },
+    set focus(m) { S.phone.focus = m; },
+    setTab: phoneTab,
+    get pauseTab() { return S.phone.pauseTab; },
+    setPauseTab: (t) => (S.phone.pauseTab = t),
+    pick: (map) => (askStart(map), pickMap(map)),
+    resume: () => S.hooks?.resume(),
+    restart: (track) => (track === undefined ? guardedResume("menuRestart", () => S.hooks?.restart()) : guardedResume("menuTrack", () => S.actions?.onTrack?.(track)))(),
+    leave: guarded("menuLeave", goToMainMenu),
+    leaveRoom: guarded("menuLeave", () => roomActions()?.leave()),
+    maps: () => ((S.phone.focus = null), push("maps")),
+    rooms: () => push("servers"),
+    open: (screen) => push(screen),
+    back: pop,
+    profile: (id) => openProfile(id),
+    loadout: () => openLoadout(),
+  };
+}
+
+/** Goes to a place of the phone's main menu (and a map's sheet on Maps); over a map, to the map list or the room list. */
+function phoneTab(tab: PhonePlace, focus: string | null = null): void {
+  S.phone.tab = tab;
+  S.phone.focus = focus;
+  if (top() === "home") render();
+  else if (S.inGame && tab === "maps" && top() !== "maps") push("maps");
+  else if (S.inGame && tab === "online" && top() !== "servers") push("servers");
+}
+
+/** The phone's own screen for `s`, filled in once its code is here (it is asked for as the page starts); null: the screen below. */
+function phoneScreen(s: Screen | undefined): HTMLElement | null {
+  if (!loadPhone) return null;
+  const kind: PhoneScreen | null = s === "home" || s === "maps" || s === "ranks" || s === "servers" || s === "pause" ? s : null;
+  if (!kind) return null;
+  const host = h("section.ph-host");
+  void loadPhone.then((m) => {
+    host.replaceChildren(m.phoneScreen(kind, phoneHost()));
+    if (host.isConnected && (!document.activeElement || document.activeElement === document.body)) host.querySelector<HTMLElement>("[data-autofocus]")?.focus({ preventScroll: true });
+  });
+  return host;
+}
+
 function build(s: Screen | undefined): HTMLElement | null {
+  const phone = phoneScreen(s);
+  if (phone) return phone;
   switch (s) {
     case "home":
       prewarmLoadoutStartSoon();
@@ -412,7 +481,7 @@ function render(dir: "in" | "out" = "in", animate = false): void {
   const body = build(s);
   if (!body) return;
   // Shared documents remain reachable from maps, settings, profiles and other menu screens.
-  if (s !== "home" && s !== "pause" && s !== "loading") body.append(legalLinks());
+  if (s !== "home" && s !== "pause" && s !== "loading" && !body.classList.contains("ph-host")) body.append(legalLinks());
   syncProfileUrl(s);
   // The rank board keeps its page in the address while it's open, and so do the gauntlet screens (a profile opened from
   // them stacks on top of their address, so Back returns there).
@@ -641,7 +710,7 @@ function styleColumn(a: MenuActions, track: number): HTMLElement {
     const list = h(
       "div.style-list",
       { role: "radiogroup", "aria-label": "Style" },
-      ...STYLE_DEFS.flatMap((d) => {
+      ...playableStyles(TOUCH_PLAY).flatMap((d) => {
         const pb = getPB(a.map, d.id, track);
         const on = d.id === selected;
         const row = h(
@@ -652,12 +721,13 @@ function styleColumn(a: MenuActions, track: number): HTMLElement {
         );
         if (!on) return [row];
         const how = h("button.link-btn.style-how", { type: "button", onclick: () => openStyleGuide({ map: a.map, track, style: selected, onPlay: pickStyle }) }, "How to play it", icon("chevronRight"));
-        return [row, h("div.style-rule", null, h("p", null, STYLE_LINES[d.id]), how)];
+        return [row, h("div.style-rule", null, h("p", null, `${STYLE_LINES[d.id]} ${stylePointsLine(d.id, track)}`), how)];
       }),
     );
     const explain = (e: Event) => {
       const id = e.type === "pointerover" || e.type === "focusin" ? (e.target as HTMLElement).closest<HTMLElement>(".style-row")?.dataset.style : undefined;
-      note.textContent = STYLE_DEFS.find((d) => d.id === id)?.rule ?? rest;
+      const d = OPEN_STYLES.find((s) => s.id === id);
+      note.textContent = d ? `${d.rule} ${stylePointsLine(d.id, track)}` : rest;
     };
     for (const type of ["pointerover", "pointerleave", "focusin", "focusout"]) list.addEventListener(type, explain);
     upDown(list);
@@ -701,7 +771,7 @@ function timescaleGroup(t: { value: number; set: (scale: number) => void }): HTM
     null,
     h("header.sec-head", null, h("h3", null, "Timescale")),
     h("div.track-list", { role: "group", "aria-label": "Timescale" }, ...buttons),
-    h("p.style-note", null, "Slows the game down while practice mode is on. !timescale picks any speed from 0.1."),
+    h("p.style-note", null, "The game's speed while practice mode is on. !timescale picks any speed from 0.1."),
   );
 }
 
@@ -1000,7 +1070,12 @@ function pauseScreen(): HTMLElement {
   const author = h("p.pause-by");
   void fetchMapIndex().then((maps) => {
     const by = mapAuthor(maps.find((m) => m.name === map));
-    if (by) author.append(by);
+    if (by) author.prepend(by);
+  });
+  // The map's heart, on the same line. (Not where there is no answer to press for: offline, the tutorial.)
+  void onlineMaps().then((online) => {
+    const heart = mapHeartButton(map, online);
+    if (heart) author.append(heart);
   });
   const left = h(
     "div.pause-rail",
@@ -1297,6 +1372,8 @@ function openProfile(id: string, open: ProfileOpen = {}): void {
 }
 
 function openRoute(r: NavRequest): void {
+  // A phone's main menu has the map list, the ranks and the rooms as sections of its own.
+  if (loadPhone && top() === "home" && (r.screen === "maps" || r.screen === "ranks" || r.screen === "servers")) return phoneTab(r.screen === "servers" ? "online" : r.screen, r.screen === "maps" ? (r.focus ?? null) : null);
   if (r.screen === "profile") openProfile(r.id, { tab: r.tab as ProfileOpen["tab"], slot: r.slot });
   else if (r.screen === "stats") { if (top() !== "stats") push("stats"); }
   else if (r.screen === "ranks") openRanks(r.scope ?? "all", r.page);
@@ -1507,6 +1584,13 @@ export function initMenu(hooks: ShellHooks): void {
       hooks.resume();
     }
   });
+}
+
+/** Back on a phone over a map: a screen above the pause menu goes back one; false when there is none. */
+export function menuBack(): boolean {
+  if (!S.inGame || S.stack.length < 2 || overlay().classList.contains("hidden")) return false;
+  pop();
+  return true;
 }
 
 /** Main menu; resolves with the chosen map (no page reload). */

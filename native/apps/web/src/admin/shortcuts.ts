@@ -7,7 +7,7 @@ const GLOBAL: [string, string][] = [
   ["/ or Ctrl K", "Search: players, maps, sections, saved views"],
   ["g then ~a letter", "Go to a section (the letters show in the rail while g is held)"],
   ["?", "This list"],
-  ["Esc", "Close a menu, the drawer, the thread pane or a dialog"],
+  ["Esc", "Leave a box; close a menu, the drawer or a dialog"],
 ];
 
 let dlg: HTMLDialogElement | null = null;
@@ -29,6 +29,9 @@ export function showShortcuts(): void {
     rows(GLOBAL),
     h("form", { method: "dialog", class: "actions" }, h("button", { type: "submit", class: "small" }, "Close")),
   );
-  dlg.onkeydown = (e) => e.key === "?" && (e.preventDefault(), dlg!.close());
+  // (No value back: `false` from here would swallow Esc.)
+  dlg.onkeydown = (e) => {
+    if (e.key === "?") (e.preventDefault(), dlg!.close());
+  };
   dlg.showModal();
 }

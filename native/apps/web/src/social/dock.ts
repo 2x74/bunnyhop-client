@@ -14,6 +14,8 @@ import { staffButton } from "../staff-lens";
 import { dismissOutside } from "../ui/dismiss";
 import { nameAttrs, nameMarks } from "../ui/marks";
 import { hoverCardFor } from "../ui/hover-card";
+import { medalMark } from "../ui/medal";
+import { likeButton } from "../ui/like";
 import { navigate } from "../ui/nav";
 import { roomActions, roomUrl } from "../net/presence";
 import { spectateHow } from "./spectate";
@@ -366,12 +368,13 @@ const contactPick = (now: Contact): HTMLElement =>
  * World records the people you follow set lately. From the home screen's list (GET /records/wrs: one saved list for
  * everyone, no database read), so it's only as long as that is; the bell has the ones that passed your own times.
  */
-let records: { at: number; list: RecentWr[] } = { at: 0, list: [] };
+let records: { at: number; asOf: number; list: RecentWr[] } = { at: 0, asOf: 0, list: [] };
 function friendRecords(v: FriendsView): HTMLElement | null {
   if (Date.now() - records.at > 2 * MIN) {
     records.at = Date.now();
     void api.recentWrs(20).then((r) => {
       records.list = r.records;
+      records.asOf = r.at;
       if (view?.k === "friends") renderList();
     }, () => {});
   }
@@ -389,7 +392,8 @@ function friendRecords(v: FriendsView): HTMLElement | null {
         h(
           "li.fd-row.fd-rec",
           null,
-          h("button.fd-main", { type: "button", title: `Open ${r.map}`, onclick: () => (close(), navigate({ screen: "maps", focus: r.map })) }, h("span.fd-avw", null, avatar(r.player)), h("span.fd-txt", null, h("span.fd-name", null, h("b", nameAttrs(r.player), r.player.name)), h("small", null, `${r.map} in ${formatTime(r.time)}, ${ago(Date.parse(r.date))}`))),
+          h("button.fd-main", { type: "button", title: `Open ${r.map}`, onclick: () => (close(), navigate({ screen: "maps", focus: r.map })) }, h("span.fd-avw", null, avatar(r.player)), h("span.fd-txt", null, h("span.fd-name", null, h("b", nameAttrs(r.player), r.player.name)), h("small", null, `${r.map} in `, medalMark(r.medal, { crown: true }), `${formatTime(r.time)}, ${ago(Date.parse(r.date))}`))),
+          likeButton(r.runId, { likes: r.likes ?? 0, asOf: records.asOf, name: r.player.name }),
           actBtn({ label: "Watch", run: () => (close(), openReplayViewer({ runId: r.runId })) }),
         ),
       ),

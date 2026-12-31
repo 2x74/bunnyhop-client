@@ -22,7 +22,7 @@ import {
   TOP_PLACES,
   WR_FULL_PLAYERS,
 } from "../ranking";
-import { STYLE_DEFS, styleLabel } from "../styles";
+import { OPEN_STYLES, styleLabel } from "../styles";
 import { tierLabel, type Tier } from "../tiers";
 
 export interface PointsGuide {
@@ -52,8 +52,8 @@ function lengthRule(): { from: Tier; most: number; least: number; step: number; 
 }
 
 export function pointsGuide(): PointsGuide {
-  const weighted = STYLE_DEFS.filter((d) => (STYLE_WEIGHT[d.id] ?? 0) > 0).sort((a, b) => STYLE_WEIGHT[b.id] - STYLE_WEIGHT[a.id]);
-  const own = STYLE_DEFS.filter((d) => STYLE_WEIGHT[d.id] === 0);
+  const weighted = OPEN_STYLES.filter((d) => (STYLE_WEIGHT[d.id] ?? 0) > 0).sort((a, b) => STYLE_WEIGHT[b.id] - STYLE_WEIGHT[a.id]);
+  const own = OPEN_STYLES.filter((d) => STYLE_WEIGHT[d.id] === 0);
   const len = lengthRule();
   const capped = Object.entries(STYLE_MAX_TIER).map(([id, cap]) => ` ${styleLabel(id)} runs are scored as ${tierLabel(cap)} at most, whatever the map's tier.`);
   return {

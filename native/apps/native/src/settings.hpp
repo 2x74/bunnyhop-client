@@ -11,6 +11,7 @@
 #include <string>
 #include "window_settings.hpp"
 #include "hud_geometry.hpp"
+#include "hud_items_place.hpp"
 #if __has_include("graphics_settings.hpp")
 #include "graphics_settings.hpp"
 #endif
@@ -31,7 +32,9 @@ inline const std::set<std::string> styles = {
         "autostrafe",
         "infinite",
         "backwards",
-        "adonly"
+        "adonly",
+        "slowmo",
+        "tas"
 };
 
 // The settings key of a style's own sensitivity (web prefs.styleSens): "styleSensWonly". 0 is the same as Sensitivity.
@@ -78,7 +81,9 @@ inline Json default_hud_layout_web() {
             {"jhud", place(false, 4, 0, -.06)},
             {"ghostSpeed", place(false, 7, .072, -.262, .9)},
             {"voice", place(true, 6, .012, -.03)},
-            {"wr", place(false, 2, -.012, .04)}};
+            {"wr", place(false, 2, -.012, .04)},
+            {"items", place(true, 7, -.08, -.222, .9)},
+            {"tas", place(true, 5, -.012, -.16)}};
 }
 
 // Revision of the viewmodel defaults (viewmodel/defaults.ts VIEWMODEL_REV): 3 is v0.0.29's wider framing, with the
@@ -155,8 +160,13 @@ inline Json default_settings() {
             {"muteInBackground", true},
             {"audioMuteUnfocused", false},
             {"classicSounds", false},
-            // Which game sounds play: "new" or "old" (sound_sets.hpp).
+            // Which game sounds play, "new" or "old" (sound_sets.hpp): menus and runs, and jumps and landings.
             {"audioSounds", "new"},
+            {"audioMoves", "old"},
+            // The menus' own sounds, and the sound at a stage or checkpoint.
+            {"audioMenus", .4},
+            {"audioMuteMenus", false},
+            {"audioSplits", true},
             {"audioSpeedNotes", false},
             {"perfectTick", false},
             {"showHopFx", true},
@@ -235,6 +245,9 @@ inline Json default_settings() {
             // The ghost the HUD's split and speed difference compare with.
             {"ghostCompare", "auto"},
             // Strafe trainer: smoothing is how many air ticks a reading averages (1 = every tick on its own).
+            {"tasStrafer", "max"},
+            {"tasGround", true},
+            {"tasEdge", false},
             {"strafeTrainer", false},
             {"strafeTrainerSmoothing", 8},
             {"strafeTrainerHints", false},
@@ -329,6 +342,13 @@ inline Json default_settings() {
               {"giveUsp", {"Digit5"}},
               {"giveGlock", {"Digit6"}},
               {"practice", Json::array()},
+              {"tasRewind", {"KeyV"}},
+              {"tasPause", {"KeyK", "Mouse3"}},
+              {"tasBack", {"Comma"}},
+              {"tasStep", {"Period"}},
+              {"tasSlower", {"BracketLeft"}},
+              {"tasFaster", {"BracketRight"}},
+              {"tasStrafer", {"KeyJ"}},
               {"cpSave", {"KeyC"}},
               {"cpTeleport", {"KeyX"}},
               // Shares X with the teleport: in a room with voice the key talks, elsewhere it teleports.
@@ -427,6 +447,9 @@ inline Json hud_capabilities() {
              "hudJhudColorsReallyGood",
              "ghostCompare",
 
+             "tasStrafer",
+             "tasGround",
+             "tasEdge",
              "strafeTrainer",
              "hudStrafeTrainerStyle",
              "hudStrafeTrainerFollow",
@@ -461,6 +484,10 @@ inline Json hud_capabilities() {
              "audioPerfectSoundStreak",
              "audioPerfectSoundLength",
              "audioSounds",
+             "audioMoves",
+             "audioMenus",
+             "audioMuteMenus",
+             "audioSplits",
              "audioMuteUnfocused",
              "practiceShowKeys",
              "hudNetGraph",
@@ -477,12 +504,14 @@ inline const std::set<std::string> hud_elements = {
         "health",    "notice",    "replay",        "split",     "track",      "stage",
         "stats",     "sync",      "ghostKeys",     "graph",     "pb",         "chat",
         "ammo",      "startPre",  "strafeOffsets", "firstJump", "longJump",   "spectators",
-        "practice",  "jhud",      "ghostSpeed",    "voice",     "wr"
+        "practice",  "jhud",      "ghostSpeed",    "voice",     "wr",         "items",
+        "tas"
 };
 
 inline bool valid_bind_code(const std::string &code) {
     if (code.size() == 4 && code.starts_with("Key")) return code[3] >= 'A' && code[3] <= 'Z';
     if (code.size() == 6 && code.starts_with("Digit")) return code[5] >= '0' && code[5] <= '9';
+    if (code.size() == 7 && code.starts_with("Numpad")) return code[6] >= '0' && code[6] <= '9';
     if (code.size() == 6 && code.starts_with("Mouse")) return code[5] >= '1' && code[5] <= '5';
     if (code.size() >= 2 && code.size() <= 3 && code[0] == 'F') {
         try {
@@ -497,7 +526,8 @@ inline bool valid_bind_code(const std::string &code) {
             "Space",      "ControlLeft", "ControlRight", "ShiftLeft",   "ShiftRight",   "AltLeft",  "AltRight",
             "Tab",        "Enter",       "Backspace",    "ArrowLeft",   "ArrowRight",   "ArrowUp",  "ArrowDown",
             "MouseWheel", "MWheelUp",    "MWheelDown",   "BracketLeft", "BracketRight", "Minus",    "Equal",
-            "Comma",      "Period",      "Slash",        "Semicolon",   "Quote",        "Backquote"
+            "Comma",      "Period",      "Slash",        "Semicolon",   "Quote",        "Backquote",
+            "NumpadEnter", "NumpadAdd", "NumpadSubtract", "NumpadMultiply", "NumpadDivide", "NumpadDecimal"
     };
     return other.contains(code);
 }
@@ -544,6 +574,8 @@ inline Json patch_settings(const Json &current, const Json &patch, bool switch_l
         if (key == "announcer") {
             out[key] = patch_announcer(out.at(key), v);
             continue;
+        } else if (key == "tasStrafer") {
+            if (v != "max" && v != "keys" && v != "off") throw std::runtime_error("Invalid TAS strafer");
         } else if (key == "windowMode") {
             if (!v.is_string() || !valid_window_mode(v.get<std::string>()))
                 throw std::runtime_error("Invalid window mode");
@@ -649,9 +681,9 @@ inline Json patch_settings(const Json &current, const Json &patch, bool switch_l
             if (!v.is_string() || (v != "tricks" && v != "quiet"))
                 throw std::runtime_error("Inspect style must be tricks or quiet");
         } else if (key == "audioKeySoundsSet" || key == "audioKeySoundsKeys" || key == "audioPerfectSoundSet"
-                   || key == "audioPerfectSoundLength" || key == "audioSounds") {
+                   || key == "audioPerfectSoundLength" || key == "audioSounds" || key == "audioMoves") {
             const auto choices = key == "audioKeySoundsSet"    ? std::set<std::string>{"thock", "click", "wood", "blip"}
-                                 : key == "audioSounds"        ? std::set<std::string>{"new", "old"}
+                                 : key == "audioSounds" || key == "audioMoves" ? std::set<std::string>{"new", "old"}
                                  : key == "audioKeySoundsKeys" ? std::set<std::string>{"strafe", "movement"}
                                  : key == "audioPerfectSoundSet"
                                          ? std::set<std::string>{"ping", "marimba", "chime", "pop"}
@@ -745,7 +777,7 @@ inline Json patch_settings(const Json &current, const Json &patch, bool switch_l
                 throw std::runtime_error("Crosshair dimensions must be 0–40");
             if (key == "crosshairThickness" && (n < .5 || n > 10))
                 throw std::runtime_error("Crosshair thickness must be .5–10");
-            if ((key == "volume" || key == "sfxVolume" || key == "musicVolume" || key == "uiVolume"
+            if ((key == "volume" || key == "sfxVolume" || key == "musicVolume" || key == "uiVolume" || key == "audioMenus"
                  || key == "ambienceVolume" || key == "mapVolume" || key == "voiceVolume" || key == "crosshairAlpha"
                  || key == "ghostOpacity" || key == "audioKeySoundsVolume" || key == "audioPerfectSoundVolume")
                 && (n < 0 || n > 1))
@@ -794,9 +826,11 @@ inline Json patch_settings(const Json &current, const Json &patch, bool switch_l
 }
 
 // A layout saved before an element existed takes that element's default place and switch. Absent would mean "shown".
+// The items count goes beside the timer.
 inline void fill_new_hud_elements(Json &settings) {
     const auto defaults = default_hud_layout_web();
     auto &layout = settings["hudLayoutWeb"];
+    if (!layout.contains("items")) layout["items"] = items_place(layout.value("timer", Json()), defaults);
     for (const auto &[id, place] : defaults.items()) {
         if (!layout.contains(id)) layout[id] = place;
     }
@@ -867,6 +901,10 @@ inline void fill_new_binds(const Json &saved, Json &out) {
                 if (code.is_string()) used.insert(code.get<std::string>());
     for (auto &[action, codes] : out["binds"].items()) {
         if (binds->contains(action) || action == "voiceRecord") continue;
+        if (action == "tasPause" && binds->value("showTriggers", Json::array()) == Json::array({"Mouse3"})) {
+            if (used.contains("KeyK")) codes = Json::array({"Mouse3"});
+            continue;
+        }
         Json free = Json::array();
         for (const auto &code : codes)
             if (!used.contains(code.get<std::string>())) free.push_back(code);
@@ -882,6 +920,18 @@ inline void migrate_new_switches(Json &saved) {
         saved["audioMuteUnfocused"] = muted == saved.end() || !muted->is_boolean() || muted->get<bool>();
     }
     if (!saved.contains("practiceShowKeys")) saved["practiceShowKeys"] = false;
+}
+
+// v0.9.12 gave the menus their own volume; they played at Interface before. A player who set that, muted it or picked the
+// Old sounds keeps their menus as loud as they were; everyone else gets the new, lower default (web migrateAudio).
+inline void migrate_menu_volume(Json &saved) {
+    if (saved.contains("audioMenus")) return;
+    constexpr double interface_default = .6;
+    const auto level = saved.find("uiVolume");
+    const bool old_sounds = saved.value("audioSounds", Json()) == "old";
+    if (level != saved.end() && level->is_number() && (level->get<double>() != interface_default || old_sounds))
+        saved["audioMenus"] = *level;
+    if (saved.value("muteUi", Json()) == true) saved["audioMuteMenus"] = true;
 }
 
 inline Json load_settings(const std::filesystem::path &file) {
@@ -921,6 +971,7 @@ inline Json load_settings(const std::filesystem::path &file) {
     keep_saved_display(saved);
     migrate_viewmodel(saved);
     migrate_new_switches(saved);
+    migrate_menu_volume(saved);
     bool backed_up = false;
     for (auto entry = saved.begin(); entry != saved.end(); ++entry) {
         if (entry.key() == "binds" && entry->is_object()) {

@@ -22,13 +22,15 @@ inline void send_hud_feed(
         bool noclip,
         const BhSettings &settings,
         double tick_interval,
-        const HudFeedReports &reports
+        const HudFeedReports &reports,
+        const BhItems &items
 ) {
     using namespace spectate_input;
     if (!bridge.inputs.on) return;
     if (reports.every_jump) bridge.inputs.report({0, report_every, *reports.every_jump, {}});
     if (reports.sixth_jump) bridge.inputs.report({0, report_sixth, *reports.sixth_jump, {}});
     if (reports.start_pre) bridge.inputs.report({0, report_start_pre, {}, *reports.start_pre});
+    if (items.kind) bridge.inputs.items(items.have, items.of, items.picks);
     // EVENT_TELEPORTED | EVENT_RESPAWNED: the web's interrupted tick.
     constexpr uint32_t moved_events = 9;
     const bool interrupted = noclip || (curr.events & moved_events) != 0;
@@ -57,9 +59,11 @@ public:
     void restart(NativeHud &hud, MovementFeedback &feedback, spectate_input::Feed &feed) {
         feed.reset();
         shown_.reset();
+        speed_.reset();
         feedback.reset();
         hud.reset_history(false, false);
         hud.movement.show_start_pre(std::nullopt);
+        show_items(hud, {});
     }
 
     // Plays the records up to `render_tick`, the watched player's tick the camera shows. `style` is theirs.
@@ -77,11 +81,18 @@ public:
                 },
                 [&](const spectate_input::Report &report) { show(hud, report); }
         );
-        if (!feed.live(now)) feedback.strafe_reading.reset();
+        if (!feed.live(now)) {
+            feedback.strafe_reading.reset();
+            speed_.reset();
+        }
     }
+
+    // The horizontal speed on the watched player's own screen, while their feed comes.
+    std::optional<float> speed() const { return speed_; }
 
 private:
     std::optional<BhCmd> shown_;
+    std::optional<float> speed_;
 
     void
     play(NativeHud &hud,
@@ -90,6 +101,9 @@ private:
          const spectate_input::Settings &settings,
          std::string_view style) {
         using namespace spectate_input;
+        speed_ = std::hypot(tick.vx, tick.vy);
+        // Their tick is still going on: nothing new for the readouts.
+        if (tick.state & state_held) return;
         if (tick.state & state_reset) {
             feedback.reset();
             hud.jhud.clear();
@@ -131,8 +145,16 @@ private:
     void show(NativeHud &hud, const spectate_input::Report &report) {
         using namespace spectate_input;
         if (report.kind == report_start_pre) return hud.movement.show_start_pre(report.start_pre);
+        if (report.kind == report_items) return show_items(hud, report.items);
         if (const auto ssj = shown_jump(report, hud.preferences().ssj_mode)) hud.ssj_report(*ssj);
         if (const auto jhud = jhud_of(report)) hud.jhud.show(*jhud, report.tick, tick_interval_);
+    }
+
+    static void show_items(NativeHud &hud, const spectate_input::Items &items) {
+        auto &watched = hud.extras.watched;
+        watched.items_have = items.have;
+        watched.items_of = items.of;
+        watched.item_landed = items.landed;
     }
 
     double tick_interval_ = .01;

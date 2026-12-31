@@ -102,6 +102,16 @@ public:
         return result;
     }
 
+    // Every attempt and all the time on a map, on this device.
+    ActivityCounter::Map total(const ActivityCounter &activity, const std::string &map) const {
+        auto result = activity.on_map(map);
+        if (const auto found = stored_.find(map); found != stored_.end()) {
+            result.attempts += found->second.attempts;
+            result.seconds += found->second.seconds;
+        }
+        return result;
+    }
+
     nlohmann::json snapshot(const ActivityCounter &activity) const {
         auto result = nlohmann::json::object();
         for (const auto &[map, counts] : stored_)
@@ -129,15 +139,6 @@ public:
 
 private:
     static bool older(const Board &left, const Board &right) { return left.last < right.last; }
-
-    ActivityCounter::Map total(const ActivityCounter &activity, const std::string &map) const {
-        auto result = activity.on_map(map);
-        if (const auto found = stored_.find(map); found != stored_.end()) {
-            result.attempts += found->second.attempts;
-            result.seconds += found->second.seconds;
-        }
-        return result;
-    }
 };
 
 }  // namespace native

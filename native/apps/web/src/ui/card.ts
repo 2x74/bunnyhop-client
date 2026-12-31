@@ -8,7 +8,7 @@ import type { CosmeticChoice, Profile, RunCard } from "../api";
 import { cosmetic, DEFAULT_COSMETICS } from "../progression";
 import { peakOf, STAFF_LABEL, staffBadgeOf, type NameLook, type PeakTier } from "../creators";
 import { fmtPoints, STYLE_WEIGHT, topPercent } from "../ranking";
-import { styleLabel } from "../styles";
+import { isOpenStyle, styleLabel } from "../styles";
 import { CARD_TIERS, cardTierCounts, cardTierLabel, tierColor, tierLabel } from "../tiers";
 import { countWord } from "../hud/time-face";
 import { formatTime } from "../timer";
@@ -21,10 +21,12 @@ import { nameAttrs, nameMarks } from "./marks";
 import { adminLink } from "../staff-lens";
 import { decorated } from "./avatar-deco";
 import { cardLayers, frameLayers, setPointer, watchCardFx } from "./card-fx";
+import { bgLayer, cardArt, frameOver } from "./card-metals";
 import type { CardBorderId, CardEffectId } from "../supporter-looks";
 import type { MapBgView } from "../map-bg";
 import { MAP_BG_CLASS, mapBgLayer, mapBgSrc, wrLine } from "./card-mapbg";
-import { featEdgeColors, featEdgeLabel, isFeatEdge, type FeatEdge } from "../feat-edge";
+import { featDaily, featRim } from "../feat-edge";
+import { medalLabel, medalMark } from "./medal";
 
 /** Everything Edit card previews of a supporter's look over the saved one. */
 export type SupporterLook = NameLook & { avatarDeco?: import("../supporter-looks").AvatarDecoId | null; cardBorder?: CardBorderId | null; cardEffect?: CardEffectId | null; hoverFx?: import("../supporter-looks").HoverFxId | null };
@@ -95,28 +97,26 @@ export function displayTitle(p: Profile, c: CosmeticChoice = p.cosmetics): strin
 /** "1,204 views" (null at none: the line stays quiet). */
 export const viewsLabel = (n: number | undefined): string | null => (n ? `${n.toLocaleString("en-US")} ${n === 1 ? "view" : "views"}` : null);
 
-/** The rim's metal for profile.css .pc-feat-edge: the Daily marks' medal colours (feat-edge.ts featEdgeColors). */
-const edgeStyle = (e: FeatEdge): string => {
-  const c = featEdgeColors(e);
-  return `--edge-l:${c.light};--edge-m:${c.mid};--edge-d:${c.dark}`;
-};
+/** "5 likes" (null at none). */
+export const likesLabel = (n: number | undefined): string | null => (n ? `${n.toLocaleString("en-US")} ${n === 1 ? "like" : "likes"}` : null);
 
 /**
  * One of the card's three runs: tier and place, the map, the time with the points the record gives on the overall
  * board (record_points.points, as the profile's Best runs list shows it; none when the run isn't a current record).
  */
 export function featTile(r: RunCard): HTMLElement {
-  // v0.0.44: a thin rim in the run's metal (feat-edge.ts: a held WR, a Daily podium, a current top 10).
-  const edge = isFeatEdge(r.edge) ? r.edge : null;
+  // A thin rim in the metal of the run's map medal, or gold for a held record without one (feat-edge.ts featRim).
+  const rim = featRim(r);
+  const record = r.rank === 1;
   const place = r.rank === 1 ? h("span.pc-place.wr", null, "WR") : r.rank ? h("span.pc-place", null, `#${r.rank}`) : null;
-  const tags = [r.track ? trackName(r.track) : null, r.style !== "autohop" ? styleLabel(r.style) : null, viewsLabel(r.views)].filter(Boolean).join(" · ");
+  const tags = [r.track ? trackName(r.track) : null, r.style !== "autohop" ? styleLabel(r.style) : null, featDaily(r.edge), viewsLabel(r.views)].filter(Boolean).join(" · ");
   const pts = r.points ? h("span.pc-feat-pts", { title: "Points this record gives on the overall board" }, fmtPoints(r.points), h("small", null, " pts")) : null;
   return h(
-    `div.pc-feat-tile.t${r.tier ?? "x"}${edge ? ".pc-feat-edge" : ""}`,
-    { "data-run": r.runId, ...(edge ? { title: featEdgeLabel(edge), style: edgeStyle(edge) } : {}) },
+    `div.pc-feat-tile.t${r.tier ?? "x"}${rim ? ".pc-feat-edge" : ""}`,
+    { "data-run": r.runId, ...(rim ? { title: r.medal ? medalLabel(r.medal, record) : "World record", style: `--edge-l:${rim.light};--edge-m:${rim.mid};--edge-d:${rim.dark}` } : {}) },
     h("div.pc-feat-top", null, h(`span.pc-tier.t${r.tier ?? "x"}`, null, tierLabel(r.tier)), place),
     h("div.pc-feat-map", null, r.map),
-    h("div.pc-feat-row", null, h("span.pc-feat-time", null, formatTime(r.time)), pts),
+    h("div.pc-feat-row", null, h("span.pc-feat-time", null, medalMark(r.medal, { crown: record }), formatTime(r.time)), pts),
     tags ? h("div.pc-feat-tag", null, tags) : null,
   );
 }
@@ -174,6 +174,7 @@ function buildCard(p: Profile, o: CardOverrides): HTMLElement {
   const avatar = decorated(avatarEl(p.player), sl, { animate: true, watch: false });
   avatar.setAttribute("data-part", "avatar");
 
+  cardArt(c.frame, c.background);
   // data-part: the parts the owner's card editor picks by clicking them (ui/profile.ts).
   const card = h(
     `div.pc.pc-frame-${(c.frame ?? "frame-plain").replace(/^frame-/, "")}.pc-bg-${(c.background ?? "bg-night").replace(/^bg-/, "")}${peak.cls}${mapSrc ? `.${MAP_BG_CLASS}` : ""}`,
@@ -183,7 +184,7 @@ function buildCard(p: Profile, o: CardOverrides): HTMLElement {
     h(
       "div.pc-inner",
       { "data-part": "background" },
-      mapBg && mapSrc ? mapBgLayer(mapBg, mapSrc) : null,
+      mapBg && mapSrc ? mapBgLayer(mapBg, mapSrc) : bgLayer(c.background),
       h("div.pc-art", { "aria-hidden": "true" }),
       ...peak.inner,
       h(
@@ -320,6 +321,7 @@ function buildCard(p: Profile, o: CardOverrides): HTMLElement {
     ),
     // The frame's rim (ui/card-fx.css .pc-rim): a lit outer edge and a shaded inner one, over whatever runs in the band.
     h("div.pc-rim", { "aria-hidden": "true" }),
+    frameOver(c.frame),
   );
   return card;
 }
@@ -350,7 +352,7 @@ export function updatePlayerCard(stage: HTMLElement, p: Profile, o: CardOverride
 
 /** State the page put on a live card, which a redraw must not take away. */
 const LIVE_CLASSES = ["is-live", "fx-off"];
-const POINTER_LAYER = ".pc-sheen, .pc-holo, .pc-sfx-foil";
+const POINTER_LAYER = ".pc-sheen, .pc-holo, .pc-facets, .pc-sfx-foil";
 const clockOf = (style: string | null): string | null => /--fx-t:[^;]+/.exec(style ?? "")?.[0] ?? null;
 const keyOf = (n: Node): string => (n instanceof Element ? `${n.tagName}.${n.classList[0] ?? ""}.${n.getAttribute("data-run") ?? ""}` : `#${n.nodeType}`);
 
@@ -462,7 +464,7 @@ function tilt(stage: HTMLElement, card: HTMLElement): void {
  * don't add to it. Said on hover; the profile's Ranks rows count each style's WRs.
  */
 export function wrsNote(): string {
-  const own = Object.entries(STYLE_WEIGHT).filter(([, w]) => w === 0).map(([id]) => styleLabel(id));
+  const own = Object.entries(STYLE_WEIGHT).filter(([id, w]) => w === 0 && isOpenStyle(id)).map(([id]) => styleLabel(id));
   const list = own.length > 1 ? `${own.slice(0, -1).join(", ")} and ${own.at(-1)}` : own.join("");
   return `World records in styles that count for the overall rank.${list ? ` ${list} records count on their own style's rank (profile, Ranks).` : ""}`;
 }

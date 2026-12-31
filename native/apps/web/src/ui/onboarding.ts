@@ -11,6 +11,7 @@
 // Nothing numbers the steps and there's no wizard footer: one primary button, a small Back from the second question,
 // Enter on a filled-in answer moves on, Esc closes the whole thing. The question slides in (transform / opacity) as the
 // bunny turns toward it.
+// A phone gets one screen instead (phone/welcome.ts): a name, then Learn or Play.
 // Returning players never see it (server users.onboarded_at, a local flag, or local play history). It can be replayed
 // from the account panel (ui/account-panel.ts) or with ?intro=1.
 
@@ -18,14 +19,12 @@ import { cmPer360, convertSens, GAMES, roundSens } from "../sens-convert";
 import { WAVEDASH } from "../platform/env";
 import { appHref, appLocation } from "../platform/navigation";
 import { api, type User } from "../api";
-import { achievement, COSMETICS, secretCosmetic, supporterItem, unlockHint } from "../progression";
-import { availableNow } from "./community";
+import { COSMETICS, unlockHint } from "../progression";
+import { outfitChoices } from "./outfit-choices";
 import { getOutfit, knownOutfitUnlocks, rememberUnlocks, setOutfit } from "../player/cosmetics";
 import { accountChanged, me, ONBOARDED_KEY } from "./account-state";
-import { SECOND_ACCOUNT_HELP } from "./account-copy";
-import { emailSignIn, reloadWithToast } from "./account-email";
+import { reloadWithToast } from "./account-email";
 import { nameField } from "./account-name";
-import { markPasswordReset, passwordSignIn } from "./account-password";
 import { toast } from "./account-panel";
 import { arrowNav, h } from "./dom";
 import { sfx } from "../audio";
@@ -38,6 +37,8 @@ import { bunnyStage, type BunnyStage } from "./onboarding-preview";
 import type { PlayerMarks } from "../creators";
 import "./onboarding.css";
 import { openTutorial, tutorialEnabled } from "../tutorial/entry";
+import { signInWays } from "./onboarding-signin";
+import { TOUCH_PLAY } from "../touch/mode";
 
 const DONE_KEY = ONBOARDED_KEY;
 /** "Have you bhopped before?": "yes" / "no", once answered (asked once per browser). */
@@ -123,6 +124,24 @@ export async function maybeStartOnboarding(h0: OnboardingHooks): Promise<void> {
 export function openOnboarding(user?: User | null): void {
   if (running) return;
   running = true;
+  // A phone: one screen, a name, the bunny's colour and the two ways on (phone/welcome.ts). No sensitivity or DPI to ask there.
+  if (TOUCH_PLAY) {
+    const pick = hooks?.pick ?? playMap;
+    void import("../phone/welcome").then((m) =>
+      m.openWelcome({
+        user: user ?? null,
+        tutorial: tutorialEnabled(),
+        done: (steps) => {
+          markDone();
+          if (api.available()) void api.saveOnboarding({ steps, done: true }).catch(() => undefined);
+        },
+        play: (map) => pick(map),
+        learn: () => openTutorial(pick),
+        closed: () => (running = false),
+      }),
+    );
+    return;
+  }
   let step = -1;
   let cleanup: (() => void) | null = null;
   const done: Partial<Record<StepId, boolean>> = {};
@@ -264,8 +283,6 @@ export function openOnboarding(user?: User | null): void {
         type: "button",
         onclick: async () => {
           already.remove();
-          const providers = await api.providers().catch(() => ({ discord: false, email: false }));
-          // A returning player: skip the rest and reload as them. A new account: carry on from the bunny.
           const onDone = (u: User, message: string) => {
             if (u.onboarded) {
               finish();
@@ -277,23 +294,7 @@ export function openOnboarding(user?: User | null): void {
             toast(message);
             go(1);
           };
-          const forgot = h("p.acct-note", { hidden: true }, "Sign in below with the Discord or email on your account, then you have 15 minutes to set a new password without the old one. An account with neither can't be reset.");
-          signIn.replaceChildren(
-            ...[
-              // Name and password first: it can't make a second account, a Discord or email that's new here can.
-              passwordSignIn({
-                onDone,
-                onForgot: () => {
-                  markPasswordReset();
-                  forgot.hidden = false;
-                },
-              }),
-              forgot,
-              providers.discord ? h("a.btn.discord", { href: api.discordLoginUrl(appHref()) }, "Sign in with Discord") : null,
-              providers.email ? emailSignIn({ autofocus: false, onDone }) : null,
-              providers.discord || providers.email ? h("p.acct-note.dim", null, SECOND_ACCOUNT_HELP) : null,
-            ].filter((x): x is HTMLElement => !!x),
-          );
+          signIn.replaceChildren(...(await signInWays(onDone)));
         },
       },
       "Already play? Sign in",
@@ -304,11 +305,7 @@ export function openOnboarding(user?: User | null): void {
   // ---------------------------------------------------------------- look
   function lookStep(): HTMLElement {
     const unlocked = knownOutfitUnlocks();
-    // Not the owner's (role-held) colourways, nor rewards that can't be earned right now (ui/community.ts), nor the
-    // Supporter set (no donation pitch in the first-visit intro), unless owned.
-    const outfits = COSMETICS.filter(
-      (c) => c.slot === "outfit" && ((c.unlock.kind !== "role" && !secretCosmetic(c) && !supporterItem(c) && (c.unlock.kind !== "achievement" || availableNow(achievement(c.unlock.id)))) || unlocked.has(c.id)),
-    );
+    const outfits = outfitChoices(unlocked);
     const grid = h("div.ob-swatches", { role: "radiogroup", "aria-label": "Colour" });
     const caption = h("p.ob-caption", { "aria-live": "polite" });
     const paint = () => {

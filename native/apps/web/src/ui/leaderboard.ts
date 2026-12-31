@@ -7,16 +7,20 @@ import { getPB } from "../pb";
 import { formatTime } from "../timer";
 import { h } from "./dom";
 import { icon } from "./icons";
+import { likeButton } from "./like";
 import { requestRace } from "../player/race";
 import { rowMenu } from "./row-menu";
+import { medalMark } from "./medal";
 import { navigate } from "./nav";
-import { styleForTrack, styleLabel, trackStyleLocked, type StyleId } from "../styles";
+import { isTouchStyle, styleForTrack, styleLabel, trackStyleLocked, type StyleId } from "../styles";
 import { trackName } from "../zones";
 import { fullDate, gapTime, pagedBoard, playerCell, relDate, type BoardPage, type BoardSource } from "./board-pager";
 import { dismissOutside } from "./dismiss";
 import { bindRunStats } from "./run-stats";
+import { runSync } from "./sync-stat";
 import { raceButton, rowAttrs, rowTitle, watchButton } from "./player-row";
 import { stylePicker } from "./style-picker";
+import { TOUCH_PLAY } from "../touch/mode";
 import { fmtPoints } from "../ranking";
 
 export interface BoardOptions {
@@ -67,7 +71,8 @@ export function leaderboardPanel(map: string, style: string, opts: BoardOptions 
 
   const localPb = (): Node | null => {
     const pb = getPB(map, boardStyle(), track);
-    return pb ? h("span", null, "Your local PB ", h("b", null, formatTime(pb.time)), ` · ${pb.jumps} ${pb.jumps === 1 ? "jump" : "jumps"} · ${pb.sync.toFixed(1)}% sync`) : null;
+    const sync = pb && runSync({ ...pb, style: boardStyle() });
+    return pb ? h("span", null, "Your local PB ", h("b", null, formatTime(pb.time)), ` · ${pb.jumps} ${pb.jumps === 1 ? "jump" : "jumps"}${sync ? ` · ${sync} sync` : ""}`) : null;
   };
 
   const board = pagedBoard<LeaderboardEntry>({
@@ -100,17 +105,18 @@ export function leaderboardPanel(map: string, style: string, opts: BoardOptions 
         rowAttrs(e, c),
         h("td.rb-rank", null, String(e.rank)),
         playerCell(e.player, () => navigate({ screen: "profile", id: e.player.id })),
-        h("td.num.rb-strong", { title: [`${e.ticks.toLocaleString("en-US")} ticks`, physicsNote(e)].filter(Boolean).join(" · ") }, formatTime(e.time)),
+        h("td.num.rb-strong", { title: [`${e.ticks.toLocaleString("en-US")} ticks`, physicsNote(e)].filter(Boolean).join(" · ") }, medalMark(e.medal, { crown: e.rank === 1 }), formatTime(e.time)),
         h("td.num.rb-opt3", null, gap),
         h("td.num.dim.rb-opt.lb-minor", null, String(e.jumps)),
         h("td.num.dim.rb-opt.lb-minor", null, e.strafes == null ? "—" : String(e.strafes)),
         h("td.num.dim.rb-opt.lb-perf", { title: e.perf == null ? "Not recorded for this run" : "Perfectly timed measured hops" }, e.perf == null ? "—" : `${e.perf.toFixed(1)}%`),
-        h("td.num.dim.rb-opt", null, `${e.sync.toFixed(1)}%`),
+        h("td.num.dim.rb-opt", null, runSync({ ...e, style: boardStyle() }) ?? ""),
         h("td.num.dim.rb-opt.lb-pts", null, e.points ? fmtPoints(e.points) : ""),
         h("td.dim.rb-opt2", { title: fullDate(e.date) }, relDate(e.date)),
         h(
           "td.rb-acts.rb-opt3",
           null,
+          likeButton(e.runId, { likes: e.likes ?? 0, asOf: c.at, own: c.mine, name: e.player.name }),
           watchButton(e),
           raceButton(e, (x) => race(x, t)),
           // Copy start, Copy link, Report, Open in admin (ui/row-menu.ts).
@@ -130,12 +136,12 @@ export function leaderboardPanel(map: string, style: string, opts: BoardOptions 
         "span",
         null,
         h("b", null, p.total.toLocaleString("en-US")),
-        ` ${p.total === 1 ? "runner" : "runners"} · ${label()}`,
+        ` ${p.total === 1 ? "player" : "players"} · ${label()}`,
       ),
     empty: () =>
       following
         ? h("div.rb-state.empty", null, h("strong", null, "Nobody you follow has a time here"), h("span", null, "Follow players from their profile or a leaderboard row."))
-        : h("div.rb-state.empty", null, h("strong", null, "No records yet"), h("span", null, `Finish a ${label()} run to set the first world record.`)),
+        : h("div.rb-state.empty", null, h("strong", null, "No records yet"), h("span", null, isTouchStyle(mainStyle) && !TOUCH_PLAY ? "This board is for runs on a phone." : `Finish a ${label()} run to set the first world record.`)),
     unreachable: "The server can't be reached right now. Your runs are saved on this device until it's back.",
     idOf: (e) => e.player.id,
     rankOf: (e) => e.rank,

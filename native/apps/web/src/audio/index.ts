@@ -21,10 +21,12 @@ import { MusicPlayer, type MusicScene } from "./music";
 import { ClassicSounds } from "./classic";
 import { MoveSounds, windFor, type SoundSink } from "./movement";
 import { installUiSounds, mountAudioChrome, type AudioChrome } from "./ui";
+import { TOUCH_PLAY } from "../touch/mode";
+import { gameSound } from "./session";
 import { mountNowPlaying, trackName, type NowPlaying } from "./now-playing";
 export { toggleSound, uiOpen, uiClose, uiSound } from "./ui";
 import { viewmodelEvents } from "./events";
-import type { SfxId } from "./catalog";
+import { LAZY_SFX, type SfxId } from "./catalog";
 import { manifest, wrPath } from "./assets";
 import { setNotifySound, whisper } from "../notify";
 import { registerChatCommand } from "../chat-commands";
@@ -35,6 +37,9 @@ import { KeySounds, PerfectSounds } from "./keysounds";
 import { PERFECT_SOUND_SETS, perfectSoundId, perfSoundArg, type PerfectSoundSet } from "./perfect-policy";
 import { KEY_SOUND_SETS, keySoundId, keySoundsArg, type KeySoundSet } from "./keysound-policy";
 import { awayMuted } from "./background";
+import { musicAudible } from "./music-level";
+
+export { musicAudible };
 
 export type { SfxId } from "./catalog";
 export { viewmodelEvents } from "./events";
@@ -67,9 +72,9 @@ export const wrMusic = new WrMusic(
       const buffer = await loadAsset(wrPath(id));
       return buffer ? { id, duration: buffer.duration, data: buffer } : null;
     },
-    play: (s) => engine.playSong(s.data as AudioBuffer),
+    play: (s, after) => engine.playSong(s.data as AudioBuffer, after),
     duck: (depth, hold) => duckMusic(depth, hold),
-    sting: () => sfx("finish_wr"),
+    sting: (after) => sfx("finish_wr", 1, 1, after),
   },
 );
 
@@ -79,13 +84,19 @@ let nowPlaying: NowPlaying | null = null;
 let started = false;
 
 /** One-shot sound (no-op until audio is unlocked or when the file is missing). */
-export function sfx(id: SfxId, gain = 1, rate = 1): void {
-  engine.play(id, gain, rate);
+export function sfx(id: SfxId, gain = 1, rate = 1, after = 0): void {
+  engine.play(id, gain, rate, after);
 }
 
 function muteKey(): string | null {
   const c = prefs.get().binds.mute?.[0];
   return c ? keyLabel(c) : null;
+}
+
+/** New or Old, for jumps and landings and for the rest. */
+function useSets(a: Prefs["audio"]): void {
+  engine.useSounds("moves", a.moves === "new" ? "new" : "old");
+  engine.useSounds("rest", a.sounds === "old" ? "old" : "new");
 }
 
 function applyPrefs(p: Prefs): void {
@@ -96,21 +107,16 @@ function applyPrefs(p: Prefs): void {
     music: a.mute.music ? 0 : sliderGain(a.music),
     sfx: a.mute.sfx ? 0 : sliderGain(a.sfx),
     ui: a.mute.ui ? 0 : sliderGain(a.ui),
+    menus: a.mute.menus ? 0 : sliderGain(a.menus),
     ambience: a.mute.ambience ? 0 : sliderGain(a.ambience),
     map: a.mute.map ? 0 : sliderGain(a.map),
   });
   music.setOptions(a.musicMode, a.shuffle);
   classic.set(a.classic);
-  engine.useSounds(a.sounds === "old" ? "old" : "new");
+  useSets(a);
   for (const t of trackers) t.footsteps = a.footsteps;
   chrome?.setMuted(a.muted, muteKey());
   nowPlaying?.setEnabled(musicAudible(p));
-}
-
-/** Music is on and can be heard (the now-playing control shows only then). */
-export function musicAudible(p: Prefs): boolean {
-  const a = p.audio;
-  return a.musicMode !== "off" && !a.muted && !a.mute.music && p.volume > 0 && a.music > 0;
 }
 
 export function toggleMute(): boolean {
@@ -144,12 +150,14 @@ function sceneFromBody(): MusicScene {
 export function initAudio(): void {
   if (started || typeof window === "undefined") return;
   started = true;
-  engine.useSounds(prefs.get().audio.sounds === "old" ? "old" : "new"); // before init: only that set's files load
+  useSets(prefs.get().audio); // before init: only the sets in use load
+  const game = gameSound(TOUCH_PLAY); // before the context: iOS decides by what plays first
   engine.init();
   chrome = mountAudioChrome(() => toggleMute(), (el) => engine.consumeUnlockPress(el));
   engine.onState(() => chrome?.setLocked(!engine.unlocked));
   chrome.setLocked(!engine.unlocked);
-  nowPlaying = mountNowPlaying(music);
+  if (game) music.decode = async (url) => decodeAudio(await (await fetch(url)).arrayBuffer());
+  nowPlaying = mountNowPlaying(music, !game);
   prefs.watch(applyPrefs);
   engine.onUnlock(() => {
     applyPrefs(prefs.get());
@@ -172,6 +180,7 @@ export function initAudio(): void {
   for (const t of ["pointerdown", "keydown", "touchend", "click"]) addEventListener(t, (e) => e.isTrusted && music.retryBlocked(), true);
   const away = () => applyPrefs(prefs.get());
   document.addEventListener("visibilitychange", away);
+  if (game) document.addEventListener("visibilitychange", () => engine.hold(document.hidden));
   addEventListener("focus", away);
   addEventListener("blur", away);
   // Mute / next track work everywhere (menus, game, replay viewer); capture phase so the viewer's key handler
@@ -275,11 +284,15 @@ export function setListenerFromCamera(camera: THREE.Camera): void {
 export const flatSink: SoundSink = { play: (id, g, r) => engine.play(id, g, r), soften: (id, to) => engine.soften(id, to) };
 export const spatialSink: SoundSink = { play: (id, g, r, x, y, z) => engine.playAt(id, x, y, z + 8, g, r), soften: (id, to) => engine.soften(id, to, true) };
 
-/** A movement tracker that follows the Footsteps setting and Classic CS:S sounds. */
+/** Only the New jumps and landings lighten a chained hop. Asks the set that plays, which changes once its files are in. */
+const lightHops = () => engine.sounds.moves === "new";
+
+/** A movement tracker that follows the Footsteps setting, the jump and landing set and Classic CS:S sounds. */
 export function tracker(sink: SoundSink): MoveSounds {
   const t = new MoveSounds(sink);
   t.footsteps = prefs.get().audio.footsteps;
   t.classic = classic.active;
+  t.light = lightHops;
   trackers.add(t);
   return t;
 }
@@ -357,8 +370,9 @@ export const runSounds = {
   start(): void {
     sfx("start_beep");
   },
-  /** Split reached; `delta` seconds vs the PB's split (negative = ahead), null without a PB. */
+  /** Split reached; `delta` seconds vs the PB's split (negative = ahead), null without a PB. Off with Stages and checkpoints. */
   split(delta: number | null): void {
+    if (!prefs.get().audio.splits) return;
     sfx(delta === null ? "split" : delta <= 0 ? "split_ahead" : "split_behind");
   },
   /** Speed notes (Settings → Audio, off by default): a run reached `speed`, a multiple of 100 from SPEED_NOTES_FROM. */
@@ -366,9 +380,26 @@ export const runSounds = {
     const semitones = SPEED_STEPS[Math.round((speed - SPEED_NOTES_FROM) / 100)];
     if (semitones !== undefined) sfx("speed_up", 1, 2 ** (semitones / 12));
   },
-  finish(kind: "normal" | "pb" | "wr"): void {
-    sfx(kind === "wr" ? "finish_wr" : kind === "pb" ? "finish_pb" : "finish");
-    duckMusic(0.3, kind === "normal" ? 1.2 : 2.5);
+  /**
+   * "medal": the run brings a new one, whose own sound is the big one as it lands (hud/medal.ts); not there yet: as a PB.
+   * `soft`: a PB on a map with medals that brings no new one: 7 dB down, so that a Bronze is more than that.
+   */
+  finish(kind: "normal" | "pb" | "wr" | "medal", soft = false): void {
+    const medal = kind === "medal" && !!engine.buffers("medal_diamond");
+    sfx(kind === "wr" ? "finish_wr" : kind === "normal" || medal ? "finish" : "finish_pb", kind === "pb" && soft ? 0.45 : 1);
+    duckMusic(0.3, kind === "normal" ? 1.2 : medal ? 3 : 2.5);
+  },
+  /** A run is going that can earn a medal: its sounds (hud/medal.ts) are there by the finish. */
+  needMedals(): void {
+    engine.need(LAZY_SFX);
+  },
+  /** The verdict disagrees with what is being played. */
+  cutMedal(): void {
+    engine.cut((id) => id.startsWith("medal_") && id !== "medal_pop");
+  },
+  /** The result went away (a restart, mostly): what it was playing or about to play stops. A record's own tune plays on. */
+  cutResult(): void {
+    engine.cut((id) => id.startsWith("medal_") || id.startsWith("finish") || id === "stamp" || id === "count_tick");
   },
   /** Auto restart set to a sound (auto-restart.ts): the run can no longer beat its target. A low countdown beep. */
   pastTarget(): void {

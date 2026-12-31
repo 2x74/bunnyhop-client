@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { smallPrograms } from "./graphics/small-programs";
 
 export interface MaterialChannels {
   normal?: THREE.Texture;
@@ -27,9 +28,26 @@ const shared = {
   uMaterialSunDirection: { value: new THREE.Vector3(0, 1, 0) },
   uMaterialSunColor: { value: new THREE.Color(1, 1, 1) },
 };
+/**
+ * On phones (graphics/small-programs.ts) this code, half of a world surface's shader, stays out of the programs until
+ * Enhanced or Cinematic first asks for it; then the materials that would have it compile again, once.
+ */
+let left: Set<WeakRef<THREE.Material>> | null = null;
+let asked = false;
+const leftOut = (): boolean => smallPrograms.on && !asked;
+function leave(material: THREE.Material): void { if (leftOut()) (left ??= new Set()).add(new WeakRef(material)); }
+/** Enhanced or Cinematic is on (composer-pipeline.ts; the shadows read this code's results). */
+export function needMaterialDetail(): void {
+  if (asked) return;
+  asked = true;
+  for (const r of left ?? []) { const m = r.deref(); if (m) m.needsUpdate = true; }
+  left = null;
+}
+
 /** Hybrid baked-light response uses authored sun only; maps without one retain their baked look. */
 export function setMaterialDetail(enabled: boolean, sun?: { direction: THREE.Vector3; color: THREE.Color }): void {
   const valid = !!sun && Number.isFinite(sun.direction.lengthSq()) && sun.direction.lengthSq() > 1e-8;
+  if (enabled && valid) needMaterialDetail();
   shared.uMaterialEnabled.value = enabled && valid ? 1 : 0;
   if (valid && sun) {
     shared.uMaterialSunDirection.value.copy(sun.direction).normalize();
@@ -38,7 +56,7 @@ export function setMaterialDetail(enabled: boolean, sun?: { direction: THREE.Vec
 }
 
 /** Explicit map-profile relief; preserves authored albedo and never enables outside opt-in rendering. */
-export function setMaterialShowcase(enabled: boolean): void { shared.uMaterialShowcase.value = enabled ? 1 : 0; }
+export function setMaterialShowcase(enabled: boolean): void { if (enabled) needMaterialDetail(); shared.uMaterialShowcase.value = enabled ? 1 : 0; }
 /** Read-only capture contract; optional GI must match current material/UV response without beauty feedback. */
 export function materialDetailState(): { enabled: boolean; showcase: boolean } { return { enabled: shared.uMaterialEnabled.value > .5, showcase: shared.uMaterialShowcase.value > .5 }; }
 
@@ -59,6 +77,7 @@ export function withMaterialDetail<M extends THREE.MeshBasicMaterial>(material: 
   const previous = material.onBeforeCompile, key = material.customProgramCacheKey;
   material.onBeforeCompile = (shader, renderer) => {
     previous.call(material, shader, renderer);
+    if (leftOut()) return;
     Object.assign(shader.uniforms, shared, {
       uMaterialRelief: { value: relief ? reliefStrength : 0 },
       uMaterialThinSheet: { value: surface.thinSheet ? 1 : 0 },
@@ -196,7 +215,8 @@ export function withMaterialDetail<M extends THREE.MeshBasicMaterial>(material: 
         }
         #include <opaque_fragment>`);
   };
-  material.customProgramCacheKey = () => `${key.call(material)}+material-detail-v3`;
+  material.customProgramCacheKey = () => leftOut() ? key.call(material) : `${key.call(material)}+material-detail-v3`;
+  leave(material);
   material.needsUpdate = true;
   return material;
 }
@@ -209,6 +229,7 @@ export function withShowcaseAlbedo<M extends THREE.MeshBasicMaterial>(material: 
   const previous = material.onBeforeCompile, key = material.customProgramCacheKey;
   material.onBeforeCompile = (shader, renderer) => {
     previous.call(material, shader, renderer);
+    if (leftOut()) return;
     shader.uniforms.uAmbienceAlbedoShowcase = shared.uMaterialShowcase;
     shader.uniforms.uAmbienceAlbedoKind = {value:kind};
     shader.fragmentShader = shader.fragmentShader.replace('#include <common>', '#include <common>\nuniform float uAmbienceAlbedoShowcase,uAmbienceAlbedoKind;')
@@ -220,7 +241,8 @@ export function withShowcaseAlbedo<M extends THREE.MeshBasicMaterial>(material: 
           }else{diffuseColor.rgb*=vec3(.72,.92,1.14);}
         }`);
   };
-  material.customProgramCacheKey=()=>`${key.call(material)}+ambience-albedo-v1`;
+  material.customProgramCacheKey=()=>leftOut()?key.call(material):`${key.call(material)}+ambience-albedo-v1`;
+  leave(material);
   material.needsUpdate=true;
   return material;
 }

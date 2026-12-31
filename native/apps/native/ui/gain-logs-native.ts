@@ -3,6 +3,7 @@
 // !logs and cl_logs / cl_logs_mine on the website's settings), the room relay (Normal style, never practice:
 // net/protocol.ts GAIN_LOG_STYLES) and other players' lines.
 import { GAIN_LOG_STYLES, type GainLogReport } from "../../web/src/net/protocol";
+import { isAssisted, styleLabel } from "../../web/src/styles";
 import { logsWanted, type LogsPrefs, type LogTags } from "../../web/src/ssj/logs";
 import type { RoomGainLogs } from "./room-service";
 
@@ -52,7 +53,8 @@ export class NativeGainLogs {
     const log = gameGainLog(value);
     if (!log) return;
     const toRoom = !log.practice && GAIN_LOG_STYLES.has(log.style) && this.room.relayLog(log.report);
-    this.lines.own(log.report, { practice: log.practice, autostrafe: log.style === "autostrafe" }, toRoom);
+    const assisted = isAssisted(log.style) ? styleLabel(log.style) : undefined;
+    this.lines.own(log.report, { practice: log.practice, assisted }, toRoom);
   }
 
   /** The room service's side (room-service.ts RoomGainLogs). */

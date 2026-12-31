@@ -34,9 +34,10 @@ constexpr std::array<std::string_view, 9> never_in_video = {
         "fps", "chat", "notice", "replay", "spectators", "practice", "pb", "wr", "ghostKeys"
 };
 // "Timer and sync": everything but the speed, keys and graph, which have their own switches.
-constexpr std::array<std::string_view, 15> run_elements = {
+constexpr std::array<std::string_view, 16> run_elements = {
         "map",
         "timer",
+        "items",
         "runStats",
         "status",
         "jumpStats",

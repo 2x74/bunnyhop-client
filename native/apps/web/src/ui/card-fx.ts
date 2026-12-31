@@ -48,7 +48,7 @@ export function cardLayers(peak: PeakTier | null, fx: CardFx | null | undefined)
 }
 
 /** The layers that follow the pointer (--mx / --my: card-fx.css, hover-card.css). */
-const POINTER_LAYERS = ".pc-sheen, .pc-holo, .pc-sfx-foil, .hfx-spot";
+const POINTER_LAYERS = ".pc-sheen, .pc-holo, .pc-facets, .pc-sfx-foil, .hfx-spot";
 /**
  * Puts the pointer's place (0..1 across the card) on the card's pointer layers. On the layers, not the card: a custom
  * property on the card restyles every node in it.

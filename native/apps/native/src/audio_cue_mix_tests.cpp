@@ -16,6 +16,7 @@ native::CueMix read_from_json(const nlohmann::json &mix, const std::string &id) 
     cue.max = def.value("max", 48u);
     cue.bus = bus == "ui"         ? native::AudioBus::ui
               : bus == "ambience" ? native::AudioBus::ambience
+              : bus == "menus"    ? native::AudioBus::menus
                                   : native::AudioBus::sfx;
     cue.gain = def.value("gain", 1.f);
     cue.jitter = def.value("jitter", 0.f);
