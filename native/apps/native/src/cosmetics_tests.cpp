@@ -4,6 +4,11 @@
 
 int main() {
     using namespace native_render;
+    assert(wire_sleeves(";;;1"));
+    assert(wire_sleeves("charm-egg;Ab;wear-ring;1;next"));
+    assert(!wire_sleeves(";;1"));
+    assert(!wire_sleeves(";;;11"));
+    assert(!wire_sleeves(std::string(200, 'x') + ";;;1"));
     DesignClock clock(2.15, 700);
     assert(clock.value(702) == 2);
     clock.set(701, false, false);

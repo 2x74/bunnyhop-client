@@ -29,6 +29,7 @@ import { BACK_KIND, backGeometry, backKey, backRigOf, type BackFit } from "../..
 import type { BackRig } from "../../web/src/player/back-fx";
 import { sleeveAnchor } from "../../web/src/player/bunny/robe";
 import { fpRobeGeometry, fpRobeUniform } from "../../web/src/viewmodel/robe-sleeves";
+import { shellShaders, wireData } from "./export-shells";
 import { designMetadata } from "./export-designs";
 import { ensureBladeEdges, ensureGunEdges } from "../../web/src/viewmodel/chase/edges";
 import { bakeGunAO } from "../../web/src/viewmodel/guns/ao";
@@ -144,7 +145,11 @@ const putUnique = (v: Float32Array, stride = 0) => {
   blobs.set(key, offset);
   return offset;
 };
+// The triangular working arrays are large, especially for the hundreds of back fits. Let Bun release
+// the scratch space between groups instead of keeping it through the last fit on large build hosts.
+let meshCount = 0;
 function geometry(name: string, source: any) {
+  if (++meshCount % 32 === 0) Bun.gc(true);
   // The website indexes the bunny, its headwear and back items (builder.ts indexExact); expanding the index gives back
   // the triangle soup they were built as, which the indexing below expects.
   const g = source.index ? source.toNonIndexed() : source;
@@ -227,7 +232,9 @@ function geometry(name: string, source: any) {
       indices[i] * 3,
     );
   }
+  const wire = wireData(name, g, indices, putUnique);
   meshes[name] = {
+    wire,
     glowOffset: putUnique(smooth),
     offset: putUnique(new Float32Array(unique), STRIDE),
     vertices: unique.length / STRIDE,
@@ -714,6 +721,7 @@ await writeFile(
   JSON.stringify({
     version: 4,
     designs: designMetadata(),
+    shells: shellShaders(),
     stride: STRIDE,
     pieces,
     weapons: ids.map((id) => (id === "knife" ? id : (gunById(id)?.id ?? ""))),

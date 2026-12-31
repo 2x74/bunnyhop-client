@@ -17,3 +17,24 @@ test("the packaged designs match the website (run bun run models after a sync)",
     if (silencer) expect(models.meshes["tpsilencer:" + id + ":rgb"].indices).toBeGreaterThan(0);
   }
 });
+
+test("a Wireframe model drops only the parts replaced by lines", () => {
+  const hands = models.meshes["hands:knit"];
+  expect(hands.wire.cut).toBeGreaterThan(0);
+  expect(hands.wire.cut).toBeLessThan(hands.indices);
+  expect(hands.wire.other.instances.count).toBeGreaterThan(0);
+  for (const { id } of GUNS) {
+    for (const prefix of ["fpgun:", "tpgun:"]) {
+      const gun = models.meshes[prefix + id];
+      expect(gun.wire.cut).toEqual(gun.indices);
+      expect(gun.wire.primary.instances.count).toBeGreaterThan(0);
+    }
+  }
+  for (const { id } of KNIVES) {
+    for (const prefix of ["fpknife:", "tpknife:"]) {
+      const knife = models.meshes[prefix + id];
+      expect(knife.wire.primary.instances.count).toBeGreaterThan(0);
+      expect(knife.wire.cut).toBeGreaterThan(0);
+    }
+  }
+});

@@ -1,0 +1,96 @@
+// Extra draws on a skinned mesh. The shape and per-instance rows come directly from the website's builders.
+// Native assigns attribute locations in the same order as the columns below.
+import * as THREE from "three";
+import { lineGeometry, skinnedLines, triangleParts, type WireOf } from "../../web/src/viewmodel/chase/wire";
+import {
+  FRAGMENT_CHUNKS,
+  FRAGMENT_PRELUDE,
+  glsl330,
+  nativeAttributes,
+  replaceChunks,
+  VERTEX_CHUNKS,
+} from "./export-player-materials";
+
+type Store = (values: Float32Array, stride: number) => number;
+const lines = ["wireA", "wireB", "wireBonesA", "wireBonesB", "wireWeightsA", "wireWeightsB"];
+
+function rows(g: THREE.BufferGeometry, names: string[], count: number, put: Store) {
+  const attrs = names.map((name) => g.getAttribute(name));
+  const sizes = attrs.map((a) => a.itemSize);
+  const stride = sizes.reduce((s, n) => s + n, 0);
+  const data = new Float32Array(stride * count);
+  let at = 0;
+  for (let i = 0; i < count; i++)
+    for (const a of attrs) {
+      if (a.count !== count) throw new Error("Instance attribute length mismatch");
+      for (let j = 0; j < a.itemSize; j++) data[at++] = a.array[i * a.itemSize + j];
+    }
+  return { offset: put(data, stride), count, sizes };
+}
+
+function instances(g: THREE.InstancedBufferGeometry, fields: string[], put: Store) {
+  if (!g.instanceCount) return null;
+  const base = g.getAttribute("normal") ? ["position", "normal"] : ["position"];
+  const index = g.getIndex()!;
+  return {
+    vertices: rows(g, base, g.getAttribute("position").count, put),
+    indices: { offset: put(new Float32Array(Uint32Array.from(index.array).buffer), 1), count: index.count },
+    instances: rows(g, fields, g.instanceCount, put),
+  };
+}
+
+// A single cut in the existing index is enough. The glove comes before its sleeve, the knife before the
+// grip, and on a bunny the back print still comes last so its shorter index remains valid.
+export function wireData(name: string, g: THREE.BufferGeometry, indices: Uint32Array, put: Store) {
+  const [kind, id, , glove] = name.split(":");
+  let of: WireOf;
+  if (kind === "body" && glove === "knit") of = "bunny";
+  else if (kind === "hands" && id === "knit") of = "knife";
+  else if (name.split(":").length !== 2) return;
+  else if (kind === "fpknife") of = "knife";
+  else if (kind === "tpknife") of = "bunny";
+  else if (kind === "fpgun") of = "gun";
+  else if (kind === "tpgun" || kind === "tpsilencer") of = "bunny gun";
+  else return;
+  const hand = kind === "body" || kind === "hands";
+  const part = hand ? "gloves" : "item";
+  const other = kind === "hands" ? "sleeves" : kind.endsWith("knife") ? "handle" : null;
+  const roles = triangleParts(g, of);
+  const front: number[] = [],
+    back: number[] = [];
+  for (let i = 0; i < roles.length; i++) {
+    const to = roles[i] === (hand ? 1 : 0) ? front : back;
+    to.push(indices[3 * i], indices[3 * i + 1], indices[3 * i + 2]);
+  }
+  indices.set(front);
+  indices.set(back, front.length);
+  return {
+    cut: front.length,
+    primary: instances(lineGeometry(g, of, part), lines, put),
+    other: other && instances(lineGeometry(g, of, other), lines, put),
+  };
+}
+
+function shader(m: THREE.ShaderMaterial, fields: string[]) {
+  const locations = Object.fromEntries(fields.map((name, i) => [name, i + 2]));
+  // Native poses are already skin matrices. The model matrix here includes the first-person mirror.
+  const vertex =
+    `
+#define USE_SKINNING
+#define bindMatrix mat4(1.0)
+#define bindMatrixInverse mat4(1.0)
+layout(location=0) in vec3 position;
+layout(location=1) in vec3 normal;
+uniform mat4 modelViewMatrix, projectionMatrix, modelMatrix, viewMatrix;
+uniform vec3 cameraPosition;
+` + nativeAttributes(replaceChunks(m.vertexShader, VERTEX_CHUNKS), locations);
+  return {
+    vertex: glsl330(vertex, "vertex"),
+    fragment: glsl330(FRAGMENT_PRELUDE + replaceChunks(m.fragmentShader, FRAGMENT_CHUNKS), "fragment"),
+  };
+}
+
+export function shellShaders() {
+  const wire = skinnedLines(new THREE.Skeleton()).material as THREE.ShaderMaterial;
+  return { wire: shader(wire, lines) };
+}

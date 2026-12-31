@@ -11,6 +11,7 @@
 #include "live_hilt_layer.hpp"
 #include "first_person_charm.hpp"
 #include "bones_ring.hpp"
+#include "design_instances.hpp"
 #include <charconv>
 #include <chrono>
 #include <iostream>
@@ -37,6 +38,7 @@ class NativeViewmodel {
         GLuint glowVbo = 0;
         std::array<size_t, extra_attributes.size()> extraOffsets{no_extra, no_extra, no_extra};
         std::array<GLuint, extra_attributes.size()> extraVbos{};
+        std::unique_ptr<design::Lines> lines;
         bool borrowed = false;
     };
 
@@ -49,6 +51,7 @@ class NativeViewmodel {
                     body = "classic", bodyLook = "bunny", hatMesh;
         int finish = 0, crown = 0, camoKind = -1, camoStamp = 0, camoSheen = 0;
         bool hiltOn = false;
+        design::WireLook wire;
         // The hilt id, kept for a living hilt's first-person pieces (live_hilt_layer.hpp).
         std::string hiltId;
         std::array<float, 9> hiltA{}, hiltB{};
@@ -136,6 +139,8 @@ class NativeViewmodel {
     std::optional<native_render::Glow> localGlow;
     native_render::DesignClock designClock;
     int rgbCamo = -1, rgbFinish = 0;
+    int wireCamo = -1, wireFinish = 0;
+    std::optional<design::WireProgram> wireProgram;
     bool showGlow = true, firstPersonGlow = true;
     Look equipped;
     std::string previewLoadout, previewContinuation;
@@ -555,8 +560,16 @@ class NativeViewmodel {
                 }
             }
         }
+        out.wire.knife = out.finish == wireFinish;
+        out.wire.gun = out.camoKind == wireCamo;
+        out.wire.handle = out.wire.knife && !out.hiltOn;
+        out.wire.gloves = metadata.at("gloves").at(out.gloveId).value("wire", false);
+        out.wire.sleeves = out.wire.gloves && native_render::wire_sleeves(continuation);
+        // Wireframe draws the item itself. Keep its hands and any painted hilt in the regular material.
+        if (out.wire.knife) out.finish = 0;
+        if (out.wire.gun) out.camoKind = -1;
         // These two character outfits ship with matching paws in the site's default loadout.
-        if (out.glove == "knit" && (out.outfit == "outfit-plush" || out.outfit == "outfit-bune")) {
+        if (!out.wire.gloves && out.glove == "knit" && (out.outfit == "outfit-plush" || out.outfit == "outfit-bune")) {
             out.glove = out.outfit.substr(7);
             out.gloveId = "glove-" + out.glove;
         }
@@ -850,11 +863,32 @@ class NativeViewmodel {
         }
     }
 
-    void mesh(const std::string &name, int instances = 1) {
+    void draw_lines(
+            std::span<const std::string> parts, const design::WireLook &wire, const Matrix &projection,
+            const Matrix &model, float mirror = 1
+    ) {
+        if (!wire.any()) return;
+        bool bound = false;
+        for (const auto &name : parts) {
+            const auto at = meshes.find(name);
+            if (at == meshes.end() || !at->second.lines || !at->second.lines->visible(wire)) continue;
+            if (!bound) wireProgram->bind(projection, model, mirror);
+            bound = true;
+            at->second.lines->draw(wire);
+        }
+    }
+
+    void mesh(const std::string &name, int instances = 1, const design::WireLook &wire = {}) {
         upload_mesh(name);
         const auto at = meshes.find(name);
         if (at == meshes.end()) return;
         const auto &m = at->second;
+        size_t first = 0;
+        if (m.lines && m.lines->visible(wire)) {
+            first = m.lines->cut;
+            if (first == m.indices || m.lines->both(wire)) return;
+        }
+        const auto *start = reinterpret_cast<void *>(first * sizeof(uint32_t));
         gl.BindVertexArray(m.vao);
         // A disabled array reads the current value, which defaults to (0, 0, 0, 1): a w of 1 would recolour the body as
         // the Cape's outside.
@@ -862,16 +896,19 @@ class NativeViewmodel {
             if (!m.extraVbos[e]) gl.VertexAttrib4f(extra_locations[e], 0, 0, 0, 0);
         if (instances > 1) {
             if (m.indices)
-                gl.DrawElementsInstanced(GL_TRIANGLES, m.indices, GL_UNSIGNED_INT, nullptr, instances);
+                gl.DrawElementsInstanced(GL_TRIANGLES, GLsizei(m.indices - first), GL_UNSIGNED_INT, start, instances);
             else
                 gl.DrawArraysInstanced(GL_TRIANGLES, 0, m.vertices, instances);
         } else if (m.indices)
-            gl.DrawElements(GL_TRIANGLES, m.indices, GL_UNSIGNED_INT, nullptr);
+            gl.DrawElements(GL_TRIANGLES, GLsizei(m.indices - first), GL_UNSIGNED_INT, start);
         else
             gl.DrawArrays(GL_TRIANGLES, 0, m.vertices);
     }
 
-    void draw_glow(std::span<const std::string> parts, const PlayerProgram &program, bool aura, float scale) {
+    void draw_glow(
+            std::span<const std::string> parts, const PlayerProgram &program, bool aura, float scale,
+            const design::WireLook &wire
+    ) {
         gl.Uniform1f(program.auraSize, scale);
         gl.Enable(GL_BLEND);
         gl.BlendFunc(GL_SRC_ALPHA, GL_ONE);
@@ -880,11 +917,11 @@ class NativeViewmodel {
         gl.CullFace(GL_FRONT);
         gl.Uniform1f(program.auraPass, 1);
         for (const auto &part : parts) {
-            mesh(part);
+            mesh(part, 1, wire);
         }
         if (aura && !parts.empty()) {
             gl.Uniform1f(program.auraPass, 2);
-            mesh(parts.front(), native_render::glow_halo_layers);
+            mesh(parts.front(), native_render::glow_halo_layers, wire);
         }
         gl.CullFace(GL_BACK);
         gl.Disable(GL_CULL_FACE);
@@ -1412,6 +1449,8 @@ public:
         designClock = {designs.at("still").get<double>(), designs.at("period").get<double>()};
         rgbCamo = designs.at("rgb").at("camo");
         rgbFinish = designs.at("rgb").at("finish");
+        wireCamo = designs.at("wire").at("camo");
+        wireFinish = designs.at("wire").at("finish");
         hopAssetRoot = assetRoot;
         if (std::filesystem::exists(assetRoot / "hop-fx.json"))
             hopRecipes = native_hop::Recipes::load(assetRoot / "hop-fx.json");
@@ -1459,7 +1498,11 @@ public:
                 || !modelData->holds(m.offset, m.vertices * vertex_floats)
                 || (m.indices && !modelData->holds(m.indexOffset, m.indices)))
                 throw std::runtime_error("Invalid native mesh range");
-            meshes.emplace(name, m);
+            if (raw.contains("wire")) {
+                m.lines = std::make_unique<design::Lines>(gl, *modelData, name, raw.at("wire"));
+                if (m.lines->cut > m.indices) throw std::runtime_error("Invalid wireframe mesh cut");
+            }
+            meshes.emplace(name, std::move(m));
         }
         for (const auto &[name, raw] : metadata.at("entries").items()) {
             Entry e;
@@ -1511,6 +1554,12 @@ public:
             gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
             gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
         }
+        // VAOs are context-local. Make the small line buffers once on each loading context, including
+        // the room worker, so handing off a new actor cannot cause uploads on the play thread.
+        wireProgram.emplace(gl, metadata.at("shells").at("wire"));
+        for (auto &[name, m] : meshes)
+            if (m.lines && (mode == GraphicsMode::full || name.starts_with("tp") || name.starts_with("body:")))
+                m.lines->prepare(*modelData);
         bones.emplace(gl);
         // Floor weapons share a rigid identity pose. Keep it separate from the mutable animated rig
         // so drawing each weapon does not redefine a texture still in use by earlier draws.
@@ -1719,7 +1768,7 @@ public:
     // All guns can be selected without a map change, including pistols given by a key. Prepare the
     // immutable buffers and initial poses together with the loadout, before the first switch.
     void prepare_weapons() {
-        if (equipped.camoKind != rgbCamo && equipped.finish != rgbFinish) return;
+        if (!equipped.wire.any() && equipped.camoKind != rgbCamo && equipped.finish != rgbFinish) return;
         program(equipped, PlayerMaterial::solid, true);
         program(equipped, PlayerMaterial::gun, true);
         const auto knife = "knife:" + equipped.knife + ":" + equipped.glove;
@@ -1996,7 +2045,9 @@ public:
         BindOptions options;
         options.detail = true;
         bind(equipped, projection, model, eye, seconds, options);
-        mesh("fpknife:" + equipped.knife);
+        const std::string part = "fpknife:" + equipped.knife;
+        mesh(part, 1, equipped.wire);
+        draw_lines({&part, 1}, equipped.wire, projection, model);
     }
 
     void draw_gun_side(int width, int height, uint32_t weapon, double seconds) {
@@ -2029,7 +2080,9 @@ public:
         options.material = PlayerMaterial::gun;
         options.detail = true;
         bind(equipped, projection, model, eye, seconds, options);
-        mesh("fpgun:" + weapons[weapon]);
+        const std::string part = "fpgun:" + weapons[weapon];
+        mesh(part, 1, equipped.wire);
+        draw_lines({&part, 1}, equipped.wire, projection, model);
     }
 
     void draw_onboarding_preview(int width, int height, const nlohmann::json &stage, double seconds, unsigned signal) {
@@ -2398,6 +2451,7 @@ public:
         world_light_uniforms(actorProgram, actor.id, chest, seconds, 1, solid);
         if (source != native_render::GhostSource::none) ghost_uniforms(actorProgram, actor, source);
         const auto visibleParts = parts_for(actor, l);
+        const auto wire = solid ? l.wire : design::WireLook{};
         gl.Enable(GL_DEPTH_TEST);
         gl.Disable(GL_CULL_FACE);
         gl.DepthFunc(GL_LEQUAL);
@@ -2409,14 +2463,14 @@ public:
             const auto feet = native_render::to_web_space(origin.data()), head = native_render::to_web_space(top);
             gl.Uniform3fv(actorProgram.glowAxisA, 1, feet.data());
             gl.Uniform3fv(actorProgram.glowAxisB, 1, head.data());
-            draw_glow(visibleParts, actorProgram, actor.playerGlow->aura && distance < 650, 1);
+            draw_glow(visibleParts, actorProgram, actor.playerGlow->aura && distance < 650, 1, wire);
         }
         if (actor.opacity < 1) {
             gl.ColorMask(GL_FALSE, GL_FALSE, GL_FALSE, GL_FALSE);
             gl.Disable(GL_BLEND);
             gl.DepthMask(GL_TRUE);
             for (const auto &part : visibleParts)
-                mesh(part);
+                mesh(part, 1, wire);
             gl.ColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
             gl.Enable(GL_BLEND);
             gl.BlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
@@ -2426,7 +2480,8 @@ public:
             gl.DepthMask(GL_TRUE);
         }
         for (const auto &part : visibleParts)
-            mesh(part);
+            mesh(part, 1, wire);
+        draw_lines(visibleParts, wire, projection, model);
         gl.DepthMask(GL_TRUE);
         gl.Disable(GL_BLEND);
     }
@@ -2580,9 +2635,10 @@ private:
         world_light_uniforms(handsProgram, eye_light_key, worldLook.eye.data(), seconds, worldLook.exposure, true);
         gl.FrontFace(leftHand ? GL_CW : GL_CCW);
         for (const auto &part : layer.entry->meshes)
-            mesh(part);
+            mesh(part, 1, equipped.wire);
         if (showGlow && firstPersonGlow && localGlow && localGlow->enabled)
-            draw_glow(layer.entry->meshes, handsProgram, localGlow->aura, .2f);
+            draw_glow(layer.entry->meshes, handsProgram, localGlow->aura, .2f, equipped.wire);
+        draw_lines(layer.entry->meshes, equipped.wire, projection, model, options.mirror);
         if (first_person_robe_worn()) draw_first_person_robe(projection, model, seconds, options);
         if (!layer.gun) draw_live_hilt(projection, model, seconds);
         if (!layer.gun) draw_first_person_charm(layer, projection, native::model_matrix(turn), seconds, options);
@@ -2593,7 +2649,8 @@ private:
     // The Robe's sleeves on the forearms (viewmodel/robe-sleeves.ts): one more mesh on the hands' skeleton, in the
     // solid material, only while the Robe is worn and Settings -> First person -> Robe sleeves is on.
     bool first_person_robe_worn() const {
-        return showFirstPersonRobe && equipped.back.kind == native_back::Kind::robe && meshes.count(first_person_robe);
+        return showFirstPersonRobe && !equipped.wire.sleeves && equipped.back.kind == native_back::Kind::robe
+               && meshes.count(first_person_robe);
     }
 
     void draw_first_person_robe(
