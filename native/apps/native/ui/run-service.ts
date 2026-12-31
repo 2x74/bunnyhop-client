@@ -508,7 +508,7 @@ export class NativeRunService {
       this.kept(session, ACCOUNT_CHANGED);
       return;
     }
-    if (event.style === "segmented" && event.type === "beat") return;
+    if ((event.style === "segmented" || event.style === "tas") && event.type === "beat") return;
     if (!validIdentity(event)) {
       if (event.type === "finish") {
         session.finished = true;

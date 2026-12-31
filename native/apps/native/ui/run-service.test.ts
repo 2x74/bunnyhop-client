@@ -761,12 +761,12 @@ test.each(["beat", "finish"] as const)(
   },
 );
 
-test("Segmented uploads with no heartbeats for an allowed native build", async () => {
+test.each(["segmented", "tas"] as const)("%s uploads with no heartbeats for an allowed native build", async (style) => {
   const f = fixture();
   await reset(f.service);
-  await f.service.receive({ ...beat(1, 0), style: "segmented" });
-  await f.service.receive({ ...beat(1, 400), style: "segmented" });
-  await f.service.receive({ ...finish(1), style: "segmented" });
+  await f.service.receive({ ...beat(1, 0), style });
+  await f.service.receive({ ...beat(1, 400), style });
+  await f.service.receive({ ...finish(1), style });
   expect(f.bodies).toHaveLength(0);
   expect(f.uploads).toHaveLength(1);
   expect(f.uploads[0].beats).toEqual([]);
