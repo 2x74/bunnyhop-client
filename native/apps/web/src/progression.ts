@@ -72,7 +72,7 @@ export const STYLE_XP: Readonly<Record<string, number>> = { autostrafe: 0.2, low
 
 /** Runs in those styles count from here on. Older ones earned nothing, so a rebuild gives them nothing either, and the first
  * finish of a map after it is the first clear. Set it to the hour v0.1.2 is built. */
-export const STYLE_XP_FROM = Date.UTC(2026, 11, 30, 21);
+export const STYLE_XP_FROM = Date.UTC(2026, 11, 31, 2);
 
 /** The share of the usual XP a run in `style`, submitted at `at` (ms), earns: 0 to 1. */
 export function xpShare(style: string, at: number): number {

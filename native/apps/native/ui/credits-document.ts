@@ -1,4 +1,4 @@
-// The website's /credits page, verbatim from upstream apps/web/credits.html at 795944a2. Refresh it with the vendored
+// The website's /credits page, verbatim from upstream apps/web/credits.html at 110db565. Refresh it with the vendored
 // web sources; credits.ts renders it.
 export const CREDITS_PAGE = `<!doctype html>
 <html lang="en">

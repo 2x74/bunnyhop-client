@@ -341,10 +341,13 @@ float mtLow = 1.0;  // how much the ground lies in the relief's own shade (1 bet
 
 #if METAL != 3
 // How wide the face is: two of its edges that run side by side (one distance grows exactly as the other shrinks).
-void mtRoom(inout float room, highp vec4 e, highp vec4 ex, highp vec4 ey, highp vec4 f, highp vec4 fx, highp vec4 fy) {
-  vec4 pair = step(abs(ex + fx) + abs(ey + fy), 0.25 * (abs(ex) + abs(ey)));
-  vec4 w = mix(vec4(50.0), e + f, pair);
-  room = min(room, min(min(w.x, w.y), min(w.z, w.w)));
+float mtRoom(highp vec4 e, highp vec4 ex, highp vec4 ey) {
+  // (Each of the six pairs once.)
+  highp vec4 m = 0.25 * (abs(ex) + abs(ey));
+  vec3 a = mix(vec3(50.0), e.xxx + e.yzw, step(abs(ex.xxx + ex.yzw) + abs(ey.xxx + ey.yzw), max(m.xxx, m.yzw)));
+  vec3 b = mix(vec3(50.0), e.yyz + e.zww, step(abs(ex.yyz + ex.zww) + abs(ey.yyz + ey.zww), max(m.yyz, m.zww)));
+  a = min(a, b);
+  return min(min(a.x, a.y), a.z);
 }
 #endif
 // q: the place on the part (units), n: the surface normal, edge: how much of an edge this is (0..1, the model's own
@@ -372,11 +375,7 @@ void mtPrep(highp vec2 q, vec3 n, float edge, highp vec4 e4, float keep, bool on
     graze = smoothstep(0.06, 0.30, abs(dot(n, normalize(vCamRel))));
     far = (1.0 - smoothstep(0.032, 0.105, mtPx)) * (0.25 + 0.75 * graze);
 #if METAL == 2 || (METAL == 1 && defined(GUN_CAMO))
-    float room = 50.0;
-    mtRoom(room, e4, ex, ey, e4.yxwz, ex.yxwz, ey.yxwz);
-    mtRoom(room, e4, ex, ey, e4.zwxy, ex.zwxy, ey.zwxy);
-    mtRoom(room, e4, ex, ey, e4.wzyx, ex.wzyx, ey.wzyx);
-    room = smoothstep(0.62, 0.95, room);
+    float room = smoothstep(0.62, 0.95, mtRoom(e4, ex, ey));
 #endif
 #if METAL == 1 && defined(GUN_CAMO)
     // No leaf on a narrow facet, and none cut off by an edge.
@@ -418,7 +417,8 @@ void mtPrep(highp vec2 q, vec3 n, float edge, highp vec4 e4, float keep, bool on
   highp vec2 g = vec2(0.0);
 #if METAL == 1
   float s = max(0.007, mtPx * 0.6);
-  if (far * keep > 0.004) g = vec2(mtHeight(q + vec2(s, 0.0)) - h0, mtHeight(q + vec2(0.0, s)) - h0) / s * AMP * far * keep;
+  // (Out on the plain ground, clear of every leaf's foot, it's flat: one look is enough.)
+  if (far * keep > 0.004 && (h0 > 0.0 || mtFoot > 0.0)) g = vec2(mtHeight(q + vec2(s, 0.0)) - h0, mtHeight(q + vec2(0.0, s)) - h0) / s * AMP * far * keep;
   // The rough skin of the casting. (Its grain lies askew, so it never lines up with the part.)
   if (far > 0.05) {
     vec2 gs = mtNoiseD(mat2(5.6, 4.2, -4.2, 5.6) * q).yz;
@@ -428,7 +428,8 @@ void mtPrep(highp vec2 q, vec3 n, float edge, highp vec4 e4, float keep, bool on
   g *= 1.0 - 0.85 * smoothstep(0.013, 0.050, mtPx);
 #elif METAL == 2
   // Rolled and polished by hand: the reflections swim a little.
-  g = mtNoiseD(q * 0.55 + 1.9).yz * 0.055;
+  vec3 swim = mtNoiseD(q * 0.55 + 1.9);
+  g = swim.yz * 0.055;
 #else
   if (far * keep > 0.004 && mtPunch) { float s = max(0.007, mtPx * 0.6); g = vec2(mtHeight(q + vec2(s, 0.0)) - h, mtHeight(q + vec2(0.0, s)) - h) / s * AMP * far * keep; }
   // Soft dents, as poured and handled: broad ones, and a few small knocks.
@@ -455,7 +456,9 @@ void mtPrep(highp vec2 q, vec3 n, float edge, highp vec4 e4, float keep, bool on
   mtN = normalize(abs(det) * n - sign(det) * (hx * r1 + hy * r2));
   mtH = mix(0.4 * keep0, h, far) * keep;
   float rim = exp(-max(near, 0.0) * 11.0);
-#if METAL != 3
+#if METAL == 2 && !defined(METAL_LOD)
+  mtTone = swim.x;
+#elif METAL != 3
   mtTone = mtNoise(q * 0.8 + 5.0);
 #endif
 #if METAL == 1
@@ -464,13 +467,13 @@ void mtPrep(highp vec2 q, vec3 n, float edge, highp vec4 e4, float keep, bool on
 #ifdef GUN_CAMO
   // Hands are on a gun all day: every leaf's rim is rubbed down to bright metal, so it reads on the side in the shade too.
   mtWear = max(mtWear, leafRim * (0.62 + 0.38 * rub) * (1.0 - smoothstep(0.06, 0.16, mtPx)));
-#endif
-  float patch0 = rub * 0.5 + mtNoise(q * 1.1 + 8.0) * 0.6;
-#ifdef GUN_CAMO
+  // (The skin's own tone, turned round: a gun fills far more of the screen, so it saves the extra noise.)
+  float patch0 = rub * 0.5 + (1.0 - mtTone) * 0.6;
   // Green round the foot of the leaves and in the corners, hardly any out on the plain ground.
   mtLow = foot * far;
   mtDark = pow(1.0 - mtH, 2.0) * max(mtLow * smoothstep(0.36, 0.74, patch0), 0.30 * smoothstep(0.62, 0.80, patch0)) * (1.0 - mtWear);
 #else
+  float patch0 = rub * 0.5 + mtNoise(q * 1.1 + 8.0) * 0.6;
   mtDark = pow(1.0 - mtH, 2.0) * smoothstep(0.34, 0.66, patch0) * (1.0 - mtWear);
 #endif
 #elif METAL == 2

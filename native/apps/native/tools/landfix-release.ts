@@ -5,9 +5,9 @@ import { resolve, join } from "node:path";
 const root = resolve(import.meta.dir, "../../..");
 const archive = join(root, "target/qualification-inputs.tar.gz");
 const inputs = join(root, "target/qualification-inputs");
-// The files of website commit 795944a29. The archive is public and holds no commits, which carry their author's email.
-const websiteTree = "eb6acce625dd214538c91d5b149e4c523e86fdfd";
-const expectedArchive = "804955d23fa752e30d83575bbcae5b66ae7c7f00121fee60f71ae5c42c0a97be";
+// The files of website commit 110db5657. The archive is public and holds no commits, which carry their author's email.
+const websiteTree = "5ab932c71b30675bedc7e77fd5e672d263b307c5";
+const expectedArchive = "52bc46995827d122d0e14dd43db6d8749abdfd312045defe5b539a3b1c64e075";
 const expectedFiles: Record<string, string> = {
   "baseline.wasm": "08de4923bdfc4f01678420c1f4e62ca5567c4e2501e4c36bfdef45ebb1871d58",
   "bhop_eazy.bsp": "4abc652f775d1639451a20c3a91d5903b41307981ea48395ba0b561e869cd1fe",

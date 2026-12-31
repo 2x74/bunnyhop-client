@@ -44,7 +44,7 @@
    two words, and VERSION stays below 0.1.0 while STAGE is alpha.
    ============================================================ */
 
-export const VERSION = "0.1.1";
+export const VERSION = "0.1.2";
 
 /** Release stage, printed after the number ("v0.1.0 beta"). */
 export const STAGE = "beta";
@@ -66,43 +66,50 @@ export interface ChangelogEntry {
 
 /** Notes for the next release, unpublished until promoted into CHANGELOG. */
 export const UPCOMING: ChangelogEntry = {
-  version: "0.1.2",
-  date: "2026-12-22",
+  version: "0.1.3",
+  date: "2026-12-30",
   kind: "minor",
-  title: "Medals, likes, Slow-Mo and TAS",
-  notes: [
-    "Every map has four medals: a Bronze, Silver, Gold and Diamond carrot. The times come from how fast people really finish that map. The runs you already have count, so your medals are waiting for you.",
-    "Medals come in every style, on each map where at least 10 players have finished in it (5 in Normal). Slow-Mo, TAS and Segmented have none.",
-    "Your medal stands before the time wherever a run is listed, and a world record's carrot wears a crown. Maps shows your medal on every map, the four times and how much is missing to the next one. Sort by the closest next medal, or show only the maps where you have none yet.",
-    "New result after a run: your medal lands on it, each one with a bigger sound than the last, and it says how far the next one is. Titles, levels, achievements and items come up one at a time in the corner. Last run in the pause menu lists them all.",
-    "15 achievements for collecting medals, from your first carrot to 50 Diamonds. A better medal counts for the ones below it too. Your profile shows the one you're closest to.",
-    "They unlock camos and knife finishes in bronze, silver, gold and real cut diamonds, plus diamond gloves, a diamond bunny, a chain with a diamond carrot, charms, card backgrounds and frames, a trail and titles.",
-    "Slow-Mo: the whole game runs at half speed, your mouse doesn't. Thanks to mine for the idea.",
-    "TAS: Normal's physics with tools. Hold jump, look where you want to go, and the game strafes for you. Pause, go one tick at a time, hold V to rewind, or slow the game down to a tenth. Every TAS run says so beside its time.",
-    "Both have their own boards and replays, and both are for fun: no points, no achievements. You can race a friend in Slow-Mo, and if you watch a TAS player in a room you see them pause and rewind.",
-    "Every style gives XP now: 20% of the usual in Auto-strafe, Low Gravity, Segmented, Infinite and Slow-Mo, half in Mobile, 10% in TAS.",
-    "Like a run with the heart on a leaderboard row or in a replay (or press L there). On a phone, tap a replay twice. Your inbox shows who liked yours.",
-    "Like maps too: the heart is next to a map's name. Sort Maps by Most liked, and switch the records on the home screen to the runs most liked this week.",
-    "Where to gain points: point at the points on your own card to see five of your runs, a time to aim for on each and what it would add. Click one to play it.",
-    "Your times on a map as a chart, with your bests as a line. Open it from your runs, from Maps or from the pause menu, and play your first run against your best.",
-    "New leaderboards under Stats: Most medals (all, or only Diamond, Gold, Silver or Bronze), Most liked players and Most liked runs.",
-    "Profile > Runs has a search and can be sorted by newest, best place, points, time or tier. Thanks to mine for the suggestion.",
-    "A leaderboard's style menu shows your place and time in every style, in gold where you hold the record. Thanks to PewPewPwnLazer for the suggestion.",
-    "29 new time goals: more steps on the most played maps, one for each style, and a few that take several styles. Titles you hold through a place show on every rank board. Thanks to sdot.",
-    "Three new looks for every gun and knife. RGB: matte black with light running along the edges, for clearing a Tier 6 map. Cubes: raised blocks that slowly rise and sink, for the Stylist achievement. Wireframe: nothing but the lines of the model, for bhop_bfur under 10.4 seconds in Normal.",
-    "Wireframe comes with gloves, and with a switch that turns your sleeves into lines as well.",
-    "Jumps and landings sound the way they used to. Menu sounds are quieter and have their own volume, and you can turn off the sound for stages and checkpoints. Thanks to Bonk, PewPewPwnLazer and sdot.",
-    "On maps where you collect things to open a door, the screen shows how many you have: bhop_enlightened, bhop_lego3, bhop_wonderland, bhop_synthetic_fix and bhop_cooksassistant. Move it or turn it off in the HUD editor. Thanks to GothQueen.",
-    "On a computer, the freeze at the start of your first run on a map is much shorter. If the picture starts to lag behind your mouse because the graphics card can't keep up, the game catches up by itself.",
-    "Fixed the leaderboard in Maps sometimes staying empty when you moved through the list quickly.",
-    "Much shorter freezes when a map starts, when a ghost appears and at the finish, and smoother play on slower phones. A slow phone lowers its picture by itself, only between runs. Your own graphics settings always win.",
-    "Turn sensitivity goes up to 10. Thanks to 555_33_99 for the suggestion.",
-    "Hop effects show on phones with a Mali chip. On Android, antialiasing is off unless you turn it on.",
-  ],
+  title: "Next update",
+  notes: [],
 };
 
 /** Newest first. */
 export const CHANGELOG: ChangelogEntry[] = [
+  {
+    version: "0.1.2",
+    date: "2026-12-30",
+    kind: "minor",
+    title: "Medals, likes, Slow-Mo and TAS",
+    notes: [
+      "Four medals to chase on a map: a Bronze, Silver, Gold and Diamond carrot. The times come from how fast people really finish that map. The runs you already have count, so your medals are waiting for you.",
+      "Medals come in every style, on each map where at least 10 players have finished in it (5 in Normal). The Diamond usually needs 20. Slow-Mo, TAS and Segmented have none.",
+      "Your medal stands before the time wherever a run is listed, and a world record's carrot wears a crown. Maps shows your medal on every map, the four times and how much is missing to the next one. Sort by the closest next medal, or show only the maps where you have none yet.",
+      "New result after a run: your medal lands on it, each one with a bigger sound than the last, and it says how far the next one is. Titles, levels, achievements and items come up one at a time in the corner. Last run in the pause menu lists them all.",
+      "15 achievements for collecting medals, from your first carrot to 50 Diamonds. A better medal counts for the ones below it too. Your profile shows the one you're closest to.",
+      "They unlock camos and knife finishes in bronze, silver, gold and real cut diamonds, plus diamond gloves, a diamond bunny, a chain with a diamond carrot, charms, card backgrounds and frames, a trail and titles.",
+      "Slow-Mo: the whole game runs at half speed, your mouse doesn't. Thanks to mine for the idea.",
+      "TAS: Normal's physics with tools. Hold jump, look where you want to go, and the game strafes for you. Pause, go one tick at a time, hold V to rewind, or slow the game down to a tenth. Every TAS run says so beside its time.",
+      "Both have their own boards and replays, and both are for fun: no points, no achievements. You can race a friend in Slow-Mo, and if you watch a TAS player in a room you see them pause and rewind.",
+      "Every style gives XP now: 20% of the usual in Auto-strafe, Low Gravity, Segmented, Infinite and Slow-Mo, half in Mobile, 10% in TAS.",
+      "Like a run with the heart on a leaderboard row or in a replay (or press L there). On a phone, tap a replay twice. Your inbox shows who liked yours.",
+      "Like maps too: the heart is next to a map's name. Sort Maps by Most liked, and switch the records on the home screen to the runs most liked this week.",
+      "Where to gain points: point at the points on your own card to see five of your runs, a time to aim for on each and what it would add. Click one to play it.",
+      "Your times on a map as a chart, with your bests as a line. Open it from your runs, from Maps or from the pause menu, and play your first run against your best.",
+      "New leaderboards under Stats: Most medals (all, or only Diamond, Gold, Silver or Bronze), Most liked players and Most liked runs.",
+      "Profile > Runs has a search and can be sorted by newest, best place, points, time or tier. Thanks to mine for the suggestion.",
+      "A leaderboard's style menu shows your place and time in every style, in gold where you hold the record. Thanks to PewPewPwnLazer for the suggestion.",
+      "29 new time goals: more steps on the most played maps, one for each style, and a few that take several styles. Titles you hold through a place show on every rank board. Thanks to sdot.",
+      "Three new looks for every gun and knife. RGB: matte black with light running along the edges, for clearing a Tier 6 map. Cubes: raised blocks that slowly rise and sink, for the Stylist achievement. Wireframe: nothing but the lines of the model, for bhop_bfur under 10.4 seconds in Normal.",
+      "Wireframe comes with gloves, and with a switch that turns your sleeves into lines as well.",
+      "Jumps and landings sound the way they used to. Menu sounds are quieter and have their own volume, and you can turn off the sound for stages and checkpoints. Thanks to Bonk, PewPewPwnLazer and sdot.",
+      "On maps where you collect things to open a door, the screen shows how many you have: bhop_enlightened, bhop_lego3, bhop_wonderland, bhop_synthetic_fix and bhop_cooksassistant. Move it or turn it off in the HUD editor. Thanks to GothQueen.",
+      "On a computer, the freeze at the start of your first run on a map is much shorter. If the picture starts to lag behind your mouse because the graphics card can't keep up, the game catches up by itself.",
+      "Fixed the leaderboard in Maps sometimes staying empty when you moved through the list quickly.",
+      "Much shorter freezes when a map starts, when a ghost appears and at the finish, and smoother play on slower phones. A slow phone lowers its picture by itself, only between runs. Your own graphics settings always win.",
+      "Turn sensitivity goes up to 10. Thanks to 555_33_99 for the suggestion.",
+      "Hop effects show on phones with a Mali chip. On Android, antialiasing is off unless you turn it on.",
+    ],
+  },
   {
     version: "0.1.1",
     date: "2026-12-22",

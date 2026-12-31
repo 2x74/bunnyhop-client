@@ -154,7 +154,12 @@ vec3 gunShade(float code, vec3 base, vec3 lit, vec3 n, vec3 V, vec3 L, float key
 
 const FRAG_MAIN = /* glsl */ `
 #ifndef GUN_CHEAP
+#if defined(METAL) && defined(GUN_CAMO)
+  // (A cast metal has lit itself, guns/camo.ts: nothing to work out here only to throw it away.)
+  if (vGunMat > 1.5 && vCamo.x < 0.5) {
+#else
   if (vGunMat > 1.5) {
+#endif
 #ifdef GUN_CAMO
     // A camo (guns/camo.ts) is a coating: the coated parts shade as its sheen (grips keep their checkering).
     float gc = floor(vGunMat - 2.0 + 0.5);
@@ -162,10 +167,6 @@ const FRAG_MAIN = /* glsl */ `
     vec3 gs = gunShade(coated ? float(CAMO_SHEEN) : gc, coated ? camoAlb : vColor, col, n, V, L, key);
 #else
     vec3 gs = gunShade(floor(vGunMat - 2.0 + 0.5), vColor, col, n, V, L, key);
-#endif
-#if defined(METAL) && defined(GUN_CAMO)
-    // (A cast metal has lit itself: guns/camo.ts.)
-    if (vCamo.x > 0.5) gs = col;
 #endif
     if (back > 0.5) col = gs;
   }
