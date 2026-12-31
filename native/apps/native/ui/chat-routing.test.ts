@@ -87,6 +87,7 @@ test("native local restart/style/start/practice actions never reach the room", (
     "!setstart",
     "!clearstart",
     "!style hsw",
+    "!style tas",
     "!pb",
     "!wr",
   ])
@@ -94,6 +95,7 @@ test("native local restart/style/start/practice actions never reach the room", (
   expect(f.sent).toEqual([]);
   expect(f.actions).toContainEqual(["restart", 0]);
   expect(f.actions).toContain("hsw");
+  expect(f.actions).toContain("tas");
   expect(f.actions).toContain("setStart");
   expect(f.actions).toContain("clearStart");
   f.line("!noclip");
