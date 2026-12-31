@@ -914,7 +914,7 @@ class NativeViewmodel {
             std::span<const std::string> parts, const design::WireLook &wire, const Matrix &projection,
             const Matrix &model, float mirror = 1
     ) {
-        if (!wire.any()) return;
+        if (!wire.any() || !wireProgram) return;
         bool bound = false;
         for (const auto &name : parts) {
             const auto at = meshes.find(name);
@@ -1633,11 +1633,13 @@ public:
             gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
             gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
         }
-        // VAOs are context-local. Make the small line buffers once on each loading context, including
-        // the room worker, so handing off a new actor cannot cause uploads on the play thread.
-        const auto &shells = metadata.at("shells");
-        wireProgram.emplace(gl, shells.at("wire"));
+        // The line draw and all its VAOs are ready on the map context. A join worker only
+        // prepares the solid meshes, so it never links a second copy of this program.
         if (mode == GraphicsMode::full) {
+            const auto &shells = metadata.at("shells");
+            wireProgram.emplace(gl, shells.at("wire"));
+            for (auto &[name, m] : meshes)
+                if (m.lines) m.lines->prepare(*modelData);
             const auto &blocks = shells.at("blocks");
             blockProgram.emplace(gl, blocks);
             for (const auto &[name, raw] : metadata.at("meshes").items()) {
@@ -1647,9 +1649,6 @@ public:
                     sets.try_emplace(fit, gl, set, *modelData, blocks.at("limit").get<size_t>());
             }
         }
-        for (auto &[name, m] : meshes)
-            if (m.lines && (mode == GraphicsMode::full || name.starts_with("tp") || name.starts_with("body:")))
-                m.lines->prepare(*modelData);
         bones.emplace(gl);
         // Floor weapons share a rigid identity pose. Keep it separate from the mutable animated rig
         // so drawing each weapon does not redefine a texture still in use by earlier draws.
@@ -1709,12 +1708,25 @@ public:
         std::vector<Buffers> meshes;
     };
 
+    // prepare_room_fallback already drew the shared body and line programs on the map context.
+    // Do not compile or hand off another copy for a new baked paint or a different wire mesh.
+    bool map_program(int key) const {
+        return key == native_render::player_program_key(0, false, false, false, -1, 0, 0, PlayerMaterial::solid);
+    }
+
+    bool actor_draw_needed(const native_render::Actor &actor) {
+        if (ghost_source_of(actor) != native_render::GhostSource::none) return true;
+        const auto &appearance = look(actor.outfit, actor.loadout, actor.charm);
+        return !map_program(program_spec(appearance, PlayerMaterial::solid, false).key());
+    }
+
     // The worker spends one frame budget on a link/reflection or a mesh, then warms the actual draw separately.
     bool warm_actor_step(const native_render::Actor &actor) {
         const auto &appearance = look(actor.outfit, actor.loadout, actor.charm);
         const auto material = ghost_source_of(actor) == native_render::GhostSource::none ? PlayerMaterial::solid
                                                                                          : PlayerMaterial::ghost;
-        if (!warm_program(appearance, material)) return false;
+        if (!map_program(program_spec(appearance, material, false).key()) && !warm_program(appearance, material))
+            return false;
         for (const auto &name : parts_for(actor, appearance)) {
             const auto at = meshes.find(name);
             if (at != meshes.end() && !at->second.vao) {
@@ -1730,10 +1742,13 @@ public:
         const auto material = ghost_source_of(actor) == native_render::GhostSource::none ? PlayerMaterial::solid
                                                                                          : PlayerMaterial::ghost;
         const int key = program_spec(appearance, material, false).key();
-        const auto [exported, first] = handedOffPrograms.try_emplace(key, programs.at(key));
-        ActorGraphics result{key, exported->second, {}};
-        // Uniform values are shared too. Keep a separate worker program when later looks reuse this key.
-        if (first) programs.erase(key);
+        ActorGraphics result{key, {}, {}};
+        if (!map_program(key)) {
+            const auto [exported, first] = handedOffPrograms.try_emplace(key, programs.at(key));
+            result.program = exported->second;
+            // Keep the worker's uniform updates separate from the renderer's.
+            if (first) programs.erase(key);
+        }
         for (const auto &name : parts_for(actor, appearance)) {
             const auto at = meshes.find(name);
             if (at == meshes.end()) continue;
@@ -1755,6 +1770,9 @@ public:
         const float eye[3] = {110, 0, 40};
         const auto projection = native::camera_matrix(eye, 180, 8, 1);
         draw_actor(actor, projection, eye, 2.);
+        actor.loadout = "2;knife-carrot;fin-wireframe;glove-wireframe";
+        draw_actor(actor, projection, eye, 2.);
+        actor.loadout.clear();
         actor.source = native_render::GhostSource::pb;
         draw_actor(actor, projection, eye, 2.);
         forget_actor(actor.id);
@@ -1762,7 +1780,8 @@ public:
 
     // VAOs belong to their context. Programs and immutable buffers belong to the share group and stay worker-owned.
     void import_actor_graphics(const ActorGraphics &ready) {
-        if (programs.try_emplace(ready.key, ready.program).second) borrowedPrograms.insert(ready.key);
+        if (ready.program.id && programs.try_emplace(ready.key, ready.program).second)
+            borrowedPrograms.insert(ready.key);
         for (const auto &buffers : ready.meshes) {
             auto at = meshes.find(buffers.name);
             if (at == meshes.end() || at->second.vbo) continue;
@@ -1892,7 +1911,8 @@ public:
     // immutable buffers and initial poses together with the loadout, before the first switch.
     void prepare_weapons() {
         const bool blade = equipped.finish == cubesFinish, gun = equipped.camoKind == cubesCamo;
-        if (!designed(equipped)) return;
+        const auto *charm = firstPersonCharm ? firstPersonCharm->charm_def() : nullptr;
+        if (!designed(equipped) && !(charm && charm->id.starts_with("charm-medal-"))) return;
         const auto knife = "knife:" + equipped.knife + ":" + equipped.glove;
         const auto glove = ":" + equipped.glove;
         const Entry *pistol = nullptr;
@@ -1923,12 +1943,17 @@ public:
     // An outfit and a loadout: its packed text and its continuation (loadout.ts packLoadoutExt: the charm and its
     // options, and what else the bunny wears; empty for none).
     void cosmetics(const std::string &outfit, const std::string &packed, const std::string &continuation) {
-        const bool changed = packed != previewLoadout || outfit != equipped.outfit;
+        const bool changed =
+                packed != previewLoadout || outfit != equipped.outfit || continuation != previewContinuation;
         equipped = look(outfit, packed, continuation);
-        if (changed && bones && !previewing) prepare_weapons();
+        if (firstPersonCharm) firstPersonCharm->set_options(continuation);
+        if (changed && bones) {
+            if (firstPersonCharm && firstPersonCharm->charm_def())
+                prepare_charm(entries.at("knife:" + equipped.knife + ":" + equipped.glove));
+            if (!previewing) prepare_weapons();
+        }
         previewLoadout = packed;
         previewContinuation = continuation;
-        if (firstPersonCharm) firstPersonCharm->set_options(continuation);
     }
 
     void set_sway(float value) {
@@ -2912,6 +2937,26 @@ private:
         return view;
     }
 
+    // Fit the cord and upload its hardware with the loadout. A gun-to-knife switch must only
+    // step the six bones, even on the first frame the medal comes into view.
+    void prepare_charm(const Entry &entry) {
+        firstPersonCharm->hold(
+                equipped.knife,
+                equipped.hiltId,
+                equipped.glove,
+                rest_skins(entry),
+                previewKnifeRig.bind,
+                previewKnifeRig.knife_handle,
+                previewKnifeBones,
+                [&](const std::string &name) { return charm_mesh_view(name); },
+                [&](const std::string &hilt, const std::string &knife) {
+                    return liveHilt ? liveHilt->lit_corners(hilt, knife) : std::vector<float>{};
+                }
+        );
+        upload_mesh(firstPersonCharm->charm_def()->mesh);
+        if (!firstPersonCharm->mount_mesh().empty()) upload_mesh(firstPersonCharm->mount_mesh());
+    }
+
     // The charm swung from the knife as drawn this frame, then drawn in the knife's material on its own six bones.
     void draw_first_person_charm(
             const native_vm::ViewmodelLayer &layer,
@@ -2921,19 +2966,6 @@ private:
             BindOptions options
     ) {
         if (!firstPersonCharm || !firstPersonCharm->charm_def()) return;
-        firstPersonCharm->hold(
-                equipped.knife,
-                equipped.hiltId,
-                equipped.glove,
-                rest_skins(*layer.entry),
-                previewKnifeRig.bind,
-                previewKnifeRig.knife_handle,
-                previewKnifeBones,
-                [&](const std::string &name) { return charm_mesh_view(name); },
-                [&](const std::string &hilt, const std::string &knife) {
-                    return liveHilt ? liveHilt->lit_corners(hilt, knife) : std::vector<float>{};
-                }
-        );
         step_first_person_charm(layer);
         if (!firstPersonCharm->shown()) return;
         options.mirror = 1;
