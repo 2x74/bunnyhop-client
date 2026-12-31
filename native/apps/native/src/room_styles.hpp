@@ -53,6 +53,15 @@ inline std::string_view wire_style_name(std::string_view id) {
     return style ? style->name : id;
 }
 
+// What the tag over a player's head calls their style (web net/players.ts): nothing for Normal, else the short name. A
+// phone's in full, as "MB" says nothing to someone who hasn't met one.
+inline std::string_view wire_style_tag(std::string_view id) {
+    if (id.empty() || id == "autohop") return {};
+    const auto *style = wire_style(id);
+    if (!style) return id;
+    return id == "mobile" ? style->name : style->short_name;
+}
+
 inline bool wire_style_playable(std::string_view id) {
     const auto *style = wire_style(id);
     return style && style->playable;

@@ -595,6 +595,37 @@ void test_room_tag_detail() {
     assert(detail.empty());
 }
 
+// A phone player's style is written out, and one from a newer website than this client reads as the room names it.
+void test_tag_of_a_phone_and_of_an_unknown_style() {
+    const auto room_owner = std::make_unique<native::RoomState>();
+    auto &room = *room_owner;
+    const auto in_start = [](unsigned style) {
+        return native::Json{{"style", style}, {"track", 0}, {"timer", 1}, {"timerTicks", 0}, {"ping", 20}};
+    };
+    constexpr unsigned mobile = 12, from_a_newer_website = 40;
+    room.event(
+            {{"generation", 1},
+             {"id", "easy"},
+             {"event",
+              {{"t", "welcome"},
+               {"you", 0},
+               {"room", {{"name", "Easy"}}},
+               {"map", {{"name", "bhop_eazy"}}},
+               {"players",
+                native::Json::array(
+                        {{{"slot", 1}, {"name", "Phone"}, {"style", "mobile"}},
+                         {{"slot", 2}, {"name", "New"}, {"style", "sprinting"}}}
+                )},
+               {"metas", {{"1", in_start(mobile)}, {"2", in_start(from_a_newer_website)}}}}}}
+    );
+    native::HudLabel<48> detail;
+    room.tag_detail(1, 10, detail);
+    assert(detail.view() == "Mobile · start");
+    room.tag_detail(2, 10, detail);
+    assert(detail.view() == "sprinting · start");
+    assert(room.game_speed(2) == 1);
+}
+
 // Rooms from web 0.0.36 relay every wire style and a practice tag (room_styles.hpp).
 void test_room_wire_styles() {
     // Heap-allocated: a room and a board are about 300 KB each, and Windows gives the main thread 1 MB of stack.
@@ -666,6 +697,7 @@ void test_room_wire_styles() {
 
 void test_tags_and_race_picker() {
     test_room_tag_detail();
+    test_tag_of_a_phone_and_of_an_unknown_style();
     test_room_wire_styles();
     const auto room_owner = std::make_unique<native::RoomState>();
     auto &room = *room_owner;

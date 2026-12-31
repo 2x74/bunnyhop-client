@@ -804,7 +804,7 @@ public:
     }
 
     // What a player's tag shows after the name (net/players.ts): their time while running or finished, "start" in the
-    // start zone or "practice" during a practice attempt, preceded by the style's short name unless it is Normal.
+    // start zone or "practice" during a practice attempt, preceded by the style unless it is Normal.
     void tag_detail(unsigned slot, double now, HudLabel<48> &out) const {
         constexpr unsigned timer_start = 1, timer_running = 2, timer_finished = 3;
         out.assign("");
@@ -813,8 +813,7 @@ public:
         const auto &peer = found->second;
         const auto &wire = peer.wire;
         if (!wire.known && !peer.practice) return;
-        const auto *style = wire.known && wire.style != 0 ? wire_style_at(wire.style) : nullptr;
-        if (style) out.assign(style->short_name);
+        out.assign(wire_style_tag(peer_style(peer)));
         const auto detail = [&out](std::string_view text) {
             if (!out.empty()) out.append(" · ");
             out.append(text);
