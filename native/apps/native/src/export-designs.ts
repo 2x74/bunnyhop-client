@@ -30,6 +30,7 @@ export function designMetadata() {
     source: hash.digest("hex"),
     still: number("STILL_T"),
     period: number("CHASE_LOOP"),
+    relief: { camo: CAMO_KIND_CODE.relief, finish: FINISH_CODE.relief },
     wire: { camo: CAMO_KIND_CODE.wire, finish: FINISH_CODE.wire },
     rgb: { camo: CAMO_KIND_CODE.rgb, finish: FINISH_CODE.rgb },
   };

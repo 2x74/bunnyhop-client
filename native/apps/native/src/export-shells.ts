@@ -1,6 +1,13 @@
 // Extra draws on a skinned mesh. The shape and per-instance rows come directly from the website's builders.
 // Native assigns attribute locations in the same order as the columns below.
 import * as THREE from "three";
+import { BlockShell, foldedTall, fpGunBlocks, knifeBlocks, modelBlocks } from "../../web/src/viewmodel/chase/blocks";
+import { handBalls, Yield, YIELD_MAX } from "../../web/src/viewmodel/chase/clearance";
+import { gunGeometry, gunRig } from "../../web/src/viewmodel/guns/rig";
+import { GunPoser } from "../../web/src/viewmodel/guns/pose";
+import { GUNS } from "../../web/src/viewmodel/guns";
+import { vmRig } from "../../web/src/viewmodel/rig";
+import { GLOVE_STYLE_IDS } from "../../web/src/loadout";
 import { lineGeometry, skinnedLines, triangleParts, type WireOf } from "../../web/src/viewmodel/chase/wire";
 import {
   FRAGMENT_CHUNKS,
@@ -90,7 +97,58 @@ uniform vec3 cameraPosition;
   };
 }
 
+const boxes = ["bkO", "bkU", "bkN", "bkH", "bkA", "bkB"];
+
+// A knife's blade is independent of the hands. Gun blocks make room for the particular gloves at
+// rest and for each travelling part throughout its clips. Share identical rows via putUnique.
+export function blockData(name: string, mesh: THREE.BufferGeometry, put: Store) {
+  if (name.startsWith("fpknife:")) return { blade: instances(knifeBlocks(mesh), boxes, put) };
+  if (!name.startsWith("fpgun:")) return;
+  const def = GUNS.find((d) => "fpgun:" + d.id === name)!;
+  const hands = new Yield(new GunPoser());
+  const sets = GLOVE_STYLE_IDS.map((glove) => {
+    const g = gunGeometry(def, glove);
+    const blocks = instances(fpGunBlocks(def, glove, g), boxes, put);
+    hands.set(def, glove, g);
+    const balls = handBalls(g);
+    // Use the website's own rest sample in both gun and pump space. Only this static part of Yield
+    // is private, so check its shape explicitly in case a later version changes it.
+    const rest = (hands as unknown as { rest: Float32Array }).rest;
+    const count = balls.length / 5;
+    if (!blocks || !count || count > YIELD_MAX || rest?.length !== count * 6)
+      throw new Error("Invalid hand clearance for " + name);
+    const data = new Float32Array(count * 11);
+    for (let i = 0; i < count; i++) {
+      data.set(balls.subarray(i * 5, i * 5 + 5), i * 11);
+      data.set(rest.subarray(i * 6, i * 6 + 6), i * 11 + 5);
+    }
+    return [glove, { ...blocks, clearance: { offset: put(data, 11), count } }];
+  });
+  return { side: instances(modelBlocks(mesh), boxes, put), ...Object.fromEntries(sets) };
+}
+
+function blockMaterial(of: "gun" | "knife") {
+  const shell = new BlockShell(new THREE.Group(), new THREE.Skeleton(), {}, of);
+  return (shell.sample() as THREE.Mesh).material as THREE.ShaderMaterial;
+}
+function axes(m: THREE.ShaderMaterial) {
+  return ["uBkL", "uBkS", "uBkAlong"].map((name) => m.uniforms[name].value.toArray());
+}
+
 export function shellShaders() {
   const wire = skinnedLines(new THREE.Skeleton()).material as THREE.ShaderMaterial;
-  return { wire: shader(wire, lines) };
+  const gun = blockMaterial("gun"),
+    knife = blockMaterial("knife");
+  return {
+    wire: shader(wire, lines),
+    blocks: {
+      ...shader(gun, boxes),
+      gun: axes(gun),
+      knife: axes(knife),
+      limit: YIELD_MAX,
+      moving: [gunRig().part("Gun"), gunRig().part("Pump")],
+      hinge: ["Knife_Handle", "Bfly_Blade", "Bfly_Bite"].map((bone) => vmRig().bone(bone)),
+      heights: Array.from({ length: 181 }, (_, angle) => foldedTall(angle)),
+    },
+  };
 }

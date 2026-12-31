@@ -280,6 +280,15 @@ async function glowSources(): Promise<{ noise: string; fragment: string }> {
 export async function writePlayerMaterials(directory: string): Promise<void> {
   const uniforms = playerUniforms();
   const solid = solidMaterial(uniforms, NO_LOOK);
+  // The knife's rest frame is constant, including in the inexpensive tiled version.
+  const blade = uniforms.uChBlade.value
+    .toArray()
+    .map((v: number) => v.toFixed(9))
+    .join(", ");
+  solid.fragmentShader = solid.fragmentShader.replace(
+    "uniform mat3 uChBlade;",
+    "const mat3 uChBlade = mat3(" + blade + ");",
+  );
   const ghost = ghostMaterial(uniforms, false);
   // Only the chase version includes the edge and block functions. Its final emissive pass belongs to
   // chase camos alone, while the rest of the program also serves ordinary and unpainted guns.

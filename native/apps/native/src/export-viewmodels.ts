@@ -29,7 +29,8 @@ import { BACK_KIND, backGeometry, backKey, backRigOf, type BackFit } from "../..
 import type { BackRig } from "../../web/src/player/back-fx";
 import { sleeveAnchor } from "../../web/src/player/bunny/robe";
 import { fpRobeGeometry, fpRobeUniform } from "../../web/src/viewmodel/robe-sleeves";
-import { shellShaders, wireData } from "./export-shells";
+import { dressedBody } from "../../web/src/viewmodel/chase/tp-blade";
+import { blockData, shellShaders, wireData } from "./export-shells";
 import { designMetadata } from "./export-designs";
 import { ensureBladeEdges, ensureGunEdges } from "../../web/src/viewmodel/chase/edges";
 import { bakeGunAO } from "../../web/src/viewmodel/guns/ao";
@@ -235,6 +236,7 @@ function geometry(name: string, source: any) {
   const wire = wireData(name, g, indices, putUnique);
   meshes[name] = {
     wire,
+    blocks: blockData(name, g, putUnique),
     glowOffset: putUnique(smooth),
     offset: putUnique(new Float32Array(unique), STRIDE),
     vertices: unique.length / STRIDE,
@@ -398,7 +400,10 @@ for (const def of KNIVES) {
   geometry(`fpknife:${def.id}`, shape);
   const tp = new Builder();
   def.build(tpCtx(tp, def.tp));
-  geometry(`tpknife:${def.id}`, tp.geometry());
+  const blade = tp.geometry();
+  if (!blade.index) blade.setIndex(Array.from({ length: blade.getAttribute("position").count }, (_, i) => i));
+  for (const kind of ["rgb", "relief"] as const) geometry(`tpknife:${def.id}:${kind}`, dressedBody(blade, kind, def));
+  geometry(`tpknife:${def.id}`, blade);
 }
 const gunStages: Record<string, { center: number[]; radius: number; size: number[] }> = {};
 for (const def of GUNS) {
@@ -422,7 +427,7 @@ for (const def of GUNS) {
   const sil = bunnySilencerGeometry(def);
   if (sil) geometry(`tpsilencer:${def.id}`, onGunBones(sil));
   // The site's dressed mesh already carries the paint. Do not paint its strips again at draw time.
-  for (const kind of ["rgb"]) {
+  for (const kind of ["rgb", "relief"]) {
     const { gun, silencer } = dressedGunGeometry(def, "camo-" + kind);
     geometry(`tpgun:${def.id}:${kind}`, onGunBones(gun).deleteAttribute("gunCamo"));
     if (silencer) geometry(`tpsilencer:${def.id}:${kind}`, onGunBones(silencer).deleteAttribute("gunCamo"));

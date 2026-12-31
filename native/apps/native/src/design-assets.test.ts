@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { designMetadata } from "./export-designs";
+import { GLOVE_STYLE_IDS } from "../../web/src/loadout";
 import { GUNS } from "../../web/src/viewmodel/guns/index";
 import { KNIVES } from "../../web/src/viewmodel/knives/index";
 
@@ -35,6 +36,24 @@ test("a Wireframe model drops only the parts replaced by lines", () => {
       const knife = models.meshes[prefix + id];
       expect(knife.wire.primary.instances.count).toBeGreaterThan(0);
       expect(knife.wire.cut).toBeGreaterThan(0);
+    }
+  }
+});
+
+test("Cubes include the side view, each glove fit, and shared flat third-person materials", () => {
+  for (const { id } of KNIVES) {
+    expect(models.meshes["fpknife:" + id].blocks.blade.instances.count).toBeGreaterThan(0);
+    for (const design of ["rgb", "relief"])
+      expect(models.meshes["tpknife:" + id + ":" + design].indices).toBeGreaterThan(0);
+  }
+  for (const { id } of GUNS) {
+    expect(models.meshes["tpgun:" + id + ":relief"].indices).toBeGreaterThan(0);
+    const blocks = models.meshes["fpgun:" + id].blocks;
+    expect(blocks.side.instances.count).toBeGreaterThan(0);
+    for (const glove of GLOVE_STYLE_IDS) {
+      expect(blocks[glove].instances.count).toBeGreaterThan(0);
+      expect(blocks[glove].clearance.count).toBeGreaterThan(0);
+      expect(blocks[glove].clearance.count).toBeLessThanOrEqual(models.shells.blocks.limit);
     }
   }
 });

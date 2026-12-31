@@ -19,13 +19,13 @@ constexpr PlayerMaterial materials[] = {
 void test_every_look_has_its_own_key() {
     std::vector<int> keys;
     for (int finish = 0; finish < finish_codes; finish++)
-        for (int flags = 0; flags < 8; flags++)
+        for (int flags = 0; flags < 16; flags++)
             for (int camo = -1; camo < native_render::program_camo_kinds; camo++)
                 for (int stamp = 0; stamp < native_render::program_camo_stamps; stamp++)
                     for (int sheen = 0; sheen < sheens; sheen++)
                         for (const auto material : materials)
                             keys.push_back(player_program_key(
-                                    finish, flags & 1, flags & 2, flags & 4, camo, stamp, sheen, material
+                                    finish, flags & 1, flags & 2, flags & 4, camo, stamp, sheen, material, flags & 8
                             ));
     std::sort(keys.begin(), keys.end());
     assert(std::adjacent_find(keys.begin(), keys.end()) == keys.end());

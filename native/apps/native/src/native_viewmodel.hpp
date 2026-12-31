@@ -12,6 +12,7 @@
 #include "first_person_charm.hpp"
 #include "bones_ring.hpp"
 #include "design_instances.hpp"
+#include "design_blocks.hpp"
 #include <charconv>
 #include <chrono>
 #include <iostream>
@@ -39,6 +40,7 @@ class NativeViewmodel {
         std::array<size_t, extra_attributes.size()> extraOffsets{no_extra, no_extra, no_extra};
         std::array<GLuint, extra_attributes.size()> extraVbos{};
         std::unique_ptr<design::Lines> lines;
+        std::unordered_map<std::string, design::Blocks> blocks;
         bool borrowed = false;
     };
 
@@ -139,6 +141,10 @@ class NativeViewmodel {
     std::optional<native_render::Glow> localGlow;
     native_render::DesignClock designClock;
     int rgbCamo = -1, rgbFinish = 0;
+    int cubesCamo = -1, cubesFinish = 0;
+    bool flatBlocks = false, holdWave = false;
+    std::optional<design::BlockProgram> blockProgram;
+    inline static const std::string sideBlocks = "side", bladeBlocks = "blade";
     int wireCamo = -1, wireFinish = 0;
     std::optional<design::WireProgram> wireProgram;
     bool showGlow = true, firstPersonGlow = true;
@@ -192,9 +198,10 @@ class NativeViewmodel {
         const auto &gun = weapons[std::min(size_t(actor.frame.weapon), weapons.size() - 1)];
         if (actor.emptyHand) return {parts->names.data(), parts->count};
         if (gun.empty() || gun == "knife") {
-            parts->names[parts->count++] = "tpknife:" + look.knife;
+            const auto *suffix = look.finish == rgbFinish ? ":rgb" : look.finish == cubesFinish ? ":relief" : "";
+            parts->names[parts->count++] = "tpknife:" + look.knife + suffix;
         } else {
-            const auto *suffix = look.camoKind == rgbCamo ? ":rgb" : "";
+            const auto *suffix = look.camoKind == rgbCamo ? ":rgb" : look.camoKind == cubesCamo ? ":relief" : "";
             parts->names[parts->count++] = "tpgun:" + gun + suffix;
             if (actor.silenced) parts->names[parts->count++] = "tpsilencer:" + gun + suffix;
         }
@@ -597,31 +604,42 @@ class NativeViewmodel {
         int finish, camo, stamp, sheen;
         bool glove, detail, hilt;
         PlayerMaterial material;
+        bool cubes, flat;
 
         int key() const {
-            return native_render::player_program_key(finish, glove, detail, hilt, camo, stamp, sheen, material);
+            return native_render::player_program_key(finish, glove, detail, hilt, camo, stamp, sheen, material, flat);
         }
     };
 
-    ProgramSpec program_spec(const Look &look, PlayerMaterial material, bool detail) const {
+    ProgramSpec program_spec(const Look &look, PlayerMaterial material, bool detail, bool flat = false) const {
         const bool solid = material == PlayerMaterial::solid;
         // A dressed gun already has the site's flat paint. Other third-person guns all take the same
         // CAMO_TP program, regardless of the first-person stamp, sheen and pattern.
-        const bool paint = solid && !detail && look.camoKind >= 0 && look.camoKind != rgbCamo;
+        const bool paint = solid && !detail && look.camoKind >= 0 && look.camoKind != rgbCamo
+                           && look.camoKind != cubesCamo;
+        const bool baked = !detail && (look.finish == rgbFinish || look.finish == cubesFinish);
+        const int finish = solid && !baked ? look.finish : 0;
         const int camo = material == PlayerMaterial::gun ? look.camoKind : paint ? 0 : -1;
-        return {solid ? look.finish : 0,
+        const bool cubes = finish == cubesFinish || camo == cubesCamo;
+        return {finish,
                 camo,
                 material == PlayerMaterial::gun && camo >= 0 ? look.camoStamp : 0,
                 material == PlayerMaterial::gun && camo >= 0 ? look.camoSheen : 0,
                 !detail && look.glove != "knit",
                 detail,
                 solid && look.hiltOn,
-                material};
+                material,
+                cubes,
+                cubes && flat};
     }
 
     std::pair<std::string, std::string> program_sources(const ProgramSpec &spec) const {
-        const auto [finish, camo, stamp, sheen, glove, detail, hilt, material] = spec;
-        const auto defines = native_render::player_defines(finish, glove, detail, hilt, camo, stamp, sheen, material);
+        const auto [finish, camo, stamp, sheen, glove, detail, hilt, material, cubes, flat] = spec;
+        auto defines = native_render::player_defines(finish, glove, detail, hilt, camo, stamp, sheen, material);
+        if (cubes) {
+            if (!flat) defines += "#define CHASE_FLOOR 1\n";
+            else defines += finish ? "#define FINISH_LOD 1\n" : "#define CHASE_LOD 1\n";
+        }
         const bool gun = material == PlayerMaterial::gun || material == PlayerMaterial::world_gun;
         const auto vertex = defines + (gun ? shaders->gunVertex : shaders->vertex);
         const auto fragment = defines
@@ -721,8 +739,10 @@ class NativeViewmodel {
         return p;
     }
 
-    const PlayerProgram &program(const Look &look, PlayerMaterial material, bool detail = false) {
-        const auto spec = program_spec(look, material, detail);
+    const PlayerProgram &program(
+            const Look &look, PlayerMaterial material, bool detail = false, bool flat = false
+    ) {
+        const auto spec = program_spec(look, material, detail, flat);
         if (const auto found = programs.find(spec.key()); found != programs.end()) return found->second;
         const auto [vertex, fragment] = program_sources(spec);
         const auto id = link_program(gl, vertex.c_str(), fragment.c_str());
@@ -1415,9 +1435,22 @@ class NativeViewmodel {
         gl.BindTexture(GL_TEXTURE_CUBE_MAP, reflectionCube);
         gl.ActiveTexture(GL_TEXTURE0);
         gl.BindTexture(GL_TEXTURE_2D, options.poseTexture ? options.poseTexture : bones->current());
-        const auto &p = program(look, options.material, options.detail);
+        const auto &p = program(look, options.material, options.detail, flatBlocks);
         gl.UseProgram(p.id);
-        const auto webModel = native_render::web_model(model), webView = native_render::web_view(projection);
+        auto webModel = native_render::web_model(model), webView = native_render::web_view(projection);
+        // The site's viewmodel inherits the camera rotation. Keep native projection in eye space
+        // while supplying the same world axes to the material for highlights and sleeve lighting.
+        if (options.detail && worldLook.active && !previewing && designed(look)) {
+            BhTransform turn{};
+            turn.angles[0] = viewPitch;
+            turn.angles[1] = viewYaw;
+            auto rotation = native::model_matrix(turn);
+            webModel = native_render::web_model(native::multiply(rotation, model));
+            std::swap(rotation[1], rotation[4]);
+            std::swap(rotation[2], rotation[8]);
+            std::swap(rotation[6], rotation[9]);
+            webView = native_render::web_view(native::multiply(projection, rotation));
+        }
         const auto camera = native_render::to_web_space(eye);
         gl.UniformMatrix4fv(p.projection, 1, GL_FALSE, projection.data());
         gl.UniformMatrix4fv(p.model, 1, GL_FALSE, model.data());
@@ -1449,6 +1482,8 @@ public:
         designClock = {designs.at("still").get<double>(), designs.at("period").get<double>()};
         rgbCamo = designs.at("rgb").at("camo");
         rgbFinish = designs.at("rgb").at("finish");
+        cubesCamo = designs.at("relief").at("camo");
+        cubesFinish = designs.at("relief").at("finish");
         wireCamo = designs.at("wire").at("camo");
         wireFinish = designs.at("wire").at("finish");
         hopAssetRoot = assetRoot;
@@ -1556,7 +1591,18 @@ public:
         }
         // VAOs are context-local. Make the small line buffers once on each loading context, including
         // the room worker, so handing off a new actor cannot cause uploads on the play thread.
-        wireProgram.emplace(gl, metadata.at("shells").at("wire"));
+        const auto &shells = metadata.at("shells");
+        wireProgram.emplace(gl, shells.at("wire"));
+        if (mode == GraphicsMode::full) {
+            const auto &blocks = shells.at("blocks");
+            blockProgram.emplace(gl, blocks);
+            for (const auto &[name, raw] : metadata.at("meshes").items()) {
+                if (!raw.contains("blocks")) continue;
+                auto &sets = meshes.at(name).blocks;
+                for (const auto &[fit, set] : raw.at("blocks").items())
+                    sets.try_emplace(fit, gl, set, *modelData, blocks.at("limit").get<size_t>());
+            }
+        }
         for (auto &[name, m] : meshes)
             if (m.lines && (mode == GraphicsMode::full || name.starts_with("tp") || name.starts_with("body:")))
                 m.lines->prepare(*modelData);
@@ -1765,28 +1811,72 @@ public:
         firstPersonGlow = firstPerson;
     }
 
+    bool designed(const Look &appearance) const {
+        return appearance.wire.any() || appearance.camoKind == rgbCamo || appearance.finish == rgbFinish
+               || appearance.camoKind == cubesCamo || appearance.finish == cubesFinish;
+    }
+
+    // Some drivers specialize a linked program on the first indexed draw. Prime the real VAO and
+    // material off screen, without clearing the caller's framebuffer or advancing weapon animation.
+    void prime_weapon(const Entry &entry, bool gun) {
+        const auto *clip = entry.clip_or_idle("idle");
+        if (!clip) return;
+        native_vm::sample_clip(*modelData, entry, *clip, 0, false, layerPose);
+        upload_pose(entry.bones);
+        BindOptions options;
+        options.material = gun ? PlayerMaterial::gun : PlayerMaterial::solid;
+        options.detail = true;
+        const float eye[3] = {};
+        const auto projection = viewmodel_projection(16, 9, 1), model = native::identity();
+        const bool cubes = gun ? equipped.camoKind == cubesCamo : equipped.finish == cubesFinish;
+        for (int pass = 0; pass < (cubes ? 2 : 1); ++pass) {
+            flatBlocks = pass != 0;
+            bind(equipped, projection, model, eye, 0, options);
+            for (const auto &part : entry.meshes)
+                mesh(part, 1, equipped.wire);
+            if (pass) continue;
+            draw_lines(entry.meshes, equipped.wire, projection, model);
+            const native_vm::ViewmodelLayer layer{&entry, &layerPose, native_vm::identity34, gun, 1, true};
+            draw_blocks(entry.meshes.back(), projection, model, eye, gun, 0, &layer);
+        }
+    }
+
     // All guns can be selected without a map change, including pistols given by a key. Prepare the
     // immutable buffers and initial poses together with the loadout, before the first switch.
     void prepare_weapons() {
-        if (!equipped.wire.any() && equipped.camoKind != rgbCamo && equipped.finish != rgbFinish) return;
-        program(equipped, PlayerMaterial::solid, true);
-        program(equipped, PlayerMaterial::gun, true);
+        const bool blade = equipped.finish == cubesFinish, gun = equipped.camoKind == cubesCamo;
+        if (!designed(equipped)) return;
         const auto knife = "knife:" + equipped.knife + ":" + equipped.glove;
         const auto glove = ":" + equipped.glove;
+        const Entry *pistol = nullptr;
         for (const auto &[name, entry] : entries) {
             if (name != knife && !(name.starts_with("gun:") && name.ends_with(glove))) continue;
-            for (const auto &part : entry.meshes)
+            if (name.starts_with("gun:usp:")) pistol = &entry;
+            for (const auto &part : entry.meshes) {
                 upload_mesh(part);
+                if (blade && part.starts_with("fpknife:"))
+                    meshes.at(part).blocks.at(bladeBlocks).boxes.prepare(*modelData);
+                if (gun && part.starts_with("fpgun:"))
+                    meshes.at(part).blocks.at(equipped.glove).boxes.prepare(*modelData);
+            }
             for (const auto &clip : entry.clips)
                 if (clip.name.starts_with("draw") || clip.name.starts_with("idle") || clip.name.starts_with("holster"))
                     modelData->poses(clip.offset);
         }
+        const bool flat = flatBlocks;
+        GLint viewport[4];
+        gl.GetIntegerv(GL_VIEWPORT, viewport);
+        gl.Viewport(-16, -9, 16, 9);
+        prime_weapon(entries.at(knife), false);
+        if (pistol) prime_weapon(*pistol, true);
+        gl.Viewport(viewport[0], viewport[1], viewport[2], viewport[3]);
+        flatBlocks = flat;
     }
 
     // An outfit and a loadout: its packed text and its continuation (loadout.ts packLoadoutExt: the charm and its
     // options, and what else the bunny wears; empty for none).
     void cosmetics(const std::string &outfit, const std::string &packed, const std::string &continuation) {
-        const bool changed = packed != previewLoadout;
+        const bool changed = packed != previewLoadout || outfit != equipped.outfit;
         equipped = look(outfit, packed, continuation);
         if (changed && bones && !previewing) prepare_weapons();
         previewLoadout = packed;
@@ -2016,6 +2106,25 @@ public:
         draw_actor(actor, projection, eye, seconds);
     }
 
+    void draw_blocks(
+            const std::string &part, const Matrix &projection, const Matrix &model, const float eye[3],
+            bool gun, double seconds, const native_vm::ViewmodelLayer *layer = nullptr
+    ) {
+        if (flatBlocks || (gun ? equipped.camoKind != cubesCamo : equipped.finish != cubesFinish)) return;
+        const auto &fit = !gun ? bladeBlocks : layer ? equipped.glove : sideBlocks;
+        auto &set = meshes.at(part).blocks.at(fit);
+        // Standalone loadout studios can visit any item. Live sets were prepared with the loadout.
+        if (!layer || previewing) set.boxes.prepare(*modelData);
+        std::array<float, 3> ambient{};
+        if (layer && worldLook.active)
+            ambient = modelLight.light(groundCore, eye_light_key, worldLook.eye.data(), seconds, worldLook.exposure);
+        blockProgram->draw(
+                set, projection, model, eye, layer && leftHand ? -1.f : 1.f, ambient, layerPose, gun,
+                gun && layer && !layer->resting, !gun && equipped.knife == "bunnyfly", designClock.value(seconds),
+                !holdWave
+        );
+    }
+
     void draw_knife_sample(int width, int height, bool hilt, double seconds) {
         const auto &stage = metadata.at("knifeStages").at(equipped.knife);
         const auto center = stage.at(hilt ? "hiltCenter" : "center").get<std::array<float, 3>>();
@@ -2048,6 +2157,7 @@ public:
         const std::string part = "fpknife:" + equipped.knife;
         mesh(part, 1, equipped.wire);
         draw_lines({&part, 1}, equipped.wire, projection, model);
+        draw_blocks(part, projection, model, eye, false, seconds);
     }
 
     void draw_gun_side(int width, int height, uint32_t weapon, double seconds) {
@@ -2083,6 +2193,7 @@ public:
         const std::string part = "fpgun:" + weapons[weapon];
         mesh(part, 1, equipped.wire);
         draw_lines({&part, 1}, equipped.wire, projection, model);
+        draw_blocks(part, projection, model, eye, true, seconds);
     }
 
     void draw_onboarding_preview(int width, int height, const nlohmann::json &stage, double seconds, unsigned signal) {
@@ -2299,6 +2410,8 @@ public:
 
     void design_time(double seconds, bool potato, bool reduced) {
         designClock.set(seconds, potato, reduced);
+        flatBlocks = potato;
+        holdWave = potato || reduced;
     }
 
     void world_look(const WorldLook &look) {
@@ -2639,6 +2752,7 @@ private:
         if (showGlow && firstPersonGlow && localGlow && localGlow->enabled)
             draw_glow(layer.entry->meshes, handsProgram, localGlow->aura, .2f, equipped.wire);
         draw_lines(layer.entry->meshes, equipped.wire, projection, model, options.mirror);
+        draw_blocks(layer.entry->meshes.back(), projection, model, eye, layer.gun, seconds, &layer);
         if (first_person_robe_worn()) draw_first_person_robe(projection, model, seconds, options);
         if (!layer.gun) draw_live_hilt(projection, model, seconds);
         if (!layer.gun) draw_first_person_charm(layer, projection, native::model_matrix(turn), seconds, options);

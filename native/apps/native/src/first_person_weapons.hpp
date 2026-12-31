@@ -192,6 +192,7 @@ struct ViewmodelLayer {
     bool gun = false;
     // The gun's FOV narrowed by its shot's kick (1: none).
     double fov_scale = 1;
+    bool resting = false;
 };
 
 // The last frame's clock as the viewmodel ran it: its step, its own clock and the landing it took (< 0, or 0).
@@ -831,7 +832,7 @@ private:
         gun_motion_matrix_ = in.feel ? gun_motion_.update(dt, motion.cls, &movement, pivot) : identity34;
         auto &layer = output_.layers[output_.count++];
         const Matrix34 view = concat(concat(clamp_gun_feel(feel), gun_motion_matrix_), recoil_matrix_);
-        layer = {current_.entry, &current_.pose, view, true, 1};
+        layer = {current_.entry, &current_.pose, view, true, 1, current_.action == Action::idle && fade_.seconds <= 0};
         if (in.feel) layer.fov_scale = 1 - fov_kick(motion.cls, in.motion) * std::min(1., in.bob);
     }
 
