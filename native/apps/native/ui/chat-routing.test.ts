@@ -60,6 +60,11 @@ afterAll(() => {
   state.settings = settingsBefore;
   if (ownWindow) Reflect.deleteProperty(globalThis, "window");
 });
+/**
+ * Practice commands that answer on this screen only, as on the website. (The TAS ones are there once another file has
+ * started the chat service, so whether this file sees them depends on the order the files run in.)
+ */
+const OWN_SCREEN = ["keepreplay", "submitseg", "noslide", "strafer", "taspanel"];
 test("all built-in commands and aliases resolve without accidental ordinary chat broadcast", () => {
   for (const command of chatCommands())
     for (const name of [command.name, ...(command.aliases ?? [])]) {
@@ -67,11 +72,7 @@ test("all built-in commands and aliases resolve without accidental ordinary chat
       f.line(`!${name}`);
       // Server-only entries broadcast; help is explicitly a local server log.
       if (command.server && !command.run) expect(f.sent).toEqual([{ t: "chat", text: `!${name}` }]);
-      // !keepreplay, !submitseg and !noslide answer on this screen only, as on the website.
-      else if (
-        command.name === "help" ||
-        (command.group === "practice" && !["keepreplay", "submitseg", "noslide"].includes(command.name))
-      )
+      else if (command.name === "help" || (command.group === "practice" && !OWN_SCREEN.includes(command.name)))
         expect(f.sent).toEqual([{ t: "chat", text: `!${name}`, local: true }]);
       else expect(f.sent).toEqual([]);
     }
