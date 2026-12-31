@@ -56,7 +56,7 @@ fn tas_rewinds_world_timer_recording_and_keeps_abandoned_checkpoints() {
         }
         assert_ne!(saved, 0);
         let mut view = BhTasView::default();
-        for n in [204, 201, 200, 152, 150, 101, 57] {
+        for n in [204, 204, 201, 200, 152, 150, 101, 57] {
             assert_eq!(bh_tas_rewind(ctx, n, &mut view), 1);
             assert_eq!((view.prev.tick, view.curr.tick), (n - 1, n));
             let m = (*ctx).map().unwrap();
@@ -86,6 +86,20 @@ fn tas_rewinds_world_timer_recording_and_keeps_abandoned_checkpoints() {
         assert_eq!((*ctx).map().unwrap().record_hash, frames[204].2);
         assert_eq!(bh_tas_rewind(ctx, 0, &mut view), 1);
         assert_eq!((*ctx).map().unwrap().record_hash, run::HASH_SEED);
+        // Restarting can change the spawn. An older saved path then has no shared snapshot.
+        assert_eq!(bh_reset(ctx), 1);
+        assert_eq!(
+            bh_record_begin(ctx, ptr::null(), c"tas".as_ptr(), c"test".as_ptr(), 10),
+            1
+        );
+        step(ctx, 0, 0);
+        assert_eq!(
+            bh_segment_restore(ctx, saved, &mut BhCmd::default(), &mut BhSnapshot::default()),
+            1
+        );
+        let (mut from, mut to) = (0, 0);
+        assert_eq!(bh_tas_range(ctx, &mut from, &mut to), 1);
+        assert_eq!((from, to), (151, 151));
         bh_destroy(ctx);
     }
 }

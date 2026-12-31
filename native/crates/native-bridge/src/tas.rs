@@ -279,6 +279,7 @@ struct Frame {
 pub(crate) struct Run {
     strafer: Strafer,
     history: Vec<Frame>,
+    last_seek: Option<BhTasView>,
     bytes: usize,
     every: u32,
 }
@@ -288,6 +289,7 @@ impl Run {
         Self {
             strafer: Strafer::new(map.game.settings.physics_version),
             history: Vec::new(),
+            last_seek: None,
             bytes: 0,
             every: EVERY,
         }
@@ -301,6 +303,9 @@ impl Run {
 
     fn save(&mut self, map: &Map, fill: bool) {
         let game = map.game.save_state();
+        if fill && self.bytes + game.approx_bytes() > BUDGET {
+            return;
+        }
         self.bytes += game.approx_bytes();
         self.history.push(Frame {
             tick: map.game.tick,
@@ -329,6 +334,10 @@ impl Run {
     }
 
     fn seek(&mut self, map: &mut Map, data: &mut recording::ReplayData, tick: u32) -> Result<BhTasView, String> {
+        // At high frame rates several draws can interpolate between the same two ticks.
+        if let Some(view) = self.last_seek.filter(|v| v.curr.tick == tick) {
+            return Ok(view);
+        }
         // At a snapshot boundary replay from the preceding one to recover both interpolation endpoints.
         self.cut(tick.saturating_sub(1).max(self.history[0].tick));
         let frame = self.history.last().unwrap();
@@ -341,7 +350,8 @@ impl Run {
         map.record_hash = frame.hash;
         let start = frame.tick;
         let gap = tick - start;
-        let every = EVERY.max(gap.div_ceil(FILL));
+        // Reuse intermediate states on the way back. They count against the same memory budget.
+        let every = 10.max(gap.div_ceil(FILL));
         let mut prev = BhState::from(&map.game);
         for i in start..tick {
             let cmd = data.commands[i as usize];
@@ -349,7 +359,7 @@ impl Run {
             self.strafer.observe(prev, cmd, map.game.state.edge_landing.is_some());
             map.advance_canonical(cmd, None, true, f64::NAN)?;
             map.record_hash = run::fold_command(map.record_hash, cmd);
-            if gap > EVERY + 1 && i + 1 < tick && (i + 1 - start) % every == 0 {
+            if gap > every + 1 && i + 1 < tick && (i + 1 - start) % every == 0 {
                 self.save(map, true);
             }
         }
@@ -369,12 +379,14 @@ impl Run {
         map.segments.rewind(n);
         map.recorded_commands = u64::from(tick);
         let curr_view = data.commands.last().copied().unwrap_or_default();
-        Ok(BhTasView {
+        let view = BhTasView {
             prev,
             curr: BhState::from(&map.game),
             prev_view: if n >= 2 { data.commands[n - 2] } else { curr_view },
             curr_view,
-        })
+        };
+        self.last_seek = Some(view);
+        Ok(view)
     }
 }
 
@@ -408,6 +420,7 @@ impl Map {
             .and_then(|tick| {
                 self.tas.take().map(|mut run| {
                     run.cut(tick);
+                    run.last_seek = None;
                     run.strafer = Strafer::new(self.game.settings.physics_version);
                     run
                 })
@@ -425,6 +438,7 @@ impl Map {
         }
         finite(&[cmd.forward, cmd.side, cmd.yaw, cmd.pitch])?;
         let mut run = self.tas.take().unwrap_or_else(|| Box::new(Run::new(self)));
+        run.last_seek = None;
         let (cmd, look) = run.strafer.command(opt, cmd, look, &mut self.game);
         let state = self.advance(cmd, look)?;
         if run
@@ -493,10 +507,10 @@ pub unsafe extern "C" fn bh_tas_rewind(ctx: *mut BhContext, tick: u32, out: *mut
             let mut run = map.tas.take().unwrap();
             // With the recorder detached the ordinary simulation path cannot append duplicate ticks.
             let mut recorder = map.recorder.take().unwrap();
-            let view = run.seek(map, &mut recorder.data, tick.clamp(first, last))?;
+            let view = run.seek(map, &mut recorder.data, tick.clamp(first, last));
             map.tas = Some(run);
             map.recorder = Some(recorder);
-            output(out, view)
+            output(out, view?)
         })
     }
 }

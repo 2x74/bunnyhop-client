@@ -28,6 +28,9 @@ pub struct History {
     inspect: HashMap<isize, Vec<u8>>,
     ranges: Vec<std::ops::Range<usize>>,
     generation: u64,
+    // A restart can keep checkpoints from a different spawn. Their paths do not even share tick zero.
+    next_start: u64,
+    start: u64,
     full: bool,
     /// Log ticks already counted in a checkpoint's bytes.
     charged: usize,
@@ -37,6 +40,7 @@ pub struct History {
 }
 pub struct Mark {
     generation: u64,
+    start: u64,
     ranges: Vec<std::ops::Range<usize>>,
     data: ReplayData,
     interval: u32,
@@ -82,6 +86,8 @@ impl History {
     /// with no checkpoint holding a path the log starts over, events before an attempt's first tick included (web
     /// session.ts onReset: SegmentLog.clear).
     pub fn begin<'a>(&mut self, live: impl Iterator<Item = &'a Mark>) {
+        self.next_start += 1;
+        self.start = self.next_start;
         let mut live = live.peekable();
         if self.full || live.peek().is_none() {
             self.ticks = Vec::new();
@@ -139,6 +145,7 @@ impl History {
     }
     /// A load: the current path becomes `mark`'s.
     pub fn follow(&mut self, mark: &Mark) {
+        self.start = mark.start;
         self.ranges = mark.ranges.clone();
     }
     /// A Segmented attempt's tick, logged as it's recorded.
@@ -236,6 +243,7 @@ impl History {
         }
         Ok(Mark {
             generation: self.generation,
+            start: self.start,
             ranges: self.ranges.clone(),
             data: data.metadata(),
             interval,
@@ -351,7 +359,8 @@ impl Map {
     pub fn follow_checkpoint(&mut self, handle: u32) -> Option<u32> {
         let checkpoint = self.checkpoints.get(handle.wrapping_sub(1) as usize).and_then(Option::as_ref);
         if let Some(mark) = checkpoint.and_then(|checkpoint| checkpoint.segment.as_ref()) {
-            let shared = (self.filter.id == "tas").then(|| self.segments.shared(mark));
+            let shared = (self.filter.id == "tas" && self.segments.start == mark.start)
+                .then(|| self.segments.shared(mark));
             self.segments.follow(mark);
             return shared;
         }
