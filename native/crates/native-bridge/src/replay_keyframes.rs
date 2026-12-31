@@ -15,6 +15,7 @@ pub(crate) struct Keyframe {
     filter: styles::Filter,
     timer: Option<run::Timer>,
     command: BhCmd,
+    items: Option<collectibles::Held>,
     bytes: usize,
 }
 
@@ -25,6 +26,7 @@ impl Keyframe {
         m.filter = self.filter.clone();
         m.timer = self.timer.clone();
         m.last_command = self.command;
+        m.restore_items(self.items.as_ref());
         m.transforms_dirty = true;
     }
 }
@@ -87,6 +89,7 @@ impl Keyframes {
                 filter: m.filter.clone(),
                 timer: m.timer.clone(),
                 command: m.last_command,
+                items: m.held_items(),
                 bytes,
             },
         );

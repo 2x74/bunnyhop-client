@@ -592,6 +592,7 @@ impl Map {
         self.invalidate_jump_observation();
         self.game.set_settings(d.settings.checked()?);
         self.game.reset();
+        self.clear_items();
         self.filter = styles::Filter::new(&d.style, d.settings.physics);
         self.timer = Some(run::Timer::new(
             d.zones.clone(),
@@ -1028,6 +1029,7 @@ impl Map {
         let filter = self.filter.clone();
         let cmd = self.last_command;
         let jump_observation = self.jump_observation;
+        let items = self.items.take();
         let result = (|| {
             check_cancel(cancel, data)?;
             self.prepare_replay(d, true)?;
@@ -1065,6 +1067,7 @@ impl Map {
         self.filter = filter;
         self.last_command = cmd;
         self.jump_observation = jump_observation;
+        self.items = items;
         self.transforms_dirty = true;
         result
     }

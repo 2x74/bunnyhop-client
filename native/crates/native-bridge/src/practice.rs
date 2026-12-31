@@ -81,6 +81,7 @@ pub struct Checkpoint {
     command: BhCmd,
     yaw: f32,
     pitch: f32,
+    items: Option<collectibles::Held>,
 }
 impl Checkpoint {
     pub(crate) fn filter_id(&self) -> &str {
@@ -244,6 +245,10 @@ pub unsafe extern "C" fn bh_practice_noclip_tick(
             invalidate_recording(m, "practice_noclip")?;
             m.playback = None;
             m.game.practice_noclip_tick(position, velocity);
+            // Outputs still on their way arrive while you fly.
+            if let Some(items) = &mut m.items {
+                items.stepped(&m.game);
+            }
             if let Some(t) = &mut m.timer {
                 // A noclip start above the cap is clamped in the flight state, so the next tick carries the capped speed.
                 if let Some(v) = t.noclip_tick(m.game.tick, position, velocity) {
@@ -329,6 +334,7 @@ pub unsafe extern "C" fn bh_practice_save_v2(ctx: *mut BhContext, yaw: f32, pitc
                 command: m.last_command,
                 yaw,
                 pitch,
+                items: m.held_items(),
             };
             let at = m
                 .checkpoints
@@ -430,6 +436,7 @@ unsafe fn restore(
             m.timer = s.timer.clone();
             m.last_command = s.command;
             m.transforms_dirty = true;
+            let items = s.items.clone();
             let settings = s.settings;
             let style = s.filter.id.clone();
             output(
@@ -441,6 +448,7 @@ unsafe fn restore(
                 },
             )?;
             output(out, BhSnapshot::from(&m.game))?;
+            m.restore_items(items.as_ref());
             if let Some(mut recorder) = recording {
                 recorder.data.segments.push(segments::Load {
                     tick: m.game.tick, position: BhState::from(&m.game).position, velocity: BhState::from(&m.game).velocity,

@@ -90,6 +90,16 @@ typedef struct BhAirSpeedGain {
 
 int bh_air_speed_gain(BhContext *ctx, BhAirSpeedGain *out);
 
+/* What the map has to collect before its door opens, at the last simulated tick, live or replay (display only).
+ * kind: 1=light, 2=coin, 3=key, 4=bottle, 5=ingredient, 0 on a map without any. of is 0 while there is nothing to show
+ * (not in the room yet, or past its door). picks goes up with every item picked up, never with a loaded checkpoint;
+ * picked_tick is the tick of the last one. */
+typedef struct BhItems {
+    uint32_t kind, have, of, picks, picked_tick;
+} BhItems;
+
+int bh_items(BhContext *ctx, BhItems *out);
+
 /* kind: 0=start, 1=end, 2=stage, 3=checkpoint. Coordinates are canonical f32. */
 typedef struct BhZone {
     uint32_t kind, track, index;

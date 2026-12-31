@@ -53,6 +53,9 @@ mod recording;
 pub use recording::{bh_record_cosmetic, bh_record_inspect, bh_record_loadout, bh_record_loadout_ext};
 mod practice;
 mod flight;
+mod collectibles;
+#[cfg(test)]
+mod collectibles_tests;
 pub use flight::{BhFlightState, bh_flight_set, bh_flight_state};
 mod segments;
 pub use segments::{
@@ -361,6 +364,8 @@ struct Map {
     flight_on: bool,
     motion: map_motion::Motion,
     prop_models: map_props::PropModels,
+    /// What this map has to collect, counted as it is played (collectibles.rs); None on nearly every map.
+    items: Option<collectibles::Collecting>,
 }
 impl Map {
     fn load_cancellable(
@@ -709,6 +714,7 @@ impl Map {
                 .map_err(|e| e.to_string())?;
         let models_json = CString::new(serde_json::to_string(&models).map_err(|e| e.to_string())?)
             .map_err(|e| e.to_string())?;
+        let items = collectibles::Collecting::on(&map_name, &game);
         Ok(Self {
             game,
             mesh,
@@ -754,7 +760,22 @@ impl Map {
             flight_on: false,
             motion: map_motion::Motion::default(),
             prop_models: map_props::PropModels::default(),
+            items,
         })
+    }
+    /// A fresh player holds nothing.
+    fn clear_items(&mut self) {
+        if let Some(items) = &mut self.items {
+            items.clear();
+        }
+    }
+    fn held_items(&self) -> Option<collectibles::Held> {
+        self.items.as_ref().map(collectibles::Collecting::held)
+    }
+    fn restore_items(&mut self, held: Option<&collectibles::Held>) {
+        if let (Some(items), Some(held)) = (&mut self.items, held) {
+            items.restore(held);
+        }
     }
     fn transform(&mut self, model: u32) -> Result<BhTransform, String> {
         if model as usize >= self.model_count {
@@ -1081,6 +1102,7 @@ pub unsafe extern "C" fn bh_reset(ctx: *mut BhContext) -> c_int {
             m.end_flight();
             m.transforms_dirty = true;
             m.game.reset();
+            m.clear_items();
             m.filter.reset(m.game.settings.physics_version);
             if let Some(t) = &mut m.timer {
                 t.reset(m.game.settings.tick_interval);
@@ -1105,6 +1127,7 @@ pub unsafe extern "C" fn bh_set_position(
             m.finish_record(false, "position_changed")?;
             m.end_flight();
             m.game.set_position([x, y, z], yaw);
+            m.clear_items();
             Ok(())
         })
     }
@@ -1873,6 +1896,7 @@ pub unsafe extern "C" fn bh_style_set(ctx: *mut BhContext, style: *const c_char)
                 m.filter = styles::Filter::new(id, settings.physics);
                 m.game.set_settings(settings.checked()?);
                 m.game.reset();
+                m.clear_items();
                 m.transforms_dirty = true;
                 if let Some(t) = &mut m.timer {
                     t.options.block_prehops = u32::from(run::blocks_prehops(id, &m.map_name, t.options.rules));
@@ -1980,6 +2004,9 @@ impl Map {
         }) {
             let _ = self.finish_record(false, "simulation_error");
             return Err(e);
+        }
+        if let Some(items) = &mut self.items {
+            items.stepped(&self.game);
         }
         if let Some(t) = &mut self.timer {
             let after = BhState::from(&self.game);
