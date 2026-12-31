@@ -46,9 +46,9 @@ inline std::optional<std::string_view> segmented_problem(const SegmentedReasons 
 }
 
 // Whether a practice attempt in `style` records, so its teleports can follow checkpoint paths: practice mode alone
-// (no tool yet) in Normal. A tool, third person or a practice spawn already rules the attempt out.
+// (no tool yet) in Normal. TAS also needs its own path for rewind, and never submits to Segmented.
 inline bool practice_records(const Practice &practice, const std::string &style) {
-    return practice.mode && practice.tool.empty() && style == "autohop";
+    return practice.mode && practice.tool.empty() && (style == "autohop" || style == "tas");
 }
 
 // A practice teleport follows the checkpoint's path when it keeps the speed the checkpoint had: Keep speed on, or no

@@ -44,6 +44,7 @@
 #include "practice_controller.hpp"
 #include "stage_zones.hpp"
 #include "practice_segmented.hpp"
+#include "tas_play.hpp"
 #include "kept_checkpoints.hpp"
 #include "practice_mode.hpp"
 #include "knife_pool.hpp"
@@ -453,6 +454,7 @@ int run(const native::Options &opt) {
     native::FrameLog frame_log(native::log::write, !opt.budget_script.empty());
     native::TurnSettings configured_turns;
     native::RunRecorder recorder;
+    native::TasPlay tas;
     native::MenuHandover menu_handover;
     native::PracticeSegmented practice_segmented;
     native::RunLength run_length(bh_record_ranked_commands());
@@ -503,6 +505,7 @@ int run(const native::Options &opt) {
     };
     auto apply_preferences = [&]() {
         prefs = native::Preferences::from_settings(preferences);
+        tas.settings(preferences);
         eye_camera.configure(
                 preferences.at("viewmodelLandSettle").get<bool>(), preferences.at("viewmodelSpeedFov").get<bool>()
         );
@@ -530,6 +533,7 @@ int run(const native::Options &opt) {
         camera_controls.separate_vertical = input.separate_vertical;
         camera_controls.invert_y = input.invert_y;
         hud.preferences(preferences);
+        hud.tas.bindings(input_timeline.binds());
         chat.line_seconds = preferences.at("hudChatSecs").get<double>();
         look_menu.refresh(preferences);
         audio.preferences(preferences);
@@ -785,6 +789,7 @@ int run(const native::Options &opt) {
     // The signed-in account's display name for replay headers (menu "playerName"), "player" until it says.
     std::string replay_player = "player";
     auto begin_record = [&]() {
+        tas.clock.restart();
         if (turn_admission.local_only) score_notice.clear();
         turn_admission.reset();
         recorder.input.stop();
@@ -944,7 +949,7 @@ int run(const native::Options &opt) {
         }
         BhRunState timing{};
         bh_run_state(core.get(), &timing);
-        practice.segment_status(bh_segment_loads(core.get()));
+        practice.segment_status(bh_segment_loads(core.get()), active_style == "tas");
         const bool flight_allowed = native::InfiniteFlight::allowed(core.get());
         if (bound && action != "toggle" && !practice.key_allowed(action, timing.status == 1, flight_allowed)) {
             if (practice.hinted_run != timing.start_tick) {
@@ -1096,6 +1101,10 @@ int run(const native::Options &opt) {
                         prefs.practice_keep_velocity
                 );
                 const auto restored = practice.restore(core.get(), may_follow);
+                if (cp.style == "tas")
+                    tas.clock.loaded();
+                else
+                    tas.clock.restart();
                 if (restored.followed) {
                     if (const auto notice = practice.activate(core.get(), "teleport")) toast(*notice, 5000);
                 }
@@ -1105,7 +1114,8 @@ int run(const native::Options &opt) {
                     frame_log.start_run();
                     recorder.diagnostics.start(SDL_GetTicksNS(), input_timeline.queue(), input_timeline.timed());
                     run_event(heartbeat.invalidate());
-                    if (practice.segmented) practice.segment_status(bh_segment_loads(core.get()));
+                    if (practice.segmented)
+                        practice.segment_status(bh_segment_loads(core.get()), active_style == "tas");
                 } else {
                     practice_use("teleport");
                 }
@@ -1651,6 +1661,34 @@ int run(const native::Options &opt) {
                         );
                     return;
                 }
+                if (action.starts_with("tas")) {
+                    if (!core
+                        || !native::tas_playing(
+                                active_style,
+                                viewer.active,
+                                room.spectator_target.has_value(),
+                                free_cameras.freecam.active()
+                        ))
+                        return;
+                    if (action == "tasStrafer") {
+                        preferences["tasStrafer"] = tas.next_mode();
+                        tas.settings(preferences);
+                        menu_state.settings_changed();
+                        json_writer.write(cache / "settings.json", preferences);
+                    } else if (action == "tasWatch") {
+                        if (recorder.ended && recorder.saved && !recorder.path.empty())
+                            request_replay(native::data_location::from_utf8(recorder.path), "play");
+                    } else {
+                        const bool finished = recorder.ended && recorder.saved && !recorder.path.empty();
+                        if ((action == "tasBack" || (action == "tasRewind" && !finished))
+                            && (practice.noclip || !tas.range(core.get())))
+                            toast(action == "tasBack" ? "Can't go back here. Load a checkpoint or restart first."
+                                                      : "Can't rewind here. Load a checkpoint or restart first.",
+                                  2500);
+                        tas.clock.key(action, finished);
+                    }
+                    return;
+                }
                 if (action == "jumpToggle") {
                     if (free_cameras.freecam.active()) {
                         toast("Hold jump is off in freecam.");
@@ -1856,7 +1894,7 @@ int run(const native::Options &opt) {
                 if (const auto *guarded = instant ? nullptr : native::guarded_key(action)) {
                     BhRunState timing{};
                     if (core) bh_run_state(core.get(), &timing);
-                    if (core) practice.segment_status(bh_segment_loads(core.get()));
+                    if (core) practice.segment_status(bh_segment_loads(core.get()), active_style == "tas");
                     native::KeyGuardContext context;
                     context.run = {timing.status == 1 ? timing.seconds : 0, practice.active};
                     context.prefs = {prefs.hold_restart, prefs.hold_restart_after_minutes};
@@ -2093,8 +2131,18 @@ int run(const native::Options &opt) {
                         else if (held)
                             input.held |= bit;
                         if (matching && down && !repeat && !wheel) pressed_bits |= bit;
-                    } else if (matching && down && !repeat)
+                    } else if (matching && down && !repeat) {
+                        if (native::tas_default_pause(binding.action, code)
+                            && native::tas_playing(
+                                    active_style,
+                                    viewer.active,
+                                    room.spectator_target.has_value(),
+                                    free_cameras.freecam.active()
+                            )
+                            && input_timeline.binds().is_bound("tasPause", code))
+                            continue;
                         act(binding.action, wheel);
+                    }
                 }
                 if (wheel_bits) input_timeline.pulse(input, wheel_bits, stamp, SDL_GetTicksNS());
                 // Key sounds play from the press itself, not the next tick, and only while you're the one moving.
@@ -2413,7 +2461,10 @@ int run(const native::Options &opt) {
                                         // The run clock first: typed commands that end or taint a long run ask first.
                                         BhRunState timing{};
                                         if (core) bh_run_state(core.get(), &timing);
-                                        if (core) practice.segment_status(bh_segment_loads(core.get()));
+                                        if (core)
+                                            practice.segment_status(
+                                                    bh_segment_loads(core.get()), active_style == "tas"
+                                            );
                                         menu->evaluate_js(
                                                 native::run_clock_script(
                                                         timing, practice, native::InfiniteFlight::allowed(core.get())
@@ -2935,8 +2986,12 @@ int run(const native::Options &opt) {
                                     native::style_speed(active_style)
                             };
                             const auto value = message.find("value");
-                            const auto reply = value != message.end() && value->is_number()
-                                                       ? practice.timescale.set(value->get<double>(), context)
+                            const auto scale = value != message.end() && value->is_number()
+                                                       ? std::optional(value->get<double>())
+                                                       : std::nullopt;
+                            const auto reply = active_style == "tas" && !viewer.active && !room.spectator_target
+                                                       ? tas.clock.timescale(scale)
+                                               : scale ? practice.timescale.set(*scale, context)
                                                        : practice.timescale.status(context);
                             chat.push(reply, "", "local", epoch_ms() / 1000.);
                             menu_state.reset();
@@ -3934,19 +3989,68 @@ int run(const native::Options &opt) {
                 active_style == "segmented",
                 native::style_speed(active_style)
         };
-        const double timescale = practice.timescale.frame(timescale_context);
-        input_scheduler.frame(
-                mouse_pump_start, simulation_active, tick_ns, viewer.active ? viewer.speed : timescale, opt.frames != 0
-        );
+        double timescale = practice.timescale.frame(timescale_context);
+        const bool tooling =
+                native::tas_playing(active_style, viewer.active, spectator.has_value(), free_cameras.freecam.active());
+        const bool tas_active = tooling && simulation_active && !opt.frames;
+        if (tas_active) {
+            tas.advance(
+                    core.get(),
+                    input_scheduler,
+                    mouse_pump_start,
+                    tick_ns,
+                    input_timeline.binds(),
+                    held_codes,
+                    practice.noclip
+            );
+            timescale = tas.frame.rate;
+            if (tas.frame.watch) {
+                act("tasWatch");
+                continue;
+            }
+            if (tas.seek(core.get(), input, prev, curr)) {
+                stair_camera.reset();
+                if (recorder.ended) {
+                    BhRunState restored{};
+                    if (bh_run_state(core.get(), &restored) && restored.status != 2) {
+                        recorder.next_attempt();
+                        run_event(heartbeat.invalidate());
+                        heartbeat.restart();
+                        hud.result.reset();
+                    }
+                }
+            }
+            if (tas.frame.released) {
+                input_timeline.restart(input, held_codes);
+                reset_feedback(false, false, true);
+                audio.reset();
+                if (renderer) renderer->reset_presentation();
+            }
+        } else {
+            if (active_style == "tas") tas.clock.idle();
+            input_scheduler.frame(
+                    mouse_pump_start,
+                    simulation_active,
+                    tick_ns,
+                    viewer.active ? viewer.speed : timescale,
+                    opt.frames != 0
+            );
+        }
         frame_diagnostics.mark(native::FrameDiagnostics::kOther, SDL_GetTicksNS());
         uint64_t &sim_ns = input_scheduler.sim_ns;
-        input_timeline.begin_frame(input, simulation_active, now_ns);
+        const bool held_frame = tas_active && tas.frame.rate <= 0;
+        input_timeline.begin_frame(input, simulation_active && (!held_frame || tas.frame.single), now_ns);
         while (input_scheduler.due(tick_ns)) {
             const double counts_before = input.yaw_counts;
             input_scheduler.place_tick(tick_ns);
-            if (!viewer.active && timescale != timescale_context.speed) practice.slowed = true;
+            if (!viewer.active && !tas_active && timescale != timescale_context.speed) practice.slowed = true;
             if (!viewer.active && third_person) practice.camera_used = true;
-            input_timeline.take_tick(input, sim_ns, input_scheduler.real_tick_ns(tick_ns), opt.frames != 0);
+            input_timeline.take_tick(
+                    input,
+                    sim_ns,
+                    input_scheduler.real_tick_ns(tick_ns),
+                    opt.frames != 0 || (tas_active && tas.frame.single)
+            );
             const double mouse_counts = input.yaw_counts - counts_before;
             // A track-style switch restarts facing where this tick's mouse motion turned the view, and drops the
             // tick's command (website session.ts command).
@@ -4049,9 +4153,10 @@ int run(const native::Options &opt) {
                 } else {
                     const auto look = input.look_sample();
                     live_yaw = cmd.yaw;
-                    require(bh_step_look_v2(core.get(), &cmd, look ? &*look : nullptr, &curr),
-                            core.get(),
-                            "Stepping simulation");
+                    const auto *sample = look ? &*look : nullptr;
+                    const int stepped = tooling ? bh_tas_step(core.get(), &cmd, sample, &tas.options, &curr)
+                                                : bh_step_look_v2(core.get(), &cmd, sample, &curr);
+                    require(stepped, core.get(), "Stepping simulation");
                     require(bh_last_command(core.get(), &cmd), core.get(), "Reading filtered command");
                     input.events(curr);
                     if (const auto notice = practice.infinite_flight.observe(core.get(), curr))
@@ -4122,7 +4227,7 @@ int run(const native::Options &opt) {
                 toast("Run stopped: respawn. Return to start.", 3500);
             BhWeaponReport weapon{};
             bh_weapon_report(core.get(), &weapon);
-            if (!viewer.active) {
+            if (!viewer.active && (!tas_active || timescale == 1)) {
                 room_bridge.publish_tick(
                         menu.get(),
                         menu_ready,
@@ -4322,6 +4427,22 @@ int run(const native::Options &opt) {
                 break;
             }
         }
+        if (tas_active && tas.frame.samples && !room.id.empty()) {
+            const auto camera = input_timeline.preview(input);
+            const BhCmd view{0, 0, float(camera.yaw()), float(camera.pitch), 0};
+            room_bridge.tas_samples(
+                    menu.get(),
+                    menu_ready,
+                    map_id,
+                    core.get(),
+                    curr,
+                    view,
+                    tas.frame.samples,
+                    tas.frame.rate,
+                    tas.frame.ahead,
+                    step_dt
+            );
+        }
         room_bridge.send_poses(menu.get(), menu_ready, map_id);
         if (voice_load)
             voice_load->frame(epoch_ms(), audio.output_volume());
@@ -4340,7 +4461,7 @@ int run(const native::Options &opt) {
         if (core) {
             if (viewer.active || !zones.empty())
                 require(bh_run_state(core.get(), &run_state), core.get(), "Reading native timer");
-            practice.segment_status(bh_segment_loads(core.get()));
+            practice.segment_status(bh_segment_loads(core.get()), active_style == "tas");
             if (!viewer.active && !practice.active) {
                 const auto length = run_length.observe(run_state);
                 if (length.passed_ranked) toast(native::past_ranked_length_notice, native::run_length_notice_ms);
@@ -4376,8 +4497,8 @@ int run(const native::Options &opt) {
                     }
                 }
             }
-            if (!practice.active && !viewer.active && active_style != "segmented" && run_state.status == 1
-                && run_state.recording && !run_length.too_long(run_state)) {
+            if (!practice.active && !viewer.active && active_style != "segmented" && active_style != "tas"
+                && run_state.status == 1 && run_state.recording && !run_length.too_long(run_state)) {
                 const bool started_run = heartbeat.start != run_state.start_tick;
                 if (started_run) {
                     run_event(heartbeat.invalidate(native::RunHeartbeat::Reset::generation));
@@ -4535,7 +4656,8 @@ int run(const native::Options &opt) {
                 }
             }
             if (just_finished) recorder.carry_on(core.get());
-            if (hud.auto_restart_due(
+            if (active_style != "tas"
+                && hud.auto_restart_due(
                         auto_restart,
                         heartbeat.generation,
                         run_state,
@@ -4586,7 +4708,9 @@ int run(const native::Options &opt) {
                 );
         low_latency.render_start(width, height);
         if (renderer && !video.preparing()) {
-            const float blend = (opt.frames || !simulation_active) ? 1.0f : float(input_scheduler.seconds() / step_dt);
+            const float blend = held_frame                           ? float(tas.frame.blend)
+                                : (opt.frames || !simulation_active) ? 1.0f
+                                                                     : float(input_scheduler.seconds() / step_dt);
             float eye[3];
             for (int i = 0; i < 3; ++i)
                 eye[i] = prev.position[i] + (curr.position[i] - prev.position[i]) * blend;
@@ -4754,6 +4878,8 @@ int run(const native::Options &opt) {
             } else
                 eye_camera.skip_frame();
             if (spectator) room.spectator_run(display_run, display_style, *spectator, steady_seconds, epoch_ms());
+            hud.tas.active = tooling;
+            if (tooling) hud.tas.update(tas.clock.state(), tas.clock.speed(), tas.options.mode);
             hud.extras.watched.on = spectator.has_value();
             hud.extras.watched.practice = spectator && room.watched_line(*spectator, hud.extras.watched.line);
             if (!prefs.show_players) actors.clear();

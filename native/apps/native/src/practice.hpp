@@ -66,13 +66,14 @@ struct Practice {
         return segmented && (action == "tele" || action == "prev" || action == "next");
     }
 
-    void segment_status(int loads) {
+    void segment_status(int loads, bool tas = false) {
         const bool clean = !active && loads >= 0;
         if (segmented == clean && segment_loads == loads) return;
         segmented = clean;
         segment_loads = loads;
-        segment_label.assign(clean ? "Segmented" : "");
-        if (clean && loads > 0) segment_label.format("Segmented · %d load%s", loads, loads == 1 ? "" : "s");
+        segment_label.assign(clean && !tas ? "Segmented" : "");
+        if (clean && loads > 0)
+            segment_label.format("%s · %d load%s", tas ? "TAS" : "Segmented", loads, loads == 1 ? "" : "s");
     }
 
     void restart() {
