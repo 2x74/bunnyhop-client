@@ -224,7 +224,7 @@ impl Decoded {
         }
         let version = r.u16()?;
         if !(1..=10).contains(&version) {
-            return Err("unsupported replay version".into());
+            return Err("unsupported replay version: it needs a newer version of the game".into());
         }
         let flags = r.u16()?;
         let fractional = version == 10;
@@ -348,8 +348,11 @@ impl Decoded {
             return Err("replay checkpoint limit exceeded".into());
         }
         settings.checked()?;
-        if !styles::IDS.contains(&style.as_str()) || !crate::run::is_timer_rules(rules) {
-            return Err("unsupported replay style/timer rules".into());
+        if !styles::IDS.contains(&style.as_str()) {
+            return Err(format!("This replay's style ({style}) needs a newer version of the game"));
+        }
+        if !crate::run::is_timer_rules(rules) {
+            return Err("This replay needs a newer version of the game".into());
         }
         // Every command needs at least one byte per varint column (v10 has four and
         // an absolute f64 count). Reject impossible lengths before allocating commands.
