@@ -18,7 +18,7 @@ export function registerTasCommands(): void {
   if (!isOpenStyle("tas")) return;
   registerChatCommand({
     name: "strafer", args: "[max|keys|off]", help: "the TAS strafer",
-    about: "what strafes for you in TAS. max gains the most speed there is towards where you look, keys presses A and D as Auto-strafe does, off leaves it to you. Only in TAS.",
+    about: "what strafes for you in TAS. max gains the most speed there is and turns with you where you look, keys presses A and D as Auto-strafe does, off leaves it to you. Only in TAS.",
     group: "practice", panelOnly: true, where: "both", key: "tasStrafer",
     run: (ctx, arg) => {
       if (!arg.trim()) return ctx.reply(`Strafer in TAS: ${STRAFER_NAMES[prefs.get().tas.strafer]}. Type !strafer max, keys or off.`);

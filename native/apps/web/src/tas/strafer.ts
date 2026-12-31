@@ -6,10 +6,9 @@
 // air_accelerate), so with p = velocity . push
 //     speed'^2 = speed^2 + 30^2 - p^2
 // and nothing gains more than a push square to the velocity (p = 0): +900 on the squared speed, whatever the speed. There
-// are two such pushes, left and right, and they turn the velocity by atan(30 / speed). Taking the one on the side of the
-// view every tick flies you where you look at the full gain: straight on it alternates left and right, in a turn it stays
-// on one side. The view itself is never touched: the push is a movement direction (forward and side as a stick would give
-// them), which the style allows in the air and no other style does (styles.ts StyleFilter).
+// are two such pushes, left and right, and they turn the velocity by atan(30 / speed). Take the one on the side of the view.
+// If the view gets further ahead than the square pushes can follow, lean the push back to turn faster. Leave the view
+// itself alone. The push is a movement direction (forward and side as a stick would give them).
 //
 // Straight ahead the two pushes leave the velocity 0 to 30 u/s to one side of the view, wherever the alternation happened
 // to start. TRIM takes the push up to 4 u/s off square (under 2% of that tick's gain) until it is 15 left, 15 right, so you
@@ -39,13 +38,15 @@ export const AIR_CAP = 30;
 export const PUSH = 450;
 /** Most the push leaves square to centre the flight on the view, u/s. */
 const TRIM = 4;
+/** Limit the extra turn to asin(0.18), about 10.4 degrees per tick, even on a full reversal (research/TAS.md). */
+const MAX_LEAN = 0.18;
 /** Slower than this there is no heading to stand square to: push where the view looks. */
 const STILL = 1;
 
 const IN_JUMP = 1 << 1;
 
 /**
- * The push (forward, side) for the most speed next tick from velocity (vx, vy), on the side of the view `yaw`. Whole
+ * The push (forward, side) that follows the view `yaw` from velocity (vx, vy) at the least cost in speed. Whole
  * numbers, at most PUSH long: what a recorded command holds.
  */
 export function bestPush(yaw: number, vx: number, vy: number): { forward: number; side: number } {
@@ -58,9 +59,14 @@ export function bestPush(yaw: number, vx: number, vy: number): { forward: number
   const away = left < 0 ? -left : left;
   // Towards the view: the velocity is left of it, so push right.
   const dir = left > 0 ? -1 : 1;
-  // p, the velocity's share along the push: 0, or a little off to centre a straight flight.
+  // Straight flight can already be one push off centre. Allow another for this tick's turn of the view.
+  // Beyond that, take the excess off with a negative p (the push adds AIR_CAP - p). Past 90 degrees the cross
+  // product falls back to zero, so keep asking for the full turn, including when facing exactly backwards.
+  const miss = ahead < 0 ? speed : away;
+  const turning = miss > 2 * AIR_CAP;
   let p = 0;
-  if (ahead > 0 && away < AIR_CAP && speed > AIR_CAP) p = Math.max(-TRIM, Math.min(TRIM, AIR_CAP / 2 - away));
+  if (turning) p = -Math.min(speed * MAX_LEAN, miss - 2 * AIR_CAP);
+  else if (ahead > 0 && away < AIR_CAP && speed > AIR_CAP) p = Math.max(-TRIM, Math.min(TRIM, AIR_CAP / 2 - away));
   // The unit push: p / speed along the velocity, the rest square to it.
   const a = p / speed;
   const q = Math.sqrt(1 - a * a) * dir;
@@ -70,7 +76,8 @@ export function bestPush(yaw: number, vx: number, vy: number): { forward: number
   // of a few lengths, the one whose own share comes closest.
   const f = dx * cx + dy * cy, s = dx * cy - dy * cx;
   let bf = 0, bs = 0, best = Infinity;
-  for (let len = PUSH; len > PUSH - 24; len--) {
+  // Even when a hard turn points the push right along the view, keep it distinct from a held W.
+  for (let len = turning ? PUSH - 1 : PUSH; len > PUSH - 24; len--) {
     const F = Math.round(f * len), S = Math.round(s * len);
     const n = F * F + S * S;
     if (n > PUSH * PUSH) continue;

@@ -892,7 +892,7 @@ function keysSection(ctx: Ctx): SettingsContent {
         ...(isOpenStyle("tas") ? [group(
           "TAS",
           segmented<StraferMode>("Strafer", () => P().tas.strafer, (v) => up((p) => (p.tas.strafer = v)), STRAFER_MODES.map((m) => [m, STRAFER_NAMES[m]]), {
-            desc: "What strafes for you in the TAS style. Max gain takes the most speed there is towards where you look. Keys only presses A and D as Auto-strafe does.",
+            desc: "What strafes for you in the TAS style. Max gain takes the most speed there is and turns with you where you look. Keys only presses A and D as Auto-strafe does.",
             keywords: "tas strafer auto strafe max gain keys only off !strafer",
           }),
           toggle("Ground start", () => P().tas.ground, (v) => up((p) => (p.tas.ground = v)), {

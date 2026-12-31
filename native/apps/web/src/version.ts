@@ -90,6 +90,7 @@ export const CHANGELOG: ChangelogEntry[] = [
       "Slow-Mo: the whole game runs at half speed, your mouse doesn't. Thanks to mine for the idea.",
       "TAS: Normal's physics with tools. Hold jump, look where you want to go, and the game strafes for you. Pause, go one tick at a time, hold V to rewind, or slow the game down to a tenth. Every TAS run says so beside its time.",
       "Both have their own boards and replays, and both are for fun: no points, no achievements. You can race a friend in Slow-Mo, and if you watch a TAS player in a room you see them pause and rewind.",
+      "In TAS, Max gain now follows quick turns instead of flying wide.",
       "Every style gives XP now: 20% of the usual in Auto-strafe, Low Gravity, Segmented, Infinite and Slow-Mo, half in Mobile, 10% in TAS.",
       "Like a run with the heart on a leaderboard row or in a replay (or press L there). On a phone, tap a replay twice. Your inbox shows who liked yours.",
       "Like maps too: the heart is next to a map's name. Sort Maps by Most liked, and switch the records on the home screen to the runs most liked this week.",

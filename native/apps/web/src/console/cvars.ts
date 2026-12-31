@@ -204,7 +204,7 @@ export const CVARS: readonly Cvar[] = [
   sw("hud_practicekeys", "In practice, the save, load and noclip keys under the Practice line.", (p) => p.practice.showKeys, (p, v) => (p.practice.showKeys = v)),
   // (Listed with the style itself: styles.ts isOpenStyle.)
   ...(isOpenStyle("tas") ? [
-    pick("tas_strafer_mode", "The strafer in the TAS style: max (most speed), keys (as Auto-strafe) or off.", STRAFER_MODES, (p) => p.tas.strafer, (p, v) => (p.tas.strafer = v)),
+    pick("tas_strafer_mode", "The strafer in the TAS style: max (follows the view), keys (as Auto-strafe) or off.", STRAFER_MODES, (p) => p.tas.strafer, (p, v) => (p.tas.strafer = v)),
     sw("tas_ground_start", "In TAS, W on the ground runs up to 290 u/s, the most a run can start with.", (p) => p.tas.ground, (p, v) => (p.tas.ground = v)),
     sw("tas_edge_jump", "In TAS, walking off an edge jumps on its last tick.", (p) => p.tas.edge, (p, v) => (p.tas.edge = v)),
   ] : []),
