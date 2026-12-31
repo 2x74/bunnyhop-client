@@ -18,8 +18,8 @@ pub const IDS: [&str; 15] = [
     "slowmo",
     "tas",
 ];
-/// The styles this client reads and never plays (styles.ts styleDeviceProblem): Mobile needs a phone, TAS its tools.
-pub const READ_ONLY_IDS: [&str; 2] = ["mobile", "tas"];
+/// Mobile needs a phone (styles.ts styleDeviceProblem).
+pub const READ_ONLY_IDS: [&str; 1] = ["mobile"];
 const JUMP: u32 = 1 << 1;
 const FORWARD: u32 = 1 << 3;
 const BACK: u32 = 1 << 4;

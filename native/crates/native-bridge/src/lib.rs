@@ -13,6 +13,8 @@ use std::ptr;
 use std::rc::Rc;
 use std::thread::{self, ThreadId};
 
+mod tas;
+pub use tas::{BhTasOptions, BhTasView, bh_tas_range, bh_tas_rewind, bh_tas_step};
 mod map_audio;
 pub use map_audio::*;
 mod map_load;
@@ -347,6 +349,7 @@ struct Map {
     /// A recording stopped at record_command_limit, until bh_record_write_capped_bhr writes it.
     capped_record: Option<recording::ReplayData>,
     assets: assets::Assets,
+    tas: Option<Box<tas::Run>>,
     filter: styles::Filter,
     last_command: BhCmd,
     jump_observation: BhJumpObservation,
@@ -748,6 +751,7 @@ impl Map {
             written_replay: Vec::new(),
             capped_record: None,
             assets,
+            tas: None,
             filter: styles::Filter::new("autohop", settings.physics),
             last_command: BhCmd::default(),
             jump_observation: BhJumpObservation::default(),
@@ -1583,7 +1587,7 @@ pub unsafe extern "C" fn bh_record_write_bhr_bytes(
 impl Map {
     /// The finished recording, once a valid one has ended.
     fn record_to_write(&self) -> Result<&recording::ReplayData, String> {
-        let retained_segment = self.filter.id == "segmented" && self.completed_record.is_some();
+        let retained_segment = styles::has_segments(&self.filter.id) && self.completed_record.is_some();
         if (self.recorder.is_some() && !retained_segment) || !self.record_valid {
             return Err("end a valid native recording before writing BHR".into());
         }

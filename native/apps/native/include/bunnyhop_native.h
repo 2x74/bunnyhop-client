@@ -670,6 +670,18 @@ uint32_t bh_practice_noclip_exit(BhContext *ctx, const BhNoclipState *state, flo
 uint32_t bh_practice_save(BhContext *ctx, float yaw, float pitch);
 // Clean Segmented only. Negative loads means this attempt is not segmenting.
 int bh_segment_loads(BhContext *ctx);
+
+/* Only the live TAS style accepts these calls. Replay playback uses the stored commands. */
+typedef struct BhTasOptions {
+    uint32_t mode, ground, edge; /* 0 Max gain, 1 Keys only, 2 Off */
+} BhTasOptions;
+typedef struct BhTasView {
+    BhState prev, curr;
+    BhCmd prev_view, curr_view;
+} BhTasView;
+int bh_tas_step(BhContext *ctx, const BhCmd *cmd, const BhLookSampleV2 *look, const BhTasOptions *options, BhState *out);
+int bh_tas_range(const BhContext *ctx, uint32_t *from, uint32_t *to);
+int bh_tas_rewind(BhContext *ctx, uint32_t tick, BhTasView *out);
 int bh_segment_restore(BhContext *ctx, uint32_t handle, BhCmd *out_view, BhSnapshot *out);
 int bh_record_options_read_v29(BhContext *ctx, BhRecordOptionsV29 *options);
 int bh_practice_restore(BhContext *ctx, uint32_t handle, BhCmd *out_view, BhSnapshot *out);

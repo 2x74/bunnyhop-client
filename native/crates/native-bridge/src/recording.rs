@@ -533,10 +533,13 @@ impl Map {
                     .map_err(|e| format!("{}: {e}", path.display()))
             })
             .transpose()?;
-        let path_style = style == "segmented" || style == "autohop";
+        let path_style = crate::styles::has_segments(style) || style == "autohop";
         let path_rules = settings.physics >= 19 && timer.options.rules >= 2;
         if style == "segmented" && !path_rules {
             return Err("Segmented needs physics v19 and timer rules 2".into());
+        }
+        if style == "tas" && (settings.physics < 32 || timer.options.rules < 6) {
+            return Err("TAS needs physics 32 and timer rules 6".into());
         }
         self.path_logging = path_style && path_rules;
         self.path_tainted = false;
@@ -574,6 +577,7 @@ impl Map {
         self.record_valid = true;
         self.record_summary = CString::default();
         self.recorder = Some(recorder);
+        self.tas_loaded(None);
         Ok(())
     }
     pub fn record_tick(
@@ -595,7 +599,7 @@ impl Map {
             recorder.data.checkpoint(super::BhState::from(&self.game));
         }
         // A Normal attempt's ticks go into the log only at a save (History::sync).
-        if self.path_logging && self.record_valid && self.filter.id == "segmented" {
+        if self.path_logging && self.record_valid && crate::styles::has_segments(&self.filter.id) {
             self.segments.push(cmd, look, if checkpoint {
                 recorder.data.checkpoints.last().cloned()
             } else { None });
@@ -617,7 +621,7 @@ impl Map {
                 return Err(e);
             }
         }
-        if self.filter.id != "segmented" && self.recorded_commands >= self.record_command_limit {
+        if !crate::styles::has_segments(&self.filter.id) && self.recorded_commands >= self.record_command_limit {
             self.finish_record(false, COMMAND_LIMIT)?;
         }
         Ok(())
@@ -625,7 +629,10 @@ impl Map {
     pub fn finish_record(&mut self, valid: bool, reason: &str) -> Result<(), String> {
         // External state/configuration changes also fence display-only movement history,
         // even when no recording is open. Ending a valid recording is not a discontinuity.
-        if !valid { self.invalidate_jump_observation(); }
+        if !valid {
+            self.tas = None;
+            self.invalidate_jump_observation();
+        }
         let Some(mut recorder) = self.recorder.take() else {
             return Ok(());
         };
@@ -650,7 +657,7 @@ impl Map {
             recorder.data.end_tick = timer.state.end_tick;
             recorder.data.track = timer.state.track;
             recorder.data.checkpoint(super::BhState::from(&self.game));
-            if self.filter.id == "segmented" {
+            if crate::styles::has_segments(&self.filter.id) {
                 self.completed_record = Some(recorder.data.clone());
                 recorder.writer = None;
                 self.recorder = Some(recorder);

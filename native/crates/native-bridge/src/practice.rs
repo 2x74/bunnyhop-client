@@ -423,9 +423,7 @@ unsafe fn restore(
                 invalidate_recording(m, "practice_restore")?;
                 None
             };
-            if recording.is_some() {
-                m.follow_checkpoint(handle);
-            }
+            let shared = if recording.is_some() { m.follow_checkpoint(handle) } else { None };
             m.playback = None;
             m.end_flight();
             let s = m.checkpoints[handle as usize - 1].as_ref().unwrap();
@@ -460,6 +458,7 @@ unsafe fn restore(
                 m.completed_record = None;
                 m.invalidate_jump_observation();
             }
+            m.tas_loaded(shared);
             c.settings = settings;
             c.style_id = style;
             if !followed.is_null() {

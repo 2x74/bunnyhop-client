@@ -1189,7 +1189,7 @@ fn counted_telemetry_matches_shared_recorder_rebases_and_decoder() {
         );
     }
 }
-/// Mobile and TAS are read here and never played: a run can't start in them, whoever asks.
+/// Mobile is read here and never played: a run can't start in them, whoever asks.
 #[test]
 fn styles_that_are_only_read_cannot_be_played() {
     let fixture = Fixture::new();
@@ -1853,3 +1853,6 @@ fn noclip_top_speed_is_per_style() {
         "Infinite's cap is 3500 where every other style is 1600: {infinite} vs {normal}"
     );
 }
+
+#[path = "tas_tests.rs"]
+mod tas_play;
