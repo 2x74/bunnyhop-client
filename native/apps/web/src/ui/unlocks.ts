@@ -232,31 +232,44 @@ export function recordNotices(uid: string, ids: readonly string[]): void {
   void sendNotices(uid);
 }
 
-let sending: Promise<void> | null = null;
-/** POST /me/notices with what's unsent (for this account only: the server refuses another account's). Never throws. */
-function sendNotices(uid: string): Promise<void> {
-  if (!api.available()) return Promise.resolve();
-  if (sending) return sending.then(() => sendNotices(uid));
-  sending = (async () => {
-    try {
-      const ids = [...(readSet(NOTICES_UNSENT(uid)) ?? [])];
-      if (!ids.length) return;
-      await api.addNotices(uid, ids);
-      const left = readSet(NOTICES_UNSENT(uid)) ?? new Set<string>();
-      const sent = sentNotices.get(uid) ?? new Set<string>();
-      for (const id of ids) {
-        left.delete(id);
-        sent.add(id);
-      }
-      sentNotices.set(uid, sent);
-      writeSet(NOTICES_UNSENT(uid), left);
-    } catch {
-      /* offline, signed out or another account's: kept for the next time */
-    } finally {
-      sending = null;
+/** Accounts with something to send, and whether a round of sending is under way (one request at a time). */
+const toSend = new Set<string>();
+let sending = false;
+/** Sends what's unsent, account after account; what is recorded meanwhile goes out in the same round. Never throws. */
+async function sendNotices(uid: string): Promise<void> {
+  if (!api.available()) return;
+  toSend.add(uid);
+  if (sending) return;
+  // (A flag, not the round's promise: with nothing left to send a round ends before its promise could be stored. The
+  // finished promise then stayed behind, and the next call waited on it for ever, freezing the page.)
+  sending = true;
+  try {
+    for (const id of toSend) {
+      toSend.delete(id);
+      await postNotices(id);
     }
-  })();
-  return sending;
+  } finally {
+    sending = false;
+  }
+}
+
+/** POST /me/notices with an account's unsent ids (the server refuses another account's). Never throws. */
+async function postNotices(uid: string): Promise<void> {
+  try {
+    const ids = [...(readSet(NOTICES_UNSENT(uid)) ?? [])];
+    if (!ids.length) return;
+    await api.addNotices(uid, ids);
+    const left = readSet(NOTICES_UNSENT(uid)) ?? new Set<string>();
+    const sent = sentNotices.get(uid) ?? new Set<string>();
+    for (const id of ids) {
+      left.delete(id);
+      sent.add(id);
+    }
+    sentNotices.set(uid, sent);
+    writeSet(NOTICES_UNSENT(uid), left);
+  } catch {
+    /* offline, signed out or another account's: kept for the next time */
+  }
 }
 
 /**
