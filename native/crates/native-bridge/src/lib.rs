@@ -1300,7 +1300,7 @@ pub unsafe extern "C" fn bh_run_configure(
         call(ctx, |c| {
             let mut options = input(options)?;
             if !run::is_timer_rules(options.rules)
-                || options.strafe_keys > styles::STRAFE_KEYS_PRESS
+                || options.strafe_keys > styles::STRAFE_KEYS_HELD
                 || !options.prespeed_cap.is_finite()
                 || options.prespeed_cap < 0.0
                 || !options.start_reentry_cap.is_finite()
@@ -1862,6 +1862,9 @@ pub unsafe extern "C" fn bh_style_set(ctx: *mut BhContext, style: *const c_char)
     unsafe {
         call(ctx, |c| {
             let id = string(style)?;
+            if styles::READ_ONLY_IDS.contains(&id) {
+                return Err(format!("{id} can only be watched here"));
+            }
             let settings = styles::settings(id)?;
             if let Some(m) = &mut c.map {
                 m.finish_record(false, "style_changed")?;

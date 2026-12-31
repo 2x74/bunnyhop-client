@@ -1,7 +1,7 @@
 //! Exact command/style transform from apps/web/src/styles.ts and autostrafe.ts.
 use super::{BhCmd, BhSettings, BhState};
 use crate::look::BhLookSampleV2;
-pub const IDS: [&str; 12] = [
+pub const IDS: [&str; 15] = [
     "autohop",
     "legit",
     "scroll",
@@ -14,12 +14,17 @@ pub const IDS: [&str; 12] = [
     "infinite",
     "backwards",
     "adonly",
+    "mobile",
+    "slowmo",
+    "tas",
 ];
+/// The styles this client reads and never plays (styles.ts styleDeviceProblem): Mobile needs a phone, TAS its tools.
+pub const READ_ONLY_IDS: [&str; 2] = ["mobile", "tas"];
 const JUMP: u32 = 1 << 1;
 const FORWARD: u32 = 1 << 3;
 const BACK: u32 = 1 << 4;
-const LEFT: u32 = 1 << 9;
-const RIGHT: u32 = 1 << 10;
+pub(crate) const LEFT: u32 = 1 << 9;
+pub(crate) const RIGHT: u32 = 1 << 10;
 const MOVE: u32 = FORWARD | BACK | LEFT | RIGHT;
 /// IN_TURN_FAST | IN_LEFT | IN_RIGHT: the turn-bind bits that explain a yaw (turn-binds.ts TURN_HOLD_BITS).
 pub const TURN_HOLD_BITS: u32 = (1 << 6) | (1 << 7) | (1 << 8);
@@ -32,6 +37,44 @@ pub struct LeadView {
     turn: u32,
     look: Option<BhLookSampleV2>,
 }
+/// styles.ts STICK_KEY: a stick axis pushed at least this far counts as its key where only keys work (Mobile).
+const STICK_KEY: f32 = 225.0;
+/// styles.ts STICK_MAX_SQ: the longest stick vector, squared, with one unit for the rounding to an i16.
+const STICK_MAX_SQ: f64 = 451.0 * 451.0;
+const STICK_FULL: f32 = 450.0;
+
+/// styles.ts stickCommand: Mobile's movement values. Walking, any direction passes within the bounds; anywhere else each
+/// axis is a key. The four movement bits are the keys nearest to the direction.
+fn stick_command(mut c: BhCmd, walking: bool) -> BhCmd {
+    let key = |v: f32| {
+        if v >= STICK_KEY {
+            STICK_FULL
+        } else if v <= -STICK_KEY {
+            -STICK_FULL
+        } else {
+            0.0
+        }
+    };
+    let (forward, side) = (f64::from(c.forward), f64::from(c.side));
+    if walking && forward * forward + side * side <= STICK_MAX_SQ {
+        // (+ 0.0: no -0, which an i16 can't record)
+        c.forward = c.forward.clamp(-STICK_FULL, STICK_FULL) + 0.0;
+        c.side = c.side.clamp(-STICK_FULL, STICK_FULL) + 0.0;
+    } else {
+        c.forward = key(c.forward);
+        c.side = key(c.side);
+    }
+    let (forward, side) = (c.forward.abs(), c.side.abs());
+    c.buttons &= !MOVE;
+    if forward > 0.0 && forward * 2.0 >= side {
+        c.buttons |= if c.forward > 0.0 { FORWARD } else { BACK };
+    }
+    if side > 0.0 && side * 2.0 >= forward {
+        c.buttons |= if c.side > 0.0 { RIGHT } else { LEFT };
+    }
+    c
+}
+
 /// autostrafe.ts yawDelta: the change a -> b in degrees, wrapped to [-180, 180]; 0 when either isn't finite.
 fn yaw_delta(a: f64, b: f64) -> f64 {
     if !a.is_finite() || !b.is_finite() {
@@ -63,6 +106,14 @@ pub fn settings(id: &str) -> Result<BhSettings, String> {
         s.air_jump = 1;
     }
     Ok(s)
+}
+/// styles.ts isAssisted: the strafe comes from the view (Auto-strafe and Mobile).
+pub fn is_assisted(id: &str) -> bool {
+    id == "autostrafe" || id == "mobile"
+}
+/// styles.ts isSegmented: checkpoint loads rewind the run, and its replay lists them (Segmented and TAS).
+pub fn has_segments(id: &str) -> bool {
+    id == "segmented" || id == "tas"
 }
 /// apps/web/src/styles.ts styleStartReentryCap: 3510 sits just above Infinite's 3500 noclip ceiling. 0 = off.
 pub fn start_reentry_cap(id: &str) -> f32 {
@@ -143,17 +194,20 @@ pub fn faces_backwards(yaw: f32, vx: f32, vy: f32) -> Option<bool> {
 }
 
 /// run.rs strafe counting (styles.ts StrafeKeys): "ad" counts A/D direction changes, "ws" W/S changes, "w" W
-/// presses, "press" every fresh A or D press (A/D-Only, bhoptimer strafe_count_a / strafe_count_d).
+/// presses, "press" every fresh A or D press (A/D-Only, bhoptimer strafe_count_a / strafe_count_d), "held" the A and D
+/// buttons themselves (TAS: its strafer pushes left and right without them).
 pub const STRAFE_KEYS_AD: u32 = 0;
 pub const STRAFE_KEYS_WS: u32 = 1;
 pub const STRAFE_KEYS_W: u32 = 2;
 pub const STRAFE_KEYS_PRESS: u32 = 3;
+pub const STRAFE_KEYS_HELD: u32 = 4;
 
 pub fn strafe_keys(id: &str) -> u32 {
     match id {
         "wonly" => STRAFE_KEYS_W,
         "sideways" => STRAFE_KEYS_WS,
         "adonly" => STRAFE_KEYS_PRESS,
+        "tas" => STRAFE_KEYS_HELD,
         _ => STRAFE_KEYS_AD,
     }
 }
@@ -164,6 +218,7 @@ pub fn strafe_keys_name(keys: u32) -> &'static str {
         STRAFE_KEYS_WS => "ws",
         STRAFE_KEYS_W => "w",
         STRAFE_KEYS_PRESS => "press",
+        STRAFE_KEYS_HELD => "held",
         _ => "ad",
     }
 }
@@ -196,7 +251,7 @@ impl Filter {
             // A spawn is not a landing.
             bw_ground: BW_GROUND_GRACE + 1,
             side_lock: 0,
-            lead: id == "autostrafe" && physics >= AUTOSTRAFE_LEAD_FROM,
+            lead: is_assisted(id) && physics >= AUTOSTRAFE_LEAD_FROM,
             lead_view: None,
         }
     }
@@ -240,7 +295,7 @@ impl Filter {
         } else if s.grounded != 0 {
             self.from_ladder = false;
         }
-        if self.id == "autostrafe" {
+        if is_assisted(&self.id) {
             let yaw = f64::from(c.yaw);
             let d = if self.lead {
                 yaw_delta(yaw, next_yaw)
@@ -266,6 +321,10 @@ impl Filter {
             } else {
                 0
             };
+            if self.id == "mobile" {
+                let jump = c.buttons & JUMP != 0;
+                c = stick_command(c, self.ground_ticks > 1 && !jump && !edge_landing && s.on_ladder == 0);
+            }
             if s.on_ladder != 0 || self.from_ladder || self.ground_ticks > 1 {
                 return c;
             }

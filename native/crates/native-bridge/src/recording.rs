@@ -471,7 +471,7 @@ impl Map {
         if timer.state.last_tick != 0 {
             return Err("reset the native timer before recording".into());
         }
-        if !crate::styles::IDS.contains(&style) {
+        if !crate::styles::IDS.contains(&style) || crate::styles::READ_ONLY_IDS.contains(&style) {
             return Err("unsupported native recording style".into());
         }
         if (style != "legit" && style != "scroll") != (settings.autohop != 0) {
