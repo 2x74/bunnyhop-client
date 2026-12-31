@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
+import { shellShaders } from "./export-shells";
 import { designMetadata } from "./export-designs";
 import { GLOVE_STYLE_IDS } from "../../web/src/loadout";
 import { GUNS } from "../../web/src/viewmodel/guns/index";
@@ -11,6 +12,7 @@ const models = JSON.parse(readFileSync(resolve(assets, "viewmodels.json"), "utf8
 
 test("the packaged designs match the website (run bun run models after a sync)", () => {
   expect(models.designs).toEqual(designMetadata());
+  expect(models.shells).toEqual(JSON.parse(JSON.stringify(shellShaders())));
   for (const { id } of KNIVES) expect(models.meshes["fpknife:" + id].extras.edgeDist).toBeNumber();
   for (const { id, silencer } of GUNS) {
     expect(models.meshes["fpgun:" + id].extras.edgeDist).toBeNumber();

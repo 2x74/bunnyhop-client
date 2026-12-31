@@ -137,10 +137,16 @@ function axes(m: THREE.ShaderMaterial) {
 
 export function shellShaders() {
   const wire = skinnedLines(new THREE.Skeleton()).material as THREE.ShaderMaterial;
+  const lineProgram = shader(wire, lines);
+  // A rigid endpoint has one nonzero influence. The other three matrix reads would each cost
+  // three texture fetches, at both ends of every line, four times per quad on every player.
+  const skin = "q = getBoneMatrix(b.x) * q * w.x +";
+  if (!lineProgram.vertex.includes(skin)) throw new Error("Missing wire skinning expression");
+  lineProgram.vertex = lineProgram.vertex.replace(skin, "if (w.x == 1.0) q = getBoneMatrix(b.x) * q; else " + skin);
   const gun = blockMaterial("gun"),
     knife = blockMaterial("knife");
   return {
-    wire: shader(wire, lines),
+    wire: lineProgram,
     blocks: {
       ...shader(gun, boxes),
       gun: axes(gun),
