@@ -2,10 +2,34 @@
 // to the wave period or the still frame also changes the native clock.
 import { readFileSync, readdirSync } from "node:fs";
 import { resolve } from "node:path";
-import { CAMO_KIND_CODE } from "../../web/src/camo";
+import { METAL_CODE, metalUniforms, setMetalMarks, setBladeMarks } from "../../web/src/viewmodel/metals/glsl";
+import { CAMO_KIND_CODE, CAMO_STYLE } from "../../web/src/camo";
 import { FINISH_CODE } from "../../web/src/viewmodel/finishes/shader";
 
 const web = resolve(import.meta.dir, "../../web/src");
+export const metals = Object.entries(CAMO_STYLE).flatMap(([id, style]) => {
+  if (!Object.hasOwn(METAL_CODE, style.kind)) return [];
+  const kind = style.kind as keyof typeof METAL_CODE;
+  return [
+    {
+      id: id.slice(5),
+      code: METAL_CODE[kind],
+      camo: CAMO_KIND_CODE[kind],
+      finish: FINISH_CODE[kind],
+      color: style.colors[0],
+    },
+  ];
+});
+
+export function metalMarks(name: string) {
+  const [part, id] = name.split(":");
+  if (part !== "fpgun" && part !== "fpknife") return;
+  const u = metalUniforms();
+  if (part === "fpgun") setMetalMarks(u, id);
+  else setBladeMarks(u, "knife-" + id);
+  return { marks: u.uMtMark.value.flatMap((v) => v.toArray()), row: u.uMtRow.value.toArray() };
+}
+
 export function designMetadata() {
   const shader = readFileSync(resolve(web, "viewmodel/finishes/shader.ts"), "utf8");
   function number(name: string) {
@@ -15,6 +39,10 @@ export function designMetadata() {
   }
   const inputs = [
     "camo.ts",
+    "viewmodel/metals/glsl.ts",
+    "viewmodel/charms/set/medals.ts",
+    "viewmodel/charms/meshes.ts",
+    "viewmodel/charms/hardware.ts",
     "loadout.ts",
     "player/materials.ts",
     "viewmodel/finishes/shader.ts",
@@ -27,6 +55,7 @@ export function designMetadata() {
   const hash = new Bun.CryptoHasher("sha256");
   for (const file of inputs) hash.update(readFileSync(resolve(web, file), "utf8").replaceAll("\r\n", "\n"));
   return {
+    metals,
     source: hash.digest("hex"),
     still: number("STILL_T"),
     period: number("CHASE_LOOP"),

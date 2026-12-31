@@ -31,7 +31,7 @@ import { sleeveAnchor } from "../../web/src/player/bunny/robe";
 import { fpRobeGeometry, fpRobeUniform } from "../../web/src/viewmodel/robe-sleeves";
 import { dressedBody } from "../../web/src/viewmodel/chase/tp-blade";
 import { blockData, shellShaders, wireData } from "./export-shells";
-import { designMetadata } from "./export-designs";
+import { designMetadata, metals, metalMarks } from "./export-designs";
 import { ensureBladeEdges, ensureGunEdges } from "../../web/src/viewmodel/chase/edges";
 import { bakeGunAO } from "../../web/src/viewmodel/guns/ao";
 import { writePlayerMaterials } from "./export-player-materials";
@@ -236,6 +236,7 @@ function geometry(name: string, source: any) {
   const wire = wireData(name, g, indices, putUnique);
   meshes[name] = {
     wire,
+    metal: metalMarks(name),
     blocks: blockData(name, g, putUnique),
     glowOffset: putUnique(smooth),
     offset: putUnique(new Float32Array(unique), STRIDE),
@@ -427,7 +428,7 @@ for (const def of GUNS) {
   const sil = bunnySilencerGeometry(def);
   if (sil) geometry(`tpsilencer:${def.id}`, onGunBones(sil));
   // The site's dressed mesh already carries the paint. Do not paint its strips again at draw time.
-  for (const kind of ["rgb", "relief"]) {
+  for (const kind of ["rgb", "relief", ...metals.map((metal) => metal.id)]) {
     const { gun, silencer } = dressedGunGeometry(def, "camo-" + kind);
     geometry(`tpgun:${def.id}:${kind}`, onGunBones(gun).deleteAttribute("gunCamo"));
     if (silencer) geometry(`tpsilencer:${def.id}:${kind}`, onGunBones(silencer).deleteAttribute("gunCamo"));

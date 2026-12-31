@@ -19,7 +19,7 @@ struct PlayerProgram {
     GLuint id = 0;
     GLint projection = -1, model = -1, modelMatrix = -1, viewMatrix = -1, cameraPosition = -1, offset = -1, mirror = -1,
           auraPass = -1, auraSize = -1, glowTime = -1, boneMatrices = -1;
-    GLint chaseTime = -1;
+    GLint chaseTime = -1, cast = -1, marks = -1, row = -1;
     GLint palette = -1, accent = -1, glove = -1, finTime = -1, finHalf = -1, cosTier = -1, playerLook = -1, fabric = -1,
           sleeve = -1;
     GLint headwearScale = -1, headwearOffset = -1, headwearFaceScale = -1, headwearFaceOffset = -1, hairColor = -1;
@@ -76,7 +76,7 @@ inline native::Matrix web_view(const native::Matrix &view_projection) {
 }
 
 struct PlayerShaderSources {
-    std::string vertex, gunVertex, solid, ghost, gun;
+    std::string vertex, gunVertex, solid, ghost, gun, metalVertex, metal;
 
     static std::string read(const std::filesystem::path &path) {
         std::ifstream file(path);
@@ -89,7 +89,9 @@ struct PlayerShaderSources {
         , gunVertex(read(root / "player-gun-vertex.glsl"))
         , solid(read(root / "player-solid.glsl"))
         , ghost(read(root / "player-ghost.glsl"))
-        , gun(read(root / "player-gun.glsl")) {}
+        , gun(read(root / "player-gun.glsl"))
+        , metalVertex(read(root / "player-metal-vertex.glsl"))
+        , metal(read(root / "player-metal.glsl")) {}
 };
 
 // The #defines three.js would give the same material (viewmodel/finishes/shader.ts lookDefines, guns/material.ts).

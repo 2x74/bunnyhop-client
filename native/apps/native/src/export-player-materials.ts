@@ -298,11 +298,16 @@ export async function writePlayerMaterials(directory: string): Promise<void> {
   const emissive = "  if (vCamo.x > 0.5) gl_FragColor.rgb = gl_FragColor.rgb * CHASE_BODY + camoGlow;";
   if (!gun.fragmentShader.includes(emissive)) throw new Error("Missing chase camo lighting");
   gun.fragmentShader = gun.fragmentShader.replace(emissive, `#ifdef CHASE_BODY\n${emissive}\n#endif`);
+  // The website inserts mtPrep and mtShade only when constructing a metal gun. Keep those
+  // materials separate so the ordinary gun never has the metal varyings or their derivatives.
+  const metal = gunMaterial(playerUniforms(), NO_LOOK, { flash: true, camo: CAMO_STYLE["camo-bronze"] });
   const glow = await glowSources();
   const files: [string, string][] = [
     ["player-vertex.glsl", vertexShader(solid.vertexShader, glow.noise)],
     ["player-solid.glsl", solidFragment(solid.fragmentShader, glowFunction(glow.fragment, glow.noise))],
     ["player-ghost.glsl", ghostFragment(ghost.fragmentShader)],
+    ["player-metal-vertex.glsl", vertexShader(metal.vertexShader, glow.noise)],
+    ["player-metal.glsl", solidFragment(metal.fragmentShader, glowFunction(glow.fragment, glow.noise))],
     ["player-gun-vertex.glsl", vertexShader(gun.vertexShader, glow.noise)],
     ["player-gun.glsl", solidFragment(gun.fragmentShader, glowFunction(glow.fragment, glow.noise))],
   ];

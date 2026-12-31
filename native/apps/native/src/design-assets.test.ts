@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { shellShaders } from "./export-shells";
-import { designMetadata } from "./export-designs";
+import { designMetadata, metalMarks, metals } from "./export-designs";
 import { GLOVE_STYLE_IDS } from "../../web/src/loadout";
 import { GUNS } from "../../web/src/viewmodel/guns/index";
 import { KNIVES } from "../../web/src/viewmodel/knives/index";
@@ -58,4 +58,20 @@ test("Cubes include the side view, each glove fit, and shared flat third-person 
       expect(blocks[glove].clearance.count).toBeLessThanOrEqual(models.shells.blocks.limit);
     }
   }
+});
+
+test("metal marks, third-person castings and the four medal charms come from the website", () => {
+  expect(metals).toHaveLength(3);
+  for (const { id, finish, camo } of metals) {
+    expect(models.finishes["fin-" + id]).toBe(finish);
+    expect(models.camos["camo-" + id].kind).toBe(camo);
+    for (const gun of GUNS) expect(models.meshes["tpgun:" + gun.id + ":" + id].extras.backfx).toBeNumber();
+  }
+  for (const id of ["bronze", "silver", "gold", "diamond"])
+    expect(models.meshes["charm:charm-medal-" + id].indices).toBeGreaterThan(0);
+  for (const { id, cosmeticId } of KNIVES) {
+    expect(cosmeticId).toBe("knife-" + id);
+    expect(models.meshes["fpknife:" + id].metal).toEqual(metalMarks("fpknife:" + id));
+  }
+  for (const { id } of GUNS) expect(models.meshes["fpgun:" + id].metal).toEqual(metalMarks("fpgun:" + id));
 });
