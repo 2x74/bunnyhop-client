@@ -229,10 +229,24 @@ class RoomState {
     }
 
 public:
-    // Closing a replay of another map while still in this room: the room's map to load again (empty: stay on this map).
-    std::string map_after_replay(const std::string &map_id) const {
-        if (closed_ || id.empty() || status == "closed" || map.empty() || map == map_id) return "";
+    // Leaving a replay of another map (`watching` one) while still in this room: the room's map to load again. Empty:
+    // stay on this map.
+    std::string map_after_replay(const std::string &map_id, bool watching) const {
+        if (!watching || closed_ || id.empty() || status == "closed" || map.empty() || map == map_id) return "";
         return map;
+    }
+
+    // Every way out of a replay: closing it, a restart, another style or track. One of another map goes back to the
+    // room's map, which the room never left; anything else is a restart here. True: that map loads.
+    template <class Reset, class LoadMap>
+    bool restart_or_return(const std::string &map_id, bool watching, Reset &&reset, LoadMap &&load_map) const {
+        const auto room_map = map_after_replay(map_id, watching);
+        if (room_map.empty()) {
+            reset();
+            return false;
+        }
+        load_map(room_map);
+        return true;
     }
 
     NameAppearance appearance(unsigned slot) const {

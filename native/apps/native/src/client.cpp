@@ -1890,7 +1890,7 @@ int run(const native::Options &opt) {
                         start_tutorial(tutorial_runner.lesson->lesson_id(), tutorial_runner.demo);
                     else {
                         if (action == "restartMain") active_track = 0;
-                        reset();
+                        room.restart_or_return(map_id, viewer.active, reset, request_map);
                     }
                 } else if (action == "restartBonus") {
                     std::set<uint32_t> tracks;
@@ -1899,12 +1899,12 @@ int run(const native::Options &opt) {
                     if (!tracks.empty()) {
                         auto next = tracks.upper_bound(active_track);
                         active_track = next == tracks.end() ? *tracks.begin() : *next;
-                        reset();
+                        room.restart_or_return(map_id, viewer.active, reset, request_map);
                     }
                 } else if (action == "cycleStyle") {
                     selected_style = std::string(native::next_menu_style(selected_style));
                     remember_style();
-                    reset();
+                    room.restart_or_return(map_id, viewer.active, reset, request_map);
                 } else if (action == "slot1" || action == "slot2" || action == "slot3")
                     input.pulse = (input.pulse & ~(3u << 14)) | (uint32_t(action.back() - '0') << 14);
                 else if (action == "lastWeapon")
@@ -2998,7 +2998,7 @@ int run(const native::Options &opt) {
                                 if (!gauntlet_id.empty() && track)
                                     throw std::runtime_error("Gauntlets use the main track");
                                 active_track = track;
-                                reset();
+                                room.restart_or_return(map_id, viewer.active, reset, request_map);
                             } else if (action == "weapon") {
                                 const auto weapon = message.value("weapon", std::string());
                                 if (weapon == "menu" || weapon == "guns") {
@@ -3055,6 +3055,8 @@ int run(const native::Options &opt) {
                         try {
                             if (!core || !viewer.active || download.valid())
                                 throw std::runtime_error("Open a replay before continuing as practice.");
+                            if (!room.map_after_replay(map_id, viewer.active).empty())
+                                throw std::runtime_error("That replay is for another map than the room's.");
                             const auto tick = message.contains("tick")
                                                       ? std::optional<uint32_t>(message.at("tick").get<uint32_t>())
                                                       : std::nullopt;
@@ -3154,8 +3156,8 @@ int run(const native::Options &opt) {
                         const auto line = message.find("line");
                         daily_line = line != message.end() && line->is_string() ? line->get<std::string>() : "";
                     } else if (type == "restart" && core && !download.valid()) {
-                        reset();
-                        show_menu(false);
+                        // Back to the room's map, the menu stays up while it loads, as for any map.
+                        if (!room.restart_or_return(map_id, viewer.active, reset, request_map)) show_menu(false);
                     } else if (type == "restart") {
                         std::cerr << "Restart ignored: " << (core ? "a map is loading" : "no map is up") << '\n';
                     } else if (type == "consoleAction") {
@@ -3205,7 +3207,7 @@ int run(const native::Options &opt) {
                         // playDailyRoom).
                         if (message.value("remember", true)) remember_style();
                         active_track = 0;
-                        reset();
+                        room.restart_or_return(map_id, viewer.active, reset, request_map);
                     } else if (type == "settings") {
                         save_window();
                         auto changed = native::patch_settings(preferences, message.at("patch"));
@@ -3455,14 +3457,8 @@ int run(const native::Options &opt) {
                             viewer.hud = message.value("value", !viewer.hud);
                         else if (action == "viewer")
                             viewer.viewer_ui(message);
-                        else if (action == "stop") {
-                            // A replay of another map watched from a room goes back to the room's map; the room stayed.
-                            const auto room_map = room.map_after_replay(map_id);
-                            if (room_map.empty())
-                                reset();
-                            else
-                                request_map(room_map);
-                        }
+                        else if (action == "stop")
+                            room.restart_or_return(map_id, viewer.active, reset, request_map);
                     } else if (type == "sensitivity") {
                         preferences = native::patch_settings(preferences, {{"sensitivity", message.at("value")}});
                         menu_state.settings_changed();

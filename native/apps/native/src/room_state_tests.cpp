@@ -424,15 +424,32 @@ void test_solo_board_tier() {
     assert(room->display().head.tier == 8);
 }
 
-// Watching a replay of another map from a room keeps the room (v0.8.0); closing it goes back to the room's map.
-void test_closing_a_replay_returns_to_the_room_map() {
+// Watching a replay of another map from a room keeps the room (v0.8.0); every way out of it goes back to the room's
+// map: closing it, and since v0.9.12 a restart, another style or track.
+void test_leaving_a_replay_returns_to_the_room_map() {
     const auto room = std::make_unique<native::RoomState>();
-    assert(room->map_after_replay("bhop_eazy").empty());
+    assert(room->map_after_replay("bhop_eazy", true).empty());
     room->event(envelope(easy_welcome()));
-    assert(room->map_after_replay("bhop_eazy").empty());
-    assert(room->map_after_replay("bhop_blue") == "bhop_eazy");
+    assert(room->map_after_replay("bhop_eazy", true).empty());
+    assert(room->map_after_replay("bhop_blue", true) == "bhop_eazy");
+    // Not watching one: a restart is a restart, also while the room's next map still loads.
+    assert(room->map_after_replay("bhop_blue", false).empty());
+    room->event(envelope({{"t", "map"}, {"map", {{"name", "bhop_blue"}}}}));
+    assert(room->map_after_replay("bhop_eazy", true) == "bhop_blue");
+
+    std::string loaded;
+    int restarts = 0;
+    const auto leave = [&](const std::string &replay_map, bool watching) {
+        return room->restart_or_return(
+                replay_map, watching, [&] { ++restarts; }, [&](const std::string &map) { loaded = map; }
+        );
+    };
+    assert(leave("bhop_eazy", true) && loaded == "bhop_blue" && restarts == 0);
+    loaded.clear();
+    assert(!leave("bhop_blue", true) && !leave("bhop_eazy", false) && loaded.empty() && restarts == 2);
+
     room->event(envelope({{"t", "kicked"}, {"reason", "r"}}));
-    assert(room->map_after_replay("bhop_blue").empty());
+    assert(room->map_after_replay("bhop_eazy", true).empty());
 }
 
 // The room drops spec targets on a player who leaves without sending patches: no row may keep watching them.
@@ -690,7 +707,7 @@ int main() {
     test_roster_charm();
     test_spectator_inputs();
     test_leaving_ends_spectating_them();
-    test_closing_a_replay_returns_to_the_room_map();
+    test_leaving_a_replay_returns_to_the_room_map();
     test_vote_shows_tiers();
     test_solo_board_tier();
     test_players_with_their_own_speed();
