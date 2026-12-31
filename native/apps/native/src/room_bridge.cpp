@@ -120,8 +120,8 @@ void RoomBridge::publish_tick(
         pose_generation_ = room.generation;
     }
     const bool sending = menu && menu_ready && !spectator && !room.id.empty() && room.map == map_id;
-    // The feed's records are consecutive ticks and a slowed clock skips some, so none are sent then (web mp.ts afterTick).
-    inputs.on = sending && speed == 1 && room.inputs_wanted();
+    tick_speed_ = speed;
+    inputs.on = sending && room.inputs_wanted();
     if (!inputs.on) inputs.clear();
     if (!poses_.advance(sending, speed)) return;
     RoomPoseSample sample;

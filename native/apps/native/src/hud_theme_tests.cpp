@@ -686,6 +686,14 @@ void test_room_wire_styles() {
     // A style this client doesn't know keeps the roster's name for it, and the row.
     board.add({{"slot", 6}, {"name", "Later"}, {"style", "zigzag"}}, {{"style", 15u}}, 0, 0);
     assert(board.rows[5].style == "zigzag");
+    // An assembled run is no faster than one played live: the fun styles' times come after the others.
+    board.rows[0].pb = 40;
+    board.rows[3].pb = 30;
+    board.rows[4].pb = 20;
+    board.sort();
+    const std::array<unsigned, 6> order = {1, 5, 4, 2, 3, 6};
+    for (size_t i = 0; i < order.size(); ++i)
+        assert(board.rows[i].slot == order[i]);
     assert(native::score_style_label("mobile") == "Mobile");
     assert(native::score_style_label("slowmo") == "Slow-Mo");
     assert(native::score_style_label("tas") == "TAS");

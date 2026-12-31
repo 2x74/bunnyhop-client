@@ -6,6 +6,7 @@ import type { RoomView } from "./room-service";
 import { roomTimeLeft } from "../../web/src/net/daily-room";
 import { scoreOrder } from "../../web/src/net/score-order";
 import { practiceTag, remoteSpeed } from "../../web/src/hud/practice-line";
+import { remoteTime } from "../../web/src/net/slow-clock";
 const PALETTE = [
   "#ff7a59",
   "#4fa8ff",
@@ -30,7 +31,8 @@ export function runningSeconds(view: RoomView, slot: number, now: number): numbe
   const meta = view.metas[String(slot)];
   if (meta?.timer !== 2) return null;
   const readAt = view.metaAt?.[String(slot)] ?? now;
-  return meta.timerTicks / 100 + Math.max(0, (now - readAt) / 1000) * runningRate(view, slot);
+  const info = view.players.find((player) => player.slot === slot);
+  return remoteTime({ meta, metaAt: readAt, rate: view.metaRates?.[String(slot)], info }, now)?.seconds ?? null;
 }
 /** The room's practice tag (roster `practice`, rooms from web 0.0.36), newer than the vendored roster type. */
 function isPractising(player: object): boolean {
@@ -93,14 +95,14 @@ export function roomScoreboard(
       country: p.country ?? null,
     };
   });
-  // Equal PBs: who set theirs first, as on the boards (web net/mp.ts, net/score-order.ts).
+  // Slow-Mo and TAS times after the others. Equal PBs: who set theirs first, as on the boards (web net/score-order.ts).
   const pbAt = new Map(
     view.players.map((p) => [p.slot, (p as { pbAt?: Partial<Record<string, number>> }).pbAt ?? {}] as const),
   );
   rows.sort((a, b) =>
     scoreOrder(
-      { pb: a.pb, pbAt: pbAt.get(a.slot)?.[a.style] ?? null, name: a.name },
-      { pb: b.pb, pbAt: pbAt.get(b.slot)?.[b.style] ?? null, name: b.name },
+      { pb: a.pb, pbAt: pbAt.get(a.slot)?.[a.style] ?? null, style: a.style, name: a.name },
+      { pb: b.pb, pbAt: pbAt.get(b.slot)?.[b.style] ?? null, style: b.style, name: b.name },
     ),
   );
   // The Daily room counts down to the end of the day ("5h 12m left"), then to its map change (web net/daily-room.ts).

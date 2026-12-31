@@ -23,6 +23,18 @@ inline size_t hud_message_limit(std::string_view type, size_t fallback) {
 
 inline constexpr size_t avatar_name_max_bytes = 32;
 
+// How fast a TAS player goes back in time at most (web tas/tools.ts REWIND_TO).
+inline constexpr double fastest_rewind = 8;
+
+// A timer `since` seconds after it read `seconds`, running at `speed` (web net/slow-clock.ts remoteTime). A TAS
+// player's timer stops in a menu and nothing says so: without a new report it goes on for half a second at most.
+inline double running_seconds(double seconds, double since, double speed, bool tas) {
+    constexpr double tas_timer_seconds = .5;
+    since = std::max(0., since);
+    if (tas) since = std::min(since, tas_timer_seconds);
+    return std::max(0., seconds + since * speed);
+}
+
 struct ScoreRow {
     unsigned slot = 256;
     bool you = false;
@@ -49,6 +61,13 @@ struct ScoreRow {
     bool afk = false;
     bool host_running = false;
     double running_at_ms = 0;
+
+    // Their time at `now` (steady seconds) or `epoch_ms`, the clock the row was read with.
+    double seconds_at(double now, double epoch_ms) const {
+        if (!host_running && timer != 2) return seconds;
+        const double since = host_running ? (epoch_ms - running_at_ms) / 1000 : now - sampled_at;
+        return running_seconds(seconds, since, speed, style == "tas");
+    }
 };
 
 struct ScoreHead {
@@ -124,6 +143,19 @@ public:
         ++revision;
     }
 
+    // A TAS player's timer as their newest report has it: it stops and runs back with them, so the row follows every
+    // report instead of waiting for the page's next board.
+    void follow_timer(unsigned slot, double seconds, double rate, double now) {
+        const auto end = rows.begin() + ptrdiff_t(count);
+        const auto row = std::find_if(rows.begin(), end, [&](const ScoreRow &each) { return each.slot == slot; });
+        if (row == end) return;
+        row->host_running = false;
+        row->timer = 2;
+        row->seconds = seconds;
+        row->sampled_at = now;
+        row->speed = rate;
+    }
+
     void add(const nlohmann::json &player, const nlohmann::json &meta, unsigned self, double now) {
         if (count == rows.size()) return;
         auto &row = rows[count++];
@@ -177,10 +209,15 @@ public:
         row.status = json_text(player, "status", 128);
     }
 
-    // Fastest first, spectators last. Equal times keep the order the rows came in.
+    // Fastest first, then the fun styles' times, which are no faster than a run played live (web net/score-order.ts),
+    // then nobody's time, spectators last. Equal times keep the order the rows came in.
     void sort() {
-        std::stable_sort(rows.begin(), rows.begin() + ptrdiff_t(count), [](const ScoreRow &a, const ScoreRow &b) {
+        const auto group = [](const ScoreRow &row) {
+            return !row.pb ? 2 : fun_style(row.style) ? 1 : 0;
+        };
+        std::stable_sort(rows.begin(), rows.begin() + ptrdiff_t(count), [&](const ScoreRow &a, const ScoreRow &b) {
             if (a.spectator != b.spectator) return !a.spectator;
+            if (group(a) != group(b)) return group(a) < group(b);
             const double first = a.pb.value_or(std::numeric_limits<double>::infinity());
             const double second = b.pb.value_or(std::numeric_limits<double>::infinity());
             return std::round(first * 1000) < std::round(second * 1000);
@@ -243,7 +280,7 @@ public:
                     stored.timer = 2;
                     stored.seconds = seconds;
                     stored.running_at_ms = at;
-                    stored.speed = std::clamp(running->value("rate", 1.), 0., 1.);
+                    stored.speed = std::clamp(running->value("rate", 1.), -fastest_rewind, 1.);
                 }
             }
             const auto ping = row.find("ping");

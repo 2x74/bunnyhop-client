@@ -218,8 +218,8 @@ export function hostScoreboard(
 }
 
 /**
- * Sends the board when it changes; a running time ticking on its own isn't a change (the host advances it). A TAS player
- * stops and rewinds theirs, so it goes out again every second of it.
+ * Sends the board when it changes. A running time isn't a change: the host advances it, a TAS player's by their
+ * reports.
  */
 export class ScoreboardFeed {
   /** Starts at the empty board: nothing is sent until there's a room, then the empty board once you leave it. */
@@ -230,7 +230,7 @@ export class ScoreboardFeed {
   update(board: HostScoreboard): void {
     const steady = board.rows.map((row) => {
       if (!row.running) return row;
-      return { ...row, status: "", running: row.style === "tas" ? Math.floor(row.running.seconds) : null };
+      return { ...row, status: "", running: null };
     });
     const key = JSON.stringify([board.head, steady]);
     if (key === this.last) return;

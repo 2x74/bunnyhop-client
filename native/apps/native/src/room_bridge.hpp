@@ -64,7 +64,7 @@ public:
 
     // This tick's HUD feed, after publish_tick: kept while someone watches you (spectate_input.hpp).
     void record_input(const spectate_input::Tick &tick, const spectate_input::Settings &settings) {
-        inputs.record(tick, poses_.net_tick(), settings);
+        inputs.record(tick, poses_.net_tick(), settings, tick_speed_);
     }
 
     spectate_input::Recorder inputs;
@@ -86,6 +86,8 @@ private:
     RoomPoseBatcher poses_;
     RoomPoseOutbox pose_outbox_;
     RoomPoseScript pose_script_;
+    // How fast the game ran in the last tick published.
+    double tick_speed_ = 1;
     uint64_t pose_generation_ = 0;
     Clock::time_point presence_time{};
     std::string presence_map;

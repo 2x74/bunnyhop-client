@@ -94,6 +94,8 @@ export interface RoomView {
   metaAt?: Record<string, number>;
   /** A TAS player's timer: how fast it went between their last two metas (web net/slow-clock.ts metaRate). */
   metaRates?: Record<string, number>;
+  /** The newest sample's tick of the batch each meta came with: the player's own clock. */
+  metaTicks?: Record<string, number>;
   id: string | null;
   generation: number;
   status: RoomStatus;
@@ -685,8 +687,12 @@ export class NativeRoomService {
       if (block.meta) {
         const slot = String(block.slot);
         const now = this.now();
-        const rate = metaRate(this.view.metas[slot] ?? null, this.view.metaAt?.[slot] ?? now, block.meta, now);
+        const ticks = (this.view.metaTicks ??= {});
+        const tick = block.samples.at(-1)?.tick;
+        const rate = metaRate(this.view.metas[slot] ?? null, ticks[slot], block.meta, tick);
         const rates = (this.view.metaRates ??= {});
+        if (tick === undefined) delete ticks[slot];
+        else ticks[slot] = tick;
         if (rate === undefined) delete rates[slot];
         else rates[slot] = rate;
         this.view.metas[slot] = block.meta;

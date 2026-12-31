@@ -252,18 +252,28 @@ void test_players_with_their_own_speed() {
     assert(close(seconds(6), 11) && room->game_speed(1) == 1);
     assert(!room->watched_line(1, line) && line.empty());
 
-    // TAS: nobody says when time stands still, so the pace of the last two reports goes on, between 0 and full speed.
+    // TAS: nobody says when time stands still or runs back, so the pace of the last two reports goes on, and only for
+    // half a second: no report for longer is a menu.
+    const auto on_the_board = [&](double now) {
+        BhRunState run{};
+        std::string style;
+        room->spectator_run(run, style, 1, now, 0);
+        return run.seconds;
+    };
     report(tas, 7, 1000);
+    refresh(*room, 7);
     assert(close(seconds(8), 11));
     report(tas, 9, 1100);
-    assert(close(seconds(10), 11.5));
+    assert(close(seconds(9.4), 11.2) && close(seconds(10), 11.25));
+    assert(close(on_the_board(9.4), 11.2) && close(on_the_board(10), 11.25));
     report(tas, 11, 1100);
-    assert(close(seconds(12), 11));
+    assert(close(seconds(12), 11) && close(on_the_board(12), 11));
     // Stopped time is a pace, never a speed to divide by.
     assert(room->game_speed(1) == 1);
     assert(!room->watched_line(1, line) && line.view() == "TAS");
     report(tas, 13, 900);
-    assert(close(seconds(14), 9));
+    assert(close(seconds(13.4), 8.6) && close(on_the_board(13.4), 8.6));
+    assert(room->in_tas(1) && !room->in_tas(0));
 
     // A style from a newer website: full speed, no line, and the room goes on.
     report(unknown, 15, 1000);

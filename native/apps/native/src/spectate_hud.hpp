@@ -59,6 +59,7 @@ public:
     void restart(NativeHud &hud, MovementFeedback &feedback, spectate_input::Feed &feed) {
         feed.reset();
         shown_.reset();
+        speed_.reset();
         feedback.reset();
         hud.reset_history(false, false);
         hud.movement.show_start_pre(std::nullopt);
@@ -80,11 +81,18 @@ public:
                 },
                 [&](const spectate_input::Report &report) { show(hud, report); }
         );
-        if (!feed.live(now)) feedback.strafe_reading.reset();
+        if (!feed.live(now)) {
+            feedback.strafe_reading.reset();
+            speed_.reset();
+        }
     }
+
+    // The horizontal speed on the watched player's own screen, while their feed comes.
+    std::optional<float> speed() const { return speed_; }
 
 private:
     std::optional<BhCmd> shown_;
+    std::optional<float> speed_;
 
     void
     play(NativeHud &hud,
@@ -93,6 +101,9 @@ private:
          const spectate_input::Settings &settings,
          std::string_view style) {
         using namespace spectate_input;
+        speed_ = std::hypot(tick.vx, tick.vy);
+        // Their tick is still going on: nothing new for the readouts.
+        if (tick.state & state_held) return;
         if (tick.state & state_reset) {
             feedback.reset();
             hud.jhud.clear();

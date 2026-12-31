@@ -109,8 +109,10 @@ class RoomState {
         bool practice = false;
         // Their practice timescale while slowed (roster `slow`, web 0.0.46): "practice · 0.5x". 0 = 1x.
         double slow = 0;
-        // A TAS player's timer: how fast it went between their last two reports.
+        // A TAS player's timer: how fast it went between their last two reports, and the newest tick that came with
+        // the last one.
         std::optional<double> meta_rate;
+        std::optional<uint32_t> meta_tick;
         uint32_t rendered = 0;
         double rendered_at = -1;
         // The tick drawn, advanced at real time and eased toward the interpolation target (playback_tick).
@@ -294,10 +296,7 @@ public:
             if (row.slot != target) continue;
             style = row.style;
             run.track = row.track;
-            run.seconds = row.seconds
-                          + (row.host_running ? std::max(0., (epoch_ms - row.running_at_ms) / 1000) * row.speed
-                             : row.timer == 2 ? std::max(0., now - row.sampled_at) * row.speed
-                                              : 0);
+            run.seconds = row.seconds_at(now, epoch_ms);
             run.status = row.timer == 3 ? 2 : row.timer == 2 ? 1 : 0;
             run.in_start = row.timer == 1;
             run.pending_start = 0;
@@ -615,10 +614,13 @@ public:
             auto &p = peers[slot];
             if (block.contains("meta") && block["meta"].is_object()) {
                 const auto wire = wire_meta(block["meta"]);
-                p.meta_rate = meta_rate(p, wire, json_value(block["meta"], "track", 0u), now);
+                const auto tick = newest_tick(block);
+                p.meta_rate = meta_rate(p, wire, json_value(block["meta"], "track", 0u), tick);
                 p.meta = block["meta"];
                 p.wire = wire;
                 p.meta_at = now;
+                p.meta_tick = tick;
+                if (p.meta_rate) display_.follow_timer(slot, wire.timer_ticks * .01, *p.meta_rate, now);
             }
             p.actor.id = std::to_string(slot);
             p.actor.opacity = 1;
@@ -822,12 +824,8 @@ public:
             detail("practice");
             if (peer.slow > 0) append_timescale(out, peer.slow);
         } else if (wire.timer == timer_running || wire.timer == timer_finished) {
-            const double running =
-                    wire.timer == timer_running && peer.meta_at > 0
-                            ? std::max(0., now - peer.meta_at) * remote_speed(peer)
-                            : 0;
             HudLabel<48> time;
-            format_hud_time(time, wire.timer_ticks * .01 + running);
+            format_hud_time(time, peer_seconds(peer, wire.timer == timer_running, wire.timer_ticks * .01, now));
             detail(time.view());
         } else if (wire.timer == timer_start) {
             detail("start");
@@ -878,16 +876,38 @@ public:
         return false;
     }
 
+    bool in_tas(unsigned slot) const {
+        const auto it = peers.find(slot);
+        return it != peers.end() && peer_style(it->second) == "tas";
+    }
+
+    // Their timer, which read `seconds` in their last report.
+    static double peer_seconds(const Peer &peer, bool running, double seconds, double now) {
+        if (!running || !(peer.meta_at > 0)) return seconds;
+        return running_seconds(seconds, now - peer.meta_at, remote_speed(peer), peer.meta_rate.has_value());
+    }
+
+    static std::optional<uint32_t> newest_tick(const nlohmann::json &block) {
+        const auto samples = block.find("samples");
+        if (samples == block.end() || !samples->is_array() || samples->empty()) return std::nullopt;
+        const auto tick = json_value(samples->back(), "tick", int64_t(-1));
+        return tick >= 0 && tick <= int64_t(UINT32_MAX) ? std::optional(uint32_t(tick)) : std::nullopt;
+    }
+
     // A TAS player stops time, slows it and goes back in it, and nothing says when: their timer goes on as it did
-    // between the last two reports, never backwards and never faster than the clock (web net/slow-clock.ts metaRate).
-    static std::optional<double> meta_rate(const Peer &before, const WireMeta &next, unsigned track, double now) {
+    // between the last two reports, measured on their own clock (`tick`, the newest sample's) and never faster than it
+    // (web net/slow-clock.ts metaRate).
+    static std::optional<double>
+    meta_rate(const Peer &before, const WireMeta &next, unsigned track, std::optional<uint32_t> tick) {
         constexpr unsigned running = 2;
         const auto *style = wire_style_at(next.style);
         const auto &last = before.wire;
         const bool same_run = last.known && last.style == next.style && last.timer == running && next.timer == running
                               && json_value(before.meta, "track", 0u) == track;
-        if (!style || style->id != "tas" || !same_run || !(now > before.meta_at)) return std::nullopt;
-        return std::clamp((next.timer_ticks - last.timer_ticks) * .01 / (now - before.meta_at), 0., 1.);
+        const bool later = tick && before.meta_tick && *tick > *before.meta_tick;
+        if (!style || style->id != "tas" || !same_run || !later) return std::nullopt;
+        const double ticks = double(*tick) - double(*before.meta_tick);
+        return std::clamp((next.timer_ticks - last.timer_ticks) / ticks, -fastest_rewind, 1.);
     }
 
     std::optional<std::pair<unsigned, double>> timer(unsigned slot, double now) const {
@@ -895,9 +915,8 @@ public:
         if (it == peers.end() || !it->second.meta.is_object()) return std::nullopt;
         const auto &p = it->second;
         const unsigned state = json_value(p.meta, "timer", 0u);
-        const double seconds = json_value(p.meta, "timerTicks", 0.) * .01
-                               + (state == 2 && p.meta_at > 0 ? std::max(0., now - p.meta_at) * remote_speed(p) : 0.);
-        return std::pair<unsigned, double>{state, seconds};
+        const double seconds = json_value(p.meta, "timerTicks", 0.) * .01;
+        return std::pair<unsigned, double>{state, peer_seconds(p, state == 2, seconds, now)};
     }
 
     nlohmann::json scoreboard(double now) const {

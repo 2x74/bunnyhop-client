@@ -105,6 +105,44 @@ void check_recorder() {
     check(block && block->ticks.size() == input::max_ticks && block->ticks.front().tick == 110, "newest 40 records");
 }
 
+// Slowed, the room's clock goes on faster than the game: the ticks in between repeat the last one, marked as held.
+void check_slowed_recorder() {
+    Recorder recorder;
+    recorder.on = true;
+    const Settings normal{.01, 250, 1000};
+    constexpr double half_speed = .5;
+    Tick jump = held(input::key_jump);
+    jump.state = input::state_grounded | input::state_jumped;
+    recorder.record(jump, 10, normal, half_speed);
+    recorder.record(held(input::key_left), 12, normal, half_speed);
+    auto block = recorder.take();
+    check(block && block->ticks.size() == 3, "no gap while slowed");
+    const auto &between = block->ticks[1];
+    check(between.tick == 11 && between.keys == input::key_jump, "the last tick's keys go on");
+    check(between.state == (input::state_grounded | input::state_held), "held, and no second jump");
+    check(!(block->ticks[2].state & input::state_held), "the next tick is a new one");
+    recorder.record(held(1), 14, normal, half_speed);
+    block = recorder.take();
+    check(block && block->ticks.size() == 2 && block->ticks[0].tick == 13, "goes on from the block before");
+    recorder.record(held(1), 20, normal, half_speed);
+    block = recorder.take();
+    check(block && block->ticks.size() == 1 && block->ticks[0].tick == 20, "a longer gap isn't one tick");
+}
+
+// Their speed as their own HUD reads it: in the room it is per real second, and TAS time also stands still.
+void check_watched_speed() {
+    const auto speed_of = [](float drawn, std::optional<float> feed, double game_speed, bool tas) {
+        float velocity[3] = {0, drawn, -100};
+        input::to_game_speed(velocity, feed, game_speed, tas);
+        return std::hypot(velocity[0], velocity[1]);
+    };
+    check(speed_of(300, 280, 1, false) == 300, "full speed: what the room draws");
+    check(speed_of(300, std::nullopt, .5, false) == 600, "slowed without a feed");
+    check(speed_of(300, 610, .5, false) == 610, "slowed with a feed");
+    check(speed_of(30, 400, 1, true) == 400 && speed_of(0, 400, 1, true) == 400, "TAS, slowed and stopped");
+    check(speed_of(300, std::nullopt, 1, true) == 300, "TAS without a feed");
+}
+
 std::vector<Report> reports_of(Recorder &recorder) {
     auto block = recorder.take();
     check(block.has_value(), "a block for the ticks");
@@ -182,6 +220,8 @@ int main() {
     check_refused_blocks();
     check_keys_and_bands();
     check_recorder();
+    check_slowed_recorder();
+    check_watched_speed();
     check_items();
     check_feed();
     return 0;

@@ -19,6 +19,8 @@ namespace native::spectate_input {
 inline constexpr unsigned key_forward = 1, key_back = 2, key_left = 4, key_right = 8, key_jump = 16, key_duck = 32;
 inline constexpr unsigned state_grounded = 1, state_ladder = 2, state_jumped = 4, state_interrupted = 8,
                           state_reset = 16;
+// The tick before still going on (web 0.1.2): a slowed player's ticks last several of the room's.
+inline constexpr unsigned state_held = 64;
 inline constexpr unsigned gain_none = 0, gain_zero = 1, gain_loss = 2, gain_ok = 3, gain_good = 4, gain_perfect = 5;
 inline constexpr unsigned report_every = 1, report_sixth = 2, report_start_pre = 3, report_items = 4;
 inline constexpr size_t max_ticks = 40, max_reports = 8;
@@ -168,18 +170,27 @@ public:
         report(std::move(count));
     }
 
-    // The tick at net tick `net_tick`, with its trainer settings.
-    void record(Tick tick, uint32_t net_tick, const Settings &settings) {
+    // The tick at net tick `net_tick`, with its trainer settings. `speed`: how fast the game runs. While it is slowed a
+    // tick lasts several net ticks, and the ones in between repeat the tick before (web InputRecorder.commit).
+    void record(Tick tick, uint32_t net_tick, const Settings &settings, double speed = 1) {
         if (!on) return;
         tick.tick = net_tick;
         if (reset_next_) tick.state |= state_reset;
         reset_next_ = false;
         // A block has one set of trainer settings: a restart into another style starts a new one.
-        const bool continues = !ticks_.empty() && settings_ == settings && ticks_.back().tick + 1 == net_tick;
-        if (!continues) ticks_.clear();
+        if (!(settings_ == settings)) {
+            ticks_.clear();
+            last_.reset();
+        }
         settings_ = settings;
-        ticks_.push_back(tick);
-        if (ticks_.size() > max_ticks) ticks_.erase(ticks_.begin());
+        if (last_ && speed < 1 && net_tick - last_->tick <= std::ceil(1 / speed)) {
+            Tick held = *last_;
+            held.state = (held.state & (state_grounded | state_ladder)) | state_held;
+            while (++held.tick < net_tick)
+                push(held);
+        }
+        push(tick);
+        last_ = tick;
         for (auto &report : waiting_) {
             report.tick = net_tick;
             reports_.push_back(std::move(report));
@@ -205,10 +216,20 @@ public:
         reports_.clear();
         waiting_.clear();
         sent_items_.reset();
+        last_.reset();
     }
 
 private:
+    // A block's records are consecutive net ticks.
+    void push(const Tick &tick) {
+        if (!ticks_.empty() && ticks_.back().tick + 1 != tick.tick) ticks_.clear();
+        ticks_.push_back(tick);
+        if (ticks_.size() > max_ticks) ticks_.erase(ticks_.begin());
+    }
+
     Settings settings_;
+    // The newest record, sent or not: what goes on while a slowed tick lasts.
+    std::optional<Tick> last_;
     std::optional<Items> sent_items_;
     uint32_t item_picks_ = 0;
     unsigned ticks_since_items_ = 0;
@@ -268,6 +289,18 @@ private:
     std::optional<uint32_t> last_;
     double received_ = -std::numeric_limits<double>::infinity();
 };
+
+// The watched player's velocity in game speed, as their own HUD reads it (web net/slow-clock.ts watchedSpeed). In the
+// room it is per real second. A TAS player also stops time and goes back in it, which only the speed in their feed
+// tells.
+inline void to_game_speed(float (&velocity)[3], std::optional<float> feed_speed, double game_speed, bool tas) {
+    for (float &axis : velocity)
+        axis /= float(game_speed);
+    if (!feed_speed || (game_speed == 1 && !tas)) return;
+    const float drawn = std::hypot(velocity[0], velocity[1]);
+    velocity[0] = drawn > 0 ? velocity[0] / drawn * *feed_speed : *feed_speed;
+    velocity[1] = drawn > 0 ? velocity[1] / drawn * *feed_speed : 0;
+}
 
 // The block as the menu's encoder takes it (protocol.ts NetInput). Absent fields are null.
 inline nlohmann::json to_json(const Block &block) {

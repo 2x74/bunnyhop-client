@@ -29,6 +29,27 @@ J update(J r, double offset = 0) {
     return event({{"t", "race"}, {"race", r}, {"nativeClockOffsetMs", offset}});
 }
 
+// The opponent's live time counts as the race clock beside it does: in Slow-Mo their own timer runs at half of it.
+void the_opponents_live_time_is_real_time() {
+    struct Run {
+        unsigned status = 0, in_start = 0;
+        double seconds = 0;
+    };
+    struct Room {
+        void spectator_run(Run &run, std::string &, unsigned, double, double) const { run = {1, 0, 10}; }
+    };
+    const auto live = [](const char *style) {
+        native::RoomModes modes;
+        auto running = race("live");
+        running["style"] = style;
+        running["b"]["slot"] = 2u;
+        modes.event(update(running), "bhop_eazy", false, 12000);
+        return std::string(native::race_opponent_live<Run>(Room{}, modes.display(), 0, 0).view());
+    };
+    assert(live("autohop") == "00:10.0");
+    assert(live("slowmo") == "00:20.0");
+}
+
 // Races in every style rooms announce (room_styles.hpp) apply their style; Infinite and Backwards challenges can be
 // accepted.
 void races_in_every_wire_style() {
@@ -99,6 +120,7 @@ void style_cycle_follows_the_menu() {
 }
 
 int main() {
+    the_opponents_live_time_is_real_time();
     native::RoomModes modes;
     races_in_every_wire_style();
     style_cycle_follows_the_menu();

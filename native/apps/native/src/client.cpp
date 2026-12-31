@@ -4655,10 +4655,12 @@ int run(const native::Options &opt) {
                     state.player.view_offset_z = target->frame.view_offset_z;
                     state.player.grounded = !!(target->frame.flags & 2);
                     state.player.crouched = !!(target->frame.flags & 1);
-                    // Their speed as their own HUD reads it: a slowed player's comes in real seconds (publish_tick).
-                    const auto game_speed = float(room.game_speed(*spectator));
-                    for (float &axis : state.player.velocity)
-                        axis /= game_speed;
+                    native::spectate_input::to_game_speed(
+                            state.player.velocity,
+                            watched_hud.speed(),
+                            room.game_speed(*spectator),
+                            room.in_tas(*spectator)
+                    );
                     // The speed graph draws the watched player's speed, a bar per tick of theirs, as on the website.
                     hud.tick(state.player);
                     BhRunState watched_run{};

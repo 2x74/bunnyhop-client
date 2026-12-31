@@ -1,5 +1,5 @@
 import { test, expect } from "bun:test";
-import { roomScoreboard } from "./room-scoreboard";
+import { roomScoreboard, runningSeconds } from "./room-scoreboard";
 import type { RoomView } from "./room-service";
 const view = (): RoomView => ({
   id: "test",
@@ -149,4 +149,19 @@ test("equal PBs order by who set theirs first, then by name (web net/score-order
   expect(roomScoreboard(room, 0, 0).rows.map((row) => row.name)).toEqual(["Zed", "Alpha", "Watcher"]);
   room.players[1] = { ...room.players[1], pbAt: undefined } as never;
   expect(roomScoreboard(room, 0, 0).rows.map((row) => row.name)).toEqual(["Alpha", "Zed", "Watcher"]);
+});
+test("Slow-Mo and TAS times come after the others (web net/score-order.ts)", () => {
+  const room = view();
+  room.metas = {};
+  room.players[0] = { ...room.players[0], name: "Live", style: "autohop", pb: { autohop: 20 } } as never;
+  room.players[1] = { ...room.players[1], name: "Tools", style: "tas", pb: { tas: 10 } } as never;
+  expect(roomScoreboard(room, 0, 0).rows.map((row) => row.name)).toEqual(["Live", "Tools", "Watcher"]);
+});
+test("a TAS player's timer runs back with them and stops half a second after the last report", () => {
+  const room = view();
+  const tas = 14;
+  room.metas["1"] = { style: tas, track: 0, timer: 2, timerTicks: 1000, ping: 45 };
+  room.metaRates = { "1": -2 };
+  expect(runningSeconds(room, 1, 1250)).toBeCloseTo(9.5);
+  expect(runningSeconds(room, 1, 3000)).toBeCloseTo(9);
 });

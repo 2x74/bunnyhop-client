@@ -32,6 +32,8 @@ struct RaceDisplay {
     // while running; theirs is then the opponent's live timer (hud_frame.cpp).
     HudLabel<64> mine, theirs;
     std::optional<unsigned> opponent_slot;
+    // How fast a timer runs in the race's style: half as fast as the race's own clock in Slow-Mo.
+    double timer_speed = 1;
     // The result: both times stacked, the leader's on top.
     HudLabel<128> top_name, second_name;
     HudLabel<48> top_time, second_time;
@@ -55,7 +57,8 @@ HudLabel<48> race_opponent_live(const Room &room, const RaceDisplay &race, doubl
     std::string style;
     room.spectator_run(run, style, *race.opponent_slot, now, epoch_ms);
     if (run.status == 1 || run.status == 2) {
-        format_hud_time(out, run.seconds);
+        // In real time, as the race clock beside it and the result.
+        format_hud_time(out, run.seconds / race.timer_speed);
         out.bytes[std::max<size_t>(out.view().size(), 2) - 2] = '\0';
     } else if (run.in_start)
         out.assign("start zone");
@@ -382,6 +385,7 @@ class RoomModes {
         display_.opponent.assign(opponent().at("name").get<std::string>());
         const auto style = race_->at("style").get<std::string>();
         display_.board.assign(wire_style_name(style));
+        display_.timer_speed = style_speed(style);
         display_.playable = race_->at("track").get<unsigned>() || wire_style_playable(style);
         if (race_->at("track").get<unsigned>()) display_.board.format("Bonus %u", race_->at("track").get<unsigned>());
         display_.recipient = race_->at("you") == "b";
