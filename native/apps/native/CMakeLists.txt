@@ -1033,6 +1033,11 @@ if(BUILD_TESTING)
     target_compile_options(bunnyhop-native-paint-store-tests PRIVATE
         $<$<CXX_COMPILER_ID:MSVC>:/UNDEBUG> $<$<NOT:$<CXX_COMPILER_ID:MSVC>>:-UNDEBUG>)
     add_test(NAME native_paint_store COMMAND bunnyhop-native-paint-store-tests)
+    add_executable(bunnyhop-native-tas-clock-tests src/tas_clock_tests.cpp)
+    target_include_directories(bunnyhop-native-tas-clock-tests PRIVATE include vendor src)
+    target_compile_options(bunnyhop-native-tas-clock-tests PRIVATE
+        $<$<CXX_COMPILER_ID:MSVC>:/UNDEBUG> $<$<NOT:$<CXX_COMPILER_ID:MSVC>>:-UNDEBUG>)
+    add_test(NAME native_tas_clock COMMAND bunnyhop-native-tas-clock-tests)
     add_executable(bunnyhop-native-practice-timescale-tests src/practice_timescale_tests.cpp)
     target_include_directories(bunnyhop-native-practice-timescale-tests PRIVATE include vendor src)
     target_link_libraries(bunnyhop-native-practice-timescale-tests PRIVATE bunnyhop_core_native)
