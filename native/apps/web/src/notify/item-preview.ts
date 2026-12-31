@@ -17,6 +17,7 @@
 //   frame       a little player card in the frame; background: a little player card on that background
 
 import { fixedModel } from "../player/bunny/look";
+import { trailDust } from "../medal-items";
 import { DEFAULT_COSMETICS, type AchievementDef, type CosmeticDef, type Ring } from "../progression";
 
 export type PreviewKind = "knife" | "glove" | "hat" | "back" | "bunny" | "ghost" | "trail" | "plaque" | "medal" | "frame" | "card" | "gun" | "hop" | "charm";
@@ -50,12 +51,16 @@ export interface PreviewSpec {
   color?: string;
   /** trail: its shape ("shape-*" cosmetic id; absent = the ribbon). */
   shape?: string;
+  /** card: the background's cosmetic id (one with a drawing of its own shows it: card-art.ts). */
+  art?: string;
   /** hop: the hop effect ("hop-*" cosmetic id), in `color` / `color2` (your trail's) where it takes a tint. */
   hop?: string;
   /** charm: the charm's cosmetic id (with `outfit`: the Bun and the Lantern's light take your colourway). */
   charm?: string;
   /** ghost / trail: the second colour of a two-tone item (the ghost's rim glow, the trail's tail). */
   color2?: string;
+  /** trail: with Diamond Dust in it. */
+  dust?: boolean;
   /** bunny: a secret colourway not earned yet, drawn as a flat silhouette (no colours; ui/loadout-view.ts). */
   veil?: boolean;
   /** plaque: the words on it. */
@@ -74,7 +79,7 @@ export interface Equipped {
   outfit?: string | null;
   body?: string | null;
   /** The trail colour ("trail-*") and shape ("shape-*") on now: a new shape shows in your colour, a new colour in your shape. */
-  trail?: { color: string; color2?: string } | null;
+  trail?: { color: string; color2?: string; dust?: boolean } | null;
   shape?: string | null;
 }
 
@@ -136,11 +141,11 @@ export function previewOf(item: PreviewItem, eq: Equipped = {}): PreviewSpec | n
       if (!c.color) return null;
       const shape = c.slot === "trail" && eq.shape && eq.shape !== "shape-ribbon" ? { shape: eq.shape } : null;
       // Two-tone items (CosmeticDef.color2: the ghost's rim glow, the trail's tail) carry both.
-      return { kind: c.slot, key: `${c.slot}:${c.color}${c.color2 ? `:${c.color2}` : ""}${shape ? `:${shape.shape}` : ""}`, color: c.color, ...(c.color2 ? { color2: c.color2 } : {}), ...shape };
+      return { kind: c.slot, key: `${c.slot}:${c.color}${c.color2 ? `:${c.color2}` : ""}${shape ? `:${shape.shape}` : ""}`, color: c.color, ...(c.color2 ? { color2: c.color2 } : {}), ...(trailDust(c.id) ? { dust: true } : {}), ...shape };
     }
     case "shape": {
       const t = eq.trail ?? { color: DEFAULT_PREVIEW_TRAIL };
-      return { kind: "trail", key: `trail:${t.color}${t.color2 ? `:${t.color2}` : ""}:${c.id}`, color: t.color, ...(t.color2 ? { color2: t.color2 } : {}), shape: c.id };
+      return { kind: "trail", key: `trail:${t.color}${t.color2 ? `:${t.color2}` : ""}:${c.id}`, color: t.color, ...(t.color2 ? { color2: t.color2 } : {}), ...(t.dust ? { dust: true } : {}), shape: c.id };
     }
     case "hop": {
       const t = eq.trail ?? { color: DEFAULT_PREVIEW_TRAIL };
@@ -153,7 +158,7 @@ export function previewOf(item: PreviewItem, eq: Equipped = {}): PreviewSpec | n
     case "frame":
       return c.color ? { kind: "frame", key: `frame:${c.id}`, color: c.color } : null;
     case "background":
-      return c.color ? { kind: "card", key: `card:${c.id}`, color: c.color } : null;
+      return c.color ? { kind: "card", key: `card:${c.id}`, color: c.color, art: c.id } : null;
     default:
       return null;
   }

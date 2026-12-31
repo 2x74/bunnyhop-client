@@ -20,7 +20,7 @@ import { PlayerModel, type PlayerPose } from "./player/model";
 import { onRaceRequest, type RaceRequest } from "./player/race";
 import { NameTag, TAG_CROUCH, TAG_STAND, TagSight, type SightTrace } from "./player/tag";
 import { probeFromTrace } from "./player/bunny/legs";
-import { Trail, trailShapeOf } from "./player/trail";
+import { Trail, trailDust, trailShapeOf } from "./player/trail";
 import { DEFAULT_LOADOUT, type CosmeticLoadout } from "./loadout";
 import { cosmeticBetween, decodeReplay, inspectBetween, replayStyle, type CosmeticEvent, type Replay } from "./replay";
 import { styleForTrack, type StyleId } from "./styles";
@@ -140,12 +140,14 @@ export class Ghost {
     this.routeColor = color;
     this.model = new PlayerModel({ style: "ghost", color, rim: mine?.ghost2, loadout: d.loadout ?? (d.kind === "pb" ? undefined : { ...DEFAULT_LOADOUT }), hops: "others" });
     this.trail = new Trail(mine?.trail ?? color, undefined, mine?.trail2, trailShapeOf(mine?.shapeId));
+    this.trail.setDust(trailDust(mine?.trailId));
     this.tag = new NameTag(mine?.ghost ?? GHOST_CSS[d.kind]);
     if (mine)
       this.offCosmetics = onGhostCosmetics((c) => {
         this.model.setStyle("ghost", c.ghost, undefined, c.ghost2);
         this.trail.setColor(c.trail, c.trail2);
         this.trail.setShape(trailShapeOf(c.shapeId));
+        this.trail.setDust(trailDust(c.trailId));
         this.routeColor = c.ghost;
         this.route?.setColor(c.ghost);
       });

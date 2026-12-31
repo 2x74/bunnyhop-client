@@ -56,7 +56,8 @@ body.potato .pc { transform: none; }
 .pc-avatar { width: calc(84 * var(--u)); height: calc(84 * var(--u)); border-radius: 50%; object-fit: cover; flex: none; box-shadow: 0 0 0 calc(3 * var(--u)) var(--rank); }
 .pc-plate { display: grid; place-items: center; font-size: calc(46 * var(--u)); font-weight: 850; color: var(--accent); background: linear-gradient(135deg, #39404f, #1c2028); }
 .pc-who { min-width: 0; display: flex; flex-direction: column; gap: calc(6 * var(--u)); }
-.pc-name { font-weight: 850; letter-spacing: -0.03em; line-height: 1.02; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+/* (Room under the line for a g or a y, taken back by the margin: the box cut their feet off.) */
+.pc-name { font-weight: 850; letter-spacing: -0.03em; line-height: 1.02; padding-bottom: 0.16em; margin-bottom: -0.16em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
   font-size: clamp(calc(30 * var(--u)), calc(560 * var(--u) / var(--len) * 1.55), calc(60 * var(--u))); }
 .pc-nameline { display: flex; align-items: center; gap: calc(10 * var(--u)); min-width: 0; }
 /* "Previously known as ...": a plain line under the name while the pointer or focus is on it. */
@@ -469,7 +470,7 @@ button.pf-count:focus-visible { outline: none; box-shadow: var(--ring); border-r
 .pf-run-map { display: flex; flex-direction: column; min-width: 0; line-height: 1.2; }
 .pf-run-map .link-btn, .pf-run-map b { padding: 0; color: var(--cream); font-weight: 650; font-size: 0.9rem; text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .pf-run-map small { font-family: var(--font-text); font-size: var(--fs-2xs); color: var(--cream-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.pf-run-time { font-weight: 750; text-align: right; }
+.pf-run-time { font-weight: 750; text-align: right; white-space: nowrap; }
 .pf-run.is-wr .pf-run-time { color: var(--wr); }
 .pf-run-place, .pf-run-pts { text-align: right; }
 .pf-run-pts, .pf-run-when { color: var(--cream-2); font-size: 0.8rem; }
@@ -741,7 +742,7 @@ button.pf-count:focus-visible { outline: none; box-shadow: var(--ring); border-r
   .ce-body { max-height: 50vh; }
   .ce-foot { order: 1; }
   .pf-ov-row { grid-template-columns: 1fr; }
-  .pf-run { --cols: minmax(0, 1fr) 5rem 5rem 7.5rem; }
+  .pf-run { --cols: minmax(0, 1fr) 6.7rem 5rem 7.5rem; }
   .pf-run-pts, .pf-run-when { display: none; }
   .pf-panel[data-tab="loadout"] > .lo { min-height: 30rem; }
   .pf-panel[data-tab="loadout"] .lo-grid { overflow: visible; }
@@ -753,6 +754,10 @@ button.pf-count:focus-visible { outline: none; box-shadow: var(--ring); border-r
 @container lo (max-width: 44rem) {
   /* Stacked: the stage is on top at its 16:10 size, not sticky (it would cover the grid). */
   .pf-panel[data-tab="loadout"] .lo-stage { position: relative; top: auto; height: auto; }
+}
+/* Compare beside the card at 1280: two times with their medals left the map's name too little. */
+@container (max-width: 44rem) {
+  .pf-cmp-row { --cols: minmax(0, 1fr) 6.3rem 6.3rem 4.2rem 6.6rem; gap: 0.5rem; }
 }
 /* A phone: the action row stays one row (Compare is a tab right above it). */
 @media (max-width: 34rem) {
@@ -773,7 +778,7 @@ button.pf-count:focus-visible { outline: none; box-shadow: var(--ring); border-r
 @container (max-width: 44rem) {
   /* A fixed actions column, not auto: the head has no buttons and Featured and Recent have different ones, so auto put
      every list's Time and Place at a different x. */
-  .pf-run, .pf-run.mini { --cols: minmax(0, 1fr) 5rem 5rem 12.2rem; }
+  .pf-run, .pf-run.mini { --cols: minmax(0, 1fr) 6.3rem 5rem 11.5rem; }
   .pf-run-pts, .pf-run-when { display: none; }
   .pf-ov-row { grid-template-columns: 1fr; }
 }

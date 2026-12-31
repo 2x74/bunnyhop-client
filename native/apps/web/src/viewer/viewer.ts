@@ -45,7 +45,7 @@ import { PlayerModel } from "../player/model";
 import { download, loadPBReplay } from "../pb";
 import { cosmeticBetween, decodeReplay, inspectBetween, replayFileName, replayStyle, type Replay } from "../replay";
 import { emitWeaponEvent } from "../viewmodel/events";
-import { setFinishClock } from "../viewmodel/finishes/shader";
+import { setChaseClock, setFinishClock } from "../viewmodel/finishes/shader";
 import { setFinishEnvironmentClock } from "../viewmodel/finishes/environment";
 import { FloorGuns } from "../viewmodel/guns/world";
 import type { WorldView } from "../render";
@@ -239,6 +239,8 @@ export class ReplayViewer implements ExportSource {
   private lastNow = performance.now();
   private lastShown = -1;
   private lastRenderedTick = NaN;
+  /** Where the replay is, in seconds. */
+  private readonly replayTime = (): number => (Number.isFinite(this.lastRenderedTick) ? this.lastRenderedTick : 0) * (this.data?.interval ?? 0.01);
   /** The bunny on the simulation's clock (viewer/player.ts TickStepper), for the model and run it was made for. */
   private stepper = new TickStepper();
   private stepperFor: { model: PlayerModel; data: RunData; src: TickSource } | null = null;
@@ -769,6 +771,7 @@ export class ReplayViewer implements ExportSource {
     this.setClean(false);
     this.logFrames();
     this.active = false;
+    setChaseClock(null);
     this.playerShadow.setEnabled(false);
     this.playing = false;
     this.sound.stop();
@@ -1454,6 +1457,7 @@ export class ReplayViewer implements ExportSource {
       cut = true;
     }
     this.lastRenderedTick = t;
+    setChaseClock(this.replayTime);
     // Moving sprite trails are rebuilt from the brush history every frame (render.ts reconstructTrails). Playing (and
     // exporting), every tick the core steps through on the way is recorded, so playback never seeks back for it; the
     // first frame after a cut fills what's missing once. Scrubbing or paused, every frame is a cut: only the ticks the
@@ -1732,9 +1736,8 @@ export class ReplayViewer implements ExportSource {
     // The in-eye arms start from a clean presentation too (clocks, feel, both gun viewmodels): arms.reset at the next
     // frame (ReplayArms.reset: Viewmodel.idle, GunPresenter.reset); animated finishes run on the replay's time.
     this.armsTick = -1;
-    const replayTime = () => (Number.isFinite(this.lastRenderedTick) ? this.lastRenderedTick : 0) * (this.data?.interval ?? 0.01);
-    setFinishClock(replayTime);
-    setFinishEnvironmentClock(() => replayTime() * 1000);
+    setFinishClock(this.replayTime);
+    setFinishEnvironmentClock(() => this.replayTime() * 1000);
     this.sound.stop();
     this.playing = false;
     this.updateControls();
@@ -1760,6 +1763,7 @@ export class ReplayViewer implements ExportSource {
     this.armsLanded = 0;
     if (this.arms) {
       this.arms.ready = true;
+      this.arms.finishDress();
       // Already in hand when the clip starts or cuts to an in-eye shot.
       this.arms.deployOnShow = false;
     }

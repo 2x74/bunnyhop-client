@@ -51,6 +51,7 @@ export interface RemotePlayer {
   meta: NetMeta | null;
   /** performance.now() when meta arrived (running timers extrapolate from it). */
   metaAt: number;
+  metaTick?: number;
   /** A TAS player's own pace, from their last two metas (slow-clock.ts metaRate). */
   rate?: number;
   model: PlayerModel | null;
@@ -86,6 +87,8 @@ const POSE_RADIUS = 90;
 /** Extra angle past the edge of the view before a player counts as behind (radians, ~10 degrees). */
 const POSE_MARGIN = 0.18;
 const D2R = Math.PI / 180;
+/** Away (PlayerModel.setAway): units off times the tangent of half the view's height, a bunny under about 80 pixels at 1080p. */
+const AWAY = 450;
 /** Tracer length when nothing is hit (the rifles' range, research/WEAPONS.md). */
 const SHOT_RANGE = 8192;
 
@@ -156,7 +159,7 @@ export class RemotePlayers {
   feed(slot: number, meta: NetMeta | null, samples: NetSample[], now: number, weapon?: number, silenced = false): void {
     const p = this.players.get(slot);
     if (!p) return;
-    if (meta) this.setMeta(slot, meta, now);
+    if (meta) this.setMeta(slot, meta, now, samples[samples.length - 1]?.tick);
     p.track.push(samples, now);
     if (weapon !== undefined && samples.length) {
       p.track.pushWeapon(weapon, samples[samples.length - 1].tick, silenced);
@@ -176,10 +179,12 @@ export class RemotePlayers {
     void prebuildGun(weapon >= 2 ? (WEAPON_IDS[weapon] ?? null) : null, cleanLoadout(p.info.loadout)?.camo);
   }
 
-  setMeta(slot: number, meta: NetMeta, now: number): void {
+  /** `tick`: the net tick of the newest sample it came with. */
+  setMeta(slot: number, meta: NetMeta, now: number, tick?: number): void {
     const p = this.players.get(slot);
     if (p) {
-      p.rate = metaRate(p.meta, p.metaAt, meta, now);
+      p.rate = metaRate(p.meta, p.metaTick, meta, tick);
+      p.metaTick = tick;
       p.meta = meta;
       p.metaAt = now;
     }
@@ -288,6 +293,7 @@ export class RemotePlayers {
     // The view's half-angle in yaw (a perspective camera; anything else poses everyone).
     const persp = camera instanceof THREE.PerspectiveCamera ? camera : null;
     const halfYaw = persp ? Math.atan(Math.tan(THREE.MathUtils.degToRad(persp.fov) / 2) * persp.aspect) : Math.PI;
+    const tanHalf = persp ? Math.tan(THREE.MathUtils.degToRad(persp.fov) / 2) : 0; // (a sniper's zoom brings them nearer)
     camera.getWorldDirection(camDir);
     const fwdLen = Math.hypot(camDir.x, camDir.z);
     const me = this.you();
@@ -350,6 +356,7 @@ export class RemotePlayers {
       if (s.weaponChanged && s.weapon >= 2 && hear && !s.snapped) gunSound(gunForWeapon(s.weapon) ?? null, "draw", { at: s.pos, gain: 0.7 });
       if (s.inspect) emitWeaponEvent({ type: "inspect", source: "remote", slot: p.slot, position: [s.pos[0], s.pos[1], s.pos[2]], trick: s.inspect === 1 ? 0 : undefined });
       m.update(dt);
+      m.setAway(!p.info.playerGlow?.enabled && Math.hypot(s.pos[0] - camPos.x, s.pos[2] - camPos.y, -s.pos[1] - camPos.z) * tanHalf > AWAY);
       const eye = this.inEye === p.slot;
       // Spectating in-eye: the listener sits at their eye, so their sounds play centred, like your own.
       if (hear) (p.sound ??= new SpatialMover()).update(dt, s.pos, s.vel, s.grounded, s.crouched, s.jumped, s.snapped);

@@ -10,7 +10,7 @@ import { TOUCH_PLAY } from "../touch/mode";
 import { itemSlug } from "./item-slug";
 import { api, type MapSummary } from "../api";
 import { getPB, onPBChange } from "../pb";
-import { myMedal } from "../map-medals";
+import { myMedal, myRecord } from "../map-medals";
 import { medalMark } from "./medal";
 import { clampTier, tierLabel, tierName, tierNum } from "../tiers";
 import { formatTime } from "../timer";
@@ -154,7 +154,7 @@ function mapTile(a: HomeActions, m: MapEntry, o: MapSummary | null, first: boole
   const personal = h("span");
   const paintPB = () => {
     const pb = getPB(m.name, STYLE);
-    personal.replaceChildren(...(pb ? [h("small", null, "PB"), medalMark(myMedal(m.name, STYLE)), h("b", null, formatTime(pb.time))].filter((x) => x !== null) : []));
+    personal.replaceChildren(...(pb ? [h("small", null, "PB"), medalMark(myMedal(m.name, STYLE), { crown: myRecord(m.name, STYLE) }), h("b", null, formatTime(pb.time))].filter((x) => x !== null) : []));
     personal.hidden = !pb;
     personal.title = "Your personal best";
   };

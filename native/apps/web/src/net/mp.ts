@@ -32,7 +32,7 @@ import { formatTime } from "../timer";
 import { IN_WEAPON_COMMAND_MASK } from "../weapon-rules";
 import { ATTACK_STAB } from "../viewmodel/events";
 import { strafeKeys, styleDef, styleLabel, type StyleId } from "../styles";
-import { practiceTag, remoteSpeed, watchedPractice } from "../hud/practice-line";
+import { practiceTag, watchedPractice } from "../hud/practice-line";
 import { rankText } from "../hud/rank-change";
 import { copyRunStart, playerRunOn } from "../copy-start-request";
 import { tierLabel } from "../tiers";
@@ -69,6 +69,7 @@ import {
   SF_JUMPED,
   SF_TELEPORT,
   SF_INSPECT_SHIFT,
+  IS_HELD,
   IS_RESET,
   styleAt,
   styleIndex,
@@ -93,7 +94,7 @@ import {
 import { RoomConnection, type RoomStatus } from "./room";
 import { heldByRace } from "./room-race";
 import { RaceUi } from "./race";
-import { NetClock, practiceMessage, remoteTime } from "./slow-clock";
+import { NetClock, practiceMessage, remoteTime, watchedSpeed } from "./slow-clock";
 import type { GunImpacts } from "../viewmodel/guns/impacts";
 import { announce, keySounds, sfx } from "../audio";
 import { knownShares } from "../overall";
@@ -226,6 +227,8 @@ export class Multiplayer {
   /** Your HUD feed for your spectators (sent while someone watches), and the watched player's while you spectate. */
   private inputs = new InputRecorder();
   private watchFeed = new InputFeed();
+  /** The speed on the watched player's own screen, from their feed (null: none came). */
+  private watchSpeed: number | null = null;
   /** The watched player's buttons on the last tick played (their key sounds: the keys that go down); -1 before one. */
   private watchButtons = -1;
 
@@ -404,7 +407,7 @@ export class Multiplayer {
   }
 
   /** `weapon`: the active weapon id this tick (core weaponReport().active), null when the core reports none. */
-  afterTick(s: PlayerState, cmd: UserCmd, events: number, weapon: number | null = null, silenced = false): void {
+  afterTick(s: PlayerState, cmd: UserCmd, events: number, weapon: number | null = null, silenced = false, rate?: number): void {
     if (this.spectating !== null) return void (this.inputs.on = false);
     this.weapon = weapon;
     this.silenced = silenced;
@@ -412,15 +415,16 @@ export class Multiplayer {
     if (weapon === null || weapon < 2) this.gunReload = false;
     // Slowed (practice timescale since 0.0.46, Slow-Mo): the net clock keeps the wall clock's pace, so the others see you
     // move slowly and smoothly (net/slow-clock.ts). At 1x the clock is the one before.
-    const scale = this.o.session.timescale;
-    const step = this.clock.step(scale);
+    // TAS (`rate`): no tick, 10 ms of real time with the body moving at that much of its speed (tas/tools.ts others).
+    const scale = rate ?? this.o.session.timescale;
+    const step = this.clock.step(scale, this.o.session.tickReal);
     const netTick = step.tick;
-    // The input block's records are consecutive net ticks: a stretched clock skips ticks, so none is sent while
-    // slowed (the spectators' keys and jump readouts hide, as for a native sender).
-    if (this.inputs.on && scale === 1) this.inputs.commit(netTick);
-    else this.inputs.clear();
+    // The input block's records are consecutive net ticks: the ones a slowed tick lasts repeat it (IS_HELD).
+    if (!this.inputs.on) this.inputs.clear();
+    else if (rate !== undefined) this.inputs.hold(netTick, s.velocity, cmd.yaw);
+    else this.inputs.commit(netTick, scale);
     // From the next tick on: kept while someone watches you and the room relays it (net/spectate-input.ts).
-    this.inputs.on = this.roomInputs && this.status === "open" && scale === 1 && this.watched();
+    this.inputs.on = this.roomInputs && this.status === "open" && this.watched();
     if (events & EVENT_JUMPED) this.jumped = true;
     if (events & EVENT_TELEPORTED) this.teleported = true;
     if (step.sample) {
@@ -435,7 +439,7 @@ export class Multiplayer {
       }
       let flags = (s.grounded ? SF_GROUNDED : 0) | (s.crouched ? SF_CROUCHED : 0) | (this.jumped ? SF_JUMPED : 0) | this.attackFlags | ((this.inspectSig || (this.inspectHeld ? 3 : 0)) << SF_INSPECT_SHIFT);
       // Restarts reset the core without an event: catch any jump the movement can't explain.
-      if (this.teleported || !prev || Math.hypot(p[0] - prev.x, p[1] - prev.y, p[2] - prev.z) > Math.hypot(v[0], v[1], v[2]) * 0.05 + 48) flags |= SF_TELEPORT;
+      if (this.teleported || !prev || Math.hypot(p[0] - prev.x, p[1] - prev.y, p[2] - prev.z) > Math.hypot(v[0], v[1], v[2]) * Math.max(1, Math.abs(rate ?? 1)) * 0.05 + 48) flags |= SF_TELEPORT;
       // Velocity on the wire is per real second while slowed: the others' interpolation tangents, legs and gap
       // extrapolation then match the slowed body (the teleport check above keeps game speed: its distance is per tick).
       const smp: NetSample = { tick: netTick, x: p[0], y: p[1], z: p[2], vx: v[0] * scale, vy: v[1] * scale, vz: v[2] * scale, yaw: cmd.yaw, pitch: cmd.pitch, flags };
@@ -518,8 +522,7 @@ export class Multiplayer {
       const p = this.players.players.get(this.spectating);
       const rt = p ? remoteTime(p, now) : null;
       this.o.session.hud.setSpectated({
-        // (Game speed, as their own HUD reads: a slowed player's velocity comes in real seconds, afterTick.)
-        speed: st ? Math.hypot(st.vel[0], st.vel[1]) / (p ? remoteSpeed(p) : 1) : 0,
+        speed: watchedSpeed(p, st ? Math.hypot(st.vel[0], st.vel[1]) : 0, this.watchSpeed),
         status: rt?.status === TIMER_RUNNING ? "running" : rt?.status === TIMER_FINISHED ? "finished" : "idle",
         time: rt?.seconds ?? 0,
         inStart: rt?.status === TIMER_START,
@@ -551,10 +554,12 @@ export class Multiplayer {
     hud.setWatching(live);
     document.body.classList.toggle("mp-spec-inputs", live);
     const upTo = live ? this.players.renderTick(slot, now) : null;
-    if (upTo === null) return void (this.watchButtons = -1);
+    if (upTo === null) return void ((this.watchButtons = -1), (this.watchSpeed = null));
     const p = this.players.players.get(slot);
     const strafe = strafeKeys(styleDef(styleAt(p?.meta?.style ?? -1) ?? p?.info.style ?? ""));
     this.watchFeed.take(Math.floor(upTo), (t, s) => {
+      this.watchSpeed = Math.hypot(t.vx, t.vy);
+      if (t.state & IS_HELD) return; // (their tick is still going on: nothing new for the readouts)
       hud.watchedTick(t, s);
       const b = buttonsOf(t.keys);
       if (this.watchButtons >= 0 && !(t.state & IS_RESET)) keySounds.edges(this.watchButtons, b, strafe);
@@ -578,6 +583,7 @@ export class Multiplayer {
   private endWatchFeed(): void {
     this.watchFeed.reset();
     this.watchButtons = -1;
+    this.watchSpeed = null;
     this.o.session.hud.setWatching(false);
     document.body.classList.remove("mp-spec-inputs");
   }

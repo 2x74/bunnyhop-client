@@ -21,6 +21,7 @@ import { nameAttrs, nameMarks } from "./marks";
 import { adminLink } from "../staff-lens";
 import { decorated } from "./avatar-deco";
 import { cardLayers, frameLayers, setPointer, watchCardFx } from "./card-fx";
+import { bgLayer, cardArt, frameOver } from "./card-metals";
 import type { CardBorderId, CardEffectId } from "../supporter-looks";
 import type { MapBgView } from "../map-bg";
 import { MAP_BG_CLASS, mapBgLayer, mapBgSrc, wrLine } from "./card-mapbg";
@@ -173,6 +174,7 @@ function buildCard(p: Profile, o: CardOverrides): HTMLElement {
   const avatar = decorated(avatarEl(p.player), sl, { animate: true, watch: false });
   avatar.setAttribute("data-part", "avatar");
 
+  cardArt(c.frame, c.background);
   // data-part: the parts the owner's card editor picks by clicking them (ui/profile.ts).
   const card = h(
     `div.pc.pc-frame-${(c.frame ?? "frame-plain").replace(/^frame-/, "")}.pc-bg-${(c.background ?? "bg-night").replace(/^bg-/, "")}${peak.cls}${mapSrc ? `.${MAP_BG_CLASS}` : ""}`,
@@ -182,7 +184,7 @@ function buildCard(p: Profile, o: CardOverrides): HTMLElement {
     h(
       "div.pc-inner",
       { "data-part": "background" },
-      mapBg && mapSrc ? mapBgLayer(mapBg, mapSrc) : null,
+      mapBg && mapSrc ? mapBgLayer(mapBg, mapSrc) : bgLayer(c.background),
       h("div.pc-art", { "aria-hidden": "true" }),
       ...peak.inner,
       h(
@@ -319,6 +321,7 @@ function buildCard(p: Profile, o: CardOverrides): HTMLElement {
     ),
     // The frame's rim (ui/card-fx.css .pc-rim): a lit outer edge and a shaded inner one, over whatever runs in the band.
     h("div.pc-rim", { "aria-hidden": "true" }),
+    frameOver(c.frame),
   );
   return card;
 }
@@ -349,7 +352,7 @@ export function updatePlayerCard(stage: HTMLElement, p: Profile, o: CardOverride
 
 /** State the page put on a live card, which a redraw must not take away. */
 const LIVE_CLASSES = ["is-live", "fx-off"];
-const POINTER_LAYER = ".pc-sheen, .pc-holo, .pc-sfx-foil";
+const POINTER_LAYER = ".pc-sheen, .pc-holo, .pc-facets, .pc-sfx-foil";
 const clockOf = (style: string | null): string | null => /--fx-t:[^;]+/.exec(style ?? "")?.[0] ?? null;
 const keyOf = (n: Node): string => (n instanceof Element ? `${n.tagName}.${n.classList[0] ?? ""}.${n.getAttribute("data-run") ?? ""}` : `#${n.nodeType}`);
 

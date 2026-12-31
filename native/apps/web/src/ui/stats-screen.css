@@ -66,6 +66,8 @@
 /* The profile's Stats tab (ui/profile.ts): the same pieces, a little tighter. */
 .st-player { display: flex; flex-direction: column; gap: var(--sp-6); }
 .st-player .st-figs { grid-template-columns: repeat(auto-fit, minmax(7rem, 1fr)); }
+/* Five or six numbers beside the card: threes, so none is left alone under four. */
+@container (max-width: 44rem) { .st-player .st-figs:has(> :nth-child(5)) { grid-template-columns: repeat(3, 1fr); } }
 .st-player .st-opt { margin-top: 0; }
 
 @media (max-width: 52rem) {

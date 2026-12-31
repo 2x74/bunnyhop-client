@@ -12,6 +12,7 @@ import "./texture-packs/settings";
 import "./sky-packs/settings";
 import { GraphicsPipeline } from "./graphics/pipeline";
 import { drawHiddenPrograms, warmPrograms } from "./graphics/warm-programs";
+import { warmPlayerLines } from "./player/bunny/prebuild";
 import { stalls } from "./stall-log";
 // First: the feedback form's client error log (ring buffer of uncaught errors / rejections / console.error).
 import { noteError, openFeedback, setGameInfo } from "./feedback/state";
@@ -158,7 +159,7 @@ import { giveWeapon, initWeaponCommands, menuOwnsKey, openGunPicker, registerWea
 import { startPlaytime } from "./playtime";
 import { mapTime } from "./map-time";
 import { deviceIdSettled } from "./device";
-import { setCosmeticsStill } from "./viewmodel/finishes/shader";
+import { holdChase, setCosmeticsStill } from "./viewmodel/finishes/shader";
 import { hopLayerOf, hopLayerWanted, hopQuality, prewarmHopLayer, type HopWarmSteps } from "./player/hop-layer";
 import { hopFxOf } from "./player/hop-fx";
 import { setCosmeticsTier, tierOf } from "./viewmodel/finishes/detail";
@@ -796,10 +797,13 @@ try {
   // captures, the HDR scene target): started now, compiling in parallel while the run is set up (awaited before Ready).
   world.root.traverse((o) => void worldWarmed.add(o));
   worldPrograms = warmPrograms(renderer, world.root, camera, scene).catch(() => {});
-  if (params.get("server") && !renderer.extensions.has("KHR_parallel_shader_compile")) {
+  // (Not a phone that compiles off the page: its programs come one by one, what its own run shows first.)
+  const parallel = renderer.extensions.has("KHR_parallel_shader_compile");
+  if (params.get("server") && !(parallel && touch)) {
     sharedPlayerPrograms = import("./player/bunny/prewarm-shared")
       .then(pre => pre.prewarmSharedPlayers(renderer, scene))
       .catch(e => console.warn("shared player warm-up:", e));
+    if (parallel) sharedPlayerPrograms = Promise.race([sharedPlayerPrograms, new Promise<void>((r) => setTimeout(r, 5000))]);
   }
 } catch (e) {
   console.error(e);
@@ -1042,7 +1046,11 @@ practice = new Practice({
 const practiceMode = practice;
 if (import.meta.env.DEV) Object.assign(window, { __practice: practice });
 const tas = tasTools = new TasTools({
-  tick: (at) => tick(at),
+  tick: (at, real) => {
+    session.tickReal = real;
+    tick(at);
+    session.tickReal = undefined;
+  },
   range: () => (practiceMode.noclipping ? null : session.tasRange()),
   rewind: (n) => session.tasRewind(n),
   rewound: () => {
@@ -1061,12 +1069,13 @@ const tas = tasTools = new TasTools({
     input.pitch = view.pitch;
   },
   held: (a) => input.actionHeld(a),
-  others: (rate) => {
+  others: (rate, ahead) => {
     if (!mp) return;
-    session.timescale = 1; // (a sample for 10 ms of real time)
+    session.tickReal = tickMs;
     const gun = weaponReport(core);
-    const velocity = curr.velocity.map((v) => v * rate) as typeof curr.velocity;
-    mp.afterTick({ ...curr, velocity }, { yaw: input.yaw, pitch: input.pitch, forwardmove: 0, sidemove: 0, buttons: 0 }, 0, gun ? gun.active : null, gun?.silencer ?? false);
+    const position = curr.position.map((x, i) => x + curr.velocity[i] * session.settings.tickInterval * ahead) as typeof curr.position;
+    mp.afterTick({ ...curr, position }, { yaw: input.yaw, pitch: input.pitch, forwardmove: 0, sidemove: 0, buttons: 0 }, 0, gun ? gun.active : null, gun?.silencer ?? false, rate);
+    session.tickReal = undefined;
   },
   finished: () => session.timer.status === "finished" && !!session.lastRun,
   watchLast: () => session.watchLast(),
@@ -1125,8 +1134,9 @@ if (touch) {
 }
 await Promise.race([
   // (The gun viewmodel is its own scene, drawn over this one: warmed here on a map with floor guns. So is the knife
-  // viewmodel, every map: its program linked in the first frame after Ready. And the tutorial's demo ghosts.)
-  Promise.all([worldPrograms, ...phoneWarm, warmPrograms(renderer, scene, camera, scene, true, worldWarmed).catch(() => {}), gunView.warm(renderer).catch(() => {}), touch ? null : warmPrograms(renderer, vm.scene, vm.camera, vm.scene).catch(() => {}), hopWarm, tutorial?.prepared])
+  // viewmodel, every map: its program linked in the first frame after Ready. And the tutorial's demo ghosts, and in a
+  // room Wireframe's lines on other players.)
+  Promise.all([worldPrograms, ...phoneWarm, warmPrograms(renderer, scene, camera, scene, true, worldWarmed).catch(() => {}), gunView.warm(renderer).catch(() => {}), touch ? null : warmPrograms(renderer, vm.scene, vm.camera, vm.scene).catch(() => {}), hopWarm, tutorial?.prepared, params.get("server") ? warmPlayerLines(renderer, camera, scene).catch(() => {}) : null])
     .then(() => graphicsPipeline.warmDraw(scene, camera))
     .catch((e) => console.warn("warm draw:", e)),
   new Promise((r) => setTimeout(r, touch ? 30_000 : 10_000)),
@@ -2017,7 +2027,9 @@ function frame(now: number) {
   mp?.setInspectHeld(inspectHeld);
   thirdPerson.setInspectHeld(inspectHeld);
   // A full menu screen over the paused game: drawn once into its blurred still, then skipped (ui/backdrop.ts).
-  if (backdropLive()) {
+  const gameShown = backdropLive();
+  holdChase(gameShown && !input.locked); // (RGB's light and Cubes' wave stop with the paused game)
+  if (gameShown) {
     graphicsPipeline.render(scene, camera,(curr.tick+alpha)*session.settings.tickInterval);
     vm.render(renderer, camera);
     gunView.render(renderer, camera);

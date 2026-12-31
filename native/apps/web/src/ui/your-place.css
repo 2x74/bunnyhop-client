@@ -19,8 +19,9 @@
 .pr-table .rb-av { width: 1.35rem; height: 1.35rem; }
 .pr-table .pr-time, .pr-table tr.rb-skel td:last-child { box-sizing: border-box; width: 7.1rem; }
 .pr-table .pr-time { padding-left: 0; font-size: var(--fs-md); font-weight: 700; }
-.pr-table .pr-gap { box-sizing: border-box; width: 4.7rem; color: var(--faint); }
-.pr-table .rb-acts { box-sizing: border-box; width: 3.9rem; }
+/* (Wide enough for a gap of minutes, "-5:10.232": it ran into Watch.) */
+.pr-table .pr-gap { box-sizing: border-box; width: 4.9rem; padding-left: 0; color: var(--faint); }
+.pr-table .rb-acts { box-sizing: border-box; width: 3.7rem; padding-left: 0; }
 .pr-table .rb-acts:has(.link-btn + .link-btn) { width: 6.8rem; }
 .pr-table .rb-acts .link-btn { color: var(--dim); }
 .pr-table tr.me td, .pr-table tr.me:hover td { background: var(--you-row); }

@@ -42,7 +42,8 @@
 //       1 u8 moves: bits 0-1 forwardmove, 2-3 sidemove (0 none, 1 +MOVE_SPEED, 2 -MOVE_SPEED), 4-6 the trainer's
 //            gain band (IG_*)
 //       2 u8 state (IS_*: grounded, on a ladder, jumped, interrupted (teleport / respawn / noclip), reset (a restart:
-//            per-tick HUD history starts over before this tick), turn yaw present)
+//            per-tick HUD history starts over before this tick), turn yaw present, held (0.1.2: no new tick of the
+//            player's game, the last one is still going on))
 //       3 f32 yaw (deg)   7 f32 vx   11 f32 vy (post-tick velocity, u/s)
 //       15 f32 turn yaw (deg; Auto-strafe's lead view, hud/strafe-trainer.ts TrainerSample.turnYaw; NaN = none yet)
 //     then reports, each: u8 kind (IR_*), u8 tick offset (record index), u8 payload length, payload. Readers skip
@@ -235,6 +236,11 @@ export const IS_JUMPED = 4;
 export const IS_INTERRUPTED = 8;
 export const IS_RESET = 16;
 export const IS_TURN = 32;
+/**
+ * The tick before still going on (0.1.2): a slowed player's ticks last several net ticks, and time that stands still or runs
+ * back has none. Its keys and velocity are what their screen shows; no history moves on.
+ */
+export const IS_HELD = 64;
 /**
  * The strafe trainer's gain band of a tick (hud/strafe-trainer.ts barBand of barGain): none (not judgeable), zero
  * ("low"), a loss ("high"), then "ok", "good", "perfect".
@@ -572,7 +578,7 @@ export function encodeInput(input: NetInput): Uint8Array<ArrayBuffer> {
   for (const t of ticks) {
     dv.setUint8(o, t.keys & 0x3f);
     dv.setUint8(o + 1, moveCode(t.forward) | (moveCode(t.side) << 2) | ((t.gain & 7) << 4));
-    dv.setUint8(o + 2, (t.state & (IS_GROUNDED | IS_LADDER | IS_JUMPED | IS_INTERRUPTED | IS_RESET)) | (t.turnYaw !== undefined ? IS_TURN : 0));
+    dv.setUint8(o + 2, (t.state & (IS_GROUNDED | IS_LADDER | IS_JUMPED | IS_INTERRUPTED | IS_RESET | IS_HELD)) | (t.turnYaw !== undefined ? IS_TURN : 0));
     dv.setFloat32(o + 3, t.yaw, true);
     dv.setFloat32(o + 7, t.vx, true);
     dv.setFloat32(o + 11, t.vy, true);

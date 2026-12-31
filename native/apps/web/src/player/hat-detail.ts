@@ -16,7 +16,7 @@
 
 import * as THREE from "three";
 
-export const HAT_MAT = { none: 0, metal: 1, lacquer: 2, fabric: 3, fur: 5, gem: 6 } as const;
+export const HAT_MAT = { none: 0, metal: 1, lacquer: 2, fabric: 3, fur: 5, gem: 6, diamond: 7 } as const;
 
 /** Hat colours (sRGB hex, as the builders paint them) -> material. Shared colours get the reading that fits all users. */
 const BY_COLOUR: [number, number][] = [
@@ -76,6 +76,8 @@ const BY_COLOUR: [number, number][] = [
   ...[0xa7a183, 0x7d7860, 0xc8752a, 0xf2d9a8, 0x7c431a].map((c): [number, number] => [c, HAT_MAT.lacquer]),
   // Worn extras (bunny/wear.ts): scarf and sock wools.
   ...[0xf0e9d8, 0x2b3040, 0xe39a2b, 0x7f8f6a, 0xa8452f, 0x4f7396].map((c): [number, number] => [c, HAT_MAT.fabric]),
+  // Iced Out (bunny/wear.ts chain): cut stones and their white gold.
+  ...[0xe9f5ff, 0xaee2ff, 0xd8fbf2].map((c): [number, number] => [c, HAT_MAT.diamond]), [0xc6ccd8, HAT_MAT.metal],
   // Wings: soft feathers.
   ...[0xf4f4ee, 0xeef0e8, 0xe2e6e0, 0xcfd6d4].map((c): [number, number] => [c, HAT_MAT.fabric]),
 ];
@@ -121,6 +123,7 @@ vec3 hatStudio(vec3 Rv, float rough) {
 
 /** Fragment (solid material), after the hat fx: `col` shaded per hat material on Source and up. */
 export const HAT_DETAIL_FRAGMENT_SOLID = /* glsl */ `
+  highp vec3 hpx = dFdx(vFabricPos), hpy = dFdy(vFabricPos), hwx = dFdx(vCamRel), hwy = dFdy(vCamRel);
   // A face part (hat-fit.ts HatFit.face) carries 2 + material / 8: the same materials, one up. (Until v0.0.42 a face
   // part was 2 flat, which read as material 8 and fell through to the gem branch below: the wigs' fringe on Plush and
   // Bun-E shone like glass. Hair has its own shading, hair-fx.ts.)
@@ -146,6 +149,9 @@ export const HAT_DETAIL_FRAGMENT_SOLID = /* glsl */ `
     } else if (hm < 3.5) {
       // Fabric: no plastic rim, a soft sheen in its own colour.
       col = hb * (ambient + key * vec3(0.78, 0.74, 0.68)) + hb * pow(1.0 - hnv, 2.0) * 0.35 * (0.55 + 0.45 * key);
+    } else if (hm > 6.5) {
+      // Cut stone (Iced Out): its facets are the mesh's own.
+      col = gemFace(vFabricPos, hpx, hpy, hwx, hwy, n, V, 2.2) * hb * 1.15;
     } else if (hm < 5.5) {
       // Fur: light caught in the fibres at the silhouette.
       col += (hb * 0.6 + 0.04) * pow(1.0 - hnv, 1.6) * 0.45 * (0.5 + 0.5 * key);

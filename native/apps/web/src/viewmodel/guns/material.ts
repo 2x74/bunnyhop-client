@@ -20,9 +20,9 @@
 import * as THREE from "three";
 import { heldMaterial, type PlayerUniforms } from "../../player/materials";
 import { FIN_ENV_LODS } from "../finishes/environment";
-import type { MaterialLook } from "../finishes/shader";
+import { realBlocks, type MaterialLook } from "../finishes/shader";
 import type { Paint } from "../../player/bunny/builder";
-import type { CamoStyle } from "../../camo";
+import { camoIsMetal, type CamoStyle } from "../../camo";
 import { camoUniforms, patchCamo } from "./camo";
 
 /** Material codes (finishUV.w = 2 + code). */
@@ -163,6 +163,10 @@ const FRAG_MAIN = /* glsl */ `
 #else
     vec3 gs = gunShade(floor(vGunMat - 2.0 + 0.5), vColor, col, n, V, L, key);
 #endif
+#if defined(METAL) && defined(GUN_CAMO)
+    // (A cast metal has lit itself: guns/camo.ts.)
+    if (vCamo.x > 0.5) gs = col;
+#endif
     if (back > 0.5) col = gs;
   }
 #ifdef GUN_FLASH
@@ -198,6 +202,8 @@ export interface GunMaterialOptions {
   flash?: boolean;
   /** A gun camo (camo.ts; guns/camo.ts): its pattern on the tagged parts, uCamo* added to `u`. Absent: no camo code. */
   camo?: CamoStyle | null;
+  /** Cubes: real blocks stand on the gun (chase/blocks.ts), the material is the floor under them. Else the flat version. */
+  blocks?: boolean;
 }
 
 let warned = false;
@@ -208,7 +214,10 @@ let warned = false;
  */
 export function gunMaterial(u: PlayerUniforms, look: MaterialLook, o: GunMaterialOptions = {}): THREE.ShaderMaterial {
   const m = heldMaterial(u, look);
-  if (o.camo && patchCamo(m, o.camo)) camoUniforms(u as unknown as Record<string, THREE.IUniform>, o.camo);
+  // (Wireframe is no coat: chase/wire.ts draws the gun, this material only the hands.)
+  if (o.camo && o.camo.kind !== "wire" && patchCamo(m, o.camo)) camoUniforms(u as unknown as Record<string, THREE.IUniform>, o.camo);
+  if (o.camo?.kind === "relief" || o.camo?.kind === "diamond") m.defines = { ...m.defines, ...(o.blocks ? { CHASE_FLOOR: 1 } : {}), ...(o.cheap || !realBlocks() ? { CHASE_LOD: 1 } : {}) };
+  if (o.cheap && camoIsMetal(o.camo ?? null)) m.defines = { ...m.defines, METAL_LOD: 1 };
   if (o.cheap) {
     m.defines = { ...m.defines, GUN_CHEAP: 1 };
     return m;

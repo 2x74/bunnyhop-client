@@ -3,7 +3,7 @@
 
 import type { MapSummary } from "../api";
 import { moveUp, moveUpText, nextMaps } from "../next-maps";
-import { medalTimes, myMedal } from "../map-medals";
+import { medalTimes, myMedal, myRecord } from "../map-medals";
 import { clearedMaps } from "../pb";
 import { clampTier, tierLabel, tierName, tierNum } from "../tiers";
 import { formatTime } from "../timer";
@@ -50,7 +50,7 @@ export function tileFacts(m: TileMap, o: { players?: boolean; record?: boolean }
  */
 export function mapTile(m: TileMap, o: { onPick: () => void; note?: string | null; players?: boolean; record?: boolean; title?: string; eager?: boolean; style?: string; outline?: boolean }): HTMLButtonElement {
   const style = o.style ?? "autohop";
-  const mark = medalMark(myMedal(m.name, style), { empty: o.outline && !!medalTimes(m.name, style) });
+  const mark = medalMark(myMedal(m.name, style), { crown: myRecord(m.name, style), empty: o.outline && !!medalTimes(m.name, style) });
   return h(
     "button.map-tile",
     { type: "button", "data-name": m.name, title: o.title ?? `Play ${m.name}`, onclick: o.onPick },

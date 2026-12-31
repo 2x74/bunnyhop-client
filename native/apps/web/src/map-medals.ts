@@ -3,7 +3,7 @@
 
 import { api, readMedalTimes } from "./api";
 import { hasMedals, medalFor, medalRank, nextMedal, type Medal, type MedalResult, type MedalTimes } from "./medals";
-import { accountMedal, getPB, pbMs } from "./pb";
+import { accountMedal, getPB, pbMs, placeOf } from "./pb";
 
 /** The map's four times in a style, or null: it has none there, or neither its page nor the maps list was read in it yet. */
 export const medalTimes = (map: string, style: string): MedalTimes | null => readMedalTimes.get(style)?.get(map) ?? null;
@@ -16,6 +16,9 @@ export function myMedal(map: string, style: string): Medal | null {
   const own = pb ? medalFor(pbMs(pb), t) : null;
   return medalRank(own) > medalRank(held) ? own : held;
 }
+
+/** Your best there is the board's record: its medal wears the crown, as on every board. */
+export const myRecord = (map: string, style: string): boolean => placeOf(map, style)?.rank === 1;
 
 /**
  * What a finish does for your medal (the result card, hud/result.ts), before your best is changed by it. Null: a bonus, a

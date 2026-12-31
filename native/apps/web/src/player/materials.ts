@@ -27,8 +27,10 @@ import { HAT_DETAIL_FRAGMENT_PARS, HAT_DETAIL_FRAGMENT_SOLID } from "./hat-detai
 import { BACK_FX_FRAGMENT_GHOST, BACK_FX_FRAGMENT_PARS, BACK_FX_FRAGMENT_SOLID, BACK_FX_VERTEX_NORMAL, BACK_FX_VERTEX_PARS, BACK_FX_VERTEX_POSITION, BACK_FX_VERTEX_SKINNED } from "./back-fx";
 import { HAIR_FX_FRAGMENT_PARS, HAIR_FX_FRAGMENT_SOLID, HAIR_FX_VERTEX_COLOUR, HAIR_FX_VERTEX_NORMAL, HAIR_FX_VERTEX_PARS, HAIR_FX_VERTEX_POSITION } from "./hair-fx";
 import { ROBE_FX_FRAGMENT_PARS, ROBE_FX_FRAGMENT_SOLID, ROBE_FX_VERTEX_NORMAL, ROBE_FX_VERTEX_PARS, ROBE_FX_VERTEX_POSITION, ROBE_FX_VERTEX_SKINNED } from "./robe-fx";
+import { GEM_CUT } from "../viewmodel/chase/diamond";
 import { DEPTH_FOG_FRAGMENT_PARS, DEPTH_FOG_OFF, DEPTH_FOG_VERTEX_MAIN, DEPTH_FOG_VERTEX_PARS, depthFogFragment, type DepthFogUniforms } from "../depth-fog";
-import { finishUniforms, FRAGMENT_IS_BLADE, FRAGMENT_PARS, GLOVE_FRAGMENT_ALBEDO, GLOVE_FRAGMENT_LIGHT, HILT_FRAGMENT_ALBEDO, HILT_FRAGMENT_LIGHT, lookDefines, NO_LOOK, VERTEX_MAIN, VERTEX_PARS, type FinishUniforms, type MaterialLook } from "../viewmodel/finishes/shader";
+import { CAST_VERTEX_MAIN, CAST_VERTEX_PARS } from "../viewmodel/metals/glsl";
+import { finishNeedsEdges, finishUniforms, FRAGMENT_IS_BLADE, FRAGMENT_PARS, GLOVE_FRAGMENT_ALBEDO, GLOVE_FRAGMENT_LIGHT, HILT_FRAGMENT_ALBEDO, HILT_FRAGMENT_LIGHT, lookDefines, NO_LOOK, VERTEX_MAIN, VERTEX_PARS, type FinishUniforms, type MaterialLook } from "../viewmodel/finishes/shader";
 
 export interface PlayerUniforms extends FinishUniforms, PlayerLookUniforms, DepthFogUniforms, GarmentPatternUniforms {
   [name: string]: THREE.IUniform;
@@ -159,6 +161,14 @@ export function playerUniforms(): PlayerUniforms {
   };
 }
 
+/**
+ * The position handed to the fragment is measured from the camera: thousands of units out on a map, a float's step is a
+ * twentieth of a pixel's on something held near the eye, and what is read from its derivatives (cut stone) turns to noise.
+ */
+const CAM_REL_VERTEX = "varying vec3 vCamRel;\nvec3 vWorldPos;";
+/** (For every fragment shader behind playerVertex.) */
+export const CAM_REL_FRAGMENT = "varying vec3 vCamRel;\n#define vWorldPos (vCamRel + cameraPosition)";
+
 export const playerVertex = /* glsl */ `
 attribute vec3 partColor;
 attribute float accent;
@@ -167,12 +177,13 @@ uniform vec3 uHeadwearScale, uHeadwearOffset, uHeadwearFaceScale, uHeadwearFaceO
 uniform vec3 uHairColor;
 uniform vec3 uAccent;
 uniform vec3 uPalette[8];
+uniform vec3 uGem;
 varying vec3 vFabricPos;
 varying float vFabricMask;
 varying vec3 vColor;
 varying float vGlow;
 varying vec3 vNormalW;
-varying vec3 vWorldPos;
+${CAM_REL_VERTEX}
 ${DEPTH_FOG_VERTEX_PARS}
 ${VERTEX_PARS}
 ${FABRIC_VERTEX_PARS}
@@ -182,6 +193,7 @@ ${BACK_FX_VERTEX_PARS}
 ${HAIR_FX_VERTEX_PARS}
 ${ROBE_FX_VERTEX_PARS}
 varying float vHw;
+${CAST_VERTEX_PARS}
 #endif
 #include <common>
 #include <skinning_pars_vertex>
@@ -225,6 +237,7 @@ ${ROBE_FX_VERTEX_SKINNED}
     vFabricMask = accent > 2.5 && accent < 10.5 ? 1.0 : 0.0;
   #endif
   vWorldPos = (modelMatrix * vec4(transformed, 1.0)).xyz;
+  vCamRel = mat3(modelMatrix) * transformed + (modelMatrix[3].xyz - cameraPosition);
   vNormalW = normalize(mat3(modelMatrix) * objectNormal);
   // accent: 0 = partColor, 1 = style accent, 2 = accent + glow, 3 + k = palette slot k (k < 8), 12..15 hat crystal
   // (player/hat-fx.ts), >= 16 a glove style's face
@@ -239,17 +252,25 @@ ${ROBE_FX_VERTEX_SKINNED}
 ${HAIR_FX_VERTEX_COLOUR}
   // The Cape's faces take its owner's colours by their role (back-fx.ts capeTones).
   if (backfx.w > 0.5) vColor = uCapeTones[int(backfx.w - 0.5)];
+${CAST_VERTEX_MAIN}
 #endif
-  vGlow = accent > 1.5 && accent < 2.5 ? 1.0 : 0.0;
+  // (-13: a colour of its own that is lit by itself: the RGB camo's strips on a held gun, viewmodel/chase/tp.ts.)
+  vGlow = (accent > 1.5 && accent < 2.5) || (accent < -12.5 && accent > -13.5) ? 1.0 : 0.0;
+#ifndef VM_DETAIL
+  // (-1: cut from diamond. -14: a gun's coat, viewmodel/guns/camo.ts camoTpGeometry; the blade and the gloves by uGem.)
+  if (accent < -13.5) vGlow = -1.0;
+  else if (uGem.x > 0.5 && abs(finishUV.z - 1.0) < 0.5) { vGlow = -1.0; vColor = vec3(1.0); }
+  else if (uGem.y > 0.5 && accent > 15.5) { vGlow = -1.0; vColor = vec3(partColor.r); }
+#endif
 ${FABRIC_VERTEX_MAIN}
 ${VERTEX_MAIN}
   ${DEPTH_FOG_VERTEX_MAIN}
 }`;
 
-const common = /* glsl */ `
+/** The fade near the camera, and the pattern it is dithered with (the Wireframe lines have it too: viewmodel/chase/wire.ts). */
+export const NEAR_FADE = /* glsl */ `
 uniform vec3 uAxisA, uAxisB;
 uniform vec2 uNearFade;
-uniform float uContour;
 float nearFade() {
   if (uNearFade.y <= uNearFade.x) return 1.0;
   vec3 ab = uAxisB - uAxisA;
@@ -257,6 +278,16 @@ float nearFade() {
   float d = length(cameraPosition - (uAxisA + ab * h));
   return smoothstep(uNearFade.x, uNearFade.y, d);
 }
+float bayer4(vec2 p) {
+  // 0 8 2 10 / 12 4 14 6 / 3 11 1 9 / 15 7 13 5, from the bits: no array constructors (test/shader-arrays.test.ts).
+  ivec2 i = ivec2(mod(p, 4.0));
+  int x = i.x ^ i.y;
+  return (float(((x & 1) << 3) | ((i.y & 1) << 2) | (x & 2) | (i.y >> 1)) + 0.5) / 16.0;
+}`;
+
+const common = /* glsl */ `
+${NEAR_FADE}
+uniform float uContour;
 uniform float uFrost;
 // Frost (uFrost): how much rime a fragment takes, 0..1, from its world normal and view. Upward faces gather it (snow
 // settles), the rim catches it, and a fine grain in model space breaks it into crystals instead of paint.
@@ -275,12 +306,7 @@ float frostCover(vec3 n, vec3 V, vec3 objPos) {
 vec3 frostTint(vec3 c, float lit) {
   return vec3(0.8, 0.9, 1.0) * max(dot(c, vec3(0.2126, 0.7152, 0.0722)) * 1.05, lit);
 }
-float bayer4(vec2 p) {
-  // 0 8 2 10 / 12 4 14 6 / 3 11 1 9 / 15 7 13 5, from the bits: no array constructors (test/shader-arrays.test.ts).
-  ivec2 i = ivec2(mod(p, 4.0));
-  int x = i.x ^ i.y;
-  return (float(((x & 1) << 3) | ((i.y & 1) << 2) | (x & 2) | (i.y >> 1)) + 0.5) / 16.0;
-}`;
+`;
 
 const solidFragment = /* glsl */ `
 uniform float uFabric;
@@ -290,7 +316,9 @@ varying float vFabricMask;
 varying vec3 vColor;
 varying float vGlow;
 varying vec3 vNormalW;
-varying vec3 vWorldPos;
+${CAM_REL_FRAGMENT}
+#define GEM_LITE 1
+${GEM_CUT}
 ${FRAGMENT_PARS}
 ${FABRIC_FRAGMENT_PARS}
 #ifndef BARE
@@ -302,6 +330,7 @@ ${ROBE_FX_FRAGMENT_PARS}
 #endif
 ${common}
 uniform float uGlowEdge;
+uniform vec3 uGem;
 uniform float uSolidFade;
 uniform vec3 uMapLight;
 ${DEPTH_FOG_FRAGMENT_PARS}
@@ -350,6 +379,28 @@ ${HILT_FRAGMENT_ALBEDO}
   // (A glowing body's own rim calms: the glow's contour is its bright edge.)
   col += rim * 0.22 * (1.0 - 0.8 * far) * (1.0 - 0.6 * uGlowEdge) * mix(vec3(1.0), uAccent, 0.35) * gm.aoA;
   col += garmentLight(gm, n, V, L, key, ambient);
+  // The Diamond colourway: cloth, leather and prints are cut stone, ribs and cords white gold; the visor and the face stay.
+  // A Diamond gun, blade or glove on any bunny too: all of it in the program every bunny has. (The derivatives are taken
+  // where only uniforms branch, so no other bunny pays for more than the test.)
+  if (uGarmPat.x > 6.5 || uGem.x + uGem.y + uGem.z > 0.5) {
+    highp vec3 dPx = dFdx(vFabricPos), dPy = dFdy(vFabricPos), dWx = dFdx(vCamRel), dWy = dFdy(vCamRel);
+    vec3 gn = normalize(vNormalW) * (back * 2.0 - 1.0);
+    float dN = length(fwidth(gn)), id = vGarm.z - 8.0;
+    bool gem = vGlow < -0.5, coat = uGarmPat.x > 6.5;
+    if (gem || (coat && id > -0.5 && (id < 1.5 || (id > 2.5 && id < 4.5) || (id > 9.5 && id < 11.5)))) {
+      // Close by a stone is worked out in full; from where a facet is some fifteen pixels wide each shows one lamp.
+      float s = gem ? 1.1 : uGarmPat.y, px = length(abs(dPx) + abs(dPy)) / s, off = max(smoothstep(0.05, 0.08, px), smoothstep(0.12, 0.3, dN));
+      vec3 gd = off > 0.0 ? gemStep(vFabricPos, n, V, s, px) : vec3(0.0);
+      if (off < 1.0) {
+        highp mat3 gB, gW;
+        gemFrames(dPx, dPy, dWx, dWy, V, gB, gW);
+        gd = mix(gemCutBy(vFabricPos, dPx, dPy, gB, gW, normalize(gB * (gn * gW)), 0.0, gn, V, s), gd, off);
+      }
+      // (Lit as a body too, softly, so it keeps its round shape.)
+      vec3 fa = gemBody(n) * 1.25;
+      col = gem ? mix(gd, fa, 0.12) * vColor * 1.1 : mix(gd, fa, 0.24) * vColor * (0.62 + 0.3 * key + 0.16 * n.y) * gm.aoA * 1.2;
+    } else if (coat && id > 1.5 && id < 9.5 && abs(id - 6.5) > 1.0) col = vColor * (0.46 + 0.62 * smoothstep(-0.3, 0.9, reflect(-V, n).y) + 0.5 * pow(max(dot(reflect(-V, n), L), 0.0), 24.0)) * gm.aoA;
+  }
   // Glow separation (uGlowEdge): an inner contour at grazing edges, at every distance, so a limb in front of the body
   // keeps a darker edge under the glow; a little more key contrast. Off (0) leaves the shading exactly as it was.
   if (uGlowEdge > 0.0) {
@@ -366,7 +417,7 @@ ${HILT_FRAGMENT_ALBEDO}
 ${GLOVE_FRAGMENT_LIGHT}
 ${HILT_FRAGMENT_LIGHT}
   col = mix(col * 0.38, col, back); // inside of the hood
-  col = mix(col, vColor * 1.6 + 0.15, vGlow);
+  col = mix(col, vColor * 1.6 + 0.15, max(vGlow, 0.0));
 #ifndef BARE
 ${HAT_FX_FRAGMENT_SOLID}
 ${HAT_DETAIL_FRAGMENT_SOLID}
@@ -375,12 +426,17 @@ ${HAIR_FX_FRAGMENT_SOLID}
 ${ROBE_FX_FRAGMENT_SOLID}
 #endif
 #ifdef FINISH
+#if FINISH >= 38 && FINISH <= 41
+  chWidths();
+#elif FINISH >= 42 && FINISH <= 44
+  metalBlade(n);
+#endif
   if (${FRAGMENT_IS_BLADE}) col = finishShade(n, V, L, ambient, key);
 #endif
   // Frost (uFrost): pale icy blue-white over the body, lit like it (the key and the sky), never a white-out; self-lit
   // parts keep their glow.
   if (uFrost > 0.0) {
-    float fr = frostCover(n, V, vFabricPos) * (1.0 - vGlow) * (0.4 + 0.6 * back);
+    float fr = frostCover(n, V, vFabricPos) * (1.0 - max(vGlow, 0.0)) * (0.4 + 0.6 * back);
     float lit = dot(0.5 * ambient + 0.62 * key + 0.12, vec3(0.2126, 0.7152, 0.0722)) * 0.8 + 0.15 * rim;
     col = mix(col, frostTint(col, lit), fr * 0.62);
   }
@@ -389,7 +445,7 @@ ${ROBE_FX_FRAGMENT_SOLID}
 #ifndef BARE
   gl_FragColor.rgb *= mix(vec3(1.0) + uMapLight, vec3(1.0), max(max(vGlow, step(3.5, vFx)), bkFlame() ? 1.0 : 0.0));
 #else
-  gl_FragColor.rgb *= mix(vec3(1.0) + uMapLight, vec3(1.0), vGlow);
+  gl_FragColor.rgb *= mix(vec3(1.0) + uMapLight, vec3(1.0), max(vGlow, 0.0));
 #endif
   #include <tonemapping_fragment>
   #include <colorspace_fragment>
@@ -403,8 +459,9 @@ varying vec3 vFabricPos;
 varying float vFabricMask;
 varying vec3 vColor;
 varying float vGlow;
+#define glowOf max(vGlow, 0.0)
 varying vec3 vNormalW;
-varying vec3 vWorldPos;
+${CAM_REL_FRAGMENT}
 ${HAT_FX_FRAGMENT_PARS}
 ${BACK_FX_FRAGMENT_PARS}
 ${common}
@@ -421,11 +478,11 @@ void main() {
   // (identical to the plain tint rim when uGhostRim == uGhost).
   vec3 rimC = uGhostRim + (uGhostRim - uGhost) * 0.6;
   col = max(col + rimC * fres * 1.6, 0.0) + vec3(1.0) * fres * fres * 0.35;
-  col += mix(uGhost, vec3(1.0), 0.45) * vGlow * 1.1;
-  float a = uOpacity * (0.38 + 0.62 * fres) + vGlow * 0.35 * uOpacity;
+  col += mix(uGhost, vec3(1.0), 0.45) * glowOf * 1.1;
+  float a = uOpacity * (0.38 + 0.62 * fres) + glowOf * 0.35 * uOpacity;
   // Frost (uFrost): an icy rime on its top and edge, a little more solid where it lies.
   if (uFrost > 0.0) {
-    float fr = frostCover(n, V, vFabricPos) * (1.0 - vGlow);
+    float fr = frostCover(n, V, vFabricPos) * (1.0 - glowOf);
     col = mix(col, frostTint(col, 0.75 + 0.35 * up), fr * 0.6);
     a += fr * 0.18 * uOpacity;
   }
@@ -448,7 +505,7 @@ ${depthFogFragment()}
 
 const silhouetteFragment = /* glsl */ `
 varying vec3 vNormalW;
-varying vec3 vWorldPos;
+${CAM_REL_FRAGMENT}
 void main() {
   vec3 n = normalize(vNormalW);
   if (!gl_FrontFacing) n = -n;

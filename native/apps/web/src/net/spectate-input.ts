@@ -29,6 +29,7 @@ import {
   IR_SSJ_SIXTH,
   IR_START_PRE,
   IS_GROUNDED,
+  IS_HELD,
   IS_INTERRUPTED,
   IS_JUMPED,
   IS_LADDER,
@@ -102,6 +103,10 @@ export class InputRecorder {
   private fedSettings: InputSettings | null = null;
   private waiting: NetInputReport[] = [];
   private resetNext = false;
+  /** The newest record, sent or not: what goes on while a slowed tick lasts or time stands still (IS_HELD). */
+  private last: NetInputTick | null = null;
+  /** `last` came in a net tick that had been sent: it goes with the next one. */
+  private late = false;
 
   /** The HUD's per-tick feed (hud.ts Hud.tick). */
   hudTick(cmd: TickCmd, state: PlayerState, events: number, o: { settings: Settings; noclip?: boolean; turnYaw?: number }): void {
@@ -158,23 +163,45 @@ export class InputRecorder {
     this.report({ kind: IR_ITEMS, have: n?.have ?? 0, of: n?.of ?? 0, landed });
   }
 
-  /** The tick at net tick `tick` is done: its record (none if the HUD wasn't fed: a tick that restarted). */
-  commit(tick: number): void {
+  /**
+   * The tick at net tick `tick` is done: its record (none if the HUD wasn't fed: a tick that restarted). `scale`: the speed
+   * it ran at; slowed, the net ticks since the one before repeat that one.
+   */
+  commit(tick: number, scale = 1): void {
     const fed = this.fed;
     const s = this.fedSettings;
     this.fed = null;
     if (fed && s) {
       // A block has one set of trainer settings: a restart into another style starts a new one.
-      if (this.settings && (s.tickInterval !== this.settings.tickInterval || s.maxSpeed !== this.settings.maxSpeed || s.airAccelerate !== this.settings.airAccelerate)) this.ticks = [];
+      if (this.settings && (s.tickInterval !== this.settings.tickInterval || s.maxSpeed !== this.settings.maxSpeed || s.airAccelerate !== this.settings.airAccelerate)) (this.ticks = []), (this.last = null), (this.late = false);
       this.settings = s;
-      const last = this.ticks[this.ticks.length - 1];
-      if (last && last.tick + 1 !== tick) this.ticks = [];
-      this.ticks.push({ tick, ...fed });
-      if (this.ticks.length > MAX_INPUT_TICKS) this.ticks.shift();
+      if (this.last && scale < 1 && tick - this.last.tick <= Math.ceil(1 / scale)) for (let t = this.last.tick + 1; t < tick; t++) this.push(held(this.last, t));
+      this.push({ tick, ...fed });
     }
     for (const r of this.waiting) this.reports.push({ ...r, tick });
     this.waiting = [];
     if (this.reports.length > MAX_INPUT_REPORTS) this.reports.splice(0, this.reports.length - MAX_INPUT_REPORTS);
+  }
+
+  /** Net tick `tick` passed without a tick (TAS: time slowed, stopped or going back): the last one's keys, moving at `v`. */
+  hold(tick: number, v: readonly number[], yaw: number): void {
+    if (!this.last || !this.settings || tick <= this.last.tick) return;
+    this.push({ ...(this.late ? { ...this.last, tick } : held(this.last, tick)), vx: v[0], vy: v[1], yaw });
+  }
+
+  private push(t: NetInputTick): void {
+    const end = this.ticks[this.ticks.length - 1];
+    // Two ticks in one net tick (TAS: slowed, or single steps while time stands still): the later one, with what the first
+    // did. Is that net tick gone to the room already, the tick goes with the next.
+    const again = this.last?.tick === t.tick;
+    if ((again || this.late) && this.last) t = { ...t, state: t.state | (this.last.state & (IS_JUMPED | IS_INTERRUPTED | IS_RESET)) };
+    this.last = t;
+    this.late = again && !end;
+    if (this.late) return;
+    if (again) this.ticks.pop();
+    else if (end && end.tick + 1 !== t.tick) this.ticks = [];
+    this.ticks.push(t);
+    if (this.ticks.length > MAX_INPUT_TICKS) this.ticks.shift();
   }
 
   /** The block for the next batch (reports on ticks before its first record move to that one), or null. */
@@ -195,8 +222,13 @@ export class InputRecorder {
     this.reports = [];
     this.waiting = [];
     this.fed = null;
+    this.last = null;
+    this.late = false;
   }
 }
+
+/** `t` still going on at net tick `tick`. */
+const held = (t: NetInputTick, tick: number): NetInputTick => ({ ...t, tick, state: (t.state & (IS_GROUNDED | IS_LADDER)) | IS_HELD });
 
 /** The jump stats report your Jumps setting shows, from a watched player's reports (6th jump: jump 6 of every 6th). */
 export function shownSsj(r: NetInputReport, mode: SsjMode): SsjReport | null {

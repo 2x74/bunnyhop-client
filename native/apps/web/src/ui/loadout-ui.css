@@ -14,6 +14,7 @@
 .pf-sw-glove .f1 { left: 0.8rem; }
 .pf-sw-glove .f2 { left: 1.17rem; top: 0.08rem; height: 0.76rem; }
 .pf-sw-glove .f3 { left: 1.54rem; }
+.pf-sw-wire .palm, .pf-sw-wire i[class^="f"] { background: none; border: 1px solid #00ffff; }
 
 /* A hilt on its side: pommel, grip (with the second colour in bands), guard. */
 .pf-sw-hilt { position: relative; width: 2.9rem; height: 1.85rem; filter: drop-shadow(0 0 0.35rem color-mix(in srgb, var(--rar) 45%, transparent)); }

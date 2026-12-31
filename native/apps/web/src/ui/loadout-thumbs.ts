@@ -58,9 +58,11 @@ interface Samples {
   knife: number[];
   hand: number[];
 }
-const samples = new WeakMap<THREE.BufferGeometry, Samples>();
+// (By the vertices: a mesh less the parts Wireframe draws as lines has the same ones, viewmodel/chase/wire.ts.)
+const samples = new WeakMap<object, Samples>();
 export function sampleOf(g: THREE.BufferGeometry): Samples {
-  let s = samples.get(g);
+  const vertices = g.getAttribute("position");
+  let s = samples.get(vertices);
   if (s) return s;
   ensureViewmodelLayout(g);
   const r = vmRig();
@@ -74,7 +76,7 @@ export function sampleOf(g: THREE.BufferGeometry): Samples {
     else if (part > 1.5 && part < 3.5) s.knife.push(i);
     else if (right.has(SI.getX(i))) s.hand.push(i);
   }
-  samples.set(g, s);
+  samples.set(vertices, s);
   return s;
 }
 

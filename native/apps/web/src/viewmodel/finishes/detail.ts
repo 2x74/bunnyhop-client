@@ -101,7 +101,7 @@ export function wantsReflection(g: THREE.BufferGeometry): boolean {
   const A = g.getAttribute("accent");
   for (let i = 0; F && i < F.count && !r; i += 3) {
     const z = F.getZ(i), part = Math.floor(z + 0.02), m = Math.round((z - part) * 16);
-    if (part !== 4 && (m === KMAT.polished || m === KMAT.satin)) r = true;
+    if (part !== 4 && (m === KMAT.polished || m === KMAT.satin || m === KMAT.gold)) r = true;
     // Glove faces: the metal material code (gloves/paint.ts MAT.metal = 9).
     const a = A.getX(i);
     if (a > 15.5 && Math.floor((a - 16) / 8 + 0.01) === 9) r = true;
@@ -183,7 +183,7 @@ float kHeight(float km, float lv) {
     float f = 26.0;
     return 0.006 * sin(q.x * f) * sin(q.y * f) * (1.0 - smoothstep(0.2, 0.5, px * f / 6.28)) * (0.4 + 0.6 * fine);
   }
-  if (km > 4.5) {
+  if (km > 4.5 && km < 5.5) {
     // Vegetable skin: faint growth lines across the part, slightly irregular.
     float f = 30.0;
     return fine * 0.004 * gnoise(vec2(dot(vGP, vec3(0.2, 0.3, 1.0)) * f, q.x * 2.0)) * (1.0 - smoothstep(0.2, 0.5, px * f / 6.28));
@@ -224,6 +224,15 @@ vec3 knifeShade(vec3 col, vec3 alb, float km, float lv, vec3 n, vec3 V, vec3 L, 
   if (km < 4.5) {
     // Grip: matte, a little darker in the weave, a soft sheen at grazing angles.
     return col * 0.96 + alb * pow(1.0 - nv, 2.5) * 0.25;
+  }
+  if (km > 5.5) {
+    // Gold: as 24 Carrot (metals/glsl.ts mtShade): light that bounced twice is gold twice, so its shade is orange, not brown.
+    vec3 env = cosReflect(R, 0.10, lv) * 0.90 + vec3(0.135, 0.130, 0.120);
+    float lum = clamp(dot(env, vec3(0.2126, 0.7152, 0.0722)), 0.0, 1.0);
+    vec3 deep = alb * vec3(0.86, 0.52, 0.22);
+    vec3 c = (env * mix(deep, alb, smoothstep(0.02, 0.58, lum)) + deep * 0.055) * 0.96;
+    c = mix(c, env * vec3(1.0, 0.90, 0.66), fc * 0.45) + alb * (ambient * 0.12 + key * 0.13);
+    return c + vec3(1.0, 0.90, 0.64) * (pow(nh, 220.0) * 2.2 + pow(nh, 30.0) * 0.25) * (0.3 + 0.7 * key);
   }
   // Vegetable skin: waxy, a soft broad highlight and light that wraps a little past the terminator.
   float wrap = smoothstep(-0.35, 0.4, dot(n, L)) - key;

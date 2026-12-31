@@ -11,7 +11,8 @@
 // a third of a second so there's time to put your hands back; paused before, it stays paused.
 //
 // Rooms: others get a sample for every 10 ms of real time whatever the clock does here (HOST.others), so a paused player
-// stands still in the air and a rewinding one flies back, instead of a body that runs on and snaps.
+// stands still in the air, a slowed one glides between two ticks and a rewinding one flies back, instead of a body that
+// runs on and snaps. At full speed the ticks are the samples.
 // DOM-free (test/tas-tools.test.ts).
 
 import type { PlayerState } from "../core";
@@ -33,8 +34,11 @@ const REPEAT_EVERY = 70;
 export const TAP_MS = 220;
 
 export interface TasHost {
-  /** Runs one tick; `at`: its boundary on the frame clock (none for a single step). */
-  tick(at?: number): void;
+  /**
+   * Runs one tick; `at`: its boundary on the frame clock (none for a single step). `real`: the real ms since the others
+   * were last told (none before the first); 0 when `others` tells them instead: slowed, or a single step.
+   */
+  tick(at?: number, real?: number): void;
   /** The ticks a rewind can go between, or null when it can't. */
   range(): { from: number; to: number } | null;
   /** Takes the run back to `tick` commands. */
@@ -45,8 +49,11 @@ export interface TasHost {
   show(prev: PlayerState, curr: PlayerState, view: { yaw: number; pitch: number } | null): void;
   /** A bound key is down. */
   held(a: "tasRewind" | "tasBack" | "tasStep"): boolean;
-  /** One 10 ms sample for the other players: the body as it is now, moving at `rate` of its speed. */
-  others(rate: number): void;
+  /**
+   * One 10 ms sample for the other players: the body as it is now, moving at `rate` of its speed. `ahead`: how much of the
+   * next tick has passed (below 0: of the last one, still to come).
+   */
+  others(rate: number, ahead: number): void;
   finished(): boolean;
   /** V tapped after a finish. */
   watchLast(): void;
@@ -67,7 +74,10 @@ export class TasTools {
   private stepDir = 0;
   /** The rewind key went down after a finish: a tap opens the run. */
   private tap: number | null = null;
-  private net = 0;
+  /** Up to where on the frame clock the others have been told (a tick's boundary or a sample), none after the menu. */
+  private told: number | null = null;
+  /** How much of the next tick had passed when time stopped (HOST.others `ahead`). */
+  private ahead = 0;
 
   constructor(private h: TasHost, private tickMs: number) {}
 
@@ -138,7 +148,7 @@ export class TasTools {
   step(dir: number): void {
     this.paused = true;
     if (this.rewinding) return;
-    if (dir > 0) return this.h.tick();
+    if (dir > 0) return this.h.tick(undefined, 0);
     const r = this.h.range();
     if (!r) return this.h.say("Can't go back here. Load a checkpoint or restart first.");
     if (r.to <= r.from) return;
@@ -161,18 +171,27 @@ export class TasTools {
       if ((this.tap += elapsed) >= TAP_MS) this.tap = null;
     }
     const range = this.tap === null && this.h.held("tasRewind") ? this.h.range() : null;
-    if (range) return this.rewind(range, acc, elapsed);
+    // (A stall counts as 250 ms at most, here as in runTicks.)
+    if (this.told !== null) this.told = Math.max(this.told, now - 250);
+    if (range) return this.rewind(range, acc, elapsed, now);
     if (this.rewinding) this.release();
     if (this.paused) {
       // The tick it stopped in is drawn to its end; then it holds.
-      this.others(elapsed, 0);
+      this.others(elapsed, now, 0, () => this.ahead);
       this.repeat(elapsed);
       return acc < this.tickMs ? Math.min(this.tickMs, acc + elapsed * this.speed) : acc;
     }
-    this.net = 0;
     const scale = this.scale;
     this.ease = Math.min(EASE_MS, this.ease + elapsed);
-    return runTicks(acc, elapsed, now, scale, this.tickMs, (at) => this.h.tick(at));
+    acc = runTicks(acc, elapsed, now, scale, this.tickMs, (at) => {
+      if (scale < 1) return this.h.tick(at, 0);
+      const real = this.told === null ? undefined : Math.max(0, at - this.told);
+      this.told = at;
+      this.h.tick(at, real);
+    });
+    this.ahead = acc / this.tickMs;
+    if (scale < 1) this.others(elapsed, now, scale, (at) => (acc - (now - at) * scale) / this.tickMs);
+    return acc;
   }
 
   /** The frame loop didn't run (the menu, the viewer): nothing carries over. */
@@ -180,9 +199,10 @@ export class TasTools {
     if (this.rewinding) this.release();
     this.tap = null;
     this.stepDir = 0;
+    this.told = null;
   }
 
-  private rewind(range: { from: number; to: number }, acc: number, elapsed: number): number {
+  private rewind(range: { from: number; to: number }, acc: number, elapsed: number, now: number): number {
     if (!this.rewinding) {
       this.rewinding = true;
       this.rewindMs = 0;
@@ -195,7 +215,8 @@ export class TasTools {
     const frac = n > range.from ? this.at - (n - 1) : 1;
     // (`n` over the end of the run: only the drawn point moves inside the newest tick.)
     this.back(Math.min(n, range.to), frac);
-    this.others(elapsed, this.at > range.from ? -rate : 0);
+    this.ahead = 0;
+    this.others(elapsed, now, this.at > range.from ? -rate : 0, () => 0);
     return frac * this.tickMs;
   }
 
@@ -221,9 +242,10 @@ export class TasTools {
     if (n(this.stepMs) > n(before)) this.step(this.stepDir);
   }
 
-  private others(elapsed: number, rate: number): void {
-    this.net += elapsed;
-    for (; this.net >= this.tickMs; this.net -= this.tickMs) this.h.others(rate);
+  private others(elapsed: number, now: number, rate: number, ahead: (at: number) => number): void {
+    this.told ??= now - elapsed;
+    // (1e-6: the clock's own rounding never costs a sample.)
+    while (now - this.told >= this.tickMs - 1e-6) this.h.others(rate, ahead((this.told += this.tickMs)));
   }
 }
 

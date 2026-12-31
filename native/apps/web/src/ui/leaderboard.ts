@@ -17,6 +17,7 @@ import { trackName } from "../zones";
 import { fullDate, gapTime, pagedBoard, playerCell, relDate, type BoardPage, type BoardSource } from "./board-pager";
 import { dismissOutside } from "./dismiss";
 import { bindRunStats } from "./run-stats";
+import { runSync } from "./sync-stat";
 import { raceButton, rowAttrs, rowTitle, watchButton } from "./player-row";
 import { stylePicker } from "./style-picker";
 import { TOUCH_PLAY } from "../touch/mode";
@@ -70,7 +71,8 @@ export function leaderboardPanel(map: string, style: string, opts: BoardOptions 
 
   const localPb = (): Node | null => {
     const pb = getPB(map, boardStyle(), track);
-    return pb ? h("span", null, "Your local PB ", h("b", null, formatTime(pb.time)), ` · ${pb.jumps} ${pb.jumps === 1 ? "jump" : "jumps"} · ${pb.sync.toFixed(1)}% sync`) : null;
+    const sync = pb && runSync({ ...pb, style: boardStyle() });
+    return pb ? h("span", null, "Your local PB ", h("b", null, formatTime(pb.time)), ` · ${pb.jumps} ${pb.jumps === 1 ? "jump" : "jumps"}${sync ? ` · ${sync} sync` : ""}`) : null;
   };
 
   const board = pagedBoard<LeaderboardEntry>({
@@ -108,7 +110,7 @@ export function leaderboardPanel(map: string, style: string, opts: BoardOptions 
         h("td.num.dim.rb-opt.lb-minor", null, String(e.jumps)),
         h("td.num.dim.rb-opt.lb-minor", null, e.strafes == null ? "—" : String(e.strafes)),
         h("td.num.dim.rb-opt.lb-perf", { title: e.perf == null ? "Not recorded for this run" : "Perfectly timed measured hops" }, e.perf == null ? "—" : `${e.perf.toFixed(1)}%`),
-        h("td.num.dim.rb-opt", null, `${e.sync.toFixed(1)}%`),
+        h("td.num.dim.rb-opt", null, runSync({ ...e, style: boardStyle() }) ?? ""),
         h("td.num.dim.rb-opt.lb-pts", null, e.points ? fmtPoints(e.points) : ""),
         h("td.dim.rb-opt2", { title: fullDate(e.date) }, relDate(e.date)),
         h(
@@ -134,7 +136,7 @@ export function leaderboardPanel(map: string, style: string, opts: BoardOptions 
         "span",
         null,
         h("b", null, p.total.toLocaleString("en-US")),
-        ` ${p.total === 1 ? "runner" : "runners"} · ${label()}`,
+        ` ${p.total === 1 ? "player" : "players"} · ${label()}`,
       ),
     empty: () =>
       following

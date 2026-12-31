@@ -17,6 +17,8 @@
 //                           + fine relief: leather grain, knit ribs, weave, rubber pebble, perforation rims; metal
 //                             snaps and hard plates reflect the scene (environment.ts) instead of the studio.
 
+import { GEM_CUT } from "../chase/diamond";
+
 /** Vertex declarations. */
 export const GLOVE_VERTEX_PARS = /* glsl */ `
 #ifdef GLOVE
@@ -45,8 +47,10 @@ export const GLOVE_VERTEX_MAIN = /* glsl */ `
 
 /** Fragment declarations + recipes (needs NOISE_GLSL and finishes/detail.ts DETAIL_PARS before it). */
 export const GLOVE_FRAGMENT_PARS = /* glsl */ `
+${GEM_CUT}
 #ifdef GLOVE
 uniform vec3 uGlove[5];
+uniform float uGloveGem;
 varying float vGMat;
 varying vec4 vGl;
 varying vec3 vGP;
@@ -233,7 +237,13 @@ export const GLOVE_FRAGMENT_ALBEDO = /* glsl */ `
 /** Fragment: lighting hook (after the toon shade + rim). */
 export const GLOVE_FRAGMENT_LIGHT = /* glsl */ `
 #ifdef GLOVE
-  if (vGMat > -0.5) col += gloveLight(albedo, n, V, L, key, gLv, gSpec, gPow, gSheen, gMetal) * back;
+  if (uGloveGem > 0.5) {
+    // (By the hand's own smooth normal: not the glove's bumps, nor what a bent finger does to its triangles.)
+    highp mat3 gB, gW;
+    gemFrames(gPdx, gPdy, dFdx(vCamRel), dFdy(vCamRel), V, gB, gW);
+    vec3 gn = normalize(vGN), gd = gemCutBy(vGP, gPdx, gPdy, gB, gW, gn, length(fwidth(gn)), normalize(vNormalW), V, 0.95);
+    if (vGMat > -0.5) col = gd * vColor * 1.1;
+  } else if (vGMat > -0.5) col += gloveLight(albedo, n, V, L, key, gLv, gSpec, gPow, gSheen, gMetal) * back;
 #ifdef VM_DETAIL
   if (kM > 0.5) col = knifeShade(col, albedo, kM, gLv, n, V, L, ambient, key);
 #endif

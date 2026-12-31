@@ -29,7 +29,7 @@ import { saveItem } from "../storage-guard";
 import { ordinal, RoomRaceClient, type RoomRaceEvent } from "./room-race";
 import { clear, h } from "../ui/dom";
 import { formatTime } from "../timer";
-import { isTouchStyle, playableStyles, styleLabel, type StyleId } from "../styles";
+import { isTouchStyle, playableStyles, styleLabel, styleSpeed, type StyleId } from "../styles";
 import { trackName } from "../zones";
 import { styleByName } from "../chat-commands";
 import { sfx } from "../audio";
@@ -395,7 +395,8 @@ export class RaceUi {
     let theirs = fin(opp.finish) ?? (opp.out === "forfeit" ? "forfeited" : opp.out === "left" ? "left" : "");
     if (!theirs && opp.slot !== null) {
       const t = this.o.remoteTimer(opp.slot);
-      theirs = !t ? "" : t.status === TIMER_RUNNING || t.status === TIMER_FINISHED ? formatTime(t.seconds).slice(0, -2) : t.status === TIMER_START ? "start zone" : "";
+      // (In real time, as the race clock beside it and the result: in Slow-Mo their own timer runs at half of it.)
+      theirs = !t ? "" : t.status === TIMER_RUNNING || t.status === TIMER_FINISHED ? formatTime(t.seconds / styleSpeed(r.style)).slice(0, -2) : t.status === TIMER_START ? "start zone" : "";
     }
     this.el.className = "";
     clear(

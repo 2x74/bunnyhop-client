@@ -86,6 +86,9 @@ export class QueueDrain {
   }
 }
 
+/** Frames this page has left out so far (run diagnostics: input-debug.ts). */
+export const drained = { frames: 0 };
+
 /** Chromium answers a fence from what it last heard. Safari asks its graphics process and waits, too much for every frame. */
 const ANSWERS_AT_ONCE = typeof navigator !== "undefined" && "userAgentData" in navigator;
 
@@ -113,7 +116,9 @@ export class GpuQueue {
     const gl = this.gl;
     if (!gl || gl.isContextLost()) return this.clear(), false;
     while (this.fences.length && gl.clientWaitSync(this.fences[0], 0, 0) !== gl.TIMEOUT_EXPIRED) gl.deleteSync(this.fences.shift()!);
-    return this.drain.frame(now, this.fences.length);
+    const skip = this.drain.frame(now, this.fences.length);
+    if (skip) drained.frames++;
+    return skip;
   }
 
   /** Not playing. */

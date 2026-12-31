@@ -1,4 +1,9 @@
-import { dressedGunGeometry } from "../../viewmodel/guns/meshes";
+import { dressedGunGeometry, dressedGunKey, flatGunGeometry, hasDressedGun } from "../../viewmodel/guns/meshes";
+import { camoStyle } from "../../camo";
+import { atOnce, prepare } from "../../viewmodel/chase/prepared";
+import { bladePart, dressedBody, type BladeDesign } from "../../viewmodel/chase/tp-blade";
+import { WireShell, wireNeeds, type WireParts } from "../../viewmodel/chase/wire";
+import { prebuildGun } from "./prebuild";
 import { PlayerGlowShell } from "../glow";
 import type { PlayerGlow } from "../glow-config";
 // BunnyModel: the bunnyhop.lol bunny (mesh.ts) on the CS:S player skeleton (rig.ts). Implements the PlayerModel
@@ -45,8 +50,9 @@ import { concat, EAR, EAR_DOWN, invert34, KNIFE_BONE, KNIFE_PART_BONES, knifePar
 import { PartPoser } from "../../viewmodel/knives/tp-parts";
 import { TpInspect, type TpBones } from "../../viewmodel/inspects/third";
 import { TP_CARROT } from "../../viewmodel/knives/ctx";
-import { gloveStyle, HAIR_DEFAULT, HAIR_LENGTH, type CosmeticLoadout } from "../../loadout";
-import { applyLoadoutUniforms, cosmeticsStill, NO_LOOK, sameLook, type MaterialLook } from "../../viewmodel/finishes/shader";
+import { carrot } from "../../viewmodel/knives/carrot";
+import { gloveStyle, hiltSkin, HAIR_DEFAULT, HAIR_LENGTH, type CosmeticLoadout } from "../../loadout";
+import { applyBodyLook, cosmeticsStill, FINISH_CODE, NO_LOOK, sameLook, type MaterialLook } from "../../viewmodel/finishes/shader";
 import { advanceCapybara, advancePonytail, capybaraMotion, advancePropeller, ponytailMotion } from "../hat-fx";
 import { advanceHair, hairMotion, hairRests, lengthFactor, SPRUNG_HATS } from "../hair-fx";
 import { ensureBunnyLayout } from "../../viewmodel/finishes/layout";
@@ -315,6 +321,13 @@ export class BunnyModel implements PlayerModelImpl {
   /** An empty hand (setKnifeHidden): the knife collapses like it does for a gun. */
   private knifeHidden = false;
   private look: MaterialLook = NO_LOOK;
+  /** The body's whole geometry: the mesh draws it less what Wireframe draws as lines (viewmodel/chase/wire.ts). */
+  private whole: THREE.BufferGeometry;
+  /** Those lines: the knife and the gloves on the body's skeleton, the gun and its silencer on the gun's. */
+  private wire: WireShell | null = null;
+  private gunWire: { gun: WireShell; sil: WireShell; silencer: THREE.Group } | null = null;
+  /** What they still wait for (viewmodel/chase/prepared.ts). */
+  private wiring: object | null = null;
 
   private cs: { d: StudioData; bs: BoneSetup; anim: CsAnimState; map: Int16Array } | null = null;
   private proc = new BunnyProcedural();
@@ -415,6 +428,7 @@ export class BunnyModel implements PlayerModelImpl {
     this.setHairLook(o.loadout);
     const geo = bunnyGeometry(this.knife, gloveStyle(o.loadout?.glove).style, this.bodyLook, o.loadout?.body === "body-b" ? "feminine" : "classic", this.hood, printOf(this.bodyLook, this.hood, o.loadout));
     const n = this.r.names.length;
+    this.whole = geo;
     this.S = new Float32Array(n * 12);
     for (let i = 0; i < n; i++) this.S.set([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0], i * 12);
     this.skeleton = new DirectSkeleton(n);
@@ -497,7 +511,7 @@ export class BunnyModel implements PlayerModelImpl {
       }
       this.headBones = set;
     }
-    const P = this.mesh.geometry.getAttribute("position"), SI = this.mesh.geometry.getAttribute("skinIndex"), I = this.mesh.geometry.index;
+    const P = this.whole.getAttribute("position"), SI = this.whole.getAttribute("skinIndex"), I = this.whole.index;
     const head: number[] = [], knife: number[] = [];
     const at = (i: number, b: number, out: number[]) => {
       const o = b * 12, x = P.getX(i), y = P.getY(i), z = P.getZ(i);
@@ -536,7 +550,8 @@ export class BunnyModel implements PlayerModelImpl {
     const N = this.r.names.length * 12;
     for (const m of [this.mesh, this.crown, this.back, this.wear]) {
       if (!m) continue;
-      const P = m.geometry.getAttribute("position"), SI = m.geometry.getAttribute("skinIndex"), HW = m.geometry.getAttribute("headwear"), I = m.geometry.index;
+      const g = m === this.mesh ? this.whole : m.geometry;
+      const P = g.getAttribute("position"), SI = g.getAttribute("skinIndex"), HW = g.getAttribute("headwear"), I = g.index;
       // Every fifth corner of the triangle list (through the index on an indexed geometry: the same sample as before).
       for (let c = 0, n = I ? I.count : P.count; c < n; c += 5) {
         const i = I ? I.getX(c) : c;
@@ -650,7 +665,7 @@ export class BunnyModel implements PlayerModelImpl {
       this.uniforms.uAccent.value.set(this.accentOverride ?? this.colours.accent);
       this.syncCape();
     } else if (color !== undefined) this.uniforms.uGhost.value.set(color);
-    if (changed) this.rebuildMaterial();
+    if (changed) this.rebuildMaterial(), this.dressWire();
     this.depthMesh.visible = style === "ghost" && !dither && !this.silhouette;
     this.setRenderOrder(this.baseRenderOrder);
   }
@@ -731,9 +746,11 @@ export class BunnyModel implements PlayerModelImpl {
     // A switch or pickup draws (not a model appearing with a gun, or a snap).
     // (keepHold: the same gun again in a new camo, no draw.)
     if (!keepHold) (this.hold ??= new GunHold(this.r)).setGun(def ? bunnyHold(def) : null, this.hasLast && !this.snapNext);
-    if (!def) return;
+    if (!def) return this.dressWire();
     this.gunSkel ??= new DirectSkeleton(2);
-    const dressed = dressedGunGeometry(def, this.loadout?.camo);
+    // (RGB's strips and Cubes' blocks are made in the worker, a moment later: the camo's flat colours until then.)
+    const camo = this.loadout?.camo, kind = camoStyle(camo)?.kind, later = (kind === "rgb" || kind === "relief") && !hasDressedGun(dressedGunKey(def.id, camo)) && !atOnce();
+    const dressed = later ? flatGunGeometry(def, camo) : dressedGunGeometry(def, camo);
     this.gun = this.handMesh(dressed.gun, this.gunSkel);
     this.hang(this.gun);
     const sil = dressed.silencer;
@@ -741,6 +758,61 @@ export class BunnyModel implements PlayerModelImpl {
       this.silencer = this.handMesh(sil, this.gunSkel);
       this.silencer.visible = this.silencerOn;
       this.hang(this.silencer);
+    }
+    if (later) {
+      const gun = this.gun, silencer = this.silencer;
+      void prebuildGun(def.id, camo).then(() => {
+        if (this.gun !== gun) return;
+        const whole = dressedGunGeometry(def, camo);
+        gun.geometry = gun.userData.whole = whole.gun;
+        if (silencer && whole.silencer) silencer.geometry = silencer.userData.whole = whole.silencer;
+      });
+    }
+    this.dressWire();
+  }
+
+  /**
+   * The chase designs in the world, on solid bunnies only (ghosts, silhouettes and plain bodies have none). RGB and Cubes:
+   * the blade is part of the body (viewmodel/chase/tp-blade.ts; the gun's: tp.ts). Wireframe: knife, gloves and gun as
+   * lines (viewmodel/chase/wire.ts), never the bunny or its clothes, and hidden behind walls like the rest of it: at most
+   * two draws more, one on each skeleton, less the solid gun's.
+   */
+  private dressWire(): void {
+    this.wiring = null;
+    const l = this.loadout, solid = this.style === "solid" && !this.silhouette && !this.plain;
+    const knife = solid && this.look.finish === FINISH_CODE.wire;
+    const on: WireParts = { item: knife, handle: knife && !hiltSkin(l?.hilt), gloves: solid && !!gloveStyle(l?.glove).wire };
+    const gun = solid && !!this.gun && camoStyle(l?.camo)?.kind === "wire", waits: (Promise<void> | null)[] = [];
+    const design: BladeDesign | null = !solid ? null : this.look.finish === FINISH_CODE.rgb ? "rgb" : this.look.finish === FINISH_CODE.relief ? "relief" : null;
+    if (design) waits.push(prepare(this.whole, [bladePart(design)]));
+    const body = design ? dressedBody(this.whole, design, this.knife ?? carrot) : this.whole;
+    if (on.item || on.gloves) {
+      this.wire ??= new WireShell(this.yawG, this.skeleton, "bunny", this.uniforms);
+      waits.push(prepare(this.whole, wireNeeds(on)));
+    }
+    this.mesh.geometry = this.wire?.dress(this.whole, on, !!this.gun, body) ?? body;
+    if (gun && !this.gunWire) {
+      const silencer = new THREE.Group();
+      this.yawG.add(silencer);
+      this.gunWire = { gun: new WireShell(this.yawG, this.gunSkel!, "bunny gun", this.uniforms), sil: new WireShell(silencer, this.gunSkel!, "bunny gun", this.uniforms), silencer };
+    }
+    if (this.gunWire && this.gun) {
+      const w = this.gunWire;
+      const lines = (m: THREE.SkinnedMesh, s: WireShell) => {
+        const whole = wholeOf(m);
+        if (gun) waits.push(prepare(whole, ["lines:item"]));
+        m.geometry = s.dress(whole, { item: gun });
+      };
+      lines(this.gun, w.gun);
+      if (this.silencer) lines(this.silencer, w.sil);
+      // (All of it lines: nothing solid left to draw.)
+      this.gun.visible = this.gun.geometry.index?.count !== 0;
+      this.setGunSilencer(this.silencerOn);
+    } else if (this.gunWire) this.gunWire.gun.hide(), this.gunWire.sil.hide();
+    const wait = waits.filter((x) => x !== null);
+    if (wait.length) {
+      const now = (this.wiring = {});
+      void Promise.all(wait).then(() => this.wiring === now && this.dressWire());
     }
   }
 
@@ -750,7 +822,8 @@ export class BunnyModel implements PlayerModelImpl {
    */
   setGunSilencer(on: boolean): void {
     this.silencerOn = on;
-    if (this.silencer) this.silencer.visible = on;
+    if (this.silencer) this.silencer.visible = on && this.silencer.geometry.index?.count !== 0;
+    if (this.gunWire) this.gunWire.silencer.visible = !!this.silencer && on;
   }
 
   /** Every mesh of the bunny is hung here, or stands behind its plain one. */
@@ -766,6 +839,7 @@ export class BunnyModel implements PlayerModelImpl {
       order: this.mesh.renderOrder,
     }));
     for (const m of [this.mesh, this.depthMesh, this.gun, this.silencer, this.crown, this.back, this.wear]) m?.removeFromParent();
+    this.dressWire();
   }
 
   private handMesh(geo: THREE.BufferGeometry, skeleton: THREE.Skeleton = this.skeleton): THREE.SkinnedMesh {
@@ -835,20 +909,23 @@ export class BunnyModel implements PlayerModelImpl {
     this.hang(this.wear);
   }
 
+  /** Seen from so far off that a stone of the Diamond chain is a pixel: the chain is left out (net/players.ts, a full room). */
+  setAway(on: boolean): void {
+    if (this.wear) this.wear.visible = !(on && this.loadout?.worn === "wear-chain");
+  }
+
   private applyLook(): void {
     // Geometry per knife + glove style + look + build + hood (mesh.ts bunnyGeometry, cached). A wig lowers the hood,
     // and the ears move with it (their springs restart from rest).
     const hood = hoodOf(this.bodyLook, this.loadout?.hat);
     if (hood !== this.hood) (this.hood = hood), (this.ears = this.makeEars(hood));
     const g = bunnyGeometry(this.knife, gloveStyle(this.loadout?.glove).style, this.bodyLook, this.loadout?.body === "body-b" ? "feminine" : "classic", hood, printOf(this.bodyLook, hood, this.loadout));
-    if (this.mesh.geometry !== g) {
-      this.mesh.geometry = g;
-      this.depthMesh.geometry = g;
-    }
-    ensureBunnyLayout(this.mesh.geometry);
-    const look = applyLoadoutUniforms(this.uniforms, this.loadout);
-    if (sameLook(look, this.look)) return;
+    this.whole = this.depthMesh.geometry = g;
+    ensureBunnyLayout(g);
+    const look = applyBodyLook(this.uniforms, this.loadout), same = sameLook(look, this.look);
     this.look = look;
+    this.dressWire();
+    if (same) return;
     if (this.style !== "solid" || this.silhouette) return;
     this.rebuildMaterial();
   }
@@ -861,6 +938,7 @@ export class BunnyModel implements PlayerModelImpl {
     if (on === this.silhouette) return;
     this.silhouette = on;
     this.rebuildMaterial();
+    this.dressWire();
     this.depthMesh.visible = this.style === "ghost" && !this.dither && !on;
   }
 
@@ -1218,6 +1296,7 @@ export class BunnyModel implements PlayerModelImpl {
       extra.material = this.mesh.material;
       extra.renderOrder = this.mesh.renderOrder;
     }
+    for (const w of [this.wire, this.gunWire?.gun, this.gunWire?.sil]) if (w) w.renderOrder = this.mesh.renderOrder;
     if (!this.ticks) this.plain?.pose(); // (else present() does)
     if (this.ticks) this.keepTick(snap);
     this.lastUpdateMs = performance.now() - t0;
@@ -1521,12 +1600,19 @@ export class BunnyModel implements PlayerModelImpl {
     this.plain?.dispose();
     this.gunFx?.dispose();
     this.glow.dispose();
+    this.wiring = null;
+    for (const w of [this.wire, this.gunWire?.gun, this.gunWire?.sil]) w?.dispose();
     this.root.removeFromParent();
     (this.mesh.material as THREE.Material).dispose();
     (this.depthMesh.material as THREE.Material).dispose();
     this.skeleton.dispose();
     this.wear?.skeleton.dispose();
   }
+}
+
+/** The geometry a held gun had before Wireframe took its faces out. */
+function wholeOf(m: THREE.SkinnedMesh): THREE.BufferGeometry {
+  return (m.userData.whole ??= m.geometry) as THREE.BufferGeometry;
 }
 
 /** A stable 0..1 seed from a string (FNV-1a). */

@@ -229,6 +229,8 @@ export class RunSession {
   practiceMenu: (() => MenuActions["practice"]) | null = null;
   /** The timescale the frame loop runs at now (practice-mode/timescale.ts; main.ts sets it every frame). */
   timescale = 1;
+  /** TAS (tas/tools.ts): the real ms the tick being run took, for the room's clock (net/slow-clock.ts); else undefined. */
+  tickReal: number | undefined;
   /** This attempt ran scripted commands (the debug hook's script / run): never submitted or saved as a PB. Per attempt. */
   private scripted = false;
   /** Sticky for this RunSession, including restarts and disabling the local sampler. */

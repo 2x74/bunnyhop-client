@@ -19,6 +19,7 @@ import { carrot } from "../../viewmodel/knives/carrot";
 import { tpCtx } from "../../viewmodel/knives/ctx";
 import type { KnifeDef } from "../../viewmodel/knives/types";
 import { buildTpGlove } from "../../viewmodel/gloves/tp";
+import { nameModel } from "../../viewmodel/chase/prepared";
 import type { GloveStyleId } from "../../loadout";
 import { tekHead, tekJacket, tekShoeWing } from "./tek";
 import type { BunnyLook } from "./look";
@@ -753,7 +754,7 @@ export function bunnyGeometry(knife?: KnifeDef | null, glove: GloveStyleId = "kn
   if (look !== "bunny") (body = "classic"), (hood = "up");
   const id = bunnyGeometryKey(knife, glove, look, body, hood, print);
   let g = cached.get(id);
-  if (!g) cached.set(id, (g = buildBunnyGeometry(knife, glove, look, body, hood, print)));
+  if (!g) cached.set(id, (g = nameModel(buildBunnyGeometry(knife, glove, look, body, hood, print), `bunny:${id}`)));
   return g;
 }
 
@@ -761,10 +762,16 @@ export function bunnyGeometry(knife?: KnifeDef | null, glove: GloveStyleId = "kn
 export const bunnyGeometryKey = (knife: KnifeDef | null | undefined, glove: GloveStyleId, look: BunnyLook, body: BunnyBody, hood: BunnyHood = "up", print = 0): string =>
   `${knife?.id ?? "carrot"}|${glove}|${look}|${look !== "bunny" ? "classic" : body}${look === "bunny" && hood === "down" ? "|down" : ""}${print ? `|print${print}` : ""}`;
 
+/** The body a cache key names (the prebuild worker: viewmodel/chase/models.ts). */
+export function bunnyGeometryOf(key: string, knife: KnifeDef | null): THREE.BufferGeometry {
+  const [, glove, look, body, ...more] = key.split("|"), print = more.find((x) => x.startsWith("print"));
+  return bunnyGeometry(knife, glove as GloveStyleId, look as BunnyLook, body as BunnyBody, more.includes("down") ? "down" : "up", print ? Number(print.slice(5)) : 0);
+}
+
 /** Already built (or seeded) for this key. */
 export const hasBunnyGeometry = (key: string): boolean => cached.has(key);
 
 /** A geometry built elsewhere (prebuild.ts: the same build, in a worker) for this key, unless one is already there. */
 export function seedBunnyGeometry(key: string, g: THREE.BufferGeometry): void {
-  if (!cached.has(key)) cached.set(key, g);
+  if (!cached.has(key)) cached.set(key, nameModel(g, `bunny:${key}`));
 }

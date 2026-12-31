@@ -13,6 +13,7 @@
 import type { RosterCard } from "../net/protocol";
 import { nameColorHex, type PlayerMarks } from "../creators";
 import { h } from "../ui/dom";
+import { cardArt } from "../ui/card-metals";
 import { avatarImg, pictureOf } from "../ui/avatar";
 import { decorated } from "../ui/avatar-deco";
 import { cardLayers, SUPPORTER_FX } from "../ui/card-fx";
@@ -128,6 +129,7 @@ export class VoiceHud {
     const card = k.supporter ? k.card ?? {} : null;
     const frame = (card?.frame ?? "frame-plain").replace(/^frame-/, "");
     const bg = (card?.background ?? "bg-night").replace(/^bg-/, "");
+    cardArt(card?.frame, card?.background);
     const fx = card?.effect ? cardLayers(null, { cardEffect: card.effect, nameColor: k.nameColor }) : null;
     const c1 = nameColorHex(k.nameColor) ?? SUPPORTER_FX;
     const tint: [string, string] = card ? [c1, nameColorHex(k.nameColor2) ?? "#ffffff"] : v.self ? ["#ffffff", "#ffffff"] : [v.color, v.color];
