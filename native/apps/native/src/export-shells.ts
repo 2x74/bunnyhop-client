@@ -2,6 +2,7 @@
 // Native assigns attribute locations in the same order as the columns below.
 import * as THREE from "three";
 import { BlockShell, foldedTall, fpGunBlocks, knifeBlocks, modelBlocks } from "../../web/src/viewmodel/chase/blocks";
+import { fpGunStones, knifeStones, noStones, StoneShell } from "../../web/src/viewmodel/chase/stones";
 import { handBalls, Yield, YIELD_MAX } from "../../web/src/viewmodel/chase/clearance";
 import { gunGeometry, gunRig } from "../../web/src/viewmodel/guns/rig";
 import { GunPoser } from "../../web/src/viewmodel/guns/pose";
@@ -38,10 +39,11 @@ function rows(g: THREE.BufferGeometry, names: string[], count: number, put: Stor
 function instances(g: THREE.InstancedBufferGeometry, fields: string[], put: Store) {
   if (!g.instanceCount) return null;
   const base = g.getAttribute("normal") ? ["position", "normal"] : ["position"];
-  const index = g.getIndex()!;
+  if (g.hasAttribute("gem")) base.push("gem");
+  const index = g.getIndex()?.array ?? Uint32Array.from({ length: g.getAttribute("position").count }, (_, i) => i);
   return {
     vertices: rows(g, base, g.getAttribute("position").count, put),
-    indices: { offset: put(new Float32Array(Uint32Array.from(index.array).buffer), 1), count: index.count },
+    indices: { offset: put(new Float32Array(Uint32Array.from(index).buffer), 1), count: index.length },
     instances: rows(g, fields, g.instanceCount, put),
   };
 }
@@ -135,7 +137,38 @@ function axes(m: THREE.ShaderMaterial) {
   return ["uBkL", "uBkS", "uBkAlong"].map((name) => m.uniforms[name].value.toArray());
 }
 
+const cells = ["stO", "stU", "stN", "stH"];
+
+function stoneShell(g: THREE.InstancedBufferGeometry) {
+  const root = new THREE.Group();
+  new StoneShell(root, new THREE.Skeleton(), {}).dress(g);
+  const stones = root.children[0] as THREE.Mesh<THREE.InstancedBufferGeometry, THREE.ShaderMaterial>;
+  return { stones, glints: stones.children[0] as typeof stones };
+}
+
+export function stoneData(name: string, mesh: THREE.BufferGeometry, put: Store) {
+  function pave(g: THREE.InstancedBufferGeometry) {
+    const { glints } = stoneShell(g);
+    return {
+      stone: instances(g, cells, put),
+      glint: instances(glints.geometry, cells, put),
+      origin: Array.from(g.getAttribute("stO").array.slice(0, 4)),
+    };
+  }
+  if (name.startsWith("fpknife:")) {
+    const g = knifeStones(mesh);
+    // Twin Sprouts has no cell wide enough for a stone. Keep the website's white-gold bed.
+    return g.instanceCount ? { blade: pave(g) } : undefined;
+  }
+  if (!name.startsWith("fpgun:")) return;
+  const def = GUNS.find((d) => "fpgun:" + d.id === name)!;
+  return Object.fromEntries(
+    GLOVE_STYLE_IDS.map((glove) => [glove, pave(fpGunStones(def, glove, gunGeometry(def, glove)))]),
+  );
+}
+
 export function shellShaders() {
+  const { stones, glints } = stoneShell(noStones());
   const wire = skinnedLines(new THREE.Skeleton()).material as THREE.ShaderMaterial;
   const lineProgram = shader(wire, lines);
   // A rigid endpoint has one nonzero influence. The other three matrix reads would each cost
@@ -146,6 +179,8 @@ export function shellShaders() {
   const gun = blockMaterial("gun"),
     knife = blockMaterial("knife");
   return {
+    stone: shader(stones.material, ["gem", ...cells]),
+    glint: shader(glints.material, cells),
     wire: lineProgram,
     blocks: {
       ...shader(gun, boxes),

@@ -1622,6 +1622,7 @@ class Renderer {
     // The trail's shape (the Loadout's Trail shape); the ribbon is drawn as it always was.
     native_render::TrailShape trailShape = native_render::TrailShape::ribbon;
     native_render::TrailShapes trailShapes;
+    std::optional<native_render::TrailDust> trailDust;
 
     struct QueuedShot {
         BhAttackReport report;
@@ -1841,8 +1842,9 @@ class Renderer {
         if (path.source != native_render::GhostSource::pb) {
             colors.fill(native_render::ghost_source_color(path.source));
         }
-        if (trailShape != native_render::TrailShape::ribbon) {
-            draw_shaped_trail(points, colors, actor.opacity, eye);
+        const bool dust = trailDust && path.source == native_render::GhostSource::pb;
+        if (dust || trailShape != native_render::TrailShape::ribbon) {
+            draw_shaped_trail(points, colors, actor.opacity, eye, dust ? &*trailDust : nullptr);
             return;
         }
         for (size_t i = 1; i < points.size(); ++i) {
@@ -1859,7 +1861,8 @@ class Renderer {
             std::span<const native_render::Vec3> points,
             const std::array<std::array<float, 3>, 2> &colors,
             float opacity,
-            const float eye[3]
+            const float eye[3],
+            const native_render::TrailDust *dust
     ) {
         constexpr float trail_half_width = 2.5f, trail_opacity_boost = 1.2f;
         const native_render::TrailShapes::Colors tones{colors[0], colors[1]};
@@ -1867,7 +1870,7 @@ class Renderer {
         const auto emit = [this](const native_render::TrailQuad &quad) {
             presentation->quad(quad.corners, {quad.color[0], quad.color[1], quad.color[2], 1}, 0, quad.alpha);
         };
-        trailShapes.build(trailShape, points, eye, tones, shown, trail_half_width, ghostTrails.phase(), emit);
+        trailShapes.build(trailShape, points, eye, tones, shown, trail_half_width, ghostTrails.phase(), emit, dust);
     }
 
     int selected_route_slot() const {
@@ -2216,6 +2219,9 @@ public:
         if (viewmodel) {
             viewmodel->ghost_cosmetics(ghostId);
             trailColors = viewmodel->cosmetic_colors(trailId);
+            const auto &dust = viewmodel->dust_settings();
+            if (dust.at("id") == trailId) trailDust.emplace(dust);
+            else trailDust.reset();
             ghostRouteColor = viewmodel->cosmetic_colors(ghostId)[0];
         }
     }

@@ -1069,6 +1069,8 @@ if(BUILD_TESTING)
     target_include_directories(bunnyhop-native-trail-shapes-tests PRIVATE include vendor src)
     target_compile_options(bunnyhop-native-trail-shapes-tests PRIVATE $<$<CXX_COMPILER_ID:MSVC>:/UNDEBUG> $<$<NOT:$<CXX_COMPILER_ID:MSVC>>:-UNDEBUG>)
     add_test(NAME native_trail_shapes COMMAND bunnyhop-native-trail-shapes-tests)
+    add_test(NAME native_diamond_dust COMMAND bunnyhop-native-trail-shapes-tests
+        "${BUNNYHOP_ROOT}/target/native-assets/viewmodels.json")
     add_executable(bunnyhop-native-world-cells-tests src/world_cells_tests.cpp)
     target_include_directories(bunnyhop-native-world-cells-tests PRIVATE include vendor src)
     target_compile_options(bunnyhop-native-world-cells-tests PRIVATE $<$<CXX_COMPILER_ID:MSVC>:/UNDEBUG> $<$<NOT:$<CXX_COMPILER_ID:MSVC>>:-UNDEBUG>)

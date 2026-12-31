@@ -75,3 +75,26 @@ test("metal marks, third-person castings and the four medal charms come from the
   }
   for (const { id } of GUNS) expect(models.meshes["fpgun:" + id].metal).toEqual(metalMarks("fpgun:" + id));
 });
+
+test("Diamond has every stone fit, the gloves, the coat, the moving chain and the trail", () => {
+  expect(models.gloves["glove-diamond"].gem).toBe(true);
+  expect(models.outfitPatterns["outfit-diamond"].kind[0]).toBe(7);
+  expect(models.designs.diamond.dust.id).toBe("trail-diamond");
+  expect(models.designs.diamond.motion).toHaveLength(11);
+  const chain = models.worn.fits["wear-chain|bunny|classic|up|none"];
+  expect(models.worn.bones[chain].map((b: { clear: unknown[] }) => b.clear.length)).toEqual([1, 3]);
+  function check(mesh: string, fit: string) {
+    const { stone, glint, origin } = models.meshes[mesh].stones[fit];
+    expect(stone.instances.count).toBeGreaterThan(0);
+    expect(stone.instances).toEqual(glint.instances);
+    expect(origin).toHaveLength(4);
+  }
+  for (const { id } of KNIVES) {
+    if (id === "sprouts") expect(models.meshes["fpknife:" + id].stones).toBeUndefined();
+    else check("fpknife:" + id, "blade");
+  }
+  for (const { id } of GUNS) {
+    expect(models.meshes["tpgun:" + id + ":diamond"].indices).toBeGreaterThan(0);
+    for (const glove of GLOVE_STYLE_IDS) check("fpgun:" + id, glove);
+  }
+});

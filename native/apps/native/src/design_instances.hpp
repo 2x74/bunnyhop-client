@@ -31,6 +31,7 @@ struct Rows {
         gl.BindBuffer(target, id);
         const auto values = data.mesh(offset);
         gl.BufferData(target, GLsizeiptr(count * stride * sizeof(float)), values.data(), GL_STATIC_DRAW);
+        const bool perInstance = location != 0;
         size_t column = 0;
         for (int size : sizes) {
             if (!size) break;
@@ -39,7 +40,7 @@ struct Rows {
                     location, size, GL_FLOAT, GL_FALSE, GLsizei(stride * sizeof(float)),
                     reinterpret_cast<void *>(column * sizeof(float))
             );
-            if (location >= 2) gl.VertexAttribDivisor(location, 1);
+            if (perInstance) gl.VertexAttribDivisor(location, 1);
             column += size;
             ++location;
         }
@@ -75,7 +76,7 @@ public:
         gl.GenBuffers(GLsizei(buffers.size()), buffers.data());
         vertices.buffer(gl, data, buffers[0], GL_ARRAY_BUFFER);
         indices.buffer(gl, data, buffers[1], GL_ELEMENT_ARRAY_BUFFER);
-        instances.buffer(gl, data, buffers[2], GL_ARRAY_BUFFER, 2);
+        instances.buffer(gl, data, buffers[2], GL_ARRAY_BUFFER, vertices.sizes[2] ? 3 : 2);
     }
 
     void draw() const {

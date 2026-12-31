@@ -7,7 +7,7 @@ import { readFile, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { ghostMaterial, playerUniforms, solidMaterial } from "../../web/src/player/materials";
 import { gunMaterial } from "../../web/src/viewmodel/guns/material";
-import { CAMO_STYLE } from "../../web/src/camo";
+import { CAMO_STYLE, CAMO_KIND_CODE } from "../../web/src/camo";
 import { NO_LOOK } from "../../web/src/viewmodel/finishes/shader";
 
 /** Vertex attribute locations, matching NativeViewmodel's vertex layout. */
@@ -295,9 +295,19 @@ export async function writePlayerMaterials(directory: string): Promise<void> {
   const camo = CAMO_STYLE["camo-rgb"];
   if (!camo) throw new Error("Native camo shader catalogue is empty");
   const gun = gunMaterial(uniforms, NO_LOOK, { flash: true, camo });
+  // The Diamond material inserts its crystal cut immediately before the common emissive pass.
+  // Preserve that exact insertion and compile it only for the Diamond program.
+  const diamond = gunMaterial(playerUniforms(), NO_LOOK, { flash: true, camo: CAMO_STYLE["camo-diamond"] });
   const emissive = "  if (vCamo.x > 0.5) gl_FragColor.rgb = gl_FragColor.rgb * CHASE_BODY + camoGlow;";
   if (!gun.fragmentShader.includes(emissive)) throw new Error("Missing chase camo lighting");
-  gun.fragmentShader = gun.fragmentShader.replace(emissive, `#ifdef CHASE_BODY\n${emissive}\n#endif`);
+  const start = gun.fragmentShader.indexOf(emissive);
+  const cut = diamond.fragmentShader.slice(start, diamond.fragmentShader.indexOf(emissive));
+  if (!cut.includes("gemCut(") || diamond.fragmentShader.replace(cut, "") !== gun.fragmentShader)
+    throw new Error("Unexpected Diamond lighting change");
+  gun.fragmentShader = gun.fragmentShader.replace(
+    emissive,
+    `#if defined(GUN_CAMO) && GUN_CAMO == ${CAMO_KIND_CODE.diamond}\n${cut}\n#endif\n#ifdef CHASE_BODY\n${emissive}\n#endif`,
+  );
   // The website inserts mtPrep and mtShade only when constructing a metal gun. Keep those
   // materials separate so the ordinary gun never has the metal varyings or their derivatives.
   const metal = gunMaterial(playerUniforms(), NO_LOOK, { flash: true, camo: CAMO_STYLE["camo-bronze"] });
