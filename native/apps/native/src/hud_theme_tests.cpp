@@ -222,7 +222,10 @@ void test_defaults_and_saved_settings() {
     assert(defaults["crosshairColor"] == "#4dff6a" && defaults["crosshairGap"] == 4);
     assert(defaults["fpsLimit"] == 1000);
     assert(defaults["hudLayoutWeb"]["fps"]["on"] == false);
-    assert(defaults["hudLayoutWeb"].size() == 28);
+    assert(defaults["hudLayoutWeb"].size() == 29);
+    assert(defaults["hudLayoutWeb"]["tas"]["on"] == true);
+    assert(defaults["tasStrafer"] == "max" && defaults["tasGround"] == true && defaults["tasEdge"] == false);
+    assert(defaults["binds"]["tasPause"] == native::Json::array({"KeyK", "Mouse3"}));
     assert(defaults["hudLayoutWeb"]["jhud"]["on"] == false && defaults["hudLayoutWeb"]["ghostSpeed"]["on"] == false);
     assert(defaults["ghostOpacity"] == .55 && defaults["strafeTrainerSmoothing"] == 8);
     assert(defaults["strafeTrainerHints"] == false);
@@ -1109,6 +1112,7 @@ void test_new_elements_in_old_layouts() {
     layout.erase("voice");
     layout.erase("wr");
     layout.erase("items");
+    layout.erase("tas");
     native::save_settings(file, {{"hudLayoutWeb", layout}});
     const auto settings = native::load_settings(file);
     std::filesystem::remove(file);
@@ -1124,9 +1128,11 @@ void test_new_elements_in_old_layouts() {
 void test_presets_keep_personal_elements() {
     auto settings = native::default_settings();
     settings["hudLayoutWeb"]["jhud"]["on"] = true;
+    settings["hudLayoutWeb"]["tas"]["on"] = false;
     for (const auto id : native::hud_preset_ids) {
         const auto moved = native::patch_settings(settings, native::hud_preset(id, settings), false);
         assert(moved.at("hudLayoutWeb").at("jhud").at("on") == true);
+        assert(moved.at("hudLayoutWeb").at("tas").at("on") == false);
         assert(moved.at("hudLayoutWeb").at("ghostSpeed").at("on") == false);
         assert(moved.at("hudLayoutWeb").at("wr").at("on") == false);
         assert(native::hud_layout_is_preset(moved, id));

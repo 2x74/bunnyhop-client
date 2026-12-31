@@ -61,6 +61,7 @@ struct ResultRun {
     bool counts = false;
     // Slow-Mo's and TAS's: the best time on its board is a place, never a world record (room_styles.hpp fun_style).
     bool fun = false;
+    bool tool_strafed = false;
     std::optional<MapMedals> medals;
     unsigned jumps = 0;
     unsigned strafes = 0;

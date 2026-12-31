@@ -63,6 +63,7 @@ public:
         run.record = finish.world_record;
         run.counts = finish.counts;
         run.fun = fun_style(finish.style);
+        run.tool_strafed = finish.style == "tas" && finish.run.strafes == 0;
         run.medals = medals_.of(finish.map, finish.style, finish.run.track);
         run.jumps = finish.run.jumps;
         run.strafes = finish.run.strafes;

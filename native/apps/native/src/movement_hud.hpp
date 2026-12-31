@@ -817,7 +817,8 @@ void draw_movement_widgets(
         bool practice,
         unsigned checkpoint,
         bool editing = false,
-        std::string_view segmented = {}
+        std::string_view segmented = {},
+        bool tool_strafed = false
 ) {
     constexpr NameColor cream = {.94f, .91f, .86f, 1};
     constexpr NameColor dim = {.63f, .65f, .70f, 1};
@@ -857,7 +858,7 @@ void draw_movement_widgets(
         label.format("Stage / CP %u", run.split_count);
         line("stage", label.view(), width / 2 - beside_column, height - timer_line_from_bottom, true);
     }
-    if (wanted("sync", false)) {
+    if (!tool_strafed && wanted("sync", false)) {
         const auto point = at("sync", width / 2, height - sync_bar_from_bottom);
         hud.overlay_rect(point[0] - 90, point[1], 180, 4, {.08f, .08f, .10f, .7f});
         hud.overlay_rect(

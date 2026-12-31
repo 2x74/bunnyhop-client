@@ -504,7 +504,8 @@ inline const std::set<std::string> hud_elements = {
         "health",    "notice",    "replay",        "split",     "track",      "stage",
         "stats",     "sync",      "ghostKeys",     "graph",     "pb",         "chat",
         "ammo",      "startPre",  "strafeOffsets", "firstJump", "longJump",   "spectators",
-        "practice",  "jhud",      "ghostSpeed",    "voice",     "wr",         "items", "tas"
+        "practice",  "jhud",      "ghostSpeed",    "voice",     "wr",         "items",
+        "tas"
 };
 
 inline bool valid_bind_code(const std::string &code) {

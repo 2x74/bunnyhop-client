@@ -28,6 +28,7 @@
 #include "medal_sheet.hpp"
 #include "hud_readouts.hpp"
 #include "hud_items.hpp"
+#include "hud_tas.hpp"
 #include "toasts.hpp"
 #include "toasts_view.hpp"
 #include "room_styles.hpp"
@@ -436,6 +437,7 @@ public:
     native::HudLabel<16> video_tag;
     native::JhudReadout jhud;
     native::ItemsReadout items;
+    native::TasPanel tas;
 
 private:
     std::string context_map_;
@@ -1229,13 +1231,16 @@ public:
             // A tutorial lesson keeps the speed and the keys: no timer, run stats or splits (website v0.0.41).
             if (!lesson_) draw_timer(run, practising);
             draw_items();
+            if (tas.active || editing_) draw_tas();
             draw_speed(s.player.tick, speed, run, style, practising);
             if (!lesson_) draw_run_stats(run, style);
             draw_jump_stats(jump_stats, jump_stats_gain);
             draw_jhud();
             draw_ghost_speed();
             // Hide above: over the player's limit the trainer is gone until they slow down (not while editing).
-            if (strafe && (editing_ || !native::above_speed(speed, prefs_.trainer.hide_above)))
+            if (strafe
+                && (editing_
+                    || (!(tas.active && tas.assisted) && !native::above_speed(speed, prefs_.trainer.hide_above))))
                 draw_strafe_trainer(*strafe, strafe_hints);
             if (prefs_.keys_overlay || editing_) draw_keys();
             draw_health(s.health, weapon);
@@ -1261,7 +1266,8 @@ public:
                     practising || editing_,
                     practice ? practice->number() : 0,
                     editing_,
-                    practice ? practice->segment_label.view() : std::string_view{}
+                    practice ? practice->segment_label.view() : std::string_view{},
+                    tas.active && tas.assisted && !editing_
             );
             element_visible = true;
             element_scale = 1;
@@ -1399,6 +1405,7 @@ private:
     std::array<float, 2> element_size(std::string_view id) const {
         id = native::canonical_hud_id(id);
         if (id == "keys") return {keys_row_width(), keys_row_height};
+        if (id == "tas") return {tas.width, tas.height()};
         if (id == "strafeTrainer")
             return {native::trainer_width(prefs_.trainer), native::trainer_height(prefs_.trainer)};
         return native::hud_element_size(id);
@@ -1580,6 +1587,38 @@ private:
         if (run.status == 2) text(status_x, status_y, "FINISHED", 15, amber, true);
     }
 
+    void draw_tas() {
+        constexpr float inset = 14, radius = 8, label_size = 16, detail_size = 14;
+        const auto [x, y] = place("tas", frame_width_ * .988f - tas.width / 2, frame_height_ * .34f - tas.height() / 2);
+        if (!element_visible) return;
+        const float left = x - tas.width / 2, right = left + tas.width - inset;
+        const Color panel{.039f, .047f, .063f, .62f * element_alpha};
+        const float px = element_x(left), py = element_y(y);
+        note_drawn(px, py, tas.width * element_scale, tas.height() * element_scale);
+        canvas_.gradient(
+                {px * scale, py * scale, tas.width * ratio(), tas.height() * ratio()},
+                {panel, panel, panel, panel},
+                radius * ratio()
+        );
+        text(left + inset, y + 10, "TAS", label_size, amber);
+        if (tas.active && !tas.state.empty())
+            text(right - text_width(tas.state, label_size), y + 10, tas.state, label_size, cream);
+        float top = y + 40;
+        for (unsigned i = 0; i < tas.labels.size(); ++i) {
+            if (!tas.visible(i)) continue;
+            const auto &key = tas.keys[i];
+            const float key_width = text_width(key, label_size);
+            const float key_size = key_width > 46 ? label_size * 46 / key_width : label_size;
+            text(left + inset, top, key, key_size, amber);
+            text(left + 65, top, tas.labels[i], label_size, cream);
+            std::string_view detail;
+            if (i == 3) detail = tas.active ? tas.speed.view() : "0.5x";
+            if (i == 4) detail = tas.active ? tas.mode : "Max gain";
+            if (!detail.empty()) text(right - text_width(detail, detail_size), top + 1, detail, detail_size, dim);
+            top += tas.row;
+        }
+    }
+
     void draw_items() {
         items.step(frame_seconds_);
         if (!items.visible()) return;
@@ -1645,7 +1684,7 @@ private:
 
     void draw_run_stats(const BhRunState &run, std::string_view style) {
         // The TAS tool did all the strafing: no strafes and sync to show (web tas/modes.ts toolStrafed).
-        const bool tool_strafed = style == "tas" && run.strafes == 0;
+        const bool tool_strafed = style == "tas" && (run.strafes == 0 || (tas.active && tas.assisted));
         const auto [x, y] = place("runStats", frame_width_ / 2, frame_height_ - run_stats_from_bottom);
         native::HudLabel<160> label;
         // "1 jump", "1 strafe", as the website writes them.

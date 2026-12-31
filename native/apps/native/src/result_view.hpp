@@ -599,10 +599,12 @@ private:
         };
         number.format("%u", run.jumps);
         say(run.jumps == 1 ? " jump" : " jumps");
-        number.format("%u", run.strafes);
-        say(run.strafes == 1 ? " strafe" : " strafes");
-        number.format("%.1f%%", double(run.sync));
-        say(" sync");
+        if (!run.tool_strafed) {
+            number.format("%u", run.strafes);
+            say(run.strafes == 1 ? " strafe" : " strafes");
+            number.format("%.1f%%", double(run.sync));
+            say(" sync");
+        }
         if (run.attempts) {
             number.format("%u", run.attempts);
             say(run.attempts == 1 ? " attempt" : " attempts");

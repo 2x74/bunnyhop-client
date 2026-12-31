@@ -26,6 +26,8 @@ inline const Json &native_capabilities() {
         Json result = hud_capabilities();
         for (const auto id : web_hud_elements)
             result.push_back("hud:" + std::string(id));
+        // Personal HUD element, deliberately absent from web_hud_elements (share codes).
+        result.push_back("hud:tas");
         append_render_capabilities(result);
         return result;
     }();
