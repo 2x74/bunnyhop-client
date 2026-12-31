@@ -134,7 +134,7 @@ test("recent WRs use native replay/profile routes, player bunnies and map-name t
     index.resolve();
     await ready(page);
     expect(fixture.requests).toHaveLength(1);
-    expect(fixture.requests[0].path).toBe("/api/records/wrs?limit=6");
+    expect(fixture.requests[0].path).toBe("/api/records/wrs?limit=6&liked=1");
     expect(fixture.requests[0].cookie).toContain("bh_session=records-fixture");
     // Without a Daily Challenge the top of the right side is the maps to try.
     expect(await page.locator(".home-right > .home-top > :first-child").getAttribute("class")).toBe("home-grid");

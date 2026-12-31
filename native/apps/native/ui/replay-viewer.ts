@@ -8,7 +8,7 @@ import { api, lastKnownMe } from "../../web/src/api";
 import { loadPBReplay } from "../../web/src/pb";
 import { GHOST_CSS, type GhostKind } from "../../web/src/player/colors";
 import { worldRecord } from "../../web/src/shared-reads";
-import { styleLabel } from "../../web/src/styles";
+import { isSegmented, styleLabel } from "../../web/src/styles";
 import { formatTime } from "../../web/src/timer";
 import { h } from "../../web/src/ui/dom";
 import { runUrl, shareButton } from "../../web/src/ui/share";
@@ -714,18 +714,18 @@ export class ReplayViewer {
     const replay = state.replays.find((item) => item.id === playback.id);
     const name = playback.player?.name ?? serverRun()?.name ?? replay?.name ?? "Replay";
     const seconds = (replay ? runSeconds(replay) : null) ?? runSeconds({ timeMs: playback.timeMs });
-    const time = seconds !== null ? formatTime(seconds) : "";
-    this.titleEl.replaceChildren(h("b", null, name), time ? h("span.rv-time-big", null, time) : "");
     const style = state.player?.style ?? replay?.style ?? state.style;
+    // (canvas-hud.ts styleTag, without the web viewer it comes with.)
+    const tag = style === "tas" ? styleLabel(style) : "";
+    const time = [seconds !== null ? formatTime(seconds) : "", tag].filter(Boolean).join(" ");
+    this.titleEl.replaceChildren(h("b", null, name), time ? h("span.rv-time-big", null, time) : "");
     const track = state.player?.track ?? replay?.track ?? 0;
     const loads = replayTimeline(playback.id)?.segments.length ?? 0;
+    const load = loads ? `${loads} ${loads === 1 ? "load" : "loads"}` : "";
+    // A TAS run says so beside its time (web viewer.ts paintTitle).
+    const styleLine = tag ? load : styleLabel(style) + (isSegmented(style) && load ? ` (${load})` : "");
     const recorded = replay ? new Date(replay.recordedAt).toLocaleDateString() : "";
-    this.subEl.textContent = [
-      state.map ?? replay?.map ?? "",
-      track ? trackName(track) : "",
-      style === "segmented" && loads ? `Segmented (${loads} loads)` : styleLabel(style),
-      recorded,
-    ]
+    this.subEl.textContent = [state.map ?? replay?.map ?? "", track ? trackName(track) : "", styleLine, recorded]
       .filter(Boolean)
       .join(" · ");
   }

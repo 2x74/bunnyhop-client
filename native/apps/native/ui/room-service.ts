@@ -33,14 +33,10 @@ import type { MenuMessage } from "./bridge";
 import { VoiceRelay } from "./voice-relay";
 import { poseInput, snapshotInputsValid } from "./room-input";
 import { withLoadoutPacks } from "./room-loadout";
-/**
- * (0.0.36) The attempt turned into practice or back: the room patches your roster's `practice`, and the others see a
- * practice tag instead of a time. Older rooms drop it.
- */
-type PracticeMsg = { t: "practice"; on: boolean };
+import { metaRate, practiceMessage } from "../../web/src/net/slow-clock";
 export interface RoomTransport {
   rtt?: number;
-  send(message: ClientMsg | PracticeMsg): void;
+  send(message: ClientMsg): void;
   pushSample(sample: NetSample): void;
   flushSamples(
     meta: Omit<NetMeta, "ping">,
@@ -96,6 +92,8 @@ export interface RoomView {
   mapInfo?: MapInfo | null;
   nextMap?: string | null;
   metaAt?: Record<string, number>;
+  /** A TAS player's timer: how fast it went between their last two metas (web net/slow-clock.ts metaRate). */
+  metaRates?: Record<string, number>;
   id: string | null;
   generation: number;
   status: RoomStatus;
@@ -357,7 +355,9 @@ export class NativeRoomService {
   private introducedLobbies = new Set<string>();
   private knifeTimer: ReturnType<typeof setTimeout> | null = null;
   private practicing = false;
-  private practiceSent = false;
+  /** The speed the game runs at while practising: 1 but in Slow-Mo. */
+  private practiceSpeed = 1;
+  private practiceSent = "";
   private practiceAt = -Infinity;
   private sentPing = 0;
   private keyHint = false;
@@ -551,17 +551,20 @@ export class NativeRoomService {
     this.transport.send({ t: "knife", knife: held.knife, finish: held.finish });
   }
   /** The host says this attempt is practice, or a real run again. The next batch of your movement tells the room. */
-  practice(on: boolean): void {
+  practice(on: boolean, speed = 1): void {
     this.practicing = on;
+    this.practiceSpeed = speed;
   }
   /** Sent with the movement batches, as net/mp.ts syncPractice does: a spectator or a menu sends nothing. */
   private syncPractice(): void {
     const now = this.now();
-    if (this.practicing === this.practiceSent || !this.transport || this.view.status !== "open") return;
+    const message = practiceMessage(this.practicing, this.practiceSpeed);
+    const state = message.on ? JSON.stringify(message) : "";
+    if (state === this.practiceSent || !this.transport || this.view.status !== "open") return;
     if (this.view.you < 0 || now - this.practiceAt < PRACTICE_SEND_MS) return;
-    this.practiceSent = this.practicing;
+    this.practiceSent = state;
     this.practiceAt = now;
-    this.transport.send({ t: "practice", on: this.practicing });
+    this.transport.send(message);
   }
   command(value: unknown): boolean {
     let message: ClientMsg | null = null;
@@ -680,8 +683,14 @@ export class NativeRoomService {
     }
     for (const block of snapshot.blocks)
       if (block.meta) {
-        this.view.metas[String(block.slot)] = block.meta;
-        (this.view.metaAt ??= {})[String(block.slot)] = this.now();
+        const slot = String(block.slot);
+        const now = this.now();
+        const rate = metaRate(this.view.metas[slot] ?? null, this.view.metaAt?.[slot] ?? now, block.meta, now);
+        const rates = (this.view.metaRates ??= {});
+        if (rate === undefined) delete rates[slot];
+        else rates[slot] = rate;
+        this.view.metas[slot] = block.meta;
+        (this.view.metaAt ??= {})[slot] = now;
       }
     // Input blocks are a stream, not a state: every one goes through, the newest kept if there are too many.
     const inputs = [...(this.pendingSnapshot?.inputs ?? []), ...(snapshot.inputs ?? [])].slice(-64);
@@ -796,6 +805,7 @@ export class NativeRoomService {
       this.view.nominations = message.nominations ?? [];
       this.view.metas = message.metas ?? {};
       this.view.metaAt = Object.fromEntries(Object.keys(this.view.metas).map((slot) => [slot, this.now()]));
+      this.view.metaRates = {};
       this.view.change = message.change;
       this.scheduleChange(message.change);
       this.keyHint = chatKeyHintDue(message.room.id);
@@ -803,7 +813,7 @@ export class NativeRoomService {
       this.voice.welcome(message.room);
       this.sendHeldKnife();
       // A new connection: the room knows nothing of practice yet (the next batch says so if it is).
-      this.practiceSent = false;
+      this.practiceSent = "";
       this.practiceAt = -Infinity;
       const again = watchedId ? message.players.find((p) => p.id === watchedId && p.slot !== message.you) : undefined;
       if (again) this.command({ t: "spec", target: again.slot });

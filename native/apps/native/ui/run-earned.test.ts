@@ -71,7 +71,7 @@ describe("a verified run", () => {
     const [levelUp, achievement, item] = f.pops();
     expect(f.pops()).toHaveLength(3);
     expect(levelUp).toMatchObject({ kind: "level", name: "Level 3", number: "3" });
-    expect(achievement).toMatchObject({ name: "First Hop", sub: "Finish a run on any map", color: "#c98a50" });
+    expect(achievement).toMatchObject({ name: "First Hop", sub: "New: Hopper title", color: "#c98a50" });
     expect(item).toMatchObject({ kind: "item", code: "KeyE" });
     expect(item.sub).toEndWith(", E to equip");
     expect(new Set(f.pops().map((pop) => pop.id)).size).toBe(3);

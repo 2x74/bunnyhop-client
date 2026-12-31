@@ -32,7 +32,7 @@ import { registerStrafeTrainerCommand } from "./chat-features";
 import { registerMapLookCommands } from "./map-looks";
 import type { NativeRoomService } from "./room-service";
 import type { NativeRunGuard } from "./run-guard-native";
-import { styleLabel, type StyleId } from "../../web/src/styles";
+import { styleDeviceProblem, styleLabel, type StyleId } from "../../web/src/styles";
 import { NativeStages, ZONE_EDITOR_WEBSITE_ONLY, type StageView } from "./stages-native";
 
 /** No slide stops a practice landing outside the simulation; the desktop client has no such practice hook yet. */
@@ -282,6 +282,11 @@ export class NativeChatService {
     );
     // A style switch ends the run: a long one wants the command typed again (web chat-game.ts setStyle).
     const setStyle = (id: StyleId): boolean => {
+      const device = styleDeviceProblem(id, false);
+      if (device) {
+        reply(device);
+        return false;
+      }
       if (this.guard && !this.guard.typed(`style:${id}`, "typedStyle", null, `switch to ${styleLabel(id)}`, reply))
         return false;
       styleSwitch.set(id);

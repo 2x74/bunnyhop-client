@@ -31,7 +31,8 @@ inline const std::set<std::string> styles = {
         "autostrafe",
         "infinite",
         "backwards",
-        "adonly"
+        "adonly",
+        "slowmo"
 };
 
 // The settings key of a style's own sensitivity (web prefs.styleSens): "styleSensWonly". 0 is the same as Sensitivity.

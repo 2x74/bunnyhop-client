@@ -431,6 +431,8 @@ public:
     native::voice_hud::VoiceView voice;
     native::MovementHud movement;
     native::HudExtras extras;
+    // A name every frame carries, for a video of a TAS run (draw_video_tag); empty in the game.
+    native::HudLabel<16> video_tag;
     native::JhudReadout jhud;
 
 private:
@@ -1197,7 +1199,7 @@ public:
         if (visible || prefs_.hidden_speed_keys) {
             palette_ = prefs_.palette;
             theme_.apply(palette_);
-            const bool practising = practice && practice->active;
+            const bool practising = extras.watched.on ? extras.watched.practice : practice && practice->active;
             draw_map_line(map, style, run.track);
             draw_fps_and_pb(fps);
             // A tutorial lesson keeps the speed and the keys: no timer, run stats or splits (website v0.0.41).
@@ -1275,6 +1277,7 @@ public:
             for (int i = 0; i < 3; ++i)
                 overlay_text(x + 8, 5 + i * 15, lines[i], 12, ink);
         }
+        draw_video_tag(width, height);
         hidden_ = false;
         flush();
     }
@@ -1577,12 +1580,30 @@ private:
             text(x + perfect_left, y + perfect_below, "Perfect", 12, native::semantic_rgb(0xffffff, .7f));
     }
 
+    // On every frame of a TAS video, whatever is switched off (web viewer/canvas-hud.ts drawStyleTag), so movement
+    // made with tools can't pass for a hand's. In portrait it's at the top: apps cover the bottom.
+    void draw_video_tag(int width, int height) {
+        if (video_tag.empty()) return;
+        constexpr float size = 26, full = 1080, upright_y = .148f, wide_y = .978f;
+        const bool upright = width < height;
+        const float h = float(height);
+        const UiTextStyle style{
+                std::max(1, int(std::round(float(std::min(width, height)) / full * size))), UiWeight::strong, false
+        };
+        const float left = std::round((float(width) - text_.width(video_tag.view(), style)) / 2);
+        text_.draw(left, h * (upright ? upright_y : wide_y), video_tag.view(), style, cream, text_shadow[3]);
+    }
+
     void draw_run_stats(const BhRunState &run, std::string_view style) {
+        // The TAS tool did all the strafing: no strafes and sync to show (web tas/modes.ts toolStrafed).
+        const bool tool_strafed = style == "tas" && run.strafes == 0;
         const auto [x, y] = place("runStats", frame_width_ / 2, frame_height_ - run_stats_from_bottom);
         native::HudLabel<160> label;
         // "1 jump", "1 strafe", as the website writes them.
         const char *jumps = run.jumps == 1 ? "jump" : "jumps", *strafes = run.strafes == 1 ? "strafe" : "strafes";
-        if (native::scroll_style(std::string(style)) && prefs_.perf_hud)
+        if (tool_strafed)
+            label.format("%u %s", run.jumps, jumps);
+        else if (native::scroll_style(std::string(style)) && prefs_.perf_hud)
             label.format(
                     "%u %s  %u %s  %.1f%% sync  %s",
                     run.jumps,

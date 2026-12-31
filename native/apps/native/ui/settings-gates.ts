@@ -33,6 +33,7 @@ const NEARBY_LIGHTS =
 const NO_SLIDE =
   "It stops a practice landing outside the simulation. The desktop client's practice mode has no such stop yet.";
 const BOUNCE = "Bounced light. The desktop client's Enhanced and Cinematic looks don't draw it yet.";
+const TAS_TOOLS = "TAS is played on bunnyhop.lol. The desktop client shows its boards, players and replays.";
 const CLOUDS = "Volumetric clouds. The desktop client's Enhanced and Cinematic looks don't draw them yet.";
 
 /**
@@ -223,6 +224,10 @@ const ROWS: Record<string, Gate> = {
   "keys/Restarting/Auto restart": needs("autoRestartWhen"),
   "keys/Restarting/When it passes": needs("autoRestartWhen", "autoRestartAction"),
   "keys/Tools/Pause / menu": menuOnly,
+  "keys/TAS/Strafer": excluded(TAS_TOOLS),
+  "keys/TAS/Ground start": excluded(TAS_TOOLS),
+  "keys/TAS/Edge jump": excluded(TAS_TOOLS),
+  "hud/More elements/TAS tools": excluded(TAS_TOOLS),
 
   "practice/Surface paint/Colour": needs("paint"),
   "practice/Surface paint/Size": needs("paint"),

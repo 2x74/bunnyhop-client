@@ -736,8 +736,8 @@ declare global {
       onRoomCommand?: (value: unknown) => void;
       /** The run clock for the long run guard, sent with each chat line (src/run_guard.hpp run_clock_script). */
       onRunClock?: (value: unknown) => void;
-      /** This attempt is practice (true) or a real run again (room_bridge.cpp publish_practice). */
-      onRoomPractice?: (value: unknown) => void;
+      /** This attempt is practice (true) or a real run again, and the game's speed (room_bridge.cpp publish_practice). */
+      onRoomPractice?: (value: unknown, speed: unknown) => void;
       /** The watched replay's speed graph and markers (replay-host.ts), once per replay. */
       onReplayTimeline?: (value: unknown) => void;
       /** A popup came up, or had to go before it was read (run-pops.ts); the keys on it and on the finish card. */

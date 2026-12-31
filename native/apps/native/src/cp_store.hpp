@@ -133,6 +133,7 @@ inline const std::vector<std::string> &stored_style_ids() {
             "lowgrav",
             "segmented",
             "infinite",
+            "slowmo",
             "autostrafe"
     };
     return ids;

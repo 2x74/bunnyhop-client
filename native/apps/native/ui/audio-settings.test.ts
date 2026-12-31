@@ -26,6 +26,8 @@ test("the website's audio settings are the native buses, mutes and announcer", (
   prefs.audio.map = 0.25;
   prefs.audio.mute = { sfx: true, ui: true, menus: true, ambience: true, music: true, map: true };
   prefs.audio.announcer = { ...prefs.audio.announcer, enabled: true, highSpeedThreshold: 3200 };
+  // The switches v0.9.12 brought: a host that sends them has them.
+  state.settingsKeys = ["audioMoves", "audioSounds", "audioMenus", "audioMuteMenus", "audioSplits"];
   const native = nativeView(prefs, hostSettings());
   expect(native).toMatchObject({
     sfxVolume: 0.3,
@@ -50,6 +52,7 @@ test("the website's audio settings are the native buses, mutes and announcer", (
   pullHost(back, { ...hostSettings(), ...native } as HostSettings);
   expect(back.audio).toEqual(prefs.audio);
   expect(state.settings.announcer).toEqual(DEFAULT_ANNOUNCER);
+  state.settingsKeys = null;
 });
 
 test("map sounds keep the website default and reject invalid host levels", () => {

@@ -42,6 +42,8 @@ struct ScoreRow {
     unsigned track = 0;
     double seconds = 0;
     double sampled_at = 0;
+    // How fast their timer runs since then: a slowed player's shows game time (RoomState::remote_speed).
+    double speed = 1;
     bool spectator = false;
     // No input for the room's idle limit: it neither votes nor delays RTV (rooms/room.ts syncAfk).
     bool afk = false;
@@ -241,6 +243,7 @@ public:
                     stored.timer = 2;
                     stored.seconds = seconds;
                     stored.running_at_ms = at;
+                    stored.speed = std::clamp(running->value("rate", 1.), 0., 1.);
                 }
             }
             const auto ping = row.find("ping");

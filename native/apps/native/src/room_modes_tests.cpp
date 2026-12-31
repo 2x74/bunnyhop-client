@@ -2,6 +2,7 @@
 #ifdef NDEBUG
 #undef NDEBUG
 #endif
+#include <algorithm>
 #include <cassert>
 #include <iostream>
 using J = nlohmann::json;
@@ -79,12 +80,22 @@ void style_cycle_follows_the_menu() {
             "lowgrav",
             "segmented",
             "infinite",
+            "slowmo",
             "autostrafe"
     };
     assert(seen == expected);
     assert(native::next_menu_style("zigzag") == "autohop");
     for (const auto &id : native::menu_styles)
         assert(native::wire_style_playable(id));
+    // Mobile and TAS have boards, replays and players here, and are never played: no menu, no race, no style key.
+    for (const std::string_view id : {"mobile", "tas"}) {
+        assert(!native::wire_style_playable(id));
+        assert(std::find(native::menu_styles.begin(), native::menu_styles.end(), id) == native::menu_styles.end());
+        assert(std::find(native::race_styles.begin(), native::race_styles.end(), id) == native::race_styles.end());
+        assert(native::next_menu_style(id) == "autohop");
+    }
+    assert(native::wire_style_name("mobile") == "Mobile" && native::wire_style_name("tas") == "TAS");
+    assert(native::fun_style("slowmo") && native::fun_style("tas") && !native::fun_style("mobile"));
 }
 
 int main() {

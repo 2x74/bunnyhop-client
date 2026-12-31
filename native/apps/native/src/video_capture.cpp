@@ -58,6 +58,7 @@ VideoCapture::VideoCapture(
     bh_run_state(core_, &run_);
     renderer_.reset_presentation();
     hud_.reset_history();
+    hud_.video_tag.assign(scene_.style == "tas" ? wire_style_name(scene_.style) : std::string_view());
     camera_.set_mode(options.camera);
     camera_.reset();
 }
@@ -204,7 +205,7 @@ void VideoCapture::draw_sample(double tick, double dt) {
 }
 
 void VideoCapture::draw_overlays(const BhSnapshot &state) {
-    if (!options_.overlays()) return;
+    if (!options_.overlays() && hud_.video_tag.empty()) return;
     targets_.bind_output();
     BhWeaponReport held{};
     bh_weapon_report(core_, &held);

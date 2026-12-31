@@ -1,5 +1,5 @@
 import { styleByName } from "../../web/src/chat-commands";
-import type { StyleId } from "../../web/src/styles";
+import { styleDeviceProblem, type StyleId } from "../../web/src/styles";
 /** Protocol length is JS UTF-16 units. Never leave a half surrogate behind. */
 export function protocolChatText(value: string, maximum = 128): string {
   let out = "";
@@ -86,6 +86,8 @@ export function resolveRaceCommand(
     else {
       const id = styleByName(word);
       if (!id) return { error: `No style "${word}". !style lists them.` };
+      const device = styleDeviceProblem(id, false);
+      if (device) return { error: device };
       style = id;
     }
   }

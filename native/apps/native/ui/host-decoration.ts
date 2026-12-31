@@ -30,7 +30,7 @@ import {
 import { isPrideFlag } from "../../web/src/countries";
 import type { ScoreHead, ScoreRow } from "../../web/src/net/scoreboard";
 import { nameFontOf, type NameFontId } from "../../web/src/supporter-looks";
-import { roomScoreboard, runningSeconds } from "./room-scoreboard";
+import { roomScoreboard, runningRate, runningSeconds } from "./room-scoreboard";
 import type { RoomView } from "./room-service";
 
 /** Name colour, effect and font (web marks.ts nameAttrs). Null colour: the default white; null font: the default. */
@@ -153,13 +153,14 @@ export function hostFlag(code: unknown): string | null {
   return /^[a-z]{2}$/i.test(code) ? code.toLowerCase() : null;
 }
 
-/** `seconds`: the run time while it runs; `at`: when that was (Unix ms). */
+/** `seconds`: the run time while it runs; `at`: when that was (Unix ms); `rate`: how fast it runs (1: real time). */
 export function hostScoreRow(
   row: ScoreRow,
   seconds: number | null,
   at: number,
   afk = false,
   avatar: string | null = null,
+  rate = 1,
 ): HostScoreRow {
   return {
     slot: row.slot,
@@ -172,7 +173,7 @@ export function hostScoreRow(
     style: row.style,
     status: row.status,
     statusKind: row.statusKind,
-    running: seconds === null ? null : { seconds, at },
+    running: seconds === null ? null : { seconds, at, ...(rate === 1 ? {} : { rate }) },
     pb: row.pb,
     ping: row.ping,
     host: !!row.host,
@@ -210,12 +211,16 @@ export function hostScoreboard(
       clock.at,
       idle.has(row.slot),
       avatarOf(ids.get(row.slot) ?? ""),
+      runningRate(view, row.slot),
     ),
   );
   return { type: "scoreboard", head: { ...board.head, chatKey }, rows };
 }
 
-/** Sends the board when it changes; a running time ticking on its own isn't a change (the host advances it). */
+/**
+ * Sends the board when it changes; a running time ticking on its own isn't a change (the host advances it). A TAS player
+ * stops and rewinds theirs, so it goes out again every second of it.
+ */
 export class ScoreboardFeed {
   /** Starts at the empty board: nothing is sent until there's a room, then the empty board once you leave it. */
   private last = JSON.stringify([null, []]);
@@ -223,7 +228,10 @@ export class ScoreboardFeed {
   constructor(private readonly post: (board: HostScoreboard) => void) {}
 
   update(board: HostScoreboard): void {
-    const steady = board.rows.map((row) => (row.running ? { ...row, status: "", running: null } : row));
+    const steady = board.rows.map((row) => {
+      if (!row.running) return row;
+      return { ...row, status: "", running: row.style === "tas" ? Math.floor(row.running.seconds) : null };
+    });
     const key = JSON.stringify([board.head, steady]);
     if (key === this.last) return;
     this.last = key;

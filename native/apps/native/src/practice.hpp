@@ -46,14 +46,14 @@ struct Practice {
     std::vector<Checkpoint> checkpoints;
     size_t current = 0;
     int64_t hinted_run = -1;
-    // !timescale, and whether this attempt ran a tick at another scale (then it is practice: never submitted).
+    // !timescale, and whether this attempt ran a tick at another speed than its style's (then it is practice: never submitted).
     PracticeTimescale timescale;
     bool slowed = false;
     // What else this attempt did that no run may submit, Segmented included (web attempt.ts submitSegmentedProblem):
     // a practice spawn, third person, a gun ranked runs can't hold. A checkpoint saved after one is tainted.
     bool spawn_used = false, camera_used = false, gun_used = false;
 
-    // This attempt can be submitted: not practice, and every tick ran at 1x.
+    // This attempt can be submitted: not practice, and every tick ran at the style's speed.
     bool counts() const { return !active && !slowed; }
 
     // Whether a bound practice key acts now (web practice-mode/rules.ts practiceKeyGate). During a real timed run a

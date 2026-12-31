@@ -59,6 +59,8 @@ struct ResultRun {
     std::optional<double> record;
     // It goes to the server: not practice, not a finish that is too short.
     bool counts = false;
+    // Slow-Mo's and TAS's: the best time on its board is a place, never a world record (room_styles.hpp fun_style).
+    bool fun = false;
     std::optional<MapMedals> medals;
     unsigned jumps = 0;
     unsigned strafes = 0;
@@ -203,7 +205,7 @@ public:
         still_ = still;
         if (run.best) delta_ = (std::round(run.seconds * 1000) - std::round(*run.best * 1000)) / 1000;
         personal_best_ = run.counts && (!delta_ || *delta_ < 0);
-        may_be_record_ = personal_best_ && run.record && milliseconds(run.seconds) < milliseconds(*run.record);
+        may_be_record_ = personal_best_ && run.record && !run.fun && milliseconds(run.seconds) < milliseconds(*run.record);
         say(run.counts ? "Submitting…" : "Not submitted.", run.counts ? Tone::waiting : Tone::quiet);
         pops_from_ = now + result_times::pops_anyway;
         const auto medal = run.counts ? medal_result() : std::nullopt;
@@ -400,7 +402,7 @@ private:
         const auto before = message.value("prevRank", 0u);
         rank_before_ = rank_ && before > rank_ ? before : 0;
         const auto event = json_text(message, "announcer");
-        const bool record = event == "wr" || (event.empty() && rank_ == 1 && personal_best_);
+        const bool record = !run_.fun && (event == "wr" || (event.empty() && rank_ == 1 && personal_best_));
         if (!personal_best_ && (record || event == "pb" || json_flag(message, "pb"))) {
             personal_best_ = true;
             stamp_word(now);

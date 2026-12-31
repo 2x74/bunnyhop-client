@@ -4,6 +4,7 @@
 #undef NDEBUG
 #include "input_scheduler.hpp"
 #include "practice.hpp"
+#include "room_styles.hpp"
 #include <cassert>
 #include <cstdio>
 #include <vector>
@@ -42,6 +43,26 @@ void test_only_solo_practice_mode_and_never_kept() {
     assert(timescale.set(.05, practice_mode()).starts_with("Use"));
     assert(timescale.set(.333, practice_mode()) == "Timescale 0.33x. It goes back to 1x when you leave practice.");
     assert(timescale.set(1, practice_mode()) == "Timescale back to normal.");
+}
+
+// Slow-Mo runs at half speed and its runs count; only another speed is a practice timescale there.
+void test_slow_mo_has_its_own_speed() {
+    native::PracticeTimescale timescale;
+    native::TimescaleContext run;
+    run.speed = native::style_speed("slowmo");
+    assert(run.speed == .5 && native::style_speed("autohop") == 1 && native::style_speed("tas") == 1);
+    assert(timescale.frame(run) == .5 && timescale.value() == .5);
+    auto practice = run;
+    practice.practice_mode = true;
+    assert(timescale.status(practice) == "Timescale 0.5x. Type !timescale 1 for normal speed.");
+    assert(timescale.set(1, practice) == "Timescale 1x. It goes back to 0.5x when you leave practice.");
+    assert(timescale.frame(practice) == 1);
+    assert(timescale.set(.5, practice) == "Timescale back to 0.5x, the speed of this style.");
+    assert(timescale.frame(practice) == .5);
+    assert(timescale.set(.2, practice).starts_with("Timescale 0.2x. It goes back to 0.5x"));
+    // Leaving practice forgets the choice and keeps the style's speed; another style is back at 1x at once.
+    assert(timescale.frame(run) == .5);
+    assert(timescale.frame(native::TimescaleContext{}) == 1);
 }
 
 void test_a_slowed_attempt_never_counts() {
@@ -132,6 +153,7 @@ int main() {
     test_delete_and_clear_checkpoints();
     test_replay_keeps_checkpoints();
     test_only_solo_practice_mode_and_never_kept();
+    test_slow_mo_has_its_own_speed();
     test_a_slowed_attempt_never_counts();
     test_ticks_and_boundaries_follow_the_scale();
     std::puts("practice timescale passed");

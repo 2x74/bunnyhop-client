@@ -646,8 +646,18 @@ void test_room_wire_styles() {
     assert(board.rows[0].style == "backwards");
     board.add({{"slot", 2}, {"name", "Ad"}, {"style", "autohop"}}, {{"style", 11u}}, 0, 0);
     assert(board.rows[1].style == "adonly");
-    board.add({{"slot", 3}, {"name", "Later"}, {"style", "zigzag"}}, {{"style", 12u}}, 0, 0);
-    assert(board.rows[2].style == "zigzag");
+    board.add({{"slot", 3}, {"name", "Phone"}, {"style", "autohop"}}, {{"style", 12u}}, 0, 0);
+    assert(board.rows[2].style == "mobile");
+    board.add({{"slot", 4}, {"name", "Slow"}, {"style", "autohop"}}, {{"style", 13u}}, 0, 0);
+    assert(board.rows[3].style == "slowmo");
+    board.add({{"slot", 5}, {"name", "Tool"}, {"style", "autohop"}}, {{"style", 14u}}, 0, 0);
+    assert(board.rows[4].style == "tas");
+    // A style this client doesn't know keeps the roster's name for it, and the row.
+    board.add({{"slot", 6}, {"name", "Later"}, {"style", "zigzag"}}, {{"style", 15u}}, 0, 0);
+    assert(board.rows[5].style == "zigzag");
+    assert(native::score_style_label("mobile") == "Mobile");
+    assert(native::score_style_label("slowmo") == "Slow-Mo");
+    assert(native::score_style_label("tas") == "TAS");
     assert(native::score_style_label("adonly") == "A/D-Only");
     assert(native::score_style_label("backwards") == "Backwards");
     assert(native::score_style_label("infinite") == "Infinite");
@@ -740,8 +750,9 @@ void test_tags_and_race_picker() {
     assert(race_style(nullptr, "Digit8") == "/race #3 adonly 0");
     assert(race_style("Digit9", "Digit1") == "/race #3 lowgrav 0");
     assert(race_style("Digit9", "Digit2") == "/race #3 infinite 0");
-    assert(race_style("Digit9", "Digit3") == "/race #3 autostrafe 0");
-    assert(race_style("Digit9", "Digit4").empty());
+    assert(race_style("Digit9", "Digit3") == "/race #3 slowmo 0");
+    assert(race_style("Digit9", "Digit4") == "/race #3 autostrafe 0");
+    assert(race_style("Digit9", "Digit5").empty());
     assert(std::find(native::race_styles.begin(), native::race_styles.end(), "segmented") == native::race_styles.end());
 }
 

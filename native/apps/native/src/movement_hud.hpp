@@ -641,6 +641,12 @@ struct HudExtras {
     size_t spectator_count = 0;
     // Freecam's status line, quiet in the practice slot (the run still counts, so not practice's colours).
     HudLabel<96> freecam_line;
+    // The player you watch in a room (RoomState::watched_line): their practice line instead of yours.
+    struct Watched {
+        bool on = false;
+        bool practice = false;
+        HudLabel<48> line;
+    } watched;
     // Infinite's noclip while the core flies, quiet in the practice slot for the same reason.
     HudLabel<32> flight_line;
     uint32_t ghost_buttons = 0;
@@ -867,6 +873,9 @@ void draw_movement_widgets(
     }
     if (!extras.freecam_line.empty()) {
         line("practice", extras.freecam_line.view(), width / 2, height / 2 + 28, true);
+    } else if (extras.watched.on) {
+        const auto color = extras.watched.practice ? dim : cream;
+        line("practice", extras.watched.line.view(), width / 2, height / 2 + 28, true, color);
     } else if (!segmented.empty()) {
         line("practice", segmented, width / 2, height / 2 + 28, true, cream);
     } else if (!extras.flight_line.empty() && !practice) {

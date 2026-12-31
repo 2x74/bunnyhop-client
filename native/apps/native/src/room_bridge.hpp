@@ -35,8 +35,9 @@ public:
     void bind_presence(
             const Options &options, MenuWebView *menu, const bool &menu_ready, std::function<void(bool)> show_menu
     );
-    // Once a frame: tells the menu when this attempt turns into practice or back, so the room shows your practice tag.
-    void publish_practice(bool practicing);
+    // Once a frame: tells the menu when this attempt turns into practice or back, so the room shows your practice tag,
+    // with the speed while it is slowed.
+    void publish_practice(bool practicing, double speed = 1);
     void update_presence(
             Clock::time_point now,
             const std::string &map_id,
@@ -57,7 +58,8 @@ public:
             const BhCmd &cmd,
             const BhRunState &run_state,
             const BhWeaponReport &weapon,
-            const std::string &active_style
+            const std::string &active_style,
+            double speed = 1
     );
 
     // This tick's HUD feed, after publish_tick: kept while someone watches you (spectate_input.hpp).
@@ -92,6 +94,7 @@ private:
     const bool *menu_ready_ = nullptr;
     std::function<void(bool)> show_menu_;
     bool practice_sent_ = false;
+    double practice_speed_sent_ = 1;
     std::unique_ptr<voice::VoiceChat> voice_;
 
     void join(const std::string &id);

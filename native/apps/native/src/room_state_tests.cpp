@@ -225,6 +225,58 @@ J easy_welcome() {
             {"nominations", J::array({{{"map", "bhop_a"}, {"name", "p"}}})}};
 }
 
+// Players whose game doesn't run at full speed (web 0.1.2 net/slow-clock.ts, hud/practice-line.ts): their timers go at
+// their own pace, their speed reads as their own HUD has it, and the line under the crosshair says why.
+void test_players_with_their_own_speed() {
+    constexpr unsigned autohop = 0, mobile = 12, slowmo = 13, tas = 14, unknown = 40;
+    const auto room = std::make_unique<native::RoomState>();
+    room->event(envelope(easy_welcome()));
+    const auto report = [&](unsigned style, double at, unsigned ticks) {
+        const J meta = {{"style", style}, {"timer", 2}, {"timerTicks", ticks}};
+        const J block = {{"slot", 1}, {"samples", J::array({sample(unsigned(at * 100), 0)})}, {"meta", meta}};
+        room->snapshot({{"generation", 1}, {"id", "test"}, {"snapshot", {{"blocks", J::array({block})}}}}, at);
+    };
+    const auto seconds = [&](double now) { return room->timer(1, now)->second; };
+    const auto close = [](double a, double b) { return std::abs(a - b) < 1e-6; };
+    native::HudLabel<48> line;
+
+    report(autohop, 1, 1000);
+    assert(close(seconds(2), 11) && room->game_speed(1) == 1);
+    assert(!room->watched_line(1, line) && line.empty());
+
+    report(slowmo, 3, 1000);
+    assert(close(seconds(4), 10.5) && room->game_speed(1) == .5);
+    assert(!room->watched_line(1, line) && line.view() == "Slow-Mo");
+
+    report(mobile, 5, 1000);
+    assert(close(seconds(6), 11) && room->game_speed(1) == 1);
+    assert(!room->watched_line(1, line) && line.empty());
+
+    // TAS: nobody says when time stands still, so the pace of the last two reports goes on, between 0 and full speed.
+    report(tas, 7, 1000);
+    assert(close(seconds(8), 11));
+    report(tas, 9, 1100);
+    assert(close(seconds(10), 11.5));
+    report(tas, 11, 1100);
+    assert(close(seconds(12), 11));
+    // Stopped time is a pace, never a speed to divide by.
+    assert(room->game_speed(1) == 1);
+    assert(!room->watched_line(1, line) && line.view() == "TAS");
+    report(tas, 13, 900);
+    assert(close(seconds(14), 9));
+
+    // A style from a newer website: full speed, no line, and the room goes on.
+    report(unknown, 15, 1000);
+    assert(close(seconds(16), 11) && room->game_speed(1) == 1);
+    assert(!room->watched_line(1, line) && line.empty());
+    refresh(*room, 16);
+    assert(room->display().count == 2);
+
+    room->event(envelope({{"t", "player"}, {"slot", 1}, {"patch", {{"practice", true}, {"slow", .25}}}}));
+    assert(room->game_speed(1) == .25 && close(seconds(16), 10.25));
+    assert(room->watched_line(1, line) && line.view() == "Practice · 0.25x");
+}
+
 // dr_unlisted 11-07 (easy server): snapshots for a slot whose join never arrived threw "type_error.306 cannot use
 // value() with null" on every refresh, into chat, and the throw on the map event dropped the map change.
 void test_unknown_slot_keeps_map_changes() {
@@ -641,6 +693,7 @@ int main() {
     test_closing_a_replay_returns_to_the_room_map();
     test_vote_shows_tiers();
     test_solo_board_tier();
+    test_players_with_their_own_speed();
     test_unknown_slot_keeps_map_changes();
     test_null_fields_never_break_the_display();
     test_null_loadout_fields_use_defaults();

@@ -658,11 +658,11 @@ private:
             return colors.faint;
         }
         if (row.host_running) {
-            format_hud_time(time, row.seconds + std::max(0., (frame.epoch_ms - row.running_at_ms) / 1000));
+            format_hud_time(time, row.seconds + std::max(0., (frame.epoch_ms - row.running_at_ms) / 1000) * row.speed);
             return board_look::white;
         }
         if (row.timer == 2 || row.timer == 3) {
-            format_hud_time(time, row.seconds + (row.timer == 2 ? std::max(0., frame.now - row.sampled_at) : 0));
+            format_hud_time(time, row.seconds + (row.timer == 2 ? std::max(0., frame.now - row.sampled_at) * row.speed : 0));
             return row.timer == 3 ? colors.gain : board_look::white;
         }
         if (row.afk)
@@ -673,7 +673,7 @@ private:
             time.assign(row.status);
         else
             time.assign("\u2014");
-        return row.status == "practice" ? colors.practice : colors.faint;
+        return row.status.starts_with("practice") ? colors.practice : colors.faint;
     }
 
     template <class Hud>

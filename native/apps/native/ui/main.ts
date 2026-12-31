@@ -1314,7 +1314,7 @@ window.bunnyhopNativeMenu = {
     roomService.command(value);
   },
   onRunClock: (value) => runGuard.update(value),
-  onRoomPractice: (value) => roomService.practice(value === true),
+  onRoomPractice: (value, speed) => roomService.practice(value === true, typeof speed === "number" ? speed : 1),
   onVoiceUp: (value) => void roomService.voice.up(value),
   // A friend pressed Join on your Discord activity. The host has already checked the secret.
   settle,

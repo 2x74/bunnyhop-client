@@ -6,16 +6,20 @@
 namespace native {
 
 // A style as rooms name it (web styles.ts STYLES), in the website's wire order (protocol.ts WIRE_STYLES: frozen, only
-// appended to). Rooms relay every player's style, including ones a build can't play yet: those are shown and decoded,
-// never selected.
+// appended to). Rooms relay every player's style, including ones this client can't play: those are shown, watched and
+// decoded, never selected. Mobile needs a phone, and TAS the website's tools.
 struct WireStyle {
     std::string_view id;
     std::string_view name;
     std::string_view short_name;
     bool playable;
+    // The speed the whole game runs at (styles.ts StyleDef.speed): Slow-Mo's half.
+    double speed = 1;
+    // A fun style (styles.ts isFunStyle): its own boards and places, and no world records.
+    bool fun = false;
 };
 
-inline constexpr std::array<WireStyle, 12> wire_styles = {{
+inline constexpr std::array<WireStyle, 15> wire_styles = {{
         {"autohop", "Normal", "NM", true},
         {"legit", "EZ Scroll", "EZ", true},
         {"wonly", "W-Only", "W", true},
@@ -28,6 +32,9 @@ inline constexpr std::array<WireStyle, 12> wire_styles = {{
         {"infinite", "Infinite", "INF", true},
         {"backwards", "Backwards", "BW", true},
         {"adonly", "A/D-Only", "AD", true},
+        {"mobile", "Mobile", "MB", false},
+        {"slowmo", "Slow-Mo", "SLOW", true, .5, true},
+        {"tas", "TAS", "TAS", false, 1, true},
 }};
 
 inline const WireStyle *wire_style_at(unsigned index) {
@@ -51,8 +58,20 @@ inline bool wire_style_playable(std::string_view id) {
     return style && style->playable;
 }
 
-// The website's menu order (styles.ts STYLE_DEFS), which the style list and F3 follow: assisted styles last.
-inline constexpr std::array<std::string_view, 12> menu_styles = {
+// The game speed a style is played at (styles.ts styleSpeed).
+inline double style_speed(std::string_view id) {
+    const auto *style = wire_style(id);
+    return style ? style->speed : 1;
+}
+
+inline bool fun_style(std::string_view id) {
+    const auto *style = wire_style(id);
+    return style && style->fun;
+}
+
+// The website's menu order (styles.ts STYLE_DEFS) of the styles played here, which the style list and F3 follow: assisted
+// styles last.
+inline constexpr std::array<std::string_view, 13> menu_styles = {
         "autohop",
         "legit",
         "scroll",
@@ -64,6 +83,7 @@ inline constexpr std::array<std::string_view, 12> menu_styles = {
         "lowgrav",
         "segmented",
         "infinite",
+        "slowmo",
         "autostrafe",
 };
 
@@ -75,9 +95,9 @@ inline std::string_view next_menu_style(std::string_view id) {
     return next == menu_styles.end() ? menu_styles.front() : *next;
 }
 
-// The race picker's styles (web net/race.ts): every style but Segmented, since a race is decided by real time since GO
+// The race picker's styles (web net/race.ts): every style played here but Segmented, since a race is decided by real time since GO
 // and checkpoint loads rewind the run's clock.
-inline constexpr std::array<std::string_view, 11> race_styles = {
+inline constexpr std::array<std::string_view, 12> race_styles = {
         "autohop",
         "legit",
         "scroll",
@@ -88,6 +108,7 @@ inline constexpr std::array<std::string_view, 11> race_styles = {
         "adonly",
         "lowgrav",
         "infinite",
+        "slowmo",
         "autostrafe",
 };
 

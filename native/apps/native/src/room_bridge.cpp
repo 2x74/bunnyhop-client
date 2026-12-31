@@ -87,18 +87,19 @@ nlohmann::json RoomBridge::presence_activity(
     return native::discord::build_activity(status, discord_settings, hash_room, unix_now);
 }
 
-void RoomBridge::publish_practice(bool practicing) {
+void RoomBridge::publish_practice(bool practicing, double speed) {
     // A reloaded menu starts out not practising.
     if (!menu_ || !menu_ready_ || !*menu_ready_) {
         practice_sent_ = false;
         return;
     }
-    if (practicing == practice_sent_) return;
+    if (!practicing) speed = 1;
+    if (practicing == practice_sent_ && speed == practice_speed_sent_) return;
     practice_sent_ = practicing;
-    menu_->evaluate_js(
-            practicing ? "window.bunnyhopNativeMenu?.onRoomPractice?.(true)"
-                       : "window.bunnyhopNativeMenu?.onRoomPractice?.(false)"
-    );
+    practice_speed_sent_ = speed;
+    HudLabel<96> script;
+    script.format("window.bunnyhopNativeMenu?.onRoomPractice?.(%s,%.2f)", practicing ? "true" : "false", speed);
+    menu_->evaluate_js(std::string(script.view()));
 }
 
 void RoomBridge::publish_tick(
@@ -110,7 +111,8 @@ void RoomBridge::publish_tick(
         const BhCmd &cmd,
         const BhRunState &run_state,
         const BhWeaponReport &weapon,
-        const std::string &active_style
+        const std::string &active_style,
+        double speed
 ) {
     if (room.generation != pose_generation_) {
         poses_.clear();
@@ -118,12 +120,16 @@ void RoomBridge::publish_tick(
         pose_generation_ = room.generation;
     }
     const bool sending = menu && menu_ready && !spectator && !room.id.empty() && room.map == map_id;
-    inputs.on = sending && room.inputs_wanted();
+    // The feed's records are consecutive ticks and a slowed clock skips some, so none are sent then (web mp.ts afterTick).
+    inputs.on = sending && speed == 1 && room.inputs_wanted();
     if (!inputs.on) inputs.clear();
-    if (!poses_.advance(sending)) return;
+    if (!poses_.advance(sending, speed)) return;
     RoomPoseSample sample;
     std::copy(std::begin(curr.position), std::end(curr.position), sample.position.begin());
     std::copy(std::begin(curr.velocity), std::end(curr.velocity), sample.velocity.begin());
+    // Per real second while slowed: what the others draw between samples then fits the slowed body.
+    for (float &axis : sample.velocity)
+        axis *= float(speed);
     // The command's view, as web sends: the angles the tick was simulated with.
     sample.yaw = cmd.yaw;
     sample.pitch = cmd.pitch;

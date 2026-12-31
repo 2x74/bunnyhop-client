@@ -109,6 +109,8 @@ class RoomState {
         bool practice = false;
         // Their practice timescale while slowed (roster `slow`, web 0.0.46): "practice · 0.5x". 0 = 1x.
         double slow = 0;
+        // A TAS player's timer: how fast it went between their last two reports.
+        std::optional<double> meta_rate;
         uint32_t rendered = 0;
         double rendered_at = -1;
         // The tick drawn, advanced at real time and eased toward the interpolation target (playback_tick).
@@ -279,8 +281,8 @@ public:
             style = row.style;
             run.track = row.track;
             run.seconds = row.seconds
-                          + (row.host_running ? std::max(0., (epoch_ms - row.running_at_ms) / 1000)
-                             : row.timer == 2 ? std::max(0., now - row.sampled_at)
+                          + (row.host_running ? std::max(0., (epoch_ms - row.running_at_ms) / 1000) * row.speed
+                             : row.timer == 2 ? std::max(0., now - row.sampled_at) * row.speed
                                               : 0);
             run.status = row.timer == 3 ? 2 : row.timer == 2 ? 1 : 0;
             run.in_start = row.timer == 1;
@@ -402,6 +404,7 @@ public:
             if (!peer.info.is_object()) continue;
             display_.add(peer.info, peer.meta, self, peer.meta_at > 0 ? peer.meta_at : now);
             auto &row = display_.rows[display_.count - 1];
+            row.speed = remote_speed(peer);
             if (room_info.is_object() && json_flag(room_info, "private"))
                 row.host = json_value(room_info, "host", 256u) == slot;
             if (peer.spectator) {
@@ -597,8 +600,10 @@ public:
             if (slot == self || slot >= 256) continue;
             auto &p = peers[slot];
             if (block.contains("meta") && block["meta"].is_object()) {
+                const auto wire = wire_meta(block["meta"]);
+                p.meta_rate = meta_rate(p, wire, json_value(block["meta"], "track", 0u), now);
                 p.meta = block["meta"];
-                p.wire = wire_meta(p.meta);
+                p.wire = wire;
                 p.meta_at = now;
             }
             p.actor.id = std::to_string(slot);
@@ -805,7 +810,9 @@ public:
             if (peer.slow > 0) append_timescale(out, peer.slow);
         } else if (wire.timer == timer_running || wire.timer == timer_finished) {
             const double running =
-                    wire.timer == timer_running && peer.meta_at > 0 ? std::max(0., now - peer.meta_at) : 0;
+                    wire.timer == timer_running && peer.meta_at > 0
+                            ? std::max(0., now - peer.meta_at) * remote_speed(peer)
+                            : 0;
             HudLabel<48> time;
             format_hud_time(time, wire.timer_ticks * .01 + running);
             detail(time.view());
@@ -814,13 +821,69 @@ public:
         }
     }
 
+    // How fast their timer runs between two reports (web hud/practice-line.ts remoteSpeed): it shows game time, so a
+    // slowed player's runs at their speed instead of running ahead and jumping back.
+    static double remote_speed(const Peer &peer) {
+        return !peer.practice && peer.meta_rate ? *peer.meta_rate : own_speed(peer);
+    }
+
+    // The speed this player's game runs at (web hud/practice-line.ts remoteSpeed): their practice timescale, else their
+    // style's own. Never 0, unlike the pace of a TAS player who stopped time.
+    static double own_speed(const Peer &peer) {
+        if (peer.practice) return peer.slow > 0 ? peer.slow : 1;
+        return style_speed(peer_style(peer));
+    }
+
+    // The style of their latest report, else the roster's.
+    static std::string_view peer_style(const Peer &peer) {
+        if (const auto *style = peer.wire.known ? wire_style_at(peer.wire.style) : nullptr) return style->id;
+        const auto style = peer.info.is_object() ? peer.info.find("style") : peer.info.end();
+        if (!peer.info.is_object() || style == peer.info.end() || !style->is_string()) return {};
+        return style->get_ref<const std::string &>();
+    }
+
+    // How fast this player's game runs: 0.5 in Slow-Mo, or their practice timescale.
+    double game_speed(unsigned slot) const {
+        const auto it = peers.find(slot);
+        return it == peers.end() ? 1 : own_speed(it->second);
+    }
+
+    // The line under the crosshair while you watch them (web hud/practice-line.ts practiceLine): "Practice" with their
+    // timescale, or the name of a style that rewinds or runs slow. Returns whether they're practising (yellow timer).
+    bool watched_line(unsigned slot, HudLabel<48> &line) const {
+        line.assign("");
+        const auto it = peers.find(slot);
+        if (it == peers.end()) return false;
+        const auto &peer = it->second;
+        if (peer.practice) {
+            line.assign("Practice");
+            if (peer.slow > 0) append_timescale(line, peer.slow);
+            return true;
+        }
+        const auto style = peer_style(peer);
+        if (style == "segmented" || style == "tas" || style_speed(style) != 1) line.assign(wire_style_name(style));
+        return false;
+    }
+
+    // A TAS player stops time, slows it and goes back in it, and nothing says when: their timer goes on as it did
+    // between the last two reports, never backwards and never faster than the clock (web net/slow-clock.ts metaRate).
+    static std::optional<double> meta_rate(const Peer &before, const WireMeta &next, unsigned track, double now) {
+        constexpr unsigned running = 2;
+        const auto *style = wire_style_at(next.style);
+        const auto &last = before.wire;
+        const bool same_run = last.known && last.style == next.style && last.timer == running && next.timer == running
+                              && json_value(before.meta, "track", 0u) == track;
+        if (!style || style->id != "tas" || !same_run || !(now > before.meta_at)) return std::nullopt;
+        return std::clamp((next.timer_ticks - last.timer_ticks) * .01 / (now - before.meta_at), 0., 1.);
+    }
+
     std::optional<std::pair<unsigned, double>> timer(unsigned slot, double now) const {
         const auto it = peers.find(slot);
         if (it == peers.end() || !it->second.meta.is_object()) return std::nullopt;
         const auto &p = it->second;
         const unsigned state = json_value(p.meta, "timer", 0u);
         const double seconds = json_value(p.meta, "timerTicks", 0.) * .01
-                               + (state == 2 && p.meta_at > 0 ? std::max(0., now - p.meta_at) : 0.);
+                               + (state == 2 && p.meta_at > 0 ? std::max(0., now - p.meta_at) * remote_speed(p) : 0.);
         return std::pair<unsigned, double>{state, seconds};
     }
 

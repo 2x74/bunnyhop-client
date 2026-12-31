@@ -1021,7 +1021,7 @@ int run(const native::Options &opt) {
             );
             // A checkpoint saved where no run may submit taints a recording that later follows its path.
             const bool tainted = practice.spawn_used || practice.camera_used || practice.gun_used || practice.slowed
-                                 || turn_admission.local_only;
+                                 || turn_admission.local_only || native::style_speed(active_style) != 1;
             practice.save(core.get(), input, selected_style, active_style, active_track, tainted);
             if (prefs.practice_keep_checkpoints) kept_checkpoints.persist(practice, map_id);
             kept_checkpoints.flush(json_writer);
@@ -2927,7 +2927,8 @@ int run(const native::Options &opt) {
                                     !room.id.empty(),
                                     map_id == native::TutorialRunner::map_id,
                                     !gauntlet_id.empty(),
-                                    active_style == "segmented"
+                                    active_style == "segmented",
+                                    native::style_speed(active_style)
                             };
                             const auto value = message.find("value");
                             const auto reply = value != message.end() && value->is_number()
@@ -3850,7 +3851,7 @@ int run(const native::Options &opt) {
         else if (leave_result == native::LeaveHold::Result::tap)
             toast("Hold Main menu key to leave");
         const auto spectator = core && room.map == map_id ? room.spectator_target : std::optional<unsigned>();
-        room_bridge.publish_practice(practice.active || practice.noclip);
+        room_bridge.publish_practice(practice.active || practice.noclip, practice.timescale.value());
         room_bridge.update_presence(
                 now, map_id, active_style, viewer.active, captured, menu && menu->visible(), tutorial_practice()
         );
@@ -3930,7 +3931,8 @@ int run(const native::Options &opt) {
                 !room.id.empty(),
                 map_id == native::TutorialRunner::map_id,
                 !gauntlet_id.empty(),
-                active_style == "segmented"
+                active_style == "segmented",
+                native::style_speed(active_style)
         };
         const double timescale = practice.timescale.frame(timescale_context);
         input_scheduler.frame(
@@ -3942,7 +3944,7 @@ int run(const native::Options &opt) {
         while (input_scheduler.due(tick_ns)) {
             const double counts_before = input.yaw_counts;
             input_scheduler.place_tick(tick_ns);
-            if (!viewer.active && timescale != 1) practice.slowed = true;
+            if (!viewer.active && timescale != timescale_context.speed) practice.slowed = true;
             if (!viewer.active && third_person) practice.camera_used = true;
             input_timeline.take_tick(input, sim_ns, input_scheduler.real_tick_ns(tick_ns), opt.frames != 0);
             const double mouse_counts = input.yaw_counts - counts_before;
@@ -4122,7 +4124,16 @@ int run(const native::Options &opt) {
             bh_weapon_report(core.get(), &weapon);
             if (!viewer.active) {
                 room_bridge.publish_tick(
-                        menu.get(), menu_ready, map_id, spectator.has_value(), curr, cmd, timing, weapon, active_style
+                        menu.get(),
+                        menu_ready,
+                        map_id,
+                        spectator.has_value(),
+                        curr,
+                        cmd,
+                        timing,
+                        weapon,
+                        active_style,
+                        timescale
                 );
             }
             BhAttackReport attack{};
@@ -4392,7 +4403,8 @@ int run(const native::Options &opt) {
                          .map = map_id,
                          .style = active_style,
                          .counts = practice.counts() && !turn_admission.local_only && !run_too_short,
-                         .world_record = record_known ? known_world_record : std::nullopt,
+                         .world_record = record_known && !native::fun_style(active_style) ? known_world_record
+                                                                                          : std::nullopt,
                          .on_map = run_history.total(activity, map_id),
                          .reduced_motion = menu_reduced_motion,
                          .now = double(SDL_GetTicksNS()) / 1e9}
@@ -4642,6 +4654,10 @@ int run(const native::Options &opt) {
                     state.player.view_offset_z = target->frame.view_offset_z;
                     state.player.grounded = !!(target->frame.flags & 2);
                     state.player.crouched = !!(target->frame.flags & 1);
+                    // Their speed as their own HUD reads it: a slowed player's comes in real seconds (publish_tick).
+                    const auto game_speed = float(room.game_speed(*spectator));
+                    for (float &axis : state.player.velocity)
+                        axis /= game_speed;
                     // The speed graph draws the watched player's speed, a bar per tick of theirs, as on the website.
                     hud.tick(state.player);
                     BhRunState watched_run{};
@@ -4735,6 +4751,8 @@ int run(const native::Options &opt) {
             } else
                 eye_camera.skip_frame();
             if (spectator) room.spectator_run(display_run, display_style, *spectator, steady_seconds, epoch_ms());
+            hud.extras.watched.on = spectator.has_value();
+            hud.extras.watched.practice = spectator && room.watched_line(*spectator, hud.extras.watched.line);
             if (!prefs.show_players) actors.clear();
             // The selected route also decides which actor route-only hides on this first frame.
             renderer->route_context(active_track, active_style, !viewer.active && !spectator && !tutorial_runner.demo);
@@ -4809,7 +4827,7 @@ int run(const native::Options &opt) {
             const bool world_record_finish =
                     !viewer.active && !spectator && !practice.active && !turn_admission.local_only
                     && display_run.recording_valid && world_record_generation == heartbeat.generation
-                    && known_world_record
+                    && known_world_record && !native::fun_style(display_style)
                     && native::score_ms(display_run.seconds) < native::score_ms(*known_world_record);
             renderer->set_zone_state(display_run.track, display_run, world_record_finish);
             renderer->set_flashlight(flashlight);

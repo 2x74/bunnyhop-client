@@ -4,6 +4,7 @@ import { api } from "../../web/src/api";
 import { h } from "../../web/src/ui/dom";
 import { formatTime } from "../../web/src/timer";
 import { styleLabel } from "../../web/src/styles";
+import { toolStrafed } from "../../web/src/tas/modes";
 import { loadPBReplay } from "../../web/src/pb";
 import { h2hUrl, type ViewerRequest } from "../../web/src/viewer/request";
 import type { RaceRequest } from "../../web/src/player/race";
@@ -271,9 +272,11 @@ function replayRow(replay: NativeReplay, video: (files: ExportFile[]) => void): 
     .filter(Boolean)
     .join(" · ");
   const summary = replay.localSummary;
-  const stats = summary
-    ? `${summaryNote(summary)}${summary.jumps} jumps · ${summary.strafes} strafes · ${Number(summary.sync).toFixed(1)}% sync`
-    : "";
+  const strafing =
+    summary && !toolStrafed(replay.style, summary.strafes)
+      ? ` · ${summary.strafes} strafes · ${Number(summary.sync).toFixed(1)}% sync`
+      : "";
+  const stats = summary ? `${summaryNote(summary)}${summary.jumps} jumps${strafing}` : "";
   const screenshot = replay.screenshot
     ? [
         h(
