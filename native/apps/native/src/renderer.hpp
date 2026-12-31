@@ -3046,10 +3046,11 @@ public:
 
         anisotropySupported = SDL_GL_ExtensionSupported("GL_EXT_texture_filter_anisotropic");
         co_yield "viewmodel";
+        constexpr auto map_graphics = NativeViewmodel::GraphicsMode::map;
         if (viewmodel)
-            viewmodel->prepare_graphics();
+            viewmodel->prepare_graphics(map_graphics);
         else
-            viewmodel = std::make_unique<NativeViewmodel>(gl, assetRoot);
+            viewmodel = std::make_unique<NativeViewmodel>(gl, assetRoot, false, map_graphics);
         modelAssets = assetRoot;
         viewmodel->set_inspect_style(inspectQuiet);
         viewmodel->prepare_room_fallback();

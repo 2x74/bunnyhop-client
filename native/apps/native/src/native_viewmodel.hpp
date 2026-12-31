@@ -130,6 +130,7 @@ class NativeViewmodel {
     std::unique_ptr<native_render::PlayerShaderSources> shaders;
     // Detail by graphics look (finishes/detail.ts tierOf, player/look-tier.ts lookTierOf): Potato, Plain, Source.
     int cosmeticsTier = 2, playerLookTier = 1;
+    bool roomMaterial = false;
     std::unordered_map<std::string, Entry> entries;
     std::unordered_map<std::string, Mesh> meshes;
     std::vector<std::string> weapons;
@@ -667,6 +668,7 @@ class NativeViewmodel {
     std::pair<std::string, std::string> program_sources(const ProgramSpec &spec) const {
         const auto [finish, camo, stamp, sheen, glove, detail, hilt, material, shell, flat] = spec;
         auto defines = native_render::player_defines(finish, glove, detail, hilt, camo, stamp, sheen, material);
+        if (roomMaterial && !detail && material == PlayerMaterial::solid) defines += "#define NATIVE_ROOM 1\n";
         if (shell) {
             if (!flat) defines += "#define CHASE_FLOOR 1\n";
             else defines += finish ? "#define FINISH_LOD 1\n" : "#define CHASE_LOD 1\n";
@@ -1530,7 +1532,7 @@ class NativeViewmodel {
     }
 
 public:
-    enum class GraphicsMode { full, actor_only };
+    enum class GraphicsMode { full, map, actor_only };
 
     explicit NativeViewmodel(
             Gl &g,
@@ -1650,6 +1652,9 @@ public:
     }
 
     void prepare_graphics(GraphicsMode mode = GraphicsMode::full) {
+        // A renderer is either a standalone studio or a map context and its join worker.
+        // All bunnies on the map use the same cheap crystal code, even next to the camera.
+        roomMaterial = mode != GraphicsMode::full;
         gl.GenTextures(1, &reflectionCube);
         gl.BindTexture(GL_TEXTURE_CUBE_MAP, reflectionCube);
         const uint8_t black[4] = {0, 0, 0, 255};
@@ -1659,9 +1664,9 @@ public:
             );
         gl.TexParameteri(GL_TEXTURE_CUBE_MAP, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
         gl.TexParameteri(GL_TEXTURE_CUBE_MAP, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-        if (mode == GraphicsMode::full) gunFx = std::make_unique<NativePresentation>(gl);
-        if (mode == GraphicsMode::full) liveHilt = std::make_unique<native_hilt::Layer>(gl, hopAssetRoot);
-        if (mode == GraphicsMode::full) {
+        if (mode != GraphicsMode::actor_only) gunFx = std::make_unique<NativePresentation>(gl);
+        if (mode != GraphicsMode::actor_only) liveHilt = std::make_unique<native_hilt::Layer>(gl, hopAssetRoot);
+        if (mode != GraphicsMode::actor_only) {
             firstPersonCharm = std::make_unique<native_charm::FirstPersonCharm>(metadata);
             gl.GenTextures(1, &charmBonesTexture);
             gl.BindTexture(GL_TEXTURE_2D, charmBonesTexture);
@@ -1670,7 +1675,7 @@ public:
         }
         // The line draw and all its VAOs are ready on the map context. A join worker only
         // prepares the solid meshes, so it never links a second copy of this program.
-        if (mode == GraphicsMode::full) {
+        if (mode != GraphicsMode::actor_only) {
             const auto &shells = metadata.at("shells");
             wireProgram.emplace(gl, shells.at("wire"));
             for (auto &[name, m] : meshes)
@@ -1702,7 +1707,7 @@ public:
         pose.reserve(256 * 12);
         basePose.reserve(256 * 12);
         equipped = look("outfit-cream", "", "");
-        if (mode == GraphicsMode::full) program(equipped, PlayerMaterial::solid);
+        if (mode != GraphicsMode::actor_only) program(equipped, PlayerMaterial::solid);
         std::cout << "Native models: " << meshes.size() << " original meshes, " << entries.size()
                   << " pose sets, GPU skinning/cosmetics\n";
     }
