@@ -361,7 +361,7 @@ function styleColumn(a: PauseActions): HTMLElement {
     const cycle = bind("cycleStyle");
     const rest = `Changing style restarts the run.${cycle ? ` ${cycle} picks the next one in game.` : ""}`;
     const note = h("p.style-note", null, rest);
-    // Mobile and TAS aren't played here: their boards and replays are under Records.
+    // Mobile is touch-only. Its boards and replays are under Records.
     const styleRows = playableStyles(false);
     const list = h(
       "div.style-list",

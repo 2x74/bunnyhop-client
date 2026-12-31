@@ -134,7 +134,8 @@ inline const std::vector<std::string> &stored_style_ids() {
             "segmented",
             "infinite",
             "slowmo",
-            "autostrafe"
+            "autostrafe",
+            "tas"
     };
     return ids;
 }
@@ -144,9 +145,9 @@ inline bool is_style_id(const std::string &id) {
     return std::find(ids.begin(), ids.end(), id) != ids.end();
 }
 
-// Whether checkpoints in this selected style are kept at all (never Segmented).
+// Whether checkpoints in this selected style are kept at all (never Segmented or TAS).
 inline bool keeps_checkpoints(const std::string &style) {
-    return style != "segmented";
+    return style != "segmented" && style != "tas";
 }
 
 inline std::string stored_key(const std::string &map, const std::string &style, uint32_t track) {

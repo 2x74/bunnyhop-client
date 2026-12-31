@@ -23,7 +23,7 @@ test("F3 and the menu follow the website's style menu, without the styles that a
   expect(nextStyle("mobile")).toBe("autohop");
 });
 
-test("every wire style is known by name, and Mobile and TAS say where they are played", async () => {
+test("every wire style is known by name, and Mobile stays touch-only", async () => {
   const wire = [...header.matchAll(/\{"([a-z]+)", "([^"]+)", "([^"]+)", (true|false)/g)];
   expect(wire.map((row) => row[1])).toEqual([...ROOM_WIRE_STYLES]);
   for (const [, id, name, short, playable] of wire) {
@@ -37,7 +37,7 @@ test("every wire style is known by name, and Mobile and TAS say where they are p
   expect([...readOnly.matchAll(/"([a-z]+)"/g)].map((match) => match[1])).toEqual([...READ_ONLY_STYLES]);
 });
 
-test("the race picker offers every style but Segmented, in menu order", () => {
+test("the race picker offers every style but Segmented and TAS, in menu order", () => {
   const menu = cppList("menu_styles");
-  expect(cppList("race_styles")).toEqual(menu.filter((id) => id !== "segmented"));
+  expect(cppList("race_styles")).toEqual(menu.filter((id) => id !== "segmented" && id !== "tas"));
 });

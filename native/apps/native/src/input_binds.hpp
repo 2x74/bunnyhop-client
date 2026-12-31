@@ -54,6 +54,18 @@ public:
             }
             bindings->push_back(std::move(typed));
         }
+        // Old profiles can already use a new tool key. The ordinary action owns it in every style.
+        for (auto &tool : *bindings) {
+            if (!tool.action.starts_with("tas")) continue;
+            std::erase_if(tool.codes, [&](const std::string &key) {
+                for (const auto &other : *bindings) {
+                    if (other.action.starts_with("tas")) continue;
+                    if (other.action == "showTriggers" && tool.action == "tasPause" && key == "Mouse3") continue;
+                    if (std::find(other.codes.begin(), other.codes.end(), key) != other.codes.end()) return true;
+                }
+                return false;
+            });
+        }
         bindings_ = std::move(bindings);
     }
 

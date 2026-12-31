@@ -102,14 +102,15 @@ void style_cycle_follows_the_menu() {
             "segmented",
             "infinite",
             "slowmo",
-            "autostrafe"
+            "autostrafe",
+            "tas"
     };
     assert(seen == expected);
     assert(native::next_menu_style("zigzag") == "autohop");
     for (const auto &id : native::menu_styles)
         assert(native::wire_style_playable(id));
-    // Mobile and TAS have boards, replays and players here, and are never played: no menu, no race, no style key.
-    for (const std::string_view id : {"mobile", "tas"}) {
+    assert(std::find(native::race_styles.begin(), native::race_styles.end(), "tas") == native::race_styles.end());
+    for (const std::string_view id : {"mobile"}) {
         assert(!native::wire_style_playable(id));
         assert(std::find(native::menu_styles.begin(), native::menu_styles.end(), id) == native::menu_styles.end());
         assert(std::find(native::race_styles.begin(), native::race_styles.end(), id) == native::race_styles.end());

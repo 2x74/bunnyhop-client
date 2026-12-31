@@ -91,7 +91,7 @@ class RoomRaceModes {
         const auto state = r["state"].get<std::string>();
         if (id.size() != 10 || id.find_first_not_of("abcdefghijklmnopqrstuvwxyz0123456789") != std::string::npos
             || (state != "joining" && state != "countdown" && state != "live" && state != "settling" && state != "over")
-            || !wire_style_playable(r["style"].get<std::string>()) || !r.contains("track")
+            || r["style"] == "tas" || !wire_style_playable(r["style"].get<std::string>()) || !r.contains("track")
             || !integer(r["track"], 0, 64) || !r.contains("racers") || !r["racers"].is_array()
             || r["racers"].size() > 64 || !r.contains("you") || !integer(r["you"], -1, int(r["racers"].size()) - 1))
             return false;

@@ -33,7 +33,8 @@ inline const std::set<std::string> styles = {
         "infinite",
         "backwards",
         "adonly",
-        "slowmo"
+        "slowmo",
+        "tas"
 };
 
 // The settings key of a style's own sensitivity (web prefs.styleSens): "styleSensWonly". 0 is the same as Sensitivity.
@@ -81,7 +82,8 @@ inline Json default_hud_layout_web() {
             {"ghostSpeed", place(false, 7, .072, -.262, .9)},
             {"voice", place(true, 6, .012, -.03)},
             {"wr", place(false, 2, -.012, .04)},
-            {"items", place(true, 7, -.08, -.222, .9)}};
+            {"items", place(true, 7, -.08, -.222, .9)},
+            {"tas", place(true, 5, -.012, -.16)}};
 }
 
 // Revision of the viewmodel defaults (viewmodel/defaults.ts VIEWMODEL_REV): 3 is v0.0.29's wider framing, with the
@@ -243,6 +245,9 @@ inline Json default_settings() {
             // The ghost the HUD's split and speed difference compare with.
             {"ghostCompare", "auto"},
             // Strafe trainer: smoothing is how many air ticks a reading averages (1 = every tick on its own).
+            {"tasStrafer", "max"},
+            {"tasGround", true},
+            {"tasEdge", false},
             {"strafeTrainer", false},
             {"strafeTrainerSmoothing", 8},
             {"strafeTrainerHints", false},
@@ -337,6 +342,13 @@ inline Json default_settings() {
               {"giveUsp", {"Digit5"}},
               {"giveGlock", {"Digit6"}},
               {"practice", Json::array()},
+              {"tasRewind", {"KeyV"}},
+              {"tasPause", {"KeyK", "Mouse3"}},
+              {"tasBack", {"Comma"}},
+              {"tasStep", {"Period"}},
+              {"tasSlower", {"BracketLeft"}},
+              {"tasFaster", {"BracketRight"}},
+              {"tasStrafer", {"KeyJ"}},
               {"cpSave", {"KeyC"}},
               {"cpTeleport", {"KeyX"}},
               // Shares X with the teleport: in a room with voice the key talks, elsewhere it teleports.
@@ -435,6 +447,9 @@ inline Json hud_capabilities() {
              "hudJhudColorsReallyGood",
              "ghostCompare",
 
+             "tasStrafer",
+             "tasGround",
+             "tasEdge",
              "strafeTrainer",
              "hudStrafeTrainerStyle",
              "hudStrafeTrainerFollow",
@@ -489,7 +504,7 @@ inline const std::set<std::string> hud_elements = {
         "health",    "notice",    "replay",        "split",     "track",      "stage",
         "stats",     "sync",      "ghostKeys",     "graph",     "pb",         "chat",
         "ammo",      "startPre",  "strafeOffsets", "firstJump", "longJump",   "spectators",
-        "practice",  "jhud",      "ghostSpeed",    "voice",     "wr",         "items"
+        "practice",  "jhud",      "ghostSpeed",    "voice",     "wr",         "items", "tas"
 };
 
 inline bool valid_bind_code(const std::string &code) {
@@ -558,6 +573,8 @@ inline Json patch_settings(const Json &current, const Json &patch, bool switch_l
         if (key == "announcer") {
             out[key] = patch_announcer(out.at(key), v);
             continue;
+        } else if (key == "tasStrafer") {
+            if (v != "max" && v != "keys" && v != "off") throw std::runtime_error("Invalid TAS strafer");
         } else if (key == "windowMode") {
             if (!v.is_string() || !valid_window_mode(v.get<std::string>()))
                 throw std::runtime_error("Invalid window mode");
@@ -883,6 +900,10 @@ inline void fill_new_binds(const Json &saved, Json &out) {
                 if (code.is_string()) used.insert(code.get<std::string>());
     for (auto &[action, codes] : out["binds"].items()) {
         if (binds->contains(action) || action == "voiceRecord") continue;
+        if (action == "tasPause" && binds->value("showTriggers", Json::array()) == Json::array({"Mouse3"})) {
+            if (used.contains("KeyK")) codes = Json::array({"Mouse3"});
+            continue;
+        }
         Json free = Json::array();
         for (const auto &code : codes)
             if (!used.contains(code.get<std::string>())) free.push_back(code);

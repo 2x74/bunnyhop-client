@@ -34,7 +34,7 @@ inline constexpr std::array<WireStyle, 15> wire_styles = {{
         {"adonly", "A/D-Only", "AD", true},
         {"mobile", "Mobile", "MB", false},
         {"slowmo", "Slow-Mo", "SLOW", true, .5, true},
-        {"tas", "TAS", "TAS", false, 1, true},
+        {"tas", "TAS", "TAS", true, 1, true},
 }};
 
 inline const WireStyle *wire_style_at(unsigned index) {
@@ -80,7 +80,7 @@ inline bool fun_style(std::string_view id) {
 
 // The website's menu order (styles.ts STYLE_DEFS) of the styles played here, which the style list and F3 follow: assisted
 // styles last.
-inline constexpr std::array<std::string_view, 13> menu_styles = {
+inline constexpr std::array<std::string_view, 14> menu_styles = {
         "autohop",
         "legit",
         "scroll",
@@ -94,6 +94,7 @@ inline constexpr std::array<std::string_view, 13> menu_styles = {
         "infinite",
         "slowmo",
         "autostrafe",
+        "tas",
 };
 
 // F3: the style after |id| in menu order. A style not in the list goes back to the first.
@@ -104,7 +105,7 @@ inline std::string_view next_menu_style(std::string_view id) {
     return next == menu_styles.end() ? menu_styles.front() : *next;
 }
 
-// The race picker's styles (web net/race.ts): every style played here but Segmented, since a race is decided by real time since GO
+// The race picker's styles (web net/race.ts): every style played here but Segmented and TAS, since a race is decided by real time since GO
 // and checkpoint loads rewind the run's clock.
 inline constexpr std::array<std::string_view, 12> race_styles = {
         "autohop",

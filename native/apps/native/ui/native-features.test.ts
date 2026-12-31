@@ -29,8 +29,9 @@ test("offline menu routes styles, native settings, replay controls, tutorials an
     // Styles: the web pause screen's This map tab, one row per style.
     await page.evaluate(() => window.bunnyhopNativeMenu.onState({ map: "bhop_eazy", paused: true }));
     await page.getByRole("tab", { name: "This map" }).click();
-    expect(await page.locator(".style-list .style-row").count()).toBe(13);
-    expect(await page.locator('.style-list [data-style="mobile"], .style-list [data-style="tas"]').count()).toBe(0);
+    expect(await page.locator(".style-list .style-row").count()).toBe(14);
+    expect(await page.locator('.style-list [data-style="mobile"]').count()).toBe(0);
+    expect(await page.locator('.style-list [data-style="tas"]').count()).toBe(1);
     await page.locator('.style-row[data-style="adonly"]').click();
     expect(await page.evaluate(() => (window as unknown as { messages: unknown[] }).messages.at(-1))).toEqual({
       type: "style",

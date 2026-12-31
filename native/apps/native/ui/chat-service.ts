@@ -28,6 +28,7 @@ import { state, send } from "./bridge";
 import { openGiftDialog } from "../../web/src/ui/gifting";
 import { openReport } from "./report";
 import { setNativeChatSink } from "./chat-hud";
+import { registerTasCommands } from "../../web/src/tas/commands";
 import { parseTimescale } from "../../web/src/practice-mode/timescale";
 import { registerStrafeTrainerCommand } from "./chat-features";
 import { registerMapLookCommands } from "./map-looks";
@@ -138,6 +139,7 @@ export class NativeChatService {
       registered = true;
       registerSocialCommands();
       registerStrafeTrainerCommand();
+      registerTasCommands();
       registerMapLookCommands(
         () => state.map,
         () => emit({ type: "chatAction", action: "lookMenu" }),

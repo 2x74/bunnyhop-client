@@ -518,7 +518,10 @@ function render(): void {
               send({ type: "resume" });
             },
             timescale:
-              state.practice.timescale !== undefined && !roomService.view.id && state.style !== "segmented"
+              state.practice.timescale !== undefined &&
+              !roomService.view.id &&
+              state.style !== "segmented" &&
+              state.style !== "tas"
                 ? {
                     value: state.practice.timescale,
                     set: (value: number) => sendChatAction({ type: "chatAction", action: "timescale", value }),
