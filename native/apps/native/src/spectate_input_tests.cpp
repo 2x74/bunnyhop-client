@@ -130,6 +130,25 @@ void check_slowed_recorder() {
 }
 
 // Their speed as their own HUD reads it: in the room it is per real second, and TAS time also stands still.
+void check_tas_hold() {
+    Recorder recorder;
+    recorder.on = true;
+    const float velocity[] = {700, -11, 0};
+    recorder.record(held(input::key_left), 5, {});
+    recorder.hold(6, velocity, 80);
+    auto block = recorder.take();
+    check(block && block->ticks.size() == 2, "one real tick, one held");
+    const auto &last = block->ticks.back();
+    check(last.keys == input::key_left && last.state == input::state_held, "pause holds the keys");
+    check(last.vx == 700 && last.vy == -11 && last.yaw == 80, "rewind carries speed and view");
+    recorder.record(held(input::key_jump), 6, {});
+    recorder.hold(7, velocity, 90);
+    block = recorder.take();
+    check(block && block->ticks.size() == 1 && block->ticks[0].keys == input::key_jump,
+          "a step after the last batch arrives at the next net tick");
+    check(!(block->ticks[0].state & input::state_held), "count the single step once");
+}
+
 void check_watched_speed() {
     const auto speed_of = [](float drawn, std::optional<float> feed, double game_speed, bool tas) {
         float velocity[3] = {0, drawn, -100};
@@ -221,6 +240,7 @@ int main() {
     check_keys_and_bands();
     check_recorder();
     check_slowed_recorder();
+    check_tas_hold();
     check_watched_speed();
     check_items();
     check_feed();

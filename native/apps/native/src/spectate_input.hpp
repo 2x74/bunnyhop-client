@@ -190,13 +190,24 @@ public:
                 push(held);
         }
         push(tick);
-        last_ = tick;
         for (auto &report : waiting_) {
             report.tick = net_tick;
             reports_.push_back(std::move(report));
         }
         waiting_.clear();
         if (reports_.size() > max_reports) reports_.erase(reports_.begin(), reports_.end() - max_reports);
+    }
+
+    // TAS advances the room in real time even when the simulation stands still or goes backwards.
+    void hold(uint32_t net_tick, const float (&velocity)[3], float yaw) {
+        if (!on || !last_ || net_tick <= last_->tick) return;
+        Tick tick = *last_;
+        tick.tick = net_tick;
+        tick.yaw = yaw;
+        tick.vx = velocity[0];
+        tick.vy = velocity[1];
+        if (!late_) tick.state = (tick.state & (state_grounded | state_ladder)) | state_held;
+        push(tick);
     }
 
     // The block for the next batch, if there are records. Reports before its first record move to that one.
@@ -217,11 +228,20 @@ public:
         waiting_.clear();
         sent_items_.reset();
         last_.reset();
+        late_ = false;
     }
 
 private:
     // A block's records are consecutive net ticks.
-    void push(const Tick &tick) {
+    void push(Tick tick) {
+        // Steps in the same net tick replace its keys, retaining one-shot events. If that tick
+        // was already sent, the next hold carries the step (web net/spectate-input.ts push).
+        const bool again = last_ && last_->tick == tick.tick;
+        if ((again || late_) && last_) tick.state |= last_->state & (state_jumped | state_interrupted | state_reset);
+        last_ = tick;
+        late_ = again && ticks_.empty();
+        if (late_) return;
+        if (again) ticks_.pop_back();
         if (!ticks_.empty() && ticks_.back().tick + 1 != tick.tick) ticks_.clear();
         ticks_.push_back(tick);
         if (ticks_.size() > max_ticks) ticks_.erase(ticks_.begin());
@@ -235,7 +255,7 @@ private:
     unsigned ticks_since_items_ = 0;
     std::vector<Tick> ticks_;
     std::vector<Report> reports_, waiting_;
-    bool reset_next_ = false;
+    bool reset_next_ = false, late_ = false;
 };
 
 // Spectator: the watched player's blocks, played out by net tick.

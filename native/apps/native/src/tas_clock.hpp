@@ -14,17 +14,23 @@ public:
     struct Range {
         uint32_t from, to;
     };
+
     struct Held {
         bool rewind, back, step;
     };
+
     struct Frame {
         std::optional<uint32_t> seek;
         bool released = false, watch = false, single = false;
         double rate = 1, blend = 0;
+        unsigned samples = 0;
+        double ahead = 0;
     };
 
     double speed() const { return speed_; }
+
     bool stopped() const { return paused_ || rewinding_; }
+
     std::string_view state() const { return rewinding_ ? "Rewinding" : paused_ ? "Paused" : ""; }
 
     void restart() {
@@ -32,18 +38,22 @@ public:
         *this = {};
         speed_ = chosen;
     }
+
     void loaded() {
         rewinding_ = false;
         tap_.reset();
         ease_ = paused_ ? ease_ms : 0;
         blend_ = 1;
     }
+
     void idle() {
         if (rewinding_) loaded();
         tap_.reset();
         direction_ = pending_ = 0;
+        sample_ns_ = 0;
         blend_ = paused_ ? 1 : 0;
     }
+
     std::string timescale(std::optional<double> value) {
         constexpr double hundredths = 100;
         if (value) {
@@ -53,13 +63,16 @@ public:
         }
         return "Speed " + timescale_label(speed_) + ".";
     }
+
     void key(std::string_view action, bool finished) {
         if (action == "tasPause") {
             paused_ = !paused_;
             if (!paused_) ease_ = ease_ms;
         } else if (action == "tasRewind") {
-            if (finished) tap_ = 0;
-            else tap_.reset();
+            if (finished)
+                tap_ = 0;
+            else
+                tap_.reset();
         } else if (action == "tasStep" || action == "tasBack") {
             paused_ = true;
             direction_ = action == "tasStep" ? 1 : -1;
@@ -82,7 +95,8 @@ public:
 
     Frame frame(InputScheduler &clock, uint64_t now, uint64_t tick, Held held, std::optional<Range> range) {
         Frame out;
-        const double elapsed = clock.elapsed_ns(now) / ns_per_ms;
+        const auto elapsed_ns = clock.elapsed_ns(now);
+        const double elapsed = elapsed_ns / ns_per_ms;
         const double tick_ms = tick / ns_per_ms;
         if (tap_) {
             out.watch = !held.rewind;
@@ -109,9 +123,13 @@ public:
                 clock.accumulator_ns = uint64_t(std::llround(blend_ * tick));
                 clock.frame(now, true, tick, out.rate);
                 blend_ = double(clock.accumulator_ns % tick) / tick;
+                ahead_ = blend_;
+                samples(out, elapsed_ns, tick);
                 return out;
             }
         }
+        if (rewinding_) ahead_ = 0;
+        samples(out, elapsed_ns, tick);
         clock.reset(now);
         if (out.single) {
             clock.frame(now, true, tick, 1, true);
@@ -128,6 +146,20 @@ private:
     std::optional<double> tap_;
     int direction_ = 0, pending_ = 0;
     bool paused_ = false, rewinding_ = false;
+
+    uint64_t sample_ns_ = 0;
+    double ahead_ = 0;
+
+    void samples(Frame &out, uint64_t elapsed, uint64_t tick) {
+        if (out.rate == 1) {
+            sample_ns_ = uint64_t(std::llround(blend_ * tick));
+            return;
+        }
+        sample_ns_ += elapsed;
+        out.samples = unsigned(sample_ns_ / tick);
+        sample_ns_ %= tick;
+        out.ahead = ahead_ - std::max(0., out.rate) * double(sample_ns_) / tick;
+    }
 
     void repeat(Held held, double elapsed) {
         if (!(direction_ > 0 ? held.step : held.back)) direction_ = 0;

@@ -105,8 +105,8 @@ inline std::string_view next_menu_style(std::string_view id) {
     return next == menu_styles.end() ? menu_styles.front() : *next;
 }
 
-// The race picker's styles (web net/race.ts): every style played here but Segmented and TAS, since a race is decided by real time since GO
-// and checkpoint loads rewind the run's clock.
+// The race picker's styles (web net/race.ts): every style played here but Segmented and TAS, since a race is decided by
+// real time since GO and checkpoint loads rewind the run's clock.
 inline constexpr std::array<std::string_view, 12> race_styles = {
         "autohop",
         "legit",

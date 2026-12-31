@@ -59,7 +59,21 @@ public:
             const BhRunState &run_state,
             const BhWeaponReport &weapon,
             const std::string &active_style,
-            double speed = 1
+            double speed = 1,
+            bool held = false
+    );
+
+    void tas_samples(
+            MenuWebView *menu,
+            bool ready,
+            const std::string &map,
+            BhContext *core,
+            BhState state,
+            const BhCmd &view,
+            unsigned count,
+            double rate,
+            double ahead,
+            double interval
     );
 
     // This tick's HUD feed, after publish_tick: kept while someone watches you (spectate_input.hpp).

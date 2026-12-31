@@ -10,26 +10,27 @@ void test_frames(unsigned fps) {
     native::InputScheduler scheduler;
     Clock clock;
     scheduler.reset(0);
-    unsigned ticks = 0;
+    unsigned ticks = 0, samples = 0;
     uint64_t now = 0;
     assert(clock.timescale(.3) == "Speed 0.3x.");
     for (unsigned i = 1; i <= fps; ++i) {
         now = second_ns * i / fps;
-        clock.frame(scheduler, now, tick_ns, {}, {});
+        samples += clock.frame(scheduler, now, tick_ns, {}, {}).samples;
         while (scheduler.due(tick_ns)) {
             ++ticks;
             scheduler.consume(tick_ns);
         }
     }
-    assert(ticks == 30);
+    assert(ticks == 30 && samples == 100);
     clock.key("tasPause", false);
     for (unsigned i = 1; i <= fps; ++i) {
         now = second_ns + second_ns * i / fps;
         auto frame = clock.frame(scheduler, now, tick_ns, {}, {});
         assert(!scheduler.due(tick_ns));
         assert(frame.rate == 0);
+        samples += frame.samples;
     }
-    assert(clock.state() == "Paused");
+    assert(clock.state() == "Paused" && samples == 200);
     clock.key("tasStep", false);
     unsigned steps = 0;
     for (unsigned i = 1; i <= fps; ++i) {

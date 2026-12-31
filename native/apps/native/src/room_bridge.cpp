@@ -112,7 +112,8 @@ void RoomBridge::publish_tick(
         const BhRunState &run_state,
         const BhWeaponReport &weapon,
         const std::string &active_style,
-        double speed
+        double speed,
+        bool held
 ) {
     if (room.generation != pose_generation_) {
         poses_.clear();
@@ -120,10 +121,12 @@ void RoomBridge::publish_tick(
         pose_generation_ = room.generation;
     }
     const bool sending = menu && menu_ready && !spectator && !room.id.empty() && room.map == map_id;
-    tick_speed_ = speed;
+    tick_speed_ = held ? 1 : speed;
     inputs.on = sending && room.inputs_wanted();
     if (!inputs.on) inputs.clear();
-    if (!poses_.advance(sending, speed)) return;
+    const bool sample_due = poses_.advance(sending, tick_speed_);
+    if (held) inputs.hold(poses_.net_tick(), curr.velocity, cmd.yaw);
+    if (!sample_due) return;
     RoomPoseSample sample;
     std::copy(std::begin(curr.position), std::end(curr.position), sample.position.begin());
     std::copy(std::begin(curr.velocity), std::end(curr.velocity), sample.velocity.begin());
@@ -143,6 +146,32 @@ void RoomBridge::publish_tick(
     const auto input = inputs.take();
     pose_outbox_.add(room.generation, poses_.samples(), meta, input ? spectate_input::to_json(*input).dump() : "");
     poses_.clear();
+}
+
+void RoomBridge::tas_samples(
+        MenuWebView *menu,
+        bool ready,
+        const std::string &map,
+        BhContext *core,
+        BhState state,
+        const BhCmd &view,
+        unsigned count,
+        double rate,
+        double ahead,
+        double interval
+) {
+    if (!count || room.id.empty()) return;
+    BhRunState timer{};
+    BhWeaponReport weapon{};
+    bh_run_state(core, &timer);
+    bh_weapon_report(core, &weapon);
+    const BhState current = state;
+    for (unsigned i = count; i > 0; --i) {
+        const double fraction = rate > 0 ? ahead - (i - 1) * rate : ahead;
+        for (unsigned axis = 0; axis < 3; ++axis)
+            state.position[axis] = float(current.position[axis] + state.velocity[axis] * interval * fraction);
+        publish_tick(menu, ready, map, false, state, view, timer, weapon, "tas", rate, true);
+    }
 }
 
 void RoomBridge::send_poses(MenuWebView *menu, bool menu_ready, const std::string &map_id) {
