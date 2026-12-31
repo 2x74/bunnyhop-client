@@ -1,6 +1,7 @@
 import { test, expect } from "bun:test";
 import { DEFAULT_PREFS } from "../../web/src/ui/settings";
 import { state, settingsPatch } from "./bridge";
+import { uiSound } from "./audio";
 import { DEFAULT_ANNOUNCER, announcerPatch } from "./audio-settings";
 import { hostSettings, nativeView, pullHost, type HostSettings } from "./prefs-bridge";
 
@@ -63,4 +64,20 @@ test("map sounds keep the website default and reject invalid host levels", () =>
   expect(settingsPatch({ mapVolume: Infinity })).toEqual({});
   expect(settingsPatch({ mapVolume: 1.1 })).toEqual({});
   expect(settingsPatch({ mapVolume: 0, muteMap: true })).toEqual({ mapVolume: 0, muteMap: true });
+});
+
+test("every sound the website's menus make reaches the game, a like's too", () => {
+  // bridge.ts sends through window: a bare EventTarget stands in for it.
+  const page = new EventTarget();
+  Object.assign(globalThis, { window: page });
+  try {
+    const sent: unknown[] = [];
+    page.addEventListener("bunnyhop:native-message", (event) => sent.push((event as CustomEvent).detail));
+    const cues = ["ui_click", "ui_like", "ui_land", "stamp"];
+    for (const id of cues) uiSound(id, 0.8);
+    uiSound("not_a_sound");
+    expect(sent).toEqual(cues.map((id) => ({ type: "audioCue", id, gain: 0.8, rate: 1 })));
+  } finally {
+    Reflect.deleteProperty(globalThis, "window");
+  }
 });
