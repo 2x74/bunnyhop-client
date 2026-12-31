@@ -194,7 +194,7 @@ public:
             code.remove_prefix(3);
         else if (code.starts_with("Digit"))
             code.remove_prefix(5);
-        restart_key.assign(code);
+        restart_key.assign(code.starts_with("Numpad") ? "Num " + std::string(code.substr(6)) : std::string(code));
     }
 
     void finish(const ResultRun &run, double now, bool still) {

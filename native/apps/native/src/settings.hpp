@@ -493,6 +493,7 @@ inline const std::set<std::string> hud_elements = {
 inline bool valid_bind_code(const std::string &code) {
     if (code.size() == 4 && code.starts_with("Key")) return code[3] >= 'A' && code[3] <= 'Z';
     if (code.size() == 6 && code.starts_with("Digit")) return code[5] >= '0' && code[5] <= '9';
+    if (code.size() == 7 && code.starts_with("Numpad")) return code[6] >= '0' && code[6] <= '9';
     if (code.size() == 6 && code.starts_with("Mouse")) return code[5] >= '1' && code[5] <= '5';
     if (code.size() >= 2 && code.size() <= 3 && code[0] == 'F') {
         try {
@@ -507,7 +508,8 @@ inline bool valid_bind_code(const std::string &code) {
             "Space",      "ControlLeft", "ControlRight", "ShiftLeft",   "ShiftRight",   "AltLeft",  "AltRight",
             "Tab",        "Enter",       "Backspace",    "ArrowLeft",   "ArrowRight",   "ArrowUp",  "ArrowDown",
             "MouseWheel", "MWheelUp",    "MWheelDown",   "BracketLeft", "BracketRight", "Minus",    "Equal",
-            "Comma",      "Period",      "Slash",        "Semicolon",   "Quote",        "Backquote"
+            "Comma",      "Period",      "Slash",        "Semicolon",   "Quote",        "Backquote",
+            "NumpadEnter", "NumpadAdd", "NumpadSubtract", "NumpadMultiply", "NumpadDivide", "NumpadDecimal"
     };
     return other.contains(code);
 }

@@ -1938,7 +1938,10 @@ int run(const native::Options &opt) {
                         return;
                     }
                 std::string command_bind;
-                if (down && !repeat) {
+                // A menu or a map vote on screen has the digits, before any bind (web main.ts input.ownsKey).
+                const bool menus_key =
+                        numbered_menus.owns(code, down, room.vote_display.shown(), input_timeline.binds());
+                if (down && !repeat && !menus_key) {
                     const auto binds = preferences.find("cmdBinds");
                     if (binds != preferences.end() && binds->is_object()) {
                         const auto found = binds->find(code);
@@ -1973,7 +1976,8 @@ int run(const native::Options &opt) {
                             }
                 if (const auto digit = native::menu_key(code, input_timeline.binds()); digit && down && !repeat)
                     hud.menu.press(unsigned(*digit));
-                if (const auto pick = numbered_menus.copy_start.key(code, down, repeat); pick.handled) {
+                const auto menu_code = native::menu_code(code, input_timeline.binds());
+                if (const auto pick = numbered_menus.copy_start.key(menu_code, down, repeat); pick.handled) {
                     if (pick.chosen && menu && menu_ready)
                         menu->evaluate_js(
                                 "window.bunnyhopNativeMenu?.onCopyStartPlayer?.("
@@ -1982,12 +1986,12 @@ int run(const native::Options &opt) {
                     return;
                 }
                 if (numbered_menus.closes_guns(code, down, repeat, input_timeline.binds())) return;
-                if (const auto action = trigger_menu.key(code, down, repeat)) {
+                if (const auto action = trigger_menu.key(menu_code, down, repeat)) {
                     if (!action->empty()) act(std::string(*action));
                     return;
                 }
-                if (gun_menu.open && down && !repeat && code.size() == 6 && code.starts_with("Digit")) {
-                    const auto picked = gun_menu.key(code.back() - '0', weapon_context());
+                if (gun_menu.open && down && !repeat && menu_code.starts_with("Digit")) {
+                    const auto picked = gun_menu.key(menu_code.back() - '0', weapon_context());
                     if (!picked.refusal.empty()) toast(picked.refusal);
                     if (picked.weapon) {
                         kept_weapons.cancel();
@@ -1997,10 +2001,10 @@ int run(const native::Options &opt) {
                     if (picked.handled) return;
                 }
                 if (native::handle_race_key(
-                            code, down, repeat, room_modes, race_picker, menu_script, menu.get(), menu_ready
+                            menu_code, down, repeat, room_modes, race_picker, menu_script, menu.get(), menu_ready
                     ))
                     return;
-                if (const auto pick = free_cameras.picker.key(code, down, repeat); pick.handled) {
+                if (const auto pick = free_cameras.picker.key(menu_code, down, repeat); pick.handled) {
                     if (pick.watch && !room.spectator_target) {
                         // Long run guard (run_guard.hpp): watching someone ends your run, so a long one picks twice.
                         BhRunState timing{};
@@ -2030,8 +2034,8 @@ int run(const native::Options &opt) {
                         return;
                     }
                 }
-                if (practice.menu_open && down && !repeat && code.size() == 6 && code.starts_with("Digit")) {
-                    const int pick = code.back() - '0';
+                if (practice.menu_open && down && !repeat && menu_code.starts_with("Digit")) {
+                    const int pick = menu_code.back() - '0';
                     if (pick == 0) {
                         practice.menu_open = false;
                         return;
@@ -2048,7 +2052,7 @@ int run(const native::Options &opt) {
                         return;
                     }
                 }
-                if (const auto look = look_menu.key(code, down, repeat, preferences); look.handled) {
+                if (const auto look = look_menu.key(menu_code, down, repeat, preferences); look.handled) {
                     if (look.patch) {
                         preferences = native::patch_settings(preferences, *look.patch);
                         json_writer.write(cache / "settings.json", preferences);

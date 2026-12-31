@@ -40,6 +40,14 @@ inline std::optional<int> menu_key(const std::string &code, const BindTable &bin
     return menu_digit(code);
 }
 
+// The key as the numbered menus read it: a numpad digit is the number row's, and a digit that moves the player is no
+// key of theirs. Anything else stays as it is.
+inline std::string menu_code(const std::string &code, const BindTable &binds) {
+    const auto digit = menu_digit(code);
+    if (!digit) return code;
+    return moves_player(code, binds) ? std::string() : "Digit" + std::to_string(*digit);
+}
+
 struct NumberedMenus {
     enum class Menu { guns, triggers, race, spectate, checkpoints, look, copy_start };
 

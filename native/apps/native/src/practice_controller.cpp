@@ -20,6 +20,7 @@ std::string binding_label(const BindTable &binds, const char *action) {
     std::string key = keys[0];
     if (key == "Backquote") return "`";
     if (key.starts_with("Key") || key.starts_with("Digit")) return key.substr(key.starts_with("Key") ? 3 : 5);
+    if (key.starts_with("Numpad")) return "Num " + key.substr(6);
     if (key.starts_with("Mouse")) return "M" + key.substr(5);
     return key;
 }

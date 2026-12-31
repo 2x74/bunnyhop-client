@@ -65,6 +65,7 @@ inline std::string hud_key_label(std::string_view code) {
     if (code.empty()) return "-";
     if (code.starts_with("Key")) return std::string(code.substr(3));
     if (code.starts_with("Digit")) return std::string(code.substr(5));
+    if (code.starts_with("Numpad")) return "Num " + std::string(code.substr(6));
     if (code.starts_with("Control")) return "CTRL";
     if (code.starts_with("Shift")) return "SHIFT";
     if (code.starts_with("Alt")) return "ALT";

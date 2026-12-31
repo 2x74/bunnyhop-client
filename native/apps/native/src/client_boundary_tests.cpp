@@ -419,6 +419,22 @@ int main() {
     std::filesystem::create_symlink(folder / "safe.bhr", folder / "alias.bhr", symlink_error);
     if (!symlink_error) rejects([&] { native::replay_file(folder, "alias.bhr"); });
     assert(native::mouse_code(SDL_BUTTON_RIGHT) == "Mouse2" && native::key_code(SDL_SCANCODE_W) == "KeyW");
+    // Every numpad key has the website's name and can be bound.
+    const std::pair<SDL_Scancode, const char *> numpad[] = {
+            {SDL_SCANCODE_KP_0, "Numpad0"},
+            {SDL_SCANCODE_KP_1, "Numpad1"},
+            {SDL_SCANCODE_KP_5, "Numpad5"},
+            {SDL_SCANCODE_KP_9, "Numpad9"},
+            {SDL_SCANCODE_KP_ENTER, "NumpadEnter"},
+            {SDL_SCANCODE_KP_PLUS, "NumpadAdd"},
+            {SDL_SCANCODE_KP_MINUS, "NumpadSubtract"},
+            {SDL_SCANCODE_KP_MULTIPLY, "NumpadMultiply"},
+            {SDL_SCANCODE_KP_DIVIDE, "NumpadDivide"},
+            {SDL_SCANCODE_KP_PERIOD, "NumpadDecimal"}
+    };
+    for (const auto &[key, code] : numpad)
+        assert(native::key_code(key) == code && native::valid_bind_code(code));
+    assert(!native::valid_bind_code("Numpad") && !native::valid_bind_code("NumpadX"));
     const auto room_owner = std::make_unique<native::RoomState>();
     auto &room = *room_owner;
     const auto welcome =

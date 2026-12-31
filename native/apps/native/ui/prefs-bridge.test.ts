@@ -131,9 +131,14 @@ test("paint colour, size and paint keys reach the host", () => {
 test("keys the native client can't read never reach the host", () => {
   const before = clone(DEFAULT_PREFS);
   const after = clone(DEFAULT_PREFS);
-  after.binds.jump = [...after.binds.jump, "Numpad0"];
+  after.binds.jump = [...after.binds.jump, "PageUp"];
   const patch = patchBetween(nativeView(before, host()), nativeView(after, host()));
   expect(patch).toEqual({});
+  // The numpad's keys do, since v0.9.12.
+  after.binds.jump = [...before.binds.jump, "Numpad0", "NumpadEnter"];
+  expect(patchBetween(nativeView(before, host()), nativeView(after, host()))).toEqual({
+    binds: { jump: [...before.binds.jump, "Numpad0", "NumpadEnter"] },
+  });
 });
 
 test("a host without a website key gets no patch for it, and its rows wait", () => {

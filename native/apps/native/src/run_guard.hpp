@@ -129,6 +129,7 @@ inline std::string held_key_label(const std::vector<std::string> &codes) {
     if (code == "Backquote") return "`";
     if (code.starts_with("Key")) return code.substr(3);
     if (code.starts_with("Digit")) return code.substr(5);
+    if (code.starts_with("Numpad")) return "Num " + code.substr(6);
     if (code.starts_with("Mouse")) return "M" + code.substr(5);
     return code;
 }
