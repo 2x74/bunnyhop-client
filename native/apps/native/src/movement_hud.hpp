@@ -230,6 +230,11 @@ inline double hud_clock_seconds(const BhRunState &run, double tick_interval) {
     return double(run.last_tick - run.pending_start) * tick_interval;
 }
 
+// The clock is going, whether the run is announced yet or not: nothing may come up over the game now.
+inline bool hud_clock_going(const BhRunState &run) {
+    return run.status == 1 || (run.status == 0 && run.pending_start != 0);
+}
+
 // How long each key on the overlay stays lit after a press. Restarts and replay seeks move the tick backwards, and a
 // lit-until from before one would hold its key lit until the new tick caught up.
 class KeyFlash {

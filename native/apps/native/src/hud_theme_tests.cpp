@@ -961,9 +961,11 @@ void test_prespeed_clock() {
     BhRunState run{};
     run.last_tick = 500;
     assert(native::hud_clock_seconds(run, tick_interval) == 0);
+    assert(!native::hud_clock_going(run));
     // Bhopping in the start zone: the clock counts from the run's first tick.
     run.pending_start = 498;
     run.in_start = 1;
+    assert(native::hud_clock_going(run));
     assert(std::abs(native::hud_clock_seconds(run, tick_interval) - .02) < 1e-9);
     run.pending_start = 500;
     assert(native::hud_clock_seconds(run, tick_interval) == 0);
@@ -973,9 +975,11 @@ void test_prespeed_clock() {
     run.start_tick = 498;
     run.seconds = .03;
     assert(native::hud_clock_seconds(run, tick_interval) == .03);
+    assert(native::hud_clock_going(run));
     run.status = 2;
     run.seconds = 12.345;
     assert(native::hud_clock_seconds(run, tick_interval) == 12.345);
+    assert(!native::hud_clock_going(run));
 }
 
 void test_crosshair_pixels() {

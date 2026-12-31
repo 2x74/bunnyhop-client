@@ -4519,7 +4519,7 @@ int run(const native::Options &opt) {
                 .now = double(SDL_GetTicksNS()) / 1e9,
                 // The result stays up until the next attempt.
                 .finished = core && run_state.status == 2 && !room.spectator_target,
-                .running = core && run_state.status == 1,
+                .running = core && native::hud_clock_going(run_state),
                 .covered = (menu && menu->visible()) || viewer.active || hud_editor.active() || !prefs.hud
         };
         finish_card.frame(hud, audio, card_turn, [&](const std::string &script) {
