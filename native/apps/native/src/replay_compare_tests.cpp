@@ -155,6 +155,16 @@ int main(int argc, char **argv) {
                 }
         );
         if (compare.active()) throw std::runtime_error("Clear retained a prepared Compare");
+        native::ReplayTimelineData automatic, manual;
+        automatic.tas = true;
+        for (uint32_t i = 0; i < 1000; ++i) {
+            BhCmd cmd{};
+            cmd.side = i % 2 ? 449 : -449;
+            automatic.strafe(i, cmd);
+            manual.strafe(i, cmd);
+        }
+        if (!automatic.strafes.empty() || manual.strafes.size() != 999)
+            throw std::runtime_error("TAS side changes must not fill the viewer timeline");
         native::ReplayTimelineData bins;
         bins.step = 2;
         BhState sample{};

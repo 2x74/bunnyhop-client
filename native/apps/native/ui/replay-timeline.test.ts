@@ -27,6 +27,7 @@ const TIMELINE = {
 test("the host's timeline is read value by value", () => {
   expect(readTimelineData(TIMELINE)).toEqual({ ...TIMELINE, segments: [] } as ReturnType<typeof readTimelineData>);
   // Bad marks are dropped, not the whole timeline; a missing finish is 0, as in the web's RunData.
+  expect(readTimelineData({ ...TIMELINE, tas: true })).toMatchObject({ jumps: TIMELINE.jumps, strafes: [] });
   const loose = readTimelineData({
     ...TIMELINE,
     jumps: [120, -1, 1.5, "x"],

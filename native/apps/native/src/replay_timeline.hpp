@@ -28,6 +28,7 @@ struct ReplayTimelineData {
     // Ticks where the runner switched strafe side (A to D or back).
     std::vector<uint32_t> strafes;
     std::vector<Split> splits;
+    bool tas = false;
     int last_side = 0;
     std::optional<uint32_t> desync;
 
@@ -41,6 +42,8 @@ struct ReplayTimelineData {
     }
 
     void strafe(uint32_t tick, const BhCmd &command) {
+        // The web viewer marks jumps and loads in TAS. The tool can switch sides every tick.
+        if (tas) return;
         const int side = command.side > 0 ? 1 : command.side < 0 ? -1 : 0;
         if (side && last_side && side != last_side) strafes.push_back(tick);
         if (side) last_side = side;
@@ -58,6 +61,7 @@ struct ReplayTimelineData {
                 {"step", step},
                 {"speed", speeds},
                 {"jumps", jumps},
+                {"tas", tas},
                 {"strafes", strafes},
                 {"segments", segments},
                 {"splits", std::move(marks)},
@@ -139,6 +143,7 @@ inline ReplayTimelineData build_replay_timeline(
     constexpr uint32_t maximum_ticks = 8'640'000, maximum_bins = 4096;
     if (total > maximum_ticks) throw std::runtime_error("Timeline exceeds replay tick limit");
     ReplayTimelineData timeline;
+    timeline.tas = info.value("style", "") == "tas";
     timeline.step = std::max(1u, (total + maximum_bins) / maximum_bins);
     timeline.segments = info.value("segmentTicks", std::vector<uint32_t>{});
     timeline.start = info.value("startTick", 0u);
@@ -156,7 +161,7 @@ inline ReplayTimelineData build_replay_timeline(
         }
         timeline.sample(tick, state.player);
         BhCmd command{};
-        if (bh_last_command(core.get(), &command)) timeline.strafe(tick, command);
+        if (!timeline.tas && bh_last_command(core.get(), &command)) timeline.strafe(tick, command);
         BhRunState run{};
         if (bh_run_state(core.get(), &run)) timeline_split(timeline, state.player, run, zones, last_split);
     }
