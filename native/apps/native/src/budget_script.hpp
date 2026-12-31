@@ -20,6 +20,7 @@ class MenuWebView;
 //   wait ready | wait play | wait map NAME   the menu page answered; the menu is closed over a map; NAME is up
 //   paint                                    the menu page has put a frame on screen
 //   map NAME | resume | menu                 what the menu's own buttons and the menu key do
+//   send JSON                                a message as the menu page sends it (a room event, a replay, a restart)
 //   minimize | restore | sleep SECONDS | mark NAME | quit
 class BudgetScript {
 public:

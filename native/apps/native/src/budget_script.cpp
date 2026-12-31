@@ -68,6 +68,8 @@ bool BudgetScript::advance(const std::string &step, const Frame &frame) {
     if (verb == "mark") return true;
     if (verb == "map")
         pending_.push_back(nlohmann::json{{"type", "selectMap"}, {"id", value}, {"remember", false}}.dump());
+    else if (verb == "send")
+        pending_.push_back(value);
     else if (verb == "resume")
         pending_.push_back(R"({"type":"resume"})");
     else if (verb == "menu")
