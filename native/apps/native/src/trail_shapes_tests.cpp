@@ -4,6 +4,7 @@
 #include <cassert>
 #include <cmath>
 #include <cstdio>
+#include <fstream>
 #include <vector>
 
 namespace {
@@ -48,9 +49,36 @@ void test_quad_counts() {
     // Clover: the stem plus four leaves of two quads on every n-th sample.
     assert((quads(TrailShape::clover, 0) - 39) % 8 == 0 && quads(TrailShape::clover, 0) > 39);
 }
+// The website's Trail.set on the same straight run in Y-up space, with the camera first
+// close enough for four stones a sample and then past the single-stone cutoff.
+void test_dust(const char *path) {
+    std::ifstream stream(path);
+    const auto models = nlohmann::json::parse(stream);
+    const native_render::TrailDust dust(models.at("designs").at("diamond").at("dust"));
+    std::vector<native_render::Vec3> points;
+    for (int i = 0; i < 40; ++i)
+        points.push_back({float(i) * 20, 0, 0});
+    for (float distance : {600.f, 1200.f}) {
+        const float eye[3] = {400, -distance, 200};
+        native_render::TrailShapes shapes;
+        const bool near = distance == 600;
+        size_t count = 0;
+        auto emit = [&](const native_render::TrailQuad &quad) {
+            if (count++ != 39) return;
+            const auto &point = quad.corners[0];
+            assert(std::abs(point[0] - (near ? 741.609375f : 747.759644f)) < .001f);
+            assert(std::abs(point[1] - (near ? .851443f : .494964f)) < .001f);
+            assert(std::abs(point[2] - (near ? 3.169639f : 3.322255f)) < .001f);
+            assert(std::abs(quad.alpha[0] - (near ? .727314f : 1.f)) < .0001f);
+        };
+        shapes.build(TrailShape::ribbon, points, eye, {{1, 1, 1}, {1, 1, 1}}, 1, 2.5f, 0, emit, &dust);
+        assert(count == (near ? 222 : 84));
+    }
+}
 }  // namespace
 
-int main() {
+int main(int argc, char **argv) {
+    if (argc == 2) test_dust(argv[1]);
     test_hash_matches_the_website();
     test_shape_names();
     test_quad_counts();

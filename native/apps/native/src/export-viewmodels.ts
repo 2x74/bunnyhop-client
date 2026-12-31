@@ -29,6 +29,10 @@ import { BACK_KIND, backGeometry, backKey, backRigOf, type BackFit } from "../..
 import type { BackRig } from "../../web/src/player/back-fx";
 import { sleeveAnchor } from "../../web/src/player/bunny/robe";
 import { fpRobeGeometry, fpRobeUniform } from "../../web/src/viewmodel/robe-sleeves";
+import { dressedBody } from "../../web/src/viewmodel/chase/tp-blade";
+import { blockData, shellShaders, wireData, stoneData } from "./export-shells";
+import { designMetadata, metals, metalMarks } from "./export-designs";
+import { ensureBladeEdges, ensureGunEdges } from "../../web/src/viewmodel/chase/edges";
 import { bakeGunAO } from "../../web/src/viewmodel/guns/ao";
 import { writePlayerMaterials } from "./export-player-materials";
 import { writeHopEffects } from "./export-hop-effects";
@@ -58,6 +62,7 @@ import type { GunDef } from "../../web/src/viewmodel/guns/types";
 import {
   bunnyGunGeometry,
   bunnyHold,
+  dressedGunGeometry,
   bunnySilencerGeometry,
   worldGunGeometry,
 } from "../../web/src/viewmodel/guns/meshes";
@@ -84,9 +89,9 @@ const DRY_FIRE_SECONDS = 0.5;
  */
 const GRIP_INDEX_OFF = 0.28;
 const GRIP_LEFT_OPEN = 0.3;
-// The camo codes' bits in the client's player program key (player_program_key.hpp): kinds plus one in 4 bits, stamps
+// The camo codes' bits in the client's player program key (player_program_key.hpp): kinds plus one in 5 bits, stamps
 // in 3. A code past its field would compile another camo's program, so the export stops instead.
-const PROGRAM_CAMO_KINDS = 15;
+const PROGRAM_CAMO_KINDS = 31;
 const PROGRAM_CAMO_STAMPS = 8;
 for (const [name, code] of Object.entries(CAMO_KIND_CODE))
   if (code >= PROGRAM_CAMO_KINDS) throw new Error(`Camo kind ${name} (${code}) needs a wider program key`);
@@ -97,7 +102,7 @@ const STRIDE = 26;
 /** Four-float attributes only some meshes carry, each exported as a buffer of its own (NativeViewmodel extra_location). */
 /** The Cape lengths native carries (percent steps from the shortest); the website builds every 5. */
 const NATIVE_CAPE_STEP = 20;
-const EXTRA_ATTRIBUTES = ["backfx", "hairRoot"] as const;
+const EXTRA_ATTRIBUTES = ["backfx", "hairRoot", "edgeDist"] as const;
 const meshes: Record<string, any> = {},
   entries: Record<string, any> = {};
 /** Each distinct array once: [floats, floats in a row or 0, compressed bytes], in file order (native_model_data.hpp). */
@@ -141,7 +146,11 @@ const putUnique = (v: Float32Array, stride = 0) => {
   blobs.set(key, offset);
   return offset;
 };
+// The triangular working arrays are large, especially for the hundreds of back fits. Let Bun release
+// the scratch space between groups instead of keeping it through the last fit on large build hosts.
+let meshCount = 0;
 function geometry(name: string, source: any) {
+  if (++meshCount % 32 === 0) Bun.gc(true);
   // The website indexes the bunny, its headwear and back items (builder.ts indexExact); expanding the index gives back
   // the triangle soup they were built as, which the indexing below expects.
   const g = source.index ? source.toNonIndexed() : source;
@@ -224,7 +233,12 @@ function geometry(name: string, source: any) {
       indices[i] * 3,
     );
   }
+  const wire = wireData(name, g, indices, putUnique);
   meshes[name] = {
+    wire,
+    metal: metalMarks(name),
+    stones: stoneData(name, g, putUnique),
+    blocks: blockData(name, g, putUnique),
     glowOffset: putUnique(smooth),
     offset: putUnique(new Float32Array(unique), STRIDE),
     vertices: unique.length / STRIDE,
@@ -384,10 +398,14 @@ for (const def of KNIVES) {
     hiltCenter: hilt.getCenter(new THREE.Vector3()).toArray(),
     hiltSize: hilt.getSize(new THREE.Vector3()).toArray(),
   };
+  ensureBladeEdges(shape);
   geometry(`fpknife:${def.id}`, shape);
   const tp = new Builder();
   def.build(tpCtx(tp, def.tp));
-  geometry(`tpknife:${def.id}`, tp.geometry());
+  const blade = tp.geometry();
+  if (!blade.index) blade.setIndex(Array.from({ length: blade.getAttribute("position").count }, (_, i) => i));
+  for (const kind of ["rgb", "relief"] as const) geometry(`tpknife:${def.id}:${kind}`, dressedBody(blade, kind, def));
+  geometry(`tpknife:${def.id}`, blade);
 }
 const gunStages: Record<string, { center: number[]; radius: number; size: number[] }> = {};
 for (const def of GUNS) {
@@ -404,11 +422,18 @@ for (const def of GUNS) {
     radius: gun.boundingBox!.getSize(new THREE.Vector3()).length() / 2,
     size: gun.boundingBox!.getSize(new THREE.Vector3()).toArray(),
   };
+  ensureGunEdges(gun);
   geometry(`fpgun:${def.id}`, gun);
   geometry(`tpgun:${def.id}`, onGunBones(bunnyGunGeometry(def)));
   geometry(`worldgun:${def.id}`, worldGunGeometry(def).clone());
   const sil = bunnySilencerGeometry(def);
   if (sil) geometry(`tpsilencer:${def.id}`, onGunBones(sil));
+  // The site's dressed mesh already carries the paint. Do not paint its strips again at draw time.
+  for (const kind of ["rgb", "relief", "diamond", ...metals.map((metal) => metal.id)]) {
+    const { gun, silencer } = dressedGunGeometry(def, "camo-" + kind);
+    geometry(`tpgun:${def.id}:${kind}`, onGunBones(gun).deleteAttribute("gunCamo"));
+    if (silencer) geometry(`tpsilencer:${def.id}:${kind}`, onGunBones(silencer).deleteAttribute("gunCamo"));
+  }
 }
 /** The broad blades' half widths at the guard and the tip, which the finish shader spreads a pattern over. */
 function finishShapes(): Record<string, [number, number]> {
@@ -702,6 +727,8 @@ await writeFile(
   resolve(directory, "viewmodels.json"),
   JSON.stringify({
     version: 4,
+    designs: designMetadata(),
+    shells: shellShaders(),
     stride: STRIDE,
     pieces,
     weapons: ids.map((id) => (id === "knife" ? id : (gunById(id)?.id ?? ""))),
