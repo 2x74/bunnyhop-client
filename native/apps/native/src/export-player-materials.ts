@@ -253,25 +253,11 @@ function solidFragment(source: string, glow: string): string {
   }
 #endif`,
   );
-  const opening = main.indexOf("{");
-  let depth = 0,
-    end = -1;
-  for (let i = opening; i < main.length; i++) {
-    if (main[i] === "{") depth++;
-    else if (main[i] === "}" && --depth === 0) {
-      end = i + 1;
-      break;
-    }
-  }
-  if (end < 0) throw new Error("Native solid material main() is unbalanced");
-  const rewrittenMain = main
-    .slice(0, end)
-    .replace(/\bvColor\b/g, "nativePlayerColor")
-    .replace("NATIVE_COLOR_INPUT", "vColor");
-  return glsl330(
-    FRAGMENT_PRELUDE + fragment.slice(0, mainAt) + rewrittenMain + fragment.slice(mainAt + end),
-    "fragment",
-  );
+  // main is the final function. The metal gun's #if / #else opens the same block two ways,
+  // so counting braces before the GLSL preprocessor runs cannot locate its closing brace.
+  if (!main.trimEnd().endsWith("}")) throw new Error("Missing end of player material main()");
+  const rewrittenMain = main.replace(/\bvColor\b/g, "nativePlayerColor").replace("NATIVE_COLOR_INPUT", "vColor");
+  return glsl330(FRAGMENT_PRELUDE + fragment.slice(0, mainAt) + rewrittenMain, "fragment");
 }
 
 function ghostFragment(source: string): string {
@@ -301,20 +287,17 @@ export async function playerMaterials(): Promise<[string, string][]> {
     "uniform mat3 uChBlade;",
     "const mat3 uChBlade = mat3(" + blade + ");",
   );
-  // A full room fits the shared bunny shader's budget when the coat changes to the site's
-  // one-lamp facets a little sooner. Keep the close cut and the exact first-person transition.
-  const transition = "smoothstep(0.05, 0.08, px)";
-  if (!solid.fragmentShader.includes(transition)) throw new Error("Missing Diamond coat transition");
-  solid.fragmentShader = solid.fragmentShader.replace(transition, transition.replace("px", "px * coatLod"));
-  solid.fragmentShader = insertAfter(
-    solid.fragmentShader,
-    "bool gem = vGlow < -0.5, coat = uGarmPat.x > 6.5;",
+  // The shared map program uses one lamp per facet, including at the front of a crowd.
+  // Separate Loadout / avatar renderers and first-person hands retain the site's close cut.
+  const step = "vec3 gd = off > 0.0 ? gemStep(";
+  if (!solid.fragmentShader.includes(step)) throw new Error("Missing Diamond facet transition");
+  solid.fragmentShader = solid.fragmentShader.replace(
+    step,
     `
-#ifdef VM_DETAIL
-    const float coatLod = 1.0;
-#else
-    float coatLod = gem ? 1.0 : 2.0;
-#endif`,
+#ifdef NATIVE_ROOM
+      off = 1.0;
+#endif
+      ${step}`,
   );
   const ghost = ghostMaterial(uniforms, false);
   // Only the chase version includes the edge and block functions. Its final emissive pass belongs to
