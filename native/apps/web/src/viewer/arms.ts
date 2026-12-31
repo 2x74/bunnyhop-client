@@ -88,6 +88,12 @@ export class ReplayArms {
     this.ready = true;
   }
 
+  /** Whole from the first frame of an export (once its clock runs): nothing is left for the worker to bring later. */
+  finishDress(): void {
+    this.knife.finishDress();
+    this.guns.vm.finishDress();
+  }
+
   /** After a jump (seek, export start): straight to the core's weapon state, no draw, no effects. */
   reset(core: Core = this.core): void {
     const r = weaponReport(core);

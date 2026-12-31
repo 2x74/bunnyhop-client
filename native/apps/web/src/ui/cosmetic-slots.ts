@@ -2,7 +2,7 @@
 // back, accessory, ghost, trail, trail shape, hop effect), the profile card's own parts are edited on the card itself (background, frame, title, badges, links).
 // DOM-free and three-free: the profile, the Loadout, the unlock notes and apps/api/test/cosmetic-slots.test.ts share it.
 
-import { MEDAL_ITEM, CAPE_ITEM, LENGTH_HATS, MASK_HAT, ROBE_ITEM, ROLE_SETS, supporterItem, type CosmeticDef, type CosmeticSlot } from "../progression";
+import { MEDAL_ITEM, CAPE_ITEM, LENGTH_HATS, MASK_HAT, ROBE_ITEM, ROLE_SETS, supporterItem, WIRE_GLOVE, type CosmeticDef, type CosmeticSlot } from "../progression";
 import { isWig } from "../loadout";
 import { charmPlaces } from "../viewmodel/charms/places";
 
@@ -68,10 +68,11 @@ export function wearCovered(c: { worn?: string | null; back?: string | null; out
 }
 
 /** The Loadout's option rows (loadout-view.ts), under the slot's grid. */
-export type LoadoutOption = "model" | "pool" | "hair" | "highlights" | "hair-length" | "mask" | "cape-length" | "cape-colour" | "cape-lining" | "robe-wear" | "robe-pattern" | "robe-colour" | "robe-print" | "medal-metal" | "charm-cord" | "charm-size" | "charm-swing" | "charm-place";
+export type LoadoutOption = "model" | "pool" | "hair" | "highlights" | "hair-length" | "mask" | "cape-length" | "cape-colour" | "cape-lining" | "robe-wear" | "robe-pattern" | "robe-colour" | "robe-print" | "medal-metal" | "charm-cord" | "charm-size" | "charm-swing" | "charm-place" | "wire-sleeves";
 /**
  * The option rows a slot shows: its own (the player model on Colourway, the knife pool on Knife and Finish) and those
- * of the item WORN in it, if it is yours (a wig's colours, the lengths, the Kitsune Mask, the Cape, the Robe).
+ * of the item WORN in it, if it is yours (a wig's colours, the lengths, the Kitsune Mask, the Cape, the Robe, the
+ * Wireframe gloves' sleeves).
  *
  * `worn` is what the player wears, never the tile under the pointer. Rows that followed the hovered item took their
  * height from the grid, covered the hovered tile, and the stage flipped between two items for as long as the pointer
@@ -80,7 +81,7 @@ export type LoadoutOption = "model" | "pool" | "hair" | "highlights" | "hair-len
  * Support page, where nothing is saved.
  */
 /** `metals`: how many of the daily medals' metals the player holds: the Daily Medal's metal row is a choice from two. */
-export function loadoutOptions(slot: LoadoutCategory, worn: { hat?: string | null; back?: string | null; charm?: string | null; knife?: string | null }, a: { owns: (id: string) => boolean; fixedModel?: boolean; previewOnly?: boolean; metals?: number }): LoadoutOption[] {
+export function loadoutOptions(slot: LoadoutCategory, worn: { hat?: string | null; back?: string | null; charm?: string | null; knife?: string | null; glove?: string | null }, a: { owns: (id: string) => boolean; fixedModel?: boolean; previewOnly?: boolean; metals?: number }): LoadoutOption[] {
   if (slot === "outfit") return a.previewOnly || a.fixedModel ? [] : ["model"];
   if (slot === "knife" || slot === "finish") return a.previewOnly ? [] : ["pool"];
   if (slot === "charm") {
@@ -91,6 +92,7 @@ export function loadoutOptions(slot: LoadoutCategory, worn: { hat?: string | nul
     const places = charmPlaces(worn.knife);
     return ["charm-cord", "charm-size", "charm-swing", ...(places.guard && places.pommel ? (["charm-place"] as const) : [])];
   }
+  if (slot === "glove") return worn.glove === WIRE_GLOVE && a.owns(WIRE_GLOVE) ? ["wire-sleeves"] : [];
   if (slot === "hat") {
     const hat = worn.hat;
     if (!hat || !a.owns(hat)) return [];

@@ -88,6 +88,8 @@ export const UPCOMING: ChangelogEntry = {
     "Profile > Runs has a search and can be sorted by newest, best place, points, time or tier. Thanks to mine for the suggestion.",
     "A leaderboard's style menu shows your place and time in every style, in gold where you hold the record. Thanks to PewPewPwnLazer for the suggestion.",
     "29 new time goals: more steps on the most played maps, one for each style, and a few that take several styles. Titles you hold through a place show on every rank board. Thanks to sdot.",
+    "Three new looks for every gun and knife. RGB: matte black with light running along the edges, for clearing a Tier 6 map. Cubes: raised blocks that slowly rise and sink, for the Stylist achievement. Wireframe: nothing but the lines of the model, for bhop_bfur under 10.4 seconds in Normal.",
+    "Wireframe comes with gloves, and with a switch that turns your sleeves into lines as well.",
     "Jumps and landings sound the way they used to. Menu sounds are quieter and have their own volume, and you can turn off the sound for stages and checkpoints. Thanks to Bonk, PewPewPwnLazer and sdot.",
     "On maps where you collect things to open a door, the screen shows how many you have: bhop_enlightened, bhop_lego3, bhop_wonderland, bhop_synthetic_fix and bhop_cooksassistant. Move it or turn it off in the HUD editor. Thanks to GothQueen.",
     "On a computer, the freeze at the start of your first run on a map is much shorter. If the picture starts to lag behind your mouse because the graphics card can't keep up, the game catches up by itself.",

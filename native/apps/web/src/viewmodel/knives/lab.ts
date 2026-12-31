@@ -14,8 +14,9 @@ import { solidMaterial, playerUniforms } from "../../player/materials";
 import { PlayerModel } from "../../player/model";
 import { prefs } from "../../ui/settings";
 import { ensureViewmodelLayout } from "../finishes/layout";
-import { lookOf, setFinishShape, setFinishUniforms, setHiltUniforms, type FinishSpec } from "../finishes/shader";
-import { hiltSkin } from "../../loadout";
+import { ensureBladeEdges } from "../chase/edges";
+import { FINISH_CODE, finishNeedsEdges, lookOf, setFinishShape, setFinishUniforms, setHiltUniforms, type FinishSpec } from "../finishes/shader";
+import { DEFAULT_LOADOUT, hiltSkin } from "../../loadout";
 import type { VmAction } from "../procedural";
 import { vmRig } from "../rig";
 import { Viewmodel, type ViewmodelInput } from "../viewmodel";
@@ -106,7 +107,12 @@ async function firstPerson(): Promise<void> {
   if (fin) {
     setFinishUniforms(vm.uniforms, fin);
     vm.mesh.material = solidMaterial(vm.uniforms, lookOf(fin, null, true));
+    if (lookOf(fin, null, true).finish >= FINISH_CODE.rgb) vm.setFinishOverride(fin);
   }
+  // &wire=gloves,sleeves: the hands as Wireframe's lines.
+  const wired = (p: string) => !!q.get("wire")?.split(",").includes(p);
+  if (wired("gloves")) vm.setLoadout({ ...DEFAULT_LOADOUT, glove: "glove-wireframe", ...(wired("sleeves") ? { wireSleeves: true as const } : {}) });
+  vm.blocks.wave = q.get("wave") !== "0";
   const specs = (q.get("cells") ?? `${q.get("knife") ?? "karrotbit"}:right:idle,${q.get("knife") ?? "karrotbit"}:left:idle`).split(",");
   // Dev tuning: &place=ox,oy,oz,rx,ry,rz (knife frame in the fist), &arm=f,l,u,pitch,yaw,roll, &wrist=p,y,r.
   const nums = (k: string) => q.get(k)?.split(",").map(Number) ?? null;
@@ -141,7 +147,7 @@ async function firstPerson(): Promise<void> {
             if (arm) arm.forEach((v, i) => (i < 3 ? (s.arm.o[i] += v) : (s.arm.a[i - 3] += v)));
             if (wrist) wrist.forEach((v, i) => (s.wrist[i] += v));
           };
-        if (fin) ensureViewmodelLayout(vm.mesh.geometry);
+        if (fin && !vm.mesh.geometry.index) ensureViewmodelLayout(vm.mesh.geometry);
         prefs.get().viewmodel.hand = hand === "left" ? "left" : "right";
         // "inspect" = the chain's first trick, "inspect1" / "inspect2" the next ones.
         if (act.startsWith("inspect")) vm.seek("inspect", Number(t), Number(act.slice(7) || 0));
@@ -208,6 +214,7 @@ function turntable(): void {
   const ctx = new KnifeCtx(b, "fp", (p) => [p[0], p[1], p[2]], (bone) => [[bone ? r.bone(bone) : kb, 1]]);
   k.build(ctx);
   const geo = b.geometry();
+  if (fin && finishNeedsEdges(lookOf(fin, null, true))) ensureBladeEdges(geo);
   const n = r.names.length;
   const bones = Array.from({ length: n }, () => new THREE.Bone());
   // Bone matrices written directly below (like the viewmodel's DirectSkeleton): don't let three recompute them.

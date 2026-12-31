@@ -13,6 +13,9 @@ import { buildFpHands } from "./gloves/fp";
 import { carrot } from "./knives/carrot";
 import { fpCtx } from "./knives/ctx";
 import type { KnifeDef } from "./knives/types";
+import { KnifeCtx } from "./knives/ctx";
+import { vmRig } from "./rig";
+import { nameModel } from "./chase/prepared";
 
 export function buildViewmodelGeometry(knife: KnifeDef = carrot, glove: GloveStyleId = "knit"): THREE.BufferGeometry {
   const b = new Builder();
@@ -38,7 +41,7 @@ const cached = new Map<string, THREE.BufferGeometry>();
 export function viewmodelGeometry(knife: KnifeDef = carrot, glove: GloveStyleId = "knit"): THREE.BufferGeometry {
   const id = `${knife.id}|${glove}`;
   let g = cached.get(id);
-  if (!g) cached.set(id, (g = buildViewmodelGeometry(knife, glove)));
+  if (!g) cached.set(id, (g = nameModel(buildViewmodelGeometry(knife, glove), `vm:${id}`)));
   return g;
 }
 
@@ -50,5 +53,17 @@ export function hasViewmodelGeometry(knifeId: string, glove: GloveStyleId): bool
 /** A pair's geometry built elsewhere (the prebuild worker, player/bunny/prebuild.ts): what viewmodelGeometry returns from now on. */
 export function seedViewmodelGeometry(knifeId: string, glove: GloveStyleId, g: THREE.BufferGeometry): void {
   const id = `${knifeId}|${glove}`;
-  if (!cached.has(id)) cached.set(id, g);
+  if (!cached.has(id)) cached.set(id, nameModel(g, `vm:${id}`));
+}
+
+const alone = new Map<string, THREE.BufferGeometry>();
+
+/** A knife without hands in its own frame, on Knife_Handle and its extra bones (knives/showcase.ts): built once. */
+export function knifeAloneGeometry(knife: KnifeDef): THREE.BufferGeometry {
+  let g = alone.get(knife.id);
+  if (g) return g;
+  const r = vmRig(), kb = r.bone("Knife_Handle"), b = new Builder();
+  knife.build(new KnifeCtx(b, "fp", (p) => [p[0], p[1], p[2]], (bone) => [[bone ? r.bone(bone) : kb, 1]]));
+  alone.set(knife.id, (g = nameModel(b.geometry(), `knife:${knife.id}`)));
+  return g;
 }

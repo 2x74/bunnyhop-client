@@ -105,7 +105,7 @@ class PlainPart {
       const accent = acc ? acc.getX(i) : 0, up = nor.getZ(i) * 0.5 + 0.5;
       if (part) (rgb[0] = part.getX(i)), (rgb[1] = part.getY(i)), (rgb[2] = part.getZ(i));
       plainColour(u, accent, rgb, back ? back.getW(i) : 0, _c);
-      const glows = accent > 1.5 && accent < 2.5;
+      const glows = (accent > 1.5 && accent < 2.5) || accent < -12.5;
       if (style === "silhouette") _c.setScalar(0.012 + 0.012 * up);
       else if (style === "ghost") {
         const lum = Math.sqrt(0.2126 * _c.r + 0.7152 * _c.g + 0.0722 * _c.b);

@@ -92,6 +92,8 @@ export const MORE_TIME_GOALS: readonly TimeGoal[] = [
   // Tier 2 and tier 3.
   { map: "bhop_adventure_final", seconds: 75, name: "Short Adventure", ring: 2 }, // 15% of 124
   { map: "bhop_arcane_v2", seconds: 900, name: "Arcane Arts", ring: 2 }, // 22% of 116
+  // The Wireframe camo, finish and gloves (item-set.ts). The owner picked map, time and ring.
+  { map: "bhop_bfur", seconds: 10.4, name: "Totally Legit", ring: 3 }, // 13% of 784
   // One for each classic style.
   { map: "bh_aztec", seconds: 13, name: "On a Roll", ring: 1, styles: ["legit"] }, // 18% of 78
   { map: "bh_aztec", seconds: 16, name: "By Hand", ring: 2, styles: ["scroll"] }, // 27% of 30

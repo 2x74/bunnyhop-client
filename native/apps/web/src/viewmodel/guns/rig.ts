@@ -18,6 +18,7 @@ import { buildFpHands } from "../gloves/fp";
 import { KnifeCtx } from "../knives/ctx";
 import { vmRig, type VmRig } from "../rig";
 import { bakeGunAO } from "./ao";
+import { nameModel } from "../chase/prepared";
 import type { GunDef, GunPart } from "./types";
 
 export const GUN_BONES = ["Gun_Body", "Gun_Slide", "Gun_Mag", "Gun_Pump", "Gun_Aux", "Gun_Sil", "Gun_Trig"] as const;
@@ -77,6 +78,6 @@ const geos = new Map<string, THREE.BufferGeometry>();
 export function gunGeometry(def: GunDef, glove: GloveStyleId = "knit"): THREE.BufferGeometry {
   const id = `${def.id}|${glove}`;
   let g = geos.get(id);
-  if (!g) geos.set(id, (g = build(def, glove)));
+  if (!g) geos.set(id, (g = nameModel(build(def, glove), `fpgun:${id}`)));
   return g;
 }

@@ -32,7 +32,10 @@ import { hasViewmodelGeometry, seedViewmodelGeometry, viewmodelGeometry } from "
 import { markViewmodelLayout } from "../../viewmodel/finishes/layout";
 import type { KnifeDef } from "../../viewmodel/knives/types";
 import { hasKnifeCloud, seedKnifeCloud } from "../../viewmodel/knives/hold";
-import type { GloveStyleId } from "../../loadout";
+import { finishStyle, gloveStyle, hiltSkin, type GloveStyleId } from "../../loadout";
+import { camoStyle } from "../../camo";
+import { wireNeeds } from "../../viewmodel/chase/wire";
+import { keep, prepareModels, setChaseMaker, type ChaseJob, type ChasePart, type Prepared } from "../../viewmodel/chase/prepared";
 
 /** A BufferGeometry as plain transferable data. */
 export interface PlainGeometry {
@@ -46,7 +49,8 @@ export interface PlainGeometry {
 
 type VmReply = { id: number; vm: { knife: string; glove: GloveStyleId; geometry: PlainGeometry; tris: number | null }[]; clouds: { knife: string; p: Float32Array; grip: Uint8Array; n: number }[] };
 type GunReply = { id: number; gunKey: string; gunId: string; gun: PlainGeometry; silencer: PlainGeometry | null; hold: Omit<GunHoldData, "def"> };
-type Reply = GunReply | { id: number; key: string; body: PlainGeometry | null; hat: PlainGeometry | null; crown: PlainGeometry | null; back?: PlainGeometry | null; backRig?: BackRig | null; wear?: PlainGeometry | null; wearBones?: Dangle[] | null } | VmReply | { id: number; error: string };
+type ChaseReply = { id: number; chase: string; parts: [ChasePart, Prepared][] };
+type Reply = GunReply | ChaseReply | { id: number; key: string; body: PlainGeometry | null; hat: PlainGeometry | null; crown: PlainGeometry | null; back?: PlainGeometry | null; backRig?: BackRig | null; wear?: PlainGeometry | null; wearBones?: Dangle[] | null } | VmReply | { id: number; error: string };
 
 function geometry(p: PlainGeometry): THREE.BufferGeometry {
   const g = new THREE.BufferGeometry();
@@ -71,9 +75,13 @@ function ensureWorker(): Worker | null {
     const w = new Worker(new URL("./prebuild-worker.ts", import.meta.url), { type: "module" });
     w.onmessage = (e: MessageEvent<Reply>) => {
       const r = e.data;
+      // (Kept even when nobody waits any more.)
+      if ("chase" in r) for (const [part, p] of r.parts) keep(r.chase, part, p);
       if (!waiting.has(r.id)) return;
       if ("error" in r) console.warn("bunny prebuild failed; building on the main thread", r.error);
-      else if ("gunKey" in r) {
+      else if ("chase" in r) {
+        // (Above.)
+      } else if ("gunKey" in r) {
         seedDressedGun(r.gunKey, geometry(r.gun), r.silencer && geometry(r.silencer));
         const def = gunById(r.gunId);
         if (def) seedGunHold(def, r.hold);
@@ -153,8 +161,19 @@ const crownOf = new Map<number, 1 | 2 | 3>();
 /** A build slower than this (a stuck worker) is waited for no longer: the model then builds on the main thread. */
 const PREBUILD_TIMEOUT_MS = 5000;
 
-/** Builds this look's geometry off the main thread unless it's cached already. Never rejects. */
+/** Builds this look's geometry off the main thread unless it's cached already, and Wireframe's lines of it. Never rejects. */
 export function prebuildBunny(outfit: string | null | undefined, loadout: CosmeticLoadout, glow = false): Promise<void> {
+  const body = prebuildBody(outfit, loadout, glow), item = finishStyle(loadout.finish).kind === "wire", gloves = !!gloveStyle(loadout.glove).wire;
+  if (!item && !gloves) return body;
+  try {
+    const lines = prepareModels([{ model: `bunny:${bunnyParts(outfit, loadout).key}`, parts: wireNeeds({ item, handle: item && !hiltSkin(loadout.hilt), gloves }) }]);
+    return lines ? Promise.all([body, lines]).then(() => {}) : body;
+  } catch {
+    return body;
+  }
+}
+
+function prebuildBody(outfit: string | null | undefined, loadout: CosmeticLoadout, glow: boolean): Promise<void> {
   let p: ReturnType<typeof bunnyParts>;
   try {
     p = bunnyParts(outfit, loadout);
@@ -265,6 +284,13 @@ export function warmModelPrograms(renderer: THREE.WebGLRenderer, root: THREE.Obj
 
 /** The gun, its camo and grip data share the remote bunny worker and five-second fallback. */
 export function prebuildGun(gunId: string | null, camo?: string | null): Promise<void> {
+  const gun = prebuildHeld(gunId, camo), def = gunId ? gunById(gunId) : undefined;
+  if (!def || camoStyle(camo)?.kind !== "wire") return gun;
+  const lines = prepareModels([def.id, ...(def.silencer ? [`${def.id}|sil`] : [])].map((id) => ({ model: `tpgun:${id}`, parts: ["lines:item" as const] })));
+  return lines ? Promise.all([gun, lines]).then(() => {}) : gun;
+}
+
+function prebuildHeld(gunId: string | null, camo?: string | null): Promise<void> {
   if (!gunId) return Promise.resolve();
   const key = dressedGunKey(gunId, camo);
   if (hasDressedGun(key)) return Promise.resolve();
@@ -288,6 +314,47 @@ export function prebuildGun(gunId: string | null, camo?: string | null): Promise
   w.postMessage({ id, gunId, camo });
   return done;
 }
+
+// What a chase design adds to a model (viewmodel/chase/prepared.ts): up to half a second of work for a gun in Cubes, so
+// one model at a time, and a joining player's bunny never waits behind a whole map's guns.
+const chaseJobs: { job: ChaseJob; done: () => void }[] = [];
+let chaseBusy = false;
+const CHASE_TIMEOUT_MS = 20_000;
+
+function nextChase(): void {
+  if (chaseBusy) return;
+  const j = chaseJobs.shift();
+  if (!j) return;
+  const w = ensureWorker();
+  // (No worker any more: whoever waits makes its own.)
+  if (!w) return j.done(), nextChase();
+  chaseBusy = true;
+  const id = ++seq;
+  const end = () => {
+    clearTimeout(timer);
+    waiting.delete(id);
+    chaseBusy = false;
+    j.done();
+    nextChase();
+  };
+  const timer = setTimeout(end, CHASE_TIMEOUT_MS);
+  waiting.set(id, end);
+  w.postMessage({ id, chase: j.job });
+}
+
+if (typeof document !== "undefined")
+  setChaseMaker({
+    make(jobs, now) {
+      if (!ensureWorker()) return null;
+      const all = jobs.map((job) => new Promise<void>((done) => (now ? chaseJobs.unshift({ job, done }) : chaseJobs.push({ job, done }))));
+      nextChase();
+      return Promise.all(all).then(() => {});
+    },
+    first(model) {
+      const i = chaseJobs.findIndex((j) => j.job.model === model);
+      if (i > 0) chaseJobs.unshift(...chaseJobs.splice(i, 1));
+    },
+  });
 
 /** Upload one material texture per task while the remote player is still hidden, including bone and tag textures. */
 export async function stageModelTextures(renderer: THREE.WebGLRenderer, root: THREE.Object3D): Promise<void> {

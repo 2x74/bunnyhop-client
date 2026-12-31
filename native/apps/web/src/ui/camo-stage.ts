@@ -8,12 +8,10 @@
 // Built on first use of the tab only (the knife stage never pays for it).
 
 import * as THREE from "three";
-import { camoStyle } from "../camo";
+import { CAMO_STYLE, camoStyle } from "../camo";
 import type { CosmeticLoadout } from "../loadout";
-import { playerUniforms } from "../player/materials";
-import { NO_LOOK } from "../viewmodel/finishes/shader";
 import { GUNS } from "../viewmodel/guns/index";
-import { gunMaterial } from "../viewmodel/guns/material";
+import { GunAlone, prepareAlone } from "../viewmodel/guns/alone";
 import { gunModelGeometry } from "../viewmodel/guns/meshes";
 import type { GunDef } from "../viewmodel/guns/types";
 import { GunViewmodel } from "../viewmodel/guns/viewmodel";
@@ -38,10 +36,8 @@ export class CamoStage {
   private side = new THREE.Scene();
   private sideCam = new THREE.PerspectiveCamera(22, 1, 1, 2000);
   private turn = new THREE.Group();
-  private sideMesh: THREE.Mesh;
-  /** The side view's material per camo, kept while the stage lives (a disposed one released its program: see keepMaterials). */
-  private sideMats = new Map<string | null, THREE.ShaderMaterial>();
-  private camo: string | null | undefined = undefined;
+  private sideGun = new GunAlone({ noEnv: true });
+  private camo: string | null = null;
   private gunIdx = lastGun;
   private t = 0;
   /** Side view turntable angle and its fling. */
@@ -53,9 +49,7 @@ export class CamoStage {
     this.vm.setVisible(true);
     const holder = new THREE.Group();
     holder.rotation.x = -Math.PI / 2; // gun-local z up -> y up
-    this.sideMesh = new THREE.Mesh(new THREE.BufferGeometry());
-    this.sideMesh.frustumCulled = false;
-    holder.add(this.sideMesh);
+    holder.add(this.sideGun.root);
     this.turn.add(holder);
     this.side.add(this.turn);
     this.setLoadout(l);
@@ -77,10 +71,8 @@ export class CamoStage {
     const def = this.gun;
     this.vm.setGun(def);
     this.vm.draw();
-    const g = gunModelGeometry(def);
-    this.sideMesh.geometry = g;
-    const c = g.boundingBox!.getCenter(new THREE.Vector3());
-    this.sideMesh.position.copy(c).multiplyScalar(-1);
+    this.sideGun.show(def, this.camo);
+    gunModelGeometry(def).boundingBox!.getCenter(this.sideGun.root.position).multiplyScalar(-1);
   }
 
   /** What the programs drawn depend on (warm). */
@@ -116,7 +108,7 @@ export class CamoStage {
 
   /** The next frame would differ (Loadout previews Still draws only then): a clip, a spin easing out, programs compiling. */
   get moving(): boolean {
-    return this.playing || Math.abs(this.spinV) > 0.01 || this.warming;
+    return this.playing || Math.abs(this.spinV) > 0.01 || this.warming || !this.vm.dressed || !this.sideGun.dressed;
   }
 
   /** Gloves, colourway accents and the camo shown. */
@@ -127,9 +119,19 @@ export class CamoStage {
     const camo = camoStyle(l.camo) ? l.camo! : null;
     if (camo === this.camo) return;
     this.camo = camo;
-    let m = this.sideMats.get(camo);
-    if (!m) this.sideMats.set(camo, (m = gunMaterial(playerUniforms(), NO_LOOK, { camo: camoStyle(camo), noEnv: true })));
-    this.sideMesh.material = m;
+    this.sideGun.show(this.gun, camo);
+  }
+
+  /**
+   * What the chase designs add to the gun shown (viewmodel/chase/), made ahead in the worker once the tab is open: a
+   * hovered tile then shows its gun whole at once.
+   */
+  prepare(l: CosmeticLoadout): void {
+    for (const [id, s] of Object.entries(CAMO_STYLE))
+      if (["rgb", "wire", "relief"].includes(s.kind)) {
+        void prepareAlone(this.gun, id);
+        this.vm.prepare(this.gun, { ...l, camo: id });
+      }
   }
 
   inspect(): void {
@@ -169,7 +171,7 @@ export class CamoStage {
     }
     // A gentle rock rather than a full turn: the flanks are what a camo shows.
     this.turn.rotation.set(0.18, Math.PI + Math.sin(this.spin) * 0.75, 0);
-    const g = this.sideMesh.geometry;
+    const g = gunModelGeometry(this.gun);
     const size = g.boundingBox ? g.boundingBox.getSize(new THREE.Vector3()) : new THREE.Vector3(30, 4, 8);
     const cam = this.sideCam;
     cam.aspect = w / h;
@@ -184,6 +186,6 @@ export class CamoStage {
 
   dispose(): void {
     this.vm.dispose();
-    for (const m of this.sideMats.values()) m.dispose();
+    this.sideGun.dispose();
   }
 }

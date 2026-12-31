@@ -2061,6 +2061,8 @@ export type CosmeticChoice = Record<CosmeticSlot, string | null> & {
   charmSize?: number | null;
   charmSwing?: number | null;
   charmPommel?: boolean | null;
+  /** The sleeves drawn like the Wireframe gloves (WIRE_GLOVE), kept for their owners (true; absent = the outfit's own). */
+  wireSleeves?: boolean | null;
   knifePool?: KnifePool | null;
   /** The overall Number One's title colour ("#rrggbb", ranking.ts shownRankColor). Set only while #1, kept after. */
   rankColor?: string | null;
@@ -2247,6 +2249,12 @@ export const charmSwingOf = (v: unknown) => onSteps(CHARM_SWING, v);
 const CHARM_OPTIONS = { charmLength: [CHARM_LENGTH, charmLengthOf], charmSize: [CHARM_SIZE, charmSizeOf], charmSwing: [CHARM_SWING, charmSwingOf] } as const;
 const ownsCharm = (level: number, achievements: readonly string[], ranks: HeldRanks, staff: Holder) =>
   COSMETICS.some((c) => c.slot === "charm" && isUnlocked(c, level, achievements, ranks, staff));
+/** The gloves drawn as lines (item-set.ts): with them on, the first-person sleeves can be too (CosmeticChoice.wireSleeves). */
+export const WIRE_GLOVE = "glove-wireframe";
+const ownsWireGlove = (level: number, achievements: readonly string[], ranks: HeldRanks, staff: Holder) => {
+  const c = cosmetic(WIRE_GLOVE);
+  return !!c && isUnlocked(c, level, achievements, ranks, staff);
+};
 const ownsHair = (level: number, achievements: readonly string[], ranks: HeldRanks, staff: Holder) =>
   HAIR_HATS.some((id) => {
     const c = cosmetic(id);
@@ -2297,6 +2305,7 @@ export function cleanCosmetics(raw: unknown, level: number, achievements: readon
     }
     if (r.charmPommel === true) out.charmPommel = true;
   }
+  if (r.wireSleeves === true && ownsWireGlove(level, achievements, ranks, staff)) out.wireSleeves = true;
   const pool = knifePoolOf(r.knifePool, (c) => isUnlocked(c, level, achievements, ranks, staff));
   if (pool) out.knifePool = pool;
   // Kept while not #1 (it only shows on the Number One title), so it's back when the place is.
@@ -2363,6 +2372,12 @@ export function cosmeticsProblem(raw: unknown, level: number, achievements: read
         if (of(v) === null) return { slot, reason: `expected a multiple of ${range.step} from ${range.min} to ${range.max}` };
       }
       if (!ownsCharm(level, achievements, ranks, staff)) return { slot, reason: `locked (${unlockHint(COSMETICS.find((c) => c.slot === "charm")!)})` };
+      continue;
+    }
+    if (slot === "wireSleeves") {
+      if (v === null || v === false) continue;
+      if (v !== true) return { slot, reason: "expected true or false" };
+      if (!ownsWireGlove(level, achievements, ranks, staff)) return { slot, reason: `locked (${unlockHint(cosmetic(WIRE_GLOVE)!)})` };
       continue;
     }
     if (slot === "rankColor") {

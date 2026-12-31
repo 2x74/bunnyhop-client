@@ -33,9 +33,8 @@ import { badgeToken } from "../ui/badges";
 import { DEFAULT_PREVIEW_TRAIL, HERO, type PreviewSpec } from "./item-preview";
 import { gunById } from "../viewmodel/guns/index";
 import { gunModelGeometry } from "../viewmodel/guns/meshes";
-import { gunMaterial } from "../viewmodel/guns/material";
-import { NO_LOOK } from "../viewmodel/finishes/shader";
-import { camoStyle } from "../camo";
+import { GunAlone, prepareAlone } from "../viewmodel/guns/alone";
+import { wireMesh } from "../viewmodel/chase/wire";
 import { charmShowcase } from "../viewmodel/charms/preview";
 
 export interface ItemScene {
@@ -84,7 +83,7 @@ function knifeBasis(): THREE.Quaternion {
   return new THREE.Quaternion().setFromRotationMatrix(m);
 }
 
-function knifeScene(spec: PreviewSpec): ItemScene {
+async function knifeScene(spec: PreviewSpec): Promise<ItemScene> {
   const { scene, pivot } = base();
   const show = new KnifeShowcase();
   show.setKnife(knifeById(spec.knife) ?? carrot);
@@ -94,6 +93,7 @@ function knifeScene(spec: PreviewSpec): ItemScene {
   // Tip up and to the right, like a blade held up to the light.
   show.root.quaternion.copy(knifeBasis().premultiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), 0.62)));
   pivot.add(show.root);
+  await show.waiting;
   return { scene, pivot, radius: show.radius, dispose: () => show.dispose() };
 }
 
@@ -138,7 +138,7 @@ function gloveScene(spec: PreviewSpec): ItemScene {
   const u = playerUniforms();
   dressColours(u, spec.outfit);
   const look = applyLoadoutUniforms(u, cleanLoadout({ ...DEFAULT_LOADOUT, glove: spec.glove }) ?? DEFAULT_LOADOUT);
-  const mesh = new THREE.Mesh(geo, solidMaterial(u, look));
+  const mesh = gloveStyle(spec.glove).wire ? wireMesh(geo) : new THREE.Mesh(geo, solidMaterial(u, look));
   mesh.frustumCulled = false;
   // Viewmodel space (x forward from the eye, y left, z up; the arm reaches along -y) -> the back of the hand to the
   // camera (it faces the eye in game), fingers up, then leaning a little.
@@ -149,28 +149,35 @@ function gloveScene(spec: PreviewSpec): ItemScene {
   mesh.position.copy(c).multiplyScalar(-1);
   holder.add(mesh);
   pivot.add(holder);
-  return { scene, pivot, radius: geo.boundingBox!.getSize(new THREE.Vector3()).length() / 2, dispose: disposers(scene) };
+  return { scene, pivot, radius: geo.boundingBox!.getSize(new THREE.Vector3()).length() / 2, dispose: gloveStyle(spec.glove).wire ? () => {} : disposers(scene) };
 }
 
 // ---------------------------------------------------------------------------------------------
 // Gun camos: the Furrow (the rifle shows the most coated surface) on its side in the camo, muzzle to the right.
 
-function gunScene(spec: PreviewSpec): ItemScene {
+async function gunScene(spec: PreviewSpec): Promise<ItemScene> {
   const { scene, pivot } = base();
   const def = gunById("ak47")!;
   const geo = gunModelGeometry(def);
   // A secret camo not earned yet (ui/loadout-view.ts veils it): the gun's shape only.
-  const mat = spec.veil ? silhouetteMaterial(playerUniforms()) : gunMaterial(playerUniforms(), NO_LOOK, { camo: camoStyle(spec.camo), noEnv: true });
-  const mesh = new THREE.Mesh(geo, mat);
-  mesh.frustumCulled = false;
+  let gun: THREE.Object3D, dispose: () => void;
+  if (spec.veil) {
+    const mat = silhouetteMaterial(playerUniforms()), mesh = new THREE.Mesh(geo, mat);
+    mesh.frustumCulled = false;
+    (gun = mesh), (dispose = () => mat.dispose());
+  } else {
+    await prepareAlone(def, spec.camo, true);
+    const alone = new GunAlone({ noEnv: true });
+    alone.show(def, spec.camo ?? null);
+    (gun = alone.root), (dispose = () => alone.dispose());
+  }
   // Gun-local (x forward, y left, z up) -> x right, z up turned to y up: the right flank faces the camera.
   const holder = new THREE.Group();
   holder.rotation.x = -Math.PI / 2;
-  const c = geo.boundingBox!.getCenter(new THREE.Vector3());
-  mesh.position.copy(c).multiplyScalar(-1);
-  holder.add(mesh);
+  geo.boundingBox!.getCenter(gun.position).multiplyScalar(-1);
+  holder.add(gun);
   pivot.add(holder);
-  return { scene, pivot, radius: geo.boundingBox!.getSize(new THREE.Vector3()).x * 0.5, dispose: () => mat.dispose() };
+  return { scene, pivot, radius: geo.boundingBox!.getSize(new THREE.Vector3()).x * 0.5, dispose };
 }
 
 // ---------------------------------------------------------------------------------------------

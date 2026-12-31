@@ -15,6 +15,7 @@
 //                                                               one row of guns per camo ("none" = no camo); &yaw=20
 //   &camo=camo-woodland (every first-person cell) · &camos=a,b,... (per first-person cell) · &crop=x,y,w,h (first person:
 //   that part of the screen, fractions) · &bench=1 (side / first person: frame time per camo, window.__gunlab.bench)
+//   &room=dark (first person: a dark indoor map's light) · &wave=0 (the 3D camo's blocks stand still) · &wire=gloves,sleeves (hands as Wireframe's lines) ·
 //   &cols=3 · &labels=0 · &cross=1 (crosshair) · &glove=sport · &outfit=outfit-... · &back=robe id (&tied=1)
 // window.__gunlab: { vm, seek(cell, clip, t), fire(), ... } for scripted captures (tools/viewmodel/gun-shots.ts).
 
@@ -30,11 +31,9 @@ import type { GunDef } from "./types";
 import { restOnFloor, worldGunGeometry, worldGunMaterial } from "./world";
 import { silencerLength } from "./silencer";
 import { GunImpacts } from "./impacts";
-import { gunMaterial } from "./material";
+import { GunAlone } from "./alone";
 import { gunModelGeometry } from "./meshes";
-import { playerUniforms } from "../../player/materials";
-import { NO_LOOK } from "../finishes/shader";
-import { CAMO_STYLE, camoStyle } from "../../camo";
+import { CAMO_STYLE } from "../../camo";
 import type { PlayerPose } from "../../player/pose";
 import type { ContentGroup } from "../../content/manifest";
 
@@ -46,7 +45,9 @@ const labels = document.getElementById("labels")!;
 const info = document.getElementById("info")!;
 const mode = q.get("mode") ?? "fp";
 const showLabels = q.get("labels") !== "0";
-const loadout = { ...DEFAULT_LOADOUT, glove: q.get("glove") ? `glove-${q.get("glove")}` : DEFAULT_LOADOUT.glove, ...(q.get("camo") ? { camo: q.get("camo")! } : {}), ...(q.get("back") ? { back: q.get("back")! } : {}), ...(q.get("tied") === "1" ? { robeTied: true as const } : {}) };
+/** &wire=gloves,sleeves: the hands as Wireframe's lines. */
+const wired = (p: string) => !!q.get("wire")?.split(",").includes(p);
+const loadout = { ...DEFAULT_LOADOUT, glove: q.get("glove") ? `glove-${q.get("glove")}` : wired("gloves") ? "glove-wireframe" : DEFAULT_LOADOUT.glove, ...(wired("sleeves") ? { wireSleeves: true as const } : {}), ...(q.get("camo") ? { camo: q.get("camo")! } : {}), ...(q.get("back") ? { back: q.get("back")! } : {}), ...(q.get("tied") === "1" ? { robeTied: true as const } : {}) };
 const cellCamos = q.get("camos")?.split(",") ?? null;
 const crop = q.get("crop")?.split(",").map(Number) ?? null;
 
@@ -99,7 +100,9 @@ function frame(): void {
 
 function testRoom(): { scene: THREE.Scene; impacts: GunImpacts } {
   const scene = new THREE.Scene();
-  scene.background = new THREE.Color(0x6f8fb0);
+  // &room=dark: an unlit indoor map (the light one is a bright outdoor one).
+  const dark = q.get("room") === "dark";
+  scene.background = new THREE.Color(dark ? 0x07090d : 0x6f8fb0);
   const tex = (() => {
     const c = document.createElement("canvas");
     c.width = c.height = 128;
@@ -120,17 +123,17 @@ function testRoom(): { scene: THREE.Scene; impacts: GunImpacts } {
   const floorTex = tex.clone();
   floorTex.repeat.set(16, 16);
   floorTex.needsUpdate = true;
-  const floor = new THREE.Mesh(new THREE.PlaneGeometry(2048, 2048), new THREE.MeshBasicMaterial({ map: floorTex, color: 0xb8b2a6 }));
+  const floor = new THREE.Mesh(new THREE.PlaneGeometry(2048, 2048), new THREE.MeshBasicMaterial({ map: floorTex, color: dark ? 0x23262c : 0xb8b2a6 }));
   floor.rotation.x = -Math.PI / 2;
   scene.add(floor);
   const wallTex = tex.clone();
   wallTex.repeat.set(16, 4);
   wallTex.needsUpdate = true;
-  const wall = new THREE.Mesh(new THREE.PlaneGeometry(2048, 512), new THREE.MeshBasicMaterial({ map: wallTex, color: 0xd8d2c4 }));
+  const wall = new THREE.Mesh(new THREE.PlaneGeometry(2048, 512), new THREE.MeshBasicMaterial({ map: wallTex, color: dark ? 0x1a1c22 : 0xd8d2c4 }));
   wall.position.set(0, 256, -420);
   scene.add(wall);
   for (const [x, z, s] of [[-120, -250, 64], [90, -300, 96], [200, -180, 48]] as const) {
-    const b = new THREE.Mesh(new THREE.BoxGeometry(s, s, s), new THREE.MeshBasicMaterial({ color: 0xa8865a }));
+    const b = new THREE.Mesh(new THREE.BoxGeometry(s, s, s), new THREE.MeshBasicMaterial({ color: dark ? 0x2a2119 : 0xa8865a }));
     b.position.set(x, s / 2, z);
     scene.add(b);
   }
@@ -240,6 +243,7 @@ function firstPerson(): void {
   cells = specs.map((sp, i) => {
     const camo = cellCamos ? cellCamos[i % cellCamos.length] : null;
     const vm = new GunViewmodel({ loadout: camo ? (camo === "none" ? { ...loadout, camo: undefined } : { ...loadout, camo }) : loadout });
+    vm.blocks.wave = q.get("wave") !== "0";
     vm.debugHide = (q.get("hide") as "R" | "L" | "RL" | null) ?? null;
     vms.push(vm);
     if (live) {
@@ -472,12 +476,6 @@ function sideModels(): void {
   const yaw = (Number(q.get("yaw") ?? 18) * Math.PI) / 180;
   const pitch = (Number(q.get("pitch") ?? 12) * Math.PI) / 180;
   const cam = new THREE.PerspectiveCamera(20, 1, 1, 2000);
-  const mats = new Map<string, THREE.ShaderMaterial>();
-  const matFor = (camo: string) => {
-    let m = mats.get(camo);
-    if (!m) mats.set(camo, (m = gunMaterial(playerUniforms(), NO_LOOK, { camo: camoStyle(camo === "none" ? null : camo), cheap: q.get("potato") === "1" })));
-    return m;
-  };
   cells = camos.flatMap((camo) =>
     guns.map((def) => {
       const scene = new THREE.Scene();
@@ -486,7 +484,9 @@ function sideModels(): void {
       root.rotation.x = -Math.PI / 2; // Source Z-up
       scene.add(root);
       const geo = gunModelGeometry(def);
-      root.add(new THREE.Mesh(geo, matFor(camo)));
+      const alone = new GunAlone({ cheap: q.get("potato") === "1" });
+      alone.show(def, camo === "none" ? null : camo);
+      root.add(alone.root);
       if (!geo.boundingBox) geo.computeBoundingBox();
       const b = geo.boundingBox!;
       const c = new THREE.Vector3((b.min.x + b.max.x) / 2, (b.min.z + b.max.z) / 2, -(b.min.y + b.max.y) / 2);

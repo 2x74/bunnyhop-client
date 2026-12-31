@@ -28,7 +28,11 @@
 import * as THREE from "three";
 import type { PlayerUniforms } from "../../player/materials";
 import { finishStyle, gloveStyle, hiltSkin, type CosmeticLoadout, type FinishKind, type GloveStyle, type HiltSkin } from "../../loadout";
+import { vmRig } from "../rig";
 import { NOISE_GLSL } from "./glsl";
+import { CAMO_STYLE } from "../../camo";
+import { chaseAtOnce } from "../chase/prepared";
+import { CHASE_FRAGMENT_PARS, CHASE_VERTEX_MAIN, CHASE_VERTEX_PARS } from "../chase/glsl";
 import { FIN_ENV_LODS, FIN_ENV_UNIFORMS } from "./environment";
 import { GLOVE_FRAGMENT_PARS, GLOVE_VERTEX_MAIN, GLOVE_VERTEX_PARS } from "../gloves/glsl";
 import { COS_ENV_ON, COS_TIER, cosEnvUniform, DETAIL_PARS, KNIFE_PARS, type CosEnvUniform } from "./detail";
@@ -36,8 +40,11 @@ import { HILT_FRAGMENT_PARS, HILT_KIND_CODE, HILT_VERTEX_MAIN, HILT_VERTEX_PARS 
 export { HILT_FRAGMENT_ALBEDO, HILT_FRAGMENT_LIGHT } from "../hilts/glsl";
 export { GLOVE_FRAGMENT_ALBEDO, GLOVE_FRAGMENT_LIGHT } from "../gloves/glsl";
 
+/** Whether a finish is drawn along the blade's own edges: the first-person geometry then needs edgeDist (chase/edges.ts). */
+export const finishNeedsEdges = (l: MaterialLook): boolean => l.finish === FINISH_CODE.rgb;
+
 /** `#define FINISH n` per design (0 = no finish code at all). */
-export const FINISH_CODE: Record<FinishKind, number> = { none: 0, sunset: 1, ember: 2, tigerlily: 3, nebula: 4, dewweb: 5, frost: 6, heartbeet: 7, fourleaf: 8, founder: 9, geode: 10, rift: 11, spectrum: 12, goldleaf: 13, aurora: 14, contour: 15, meteor: 16, hourglass: 17, lantern: 18, wildflower: 19, tally: 20, devgrid: 21, emerald: 22, ruby: 23, sapphire: 24, pearl: 25, chromatic: 26, chrome: 27, ruler: 28, linework: 29, sunray: 30, packice: 31, egg: 32, claydip: 33, gingham: 34, birch: 35, sticker: 36, missing: 37 };
+export const FINISH_CODE: Record<FinishKind, number> = { none: 0, sunset: 1, ember: 2, tigerlily: 3, nebula: 4, dewweb: 5, frost: 6, heartbeet: 7, fourleaf: 8, founder: 9, geode: 10, rift: 11, spectrum: 12, goldleaf: 13, aurora: 14, contour: 15, meteor: 16, hourglass: 17, lantern: 18, wildflower: 19, tally: 20, devgrid: 21, emerald: 22, ruby: 23, sapphire: 24, pearl: 25, chromatic: 26, chrome: 27, ruler: 28, linework: 29, sunray: 30, packice: 31, egg: 32, claydip: 33, gingham: 34, birch: 35, sticker: 36, missing: 37, rgb: 38, wire: 39, relief: 40 };
 
 /** One finished item, as the shader sees it: which design. */
 export interface FinishSpec {
@@ -59,6 +66,8 @@ export interface MaterialLook {
   detail?: boolean;
   /** A hilt skin is on (`#define HILT`, viewmodel/hilts/glsl.ts; which skin is uniforms: setHiltUniforms). */
   hilt?: boolean;
+  /** Cubes in first person: the blade is the floor under real blocks (chase/blocks.ts), which are drawn too. */
+  blocks?: boolean;
 }
 
 export const NO_LOOK: MaterialLook = Object.freeze({ finish: 0, glove: false });
@@ -66,10 +75,17 @@ export const NO_LOOK: MaterialLook = Object.freeze({ finish: 0, glove: false });
 export const lookOf = (spec: FinishSpec | null, glove: GloveStyle | null, detail = false, hilt: HiltSkin | null = null): MaterialLook => {
   const l: MaterialLook = { finish: spec ? FINISH_CODE[spec.kind] : 0, glove: !!glove && glove.style !== "knit", detail };
   if (hilt) l.hilt = true;
+  if (detail && spec?.kind === "relief" && realBlocks()) l.blocks = true;
   return l;
 };
 
-export const sameLook = (a: MaterialLook, b: MaterialLook) => a.finish === b.finish && a.glove === b.glove && !!a.detail === !!b.detail && !!a.hilt === !!b.hilt;
+/**
+ * Cubes' real blocks, or its flat version (chase/glsl.ts chRelief) in first person too: the one switch for the blocks and
+ * the dark floor under them, on knives and guns. Phones and Potato graphics take the flat one.
+ */
+export const realBlocks = (): boolean => studio || !(FINISH_LOD || still);
+
+export const sameLook = (a: MaterialLook, b: MaterialLook) => a.finish === b.finish && a.glove === b.glove && !!a.detail === !!b.detail && !!a.hilt === !!b.hilt && !!a.blocks === !!b.blocks;
 
 /** Phones / tablets: 3 noise octaves instead of 5 and no glitter (plan §4.4 FINISH_LOD). */
 // globalThis: the API (cosmetics catalogue) typechecks this file without the DOM.
@@ -78,11 +94,13 @@ export const FINISH_LOD = typeof g.matchMedia === "function" && g.matchMedia("(p
 
 export function lookDefines(l: MaterialLook): Record<string, number> {
   const d: Record<string, number> = {};
-  if (l.finish > 0) d.FINISH = l.finish;
+  // (Wireframe is lines, chase/wire.ts: no program of its own. A blade without its lines yet is the plain knife.)
+  if (l.finish > 0 && l.finish !== FINISH_CODE.wire) d.FINISH = l.finish;
   if (l.glove || l.detail) d.GLOVE = 1;
   if (l.detail) d.VM_DETAIL = 1;
   if (l.hilt) d.HILT = 1;
-  if (l.finish > 0 && (FINISH_LOD || still) && !studio) d.FINISH_LOD = 1;
+  if (d.FINISH && (FINISH_LOD || still) && !studio) d.FINISH_LOD = 1;
+  if (l.blocks) d.CHASE_FLOOR = 1;
   return d;
 }
 
@@ -91,6 +109,9 @@ export function lookDefines(l: MaterialLook): Record<string, number> {
 
 export interface FinishUniforms {
   uFinTime: THREE.IUniform<number>;
+  /** The chase designs' clock (chaseTime below): the finishes', standing still with reduced motion too. */
+  uChT: THREE.IUniform<number>;
+  uChBlade: THREE.IUniform<THREE.Matrix3>;
   /** The blade's half width in pattern units at the guard and the tip (FIN_HALF); 0 = the carrot's taper. */
   uFinHalf: THREE.IUniform<THREE.Vector2>;
   /** Glove colour slots (gloves/paint.ts SLOT_G: base, fingers, tips, strap, detail; linear colours). */
@@ -135,6 +156,8 @@ export function setCosmeticsStudio(on: boolean): void {
   studio = on;
 }
 export const cosmeticsStudio = (): boolean => studio;
+// (An avatar, a frame of a video: whole the first time.)
+chaseAtOnce(() => studio || clock !== null);
 
 /**
  * A clock that replaces the wall clock for the finishes (the replay exporter: the replay's own time, so two exports of
@@ -155,9 +178,63 @@ const FIN_TIME: THREE.IUniform<number> = {
   },
 };
 
+/**
+ * The chase designs' own time: it stands still while the game is paused, follows the replay being watched or exported,
+ * and holds with reduced motion, from the moment that is switched on. Both designs repeat within CHASE_LOOP, so it
+ * starts over without a jump (Cubes' wave: 7 s; RGB: 0.09 turns a second).
+ */
+const CHASE_LOOP = 700;
+const calm = typeof g.matchMedia === "function" ? g.matchMedia("(prefers-reduced-motion: reduce)") : null;
+/** Nothing of a chase design moves by itself: Potato, reduced motion, studio stills. */
+export const chaseStill = (): boolean => still || studio || !!calm?.matches;
+let chaseT = STILL_T, chaseRead = 0, held = false;
+let replayClock: (() => number) | null = null;
+/** The paused game (main.ts, every frame). A menu that covers the game lets go: its own stage is what shows then. */
+export function holdChase(on: boolean): void {
+  held = on;
+}
+/** The time of the replay being watched, in seconds (viewer.ts); null: none. */
+export function setChaseClock(fn: (() => number) | null): void {
+  replayClock = fn;
+}
+/** `now`: the wall clock (s). Moves the designs' own time on by what passed since it was last read. */
+export function chaseTime(now = performance.now() / 1000): number {
+  const dt = Math.min(0.1, Math.max(0, now - chaseRead)), from = clock ?? replayClock;
+  chaseRead = now;
+  if (still || studio) return STILL_T;
+  if (chaseStill()) return chaseT;
+  if (from) return (chaseT = ((from() % CHASE_LOOP) + CHASE_LOOP) % CHASE_LOOP);
+  if (!held) chaseT = (chaseT + dt) % CHASE_LOOP;
+  return chaseT;
+}
+const CHASE_TIME: THREE.IUniform<number> = {
+  get value() {
+    return chaseTime();
+  },
+  set value(_: number) {
+    /* read-only */
+  },
+};
+
+/** First person: from the bind pose to a knife's own axes (along the blade, across it, out of its broad side). */
+let bladeTurn: THREE.Matrix3 | null = null;
+const CHASE_BLADE: THREE.IUniform<THREE.Matrix3> = {
+  get value() {
+    if (bladeTurn) return bladeTurn;
+    const r = vmRig(), o = r.bone("Knife_Handle") * 12, b = r.bind;
+    // The handle's own axes in the bind pose: z along the blade, y across it, x out of its side.
+    return (bladeTurn = new THREE.Matrix3().set(b[o + 2], b[o + 6], b[o + 10], b[o + 1], b[o + 5], b[o + 9], b[o], b[o + 4], b[o + 8]));
+  },
+  set value(_: THREE.Matrix3) {
+    /* read-only */
+  },
+};
+
 export function finishUniforms(): FinishUniforms {
   return {
     uFinTime: FIN_TIME,
+    uChT: CHASE_TIME,
+    uChBlade: CHASE_BLADE,
     uFinHalf: { value: new THREE.Vector2() },
     uGlove: { value: [new THREE.Color(), new THREE.Color(), new THREE.Color(), new THREE.Color(), new THREE.Color()] },
     ...FIN_ENV_UNIFORMS,
@@ -229,6 +306,25 @@ export function applyLoadoutUniforms(u: PlayerUniforms, l: CosmeticLoadout | nul
 // ---------------------------------------------------------------------------------------------
 // GLSL
 
+/** The chase designs (viewmodel/chase/glsl.ts) by finish code. */
+const CHASE_FINISH = /* glsl */ `
+#ifdef FINISH
+#if FINISH == 38
+#define CHASE_RGB 1
+#elif FINISH == 40
+#define CHASE_RELIEF 1
+#endif
+#ifdef FINISH_LOD
+#define CHASE_LOD 1
+#endif
+#endif
+`;
+/** A camo's colours as GLSL constants (linear): a chase finish is its camo's design, colour for colour. */
+const col = new THREE.Color();
+const camoGlsl = (id: string): string[] => CAMO_STYLE[id].colors.map((c) => (col.setHex(c), `vec3(${col.r.toFixed(5)}, ${col.g.toFixed(5)}, ${col.b.toFixed(5)})`));
+
+const RGB_C = camoGlsl("camo-rgb"), REL_C = camoGlsl("camo-relief"), REL_S = CAMO_STYLE["camo-relief"].scale.toFixed(3);
+
 /** Vertex: declarations (before main). */
 export const VERTEX_PARS = /* glsl */ `
 #if defined(FINISH) || defined(GLOVE) || defined(HILT)
@@ -237,6 +333,10 @@ attribute vec4 finishUV;
 #ifdef FINISH
 varying vec4 vFin;
 #endif
+${CHASE_FINISH}
+#if defined(FINISH) && FINISH >= 38
+${CHASE_VERTEX_PARS}
+#endif
 ${GLOVE_VERTEX_PARS}
 ${HILT_VERTEX_PARS}`;
 
@@ -244,6 +344,9 @@ ${HILT_VERTEX_PARS}`;
 export const VERTEX_MAIN = /* glsl */ `
 #ifdef FINISH
   vFin = finishUV;
+#if FINISH >= 38
+${CHASE_VERTEX_MAIN}
+#endif
 #endif
 ${GLOVE_VERTEX_MAIN}
 ${HILT_VERTEX_MAIN}`;
@@ -950,6 +1053,82 @@ vec3 finishAlbedo(float u, float v, vec2 P, out float metal, out float sparkle, 
 #endif
 }
 
+#if FINISH >= 38
+${CHASE_FINISH}
+${CHASE_FRAGMENT_PARS}
+uniform float uChT;
+uniform mat3 uChBlade;
+// THE CHASE DESIGNS (38..40, viewmodel/chase/glsl.ts): the gun camo of the same name on a blade. RGB follows the blade's
+// own edges (edgeDist); the 3D one lies in the knife's own space (uChBlade), at one size on every knife.
+// chWidths() takes the derivatives, before anything branches on what the fragment is (materials.ts).
+#if FINISH == 38
+vec4 chEdge, chEdgePx;
+void chWidths() {
+#ifdef VM_DETAIL
+  chEdge = vEdge;
+#else
+  // Third person: the bunny's mesh carries no edgeDist. The blade's outline, from the finish's own coordinates.
+  chEdge = vec4((1.0 - abs(clamp(vFin.y, -1.0, 1.0))) * finRad(clamp(vFin.x, 0.0, 1.0)) + 0.02, 50.0, 50.0, 50.0);
+#endif
+  chEdgePx = chPerPx(chEdge);
+}
+#elif defined(CHASE_FLOOR)
+void chWidths() {}
+#else
+// The blade's own straight space: x along it, y across, z out of its broad side. (The finish's coordinates bend with
+// the blade's outline, and blocks laid in them would too.)
+highp vec3 chQ, chQN;
+highp float chQPx;
+void chWidths() {
+#ifdef VM_DETAIL
+  chQ = uChBlade * vChP;
+  highp vec3 a = dFdx(chQ), b = dFdy(chQ);
+  chQN = cross(a, b);
+#else
+  // Third person: a few pixels wide, so the finish's coordinates do, looking straight in.
+  float u = clamp(vFin.x, 0.0, 1.0);
+  chQ = vec3(2.3 + u * 8.9, clamp(vFin.y, -1.0, 1.0) * finRad(u), 0.0);
+  highp vec3 a = dFdx(chQ), b = dFdy(chQ);
+  chQN = vec3(0.0, 0.0, 1.0);
+#endif
+  chQPx = length(abs(a) + abs(b)) * 0.7;
+}
+#endif
+vec3 chaseBlade(float u, float v, vec2 P, vec3 n, vec3 V, vec3 L, vec3 ambient, float key) {
+  float nv = max(dot(n, V), 0.0);
+  vec3 R = reflect(-V, n);
+  vec3 lightOn = ambient + key * vec3(0.78, 0.74, 0.68);
+  float rl = max(dot(R, L), 0.0);
+#if FINISH == 38
+  vec2 st = chStrip(chEdge, chEdgePx, 0.035);
+  vec3 hue = chHue(P.x * 0.075 - uChT * 0.09);
+  vec3 body = ${RGB_C[0]} * (1.0 - st.x) * lightOn + vec3(0.9, 0.95, 1.0) * (pow(rl, 14.0) * 0.05 + pow(1.0 - nv, 4.0) * 0.05 + 0.025 * smoothstep(-0.3, 0.9, R.y + 0.4 * R.x) * (1.0 - st.x));
+  return body + hue * (st.x + st.y * (1.0 - st.x)) + st.x * 0.05;
+#elif defined(CHASE_FLOOR)
+  // First person: the dark steel the real blocks stand on (chase/blocks.ts). What they leave bare, the cutting edge and a
+  // point's own narrow end, is polished: it mirrors the sky over a dark ground, so it shows from every side.
+  float bare = max(smoothstep(0.2, 0.8, vFin.w), 1.0 - smoothstep(0.4, 0.85, finRad(u) / max(finRad(0.3), 1e-3)));
+  vec3 steel = mix(vec3(0.06, 0.066, 0.08), vec3(0.40, 0.45, 0.53), smoothstep(-0.35, 0.65, R.y + 0.25 * R.x));
+  return mix(${REL_C[0]} * 1.6, steel, bare) * lightOn + vec3(0.9, 0.95, 1.0) * (pow(rl, 20.0) * mix(0.10, 0.5, bare) * key + pow(1.0 - nv, 4.0) * mix(0.08, 0.2, bare));
+#else
+  // The flat version: phones and Potato, and every blade seen from outside.
+#ifdef VM_DETAIL
+  vec3 V3 = uChBlade * -normalize(vChV), Lb = uChBlade * vChL;
+  vec3 N3 = chQN * (dot(chQN, V3) > 0.0 ? -1.0 : 1.0);
+#else
+  vec3 N3 = chQN, V3 = vec3(0.0, 0.0, -1.0), Lb = vec3(0.4, 0.5, 0.75);
+#endif
+  vec3 an = abs(N3), sg = sign(N3);
+  vec3 rl3 = an.z >= an.x && an.z >= an.y ? chRelief(chQ.xy, vec3(V3.xy, V3.z * sg.z), vec3(Lb.xy, Lb.z * sg.z), chQPx, ${REL_S})
+           : an.y >= an.x ? chRelief(chQ.xz, vec3(V3.xz, V3.y * sg.y), vec3(Lb.xz, Lb.y * sg.y), chQPx, ${REL_S})
+           : chRelief(chQ.yz, vec3(V3.yz, V3.x * sg.x), vec3(Lb.yz, Lb.x * sg.x), chQPx, ${REL_S});
+  vec3 tone = rl3.x > 1.5 ? ${REL_C[2]} : mix(${REL_C[1]}, ${REL_C[3]}, fract(rl3.x * 7.0));
+  vec3 alb = mix(tone * rl3.y, rl3.z > 0.0 ? tone * 1.5 + 0.08 : ${REL_C[0]} * 0.4, abs(rl3.z) * 0.8);
+  return alb * lightOn + pow(rl, 12.0) * 0.05 * key + pow(1.0 - nv, 4.0) * 0.08;
+#endif
+}
+#endif
+
 #if FINISH >= 22 && FINISH <= 27
 // POLISHED METALS (22..27, the Supporter's metals): no painted pattern, the look is the metal itself, so it lives in
 // the reflection. Per graphics look:
@@ -1123,6 +1302,8 @@ vec3 finishShade(vec3 n, vec3 V, vec3 L, vec3 ambient, float key) {
   vec2 P = vec2(2.3 + u * 8.9, v * finRad(u));
 #if FINISH >= 22 && FINISH <= 27
   return polishedShade(u, v, P, n, V, L, ambient, key);
+#elif FINISH >= 38
+  return chaseBlade(u, v, P, n, V, L, ambient, key);
 #else
   float metal, sparkle;
   vec3 emit;

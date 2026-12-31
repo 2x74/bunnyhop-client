@@ -158,7 +158,7 @@ import { giveWeapon, initWeaponCommands, menuOwnsKey, openGunPicker, registerWea
 import { startPlaytime } from "./playtime";
 import { mapTime } from "./map-time";
 import { deviceIdSettled } from "./device";
-import { setCosmeticsStill } from "./viewmodel/finishes/shader";
+import { holdChase, setCosmeticsStill } from "./viewmodel/finishes/shader";
 import { hopLayerOf, hopLayerWanted, hopQuality, prewarmHopLayer, type HopWarmSteps } from "./player/hop-layer";
 import { hopFxOf } from "./player/hop-fx";
 import { setCosmeticsTier, tierOf } from "./viewmodel/finishes/detail";
@@ -2017,7 +2017,9 @@ function frame(now: number) {
   mp?.setInspectHeld(inspectHeld);
   thirdPerson.setInspectHeld(inspectHeld);
   // A full menu screen over the paused game: drawn once into its blurred still, then skipped (ui/backdrop.ts).
-  if (backdropLive()) {
+  const gameShown = backdropLive();
+  holdChase(gameShown && !input.locked); // (RGB's light and Cubes' wave stop with the paused game)
+  if (gameShown) {
     graphicsPipeline.render(scene, camera,(curr.tick+alpha)*session.settings.tickInterval);
     vm.render(renderer, camera);
     gunView.render(renderer, camera);

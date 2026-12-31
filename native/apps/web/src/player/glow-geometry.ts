@@ -2,10 +2,16 @@ import * as THREE from "three";
 
 const smoothed = new WeakMap<THREE.BufferGeometry, THREE.BufferGeometry>();
 const halos = new WeakMap<THREE.BufferGeometry, THREE.BufferGeometry>();
+const whole = new WeakMap<THREE.BufferGeometry, THREE.BufferGeometry>();
+/** `part` draws some of `of`'s triangles over the same vertices (viewmodel/chase/wire.ts): its shell takes that one's normals. */
+export const glowAs = (part: THREE.BufferGeometry, of: THREE.BufferGeometry): void => void whole.set(part, of);
+
 /** The shell's geometry for a body: the body's, plus `glowNormal` (smoothed across seams). Cached per body. */
 export function shellGeometry(source: THREE.BufferGeometry): THREE.BufferGeometry {
   const hit = smoothed.get(source);
   if (hit) return hit;
+  const of = whole.get(source);
+  if (of) return seedShellGeometry(source, shellGeometry(of).getAttribute("glowNormal").array as Float32Array);
   const positions = source.getAttribute("position"),
     normals = source.getAttribute("normal"),
     bones = source.getAttribute("skinIndex");

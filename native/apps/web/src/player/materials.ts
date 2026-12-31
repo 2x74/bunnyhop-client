@@ -28,7 +28,7 @@ import { BACK_FX_FRAGMENT_GHOST, BACK_FX_FRAGMENT_PARS, BACK_FX_FRAGMENT_SOLID, 
 import { HAIR_FX_FRAGMENT_PARS, HAIR_FX_FRAGMENT_SOLID, HAIR_FX_VERTEX_COLOUR, HAIR_FX_VERTEX_NORMAL, HAIR_FX_VERTEX_PARS, HAIR_FX_VERTEX_POSITION } from "./hair-fx";
 import { ROBE_FX_FRAGMENT_PARS, ROBE_FX_FRAGMENT_SOLID, ROBE_FX_VERTEX_NORMAL, ROBE_FX_VERTEX_PARS, ROBE_FX_VERTEX_POSITION, ROBE_FX_VERTEX_SKINNED } from "./robe-fx";
 import { DEPTH_FOG_FRAGMENT_PARS, DEPTH_FOG_OFF, DEPTH_FOG_VERTEX_MAIN, DEPTH_FOG_VERTEX_PARS, depthFogFragment, type DepthFogUniforms } from "../depth-fog";
-import { finishUniforms, FRAGMENT_IS_BLADE, FRAGMENT_PARS, GLOVE_FRAGMENT_ALBEDO, GLOVE_FRAGMENT_LIGHT, HILT_FRAGMENT_ALBEDO, HILT_FRAGMENT_LIGHT, lookDefines, NO_LOOK, VERTEX_MAIN, VERTEX_PARS, type FinishUniforms, type MaterialLook } from "../viewmodel/finishes/shader";
+import { finishNeedsEdges, finishUniforms, FRAGMENT_IS_BLADE, FRAGMENT_PARS, GLOVE_FRAGMENT_ALBEDO, GLOVE_FRAGMENT_LIGHT, HILT_FRAGMENT_ALBEDO, HILT_FRAGMENT_LIGHT, lookDefines, NO_LOOK, VERTEX_MAIN, VERTEX_PARS, type FinishUniforms, type MaterialLook } from "../viewmodel/finishes/shader";
 
 export interface PlayerUniforms extends FinishUniforms, PlayerLookUniforms, DepthFogUniforms, GarmentPatternUniforms {
   [name: string]: THREE.IUniform;
@@ -240,16 +240,17 @@ ${HAIR_FX_VERTEX_COLOUR}
   // The Cape's faces take its owner's colours by their role (back-fx.ts capeTones).
   if (backfx.w > 0.5) vColor = uCapeTones[int(backfx.w - 0.5)];
 #endif
-  vGlow = accent > 1.5 && accent < 2.5 ? 1.0 : 0.0;
+  // (-13: a colour of its own that is lit by itself: the RGB camo's strips on a held gun, viewmodel/chase/tp.ts.)
+  vGlow = (accent > 1.5 && accent < 2.5) || accent < -12.5 ? 1.0 : 0.0;
 ${FABRIC_VERTEX_MAIN}
 ${VERTEX_MAIN}
   ${DEPTH_FOG_VERTEX_MAIN}
 }`;
 
-const common = /* glsl */ `
+/** The fade near the camera, and the pattern it is dithered with (the Wireframe lines have it too: viewmodel/chase/wire.ts). */
+export const NEAR_FADE = /* glsl */ `
 uniform vec3 uAxisA, uAxisB;
 uniform vec2 uNearFade;
-uniform float uContour;
 float nearFade() {
   if (uNearFade.y <= uNearFade.x) return 1.0;
   vec3 ab = uAxisB - uAxisA;
@@ -257,6 +258,16 @@ float nearFade() {
   float d = length(cameraPosition - (uAxisA + ab * h));
   return smoothstep(uNearFade.x, uNearFade.y, d);
 }
+float bayer4(vec2 p) {
+  // 0 8 2 10 / 12 4 14 6 / 3 11 1 9 / 15 7 13 5, from the bits: no array constructors (test/shader-arrays.test.ts).
+  ivec2 i = ivec2(mod(p, 4.0));
+  int x = i.x ^ i.y;
+  return (float(((x & 1) << 3) | ((i.y & 1) << 2) | (x & 2) | (i.y >> 1)) + 0.5) / 16.0;
+}`;
+
+const common = /* glsl */ `
+${NEAR_FADE}
+uniform float uContour;
 uniform float uFrost;
 // Frost (uFrost): how much rime a fragment takes, 0..1, from its world normal and view. Upward faces gather it (snow
 // settles), the rim catches it, and a fine grain in model space breaks it into crystals instead of paint.
@@ -275,12 +286,7 @@ float frostCover(vec3 n, vec3 V, vec3 objPos) {
 vec3 frostTint(vec3 c, float lit) {
   return vec3(0.8, 0.9, 1.0) * max(dot(c, vec3(0.2126, 0.7152, 0.0722)) * 1.05, lit);
 }
-float bayer4(vec2 p) {
-  // 0 8 2 10 / 12 4 14 6 / 3 11 1 9 / 15 7 13 5, from the bits: no array constructors (test/shader-arrays.test.ts).
-  ivec2 i = ivec2(mod(p, 4.0));
-  int x = i.x ^ i.y;
-  return (float(((x & 1) << 3) | ((i.y & 1) << 2) | (x & 2) | (i.y >> 1)) + 0.5) / 16.0;
-}`;
+`;
 
 const solidFragment = /* glsl */ `
 uniform float uFabric;
@@ -375,6 +381,9 @@ ${HAIR_FX_FRAGMENT_SOLID}
 ${ROBE_FX_FRAGMENT_SOLID}
 #endif
 #ifdef FINISH
+#if FINISH >= 38
+  chWidths();
+#endif
   if (${FRAGMENT_IS_BLADE}) col = finishShade(n, V, L, ambient, key);
 #endif
   // Frost (uFrost): pale icy blue-white over the body, lit like it (the key and the sky), never a white-out; self-lit

@@ -122,6 +122,15 @@ export function finishBackground(id: string | null | undefined): string {
       return "repeating-linear-gradient(90deg, #1a1816 0 1px, transparent 1px 6px) 0 0 / 100% 22% no-repeat, repeating-linear-gradient(90deg, #1a1816 0 1px, transparent 1px 24px) 0 0 / 100% 36% no-repeat, linear-gradient(180deg, #cba24c 0 38%, #1a1816 38% 40%, #2a9d94 40%, #1f8178 100%)";
     case "linework":
       return "linear-gradient(180deg, transparent 18%, #f0f6ff 18% 21%, transparent 21% 79%, #f0f6ff 79% 82%, transparent 82%), linear-gradient(90deg, rgba(255, 255, 255, 0.18) 1px, transparent 1px) 0 0 / 7px 7px, linear-gradient(0deg, rgba(255, 255, 255, 0.18) 1px, transparent 1px) 0 0 / 7px 7px, #1d4f91";
+    // v0.1.2, the chase designs (viewmodel/chase/): lit edges on black, lines without a body, blocks with a lit top and a dark wall.
+    case "rgb": {
+      const run = "linear-gradient(90deg, #ff2d6a, #ffb020 22%, #35e07a 44%, #19c8ff 66%, #8a4dff 88%, #ff2d6a)";
+      return `${run} 0 16% / 100% 9% no-repeat, ${run} 0 84% / 100% 9% no-repeat, #0c0d10`;
+    }
+    case "wire":
+      return "linear-gradient(90deg, #00ffff 1px, transparent 1px) 0 0 / 11px 100%, linear-gradient(68deg, transparent 47%, #00ffff 48% 52%, transparent 53%) 0 0 / 11px 100%, linear-gradient(#00ffff, #00ffff) 0 0 / 100% 1px no-repeat, linear-gradient(#00ffff, #00ffff) 0 100% / 100% 1px no-repeat";
+    case "relief":
+      return "linear-gradient(#ff8a2a, #ff8a2a) 33px 1px / 7px 7px no-repeat, linear-gradient(135deg, #8f99ab 0 62%, #3c4252 62% 80%, #0c0d11 80%) 0 0 / 8px 8px, #0c0d11";
     default:
       return "repeating-linear-gradient(90deg, #ff7a1a 0 9px, #d95a0c 9px 11px)";
   }
@@ -139,6 +148,7 @@ export function loadoutSwatch(c: CosmeticDef | null, slot: LoadoutSlot): HTMLEle
   if (slot === "finish") return h("span.pf-sw.pf-sw-fin", { "aria-hidden": "true", style: `--fin:${finishBackground(c?.id)};--rar:${rar}` }, h("span"));
   if (slot === "glove") {
     const g = gloveStyle(c?.id);
+    if (g.wire) return h("span.pf-sw.pf-sw-glove.pf-sw-wire", { "aria-hidden": "true" }, h("i.f1"), h("i.f2"), h("i.f3"), h("i.palm"));
     const knit = g.style === "knit";
     const cw = colourway(getOutfit());
     const [a, b, t, s] = knit ? [cw.glove, cw.glove, cw.glove, cw.accent] : [g.base, g.fingers, g.tips, g.strap];

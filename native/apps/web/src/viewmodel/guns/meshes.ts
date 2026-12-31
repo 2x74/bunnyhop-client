@@ -10,6 +10,8 @@ import type { GunDef } from "./types";
 import { camoTpGeometry } from "./camo";
 import { camoStyle } from "../../camo";
 import { bakeGunAO } from "./ao";
+import { nameModel } from "../chase/prepared";
+import { chaseTpGeometry } from "../chase/tp";
 
 const geos = new Map<string, THREE.BufferGeometry>();
 
@@ -40,7 +42,7 @@ export function gunModelGeometry(def: GunDef): THREE.BufferGeometry {
   bakeGunAO(g);
   g.computeBoundingBox();
   g.computeBoundingSphere();
-  modelGeos.set(def.id, g);
+  modelGeos.set(def.id, nameModel(g, `gun:${def.id}`));
   return g;
 }
 
@@ -86,24 +88,36 @@ function bunnyGeometry(def: GunDef, build: GunDef["build"], tag: string): THREE.
   const b = new Builder();
   // (Builders name parts' bones through guns/shapes.ts boneOf: the magazine's is "Gun_Mag".)
   build(new KnifeCtx(b, "tp", (p) => xform(bake, 0, p), (bone) => [[bone === "Gun_Mag" || bone === "Mag" ? 1 : 0, 1]]));
-  g = b.geometry();
+  g = nameModel(b.geometry(), `tpgun:${key}`);
   tpGeos.set(key, g);
   return g;
 }
 
+/** (For what Wireframe draws of them: chase/models.ts.) */
+const nameGun = (id: string, gun: THREE.BufferGeometry, silencer: THREE.BufferGeometry | null) => {
+  nameModel(gun, `tpgun:${id}`);
+  if (silencer) nameModel(silencer, `tpgun:${id}|sil`);
+};
 const dressed = new Map<string, { gun: THREE.BufferGeometry; silencer: THREE.BufferGeometry | null }>();
 export const dressedGunKey = (id: string, camo?: string | null): string => `${id}|${camo ?? ""}`;
 export const hasDressedGun = (key: string): boolean => dressed.has(key);
 export function seedDressedGun(key: string, gun: THREE.BufferGeometry, silencer: THREE.BufferGeometry | null): void {
-  if (!dressed.has(key)) dressed.set(key, { gun, silencer });
+  if (dressed.has(key)) return;
+  nameGun(key.split("|")[0], gun, silencer);
+  dressed.set(key, { gun, silencer });
+}
+/** ... in its camo's flat colours only, while the rest is made (chaseTpGeometry). */
+export function flatGunGeometry(def: GunDef, camo?: string | null) {
+  const sil = bunnySilencerGeometry(def), s = camoStyle(camo);
+  return { gun: camoTpGeometry(bunnyGunGeometry(def), camo, s), silencer: sil && camoTpGeometry(sil, camo, s) };
 }
 /** Third-person gun and camo, prebuilt in the worker for room joiners. */
 export function dressedGunGeometry(def: GunDef, camo?: string | null) {
   const key = dressedGunKey(def.id, camo);
   let hit = dressed.get(key);
   if (!hit) {
-    const sil = bunnySilencerGeometry(def);
-    hit = { gun: camoTpGeometry(bunnyGunGeometry(def), camo, camoStyle(camo)), silencer: sil && camoTpGeometry(sil, camo, camoStyle(camo)) };
+    const sil = bunnySilencerGeometry(def), s = camoStyle(camo), { bake } = bunnyHold(def);
+    hit = { gun: chaseTpGeometry(camoTpGeometry(bunnyGunGeometry(def), camo, s), s, bake), silencer: sil && chaseTpGeometry(camoTpGeometry(sil, camo, s), s, bake) };
     dressed.set(key, hit);
   }
   return hit;

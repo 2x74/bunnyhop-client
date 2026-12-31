@@ -768,6 +768,8 @@ export type CosmeticChoice = Record<"background" | "frame" | "title" | "ghost" |
   charmSize?: number | null;
   charmSwing?: number | null;
   charmPommel?: boolean | null;
+  /** The sleeves drawn like the Wireframe gloves, kept for their owners; absent = the outfit's own. */
+  wireSleeves?: boolean | null;
   /** Knives (with their finishes) the game swaps between (progression.ts KnifePool); absent = none. */
   knifePool?: import("./progression").KnifePool | null;
   /** The overall Number One's title colour ("#rrggbb", ranking.ts shownRankColor); absent = the title's own. */

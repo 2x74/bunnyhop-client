@@ -15,8 +15,20 @@
 
 import * as THREE from "three";
 import { CAMO_KIND_CODE, CAMO_STAMP_CODE, type CamoStyle } from "../../camo";
+import { CHASE_FRAGMENT_PARS, CHASE_VERTEX_MAIN, CHASE_VERTEX_PARS } from "../chase/glsl";
 
 const SHEEN_CODE = { coat: 0, metal: 1, gloss: 2 } as const;
+
+// The chase designs (viewmodel/chase/glsl.ts) by kind.
+const CHASE_KIND = /* glsl */ `
+#ifdef GUN_CAMO
+#if GUN_CAMO == 13
+#define CHASE_RGB 1
+#elif GUN_CAMO == 15
+#define CHASE_RELIEF 1
+#endif
+#endif
+`;
 
 const VERT_PARS = /* glsl */ `
 #ifdef GUN_CAMO
@@ -140,11 +152,47 @@ vec3 camoCells(vec2 uv) {
   return vec3(sqrt(d1), sqrt(d2), id);
 }
 #endif
+#if GUN_CAMO >= 13
+// How much of the gun's own light is left on the body: RGB needs it dark in any map.
+#if GUN_CAMO == 15
+#define CHASE_BODY 1.0
+#else
+#define CHASE_BODY 0.28
+#endif
+// Light the design gives off by itself (the chase designs): added after the shading.
+vec3 camoGlow = vec3(0.0);
+#endif
+#if GUN_CAMO == 13
+uniform float uChT;
+vec4 chEdgePx;
+#endif
+#if GUN_CAMO == 15 && !defined(CHASE_FLOOR)
+float px;
+#endif
 // The camo's colour here (linear), before the gun's baked light.
 vec3 gunCamoColor() {
   vec3 P = vCamoP / uCamoScale;
   vec3 c0 = uCamoC[0], c1 = uCamoC[1], c2 = uCamoC[2], c3 = uCamoC[3];
-#if GUN_CAMO == 0
+#if GUN_CAMO == 13
+  // RGB: a black gun, light running along its edges and panel lines (the paints darker than 0.72: shapes.ts groove).
+  float z = floor(vCamo.x + 0.5);
+  vec2 st = chStrip(vEdge, chEdgePx, uCamoP.x);
+  float groove = 1.0 - smoothstep(0.70, 0.74, vCamo.y), on = mix(st.x, chBar(vEdge, chEdgePx), groove);
+  vec3 hue = chHue(vCamoP.x * uCamoP.z + vCamoP.z * uCamoP.z * 0.4 - uChT * uCamoP.y);
+  camoGlow = hue * (on + st.y * (1.0 - on)) + on * 0.05;
+  return (z < 1.5 ? c0 : z < 2.5 ? c1 : c2) * (1.0 - on);
+#elif GUN_CAMO == 15 && defined(CHASE_FLOOR)
+  // First person: the dark the real blocks stand on (chase/blocks.ts).
+  return c0 * 1.4;
+#elif GUN_CAMO == 15
+  // Cubes standing off the gun.
+  vec3 V3 = -normalize(vChV), an = abs(vCamoN), sg = sign(vCamoN);
+  vec3 rl = an.y >= an.x && an.y >= an.z ? chRelief(vCamoP.xz, vec3(V3.xz, V3.y * sg.y), vec3(vChL.xz, vChL.y * sg.y), px, uCamoScale)
+          : an.z >= an.x ? chRelief(vCamoP.xy, vec3(V3.xy, V3.z * sg.z), vec3(vChL.xy, vChL.z * sg.z), px, uCamoScale)
+          : chRelief(vCamoP.yz, vec3(V3.yz, V3.x * sg.x), vec3(vChL.yz, vChL.x * sg.x), px, uCamoScale);
+  vec3 tone = rl.x > 1.5 ? c2 : mix(c1, c3, fract(rl.x * 7.0));
+  return mix(tone * rl.y, rl.z > 0.0 ? tone * 1.6 + 0.06 : c0 * 0.4, abs(rl.z) * 0.8);
+#elif GUN_CAMO == 0
   // Solid: upper, lower, magazine.
   float z = floor(vCamo.x + 0.5);
   return z < 1.5 ? c0 : z < 2.5 ? c1 : c2;
@@ -292,6 +340,11 @@ vec3 gunCamoColor() {
 }
 // The coated colour with the gun's baked light kept: the paint's shade, the chamfer, the AO.
 vec3 gunCamoAlbedo() {
+#if GUN_CAMO == 13
+  chEdgePx = chPerPx(vEdge);
+#elif GUN_CAMO == 15 && !defined(CHASE_FLOOR)
+  px = length(fwidth(vChP)) * 0.7;
+#endif
   vec3 c = gunCamoColor() * vCamo.y;
   float edge = clamp(vCamo.x - floor(vCamo.x + 0.5), 0.0, 0.5);
   c = c + (1.0 - c) * edge * 0.35 + c * edge * 0.25;
@@ -327,10 +380,12 @@ let warned = false;
  */
 export function patchCamo(m: THREE.ShaderMaterial, style: CamoStyle): boolean {
   let vs: string | null = m.vertexShader;
-  vs = insert(vs, "#include <common>", VERT_PARS, true);
-  vs = vs && insert(vs, "vNormalW = normalize(mat3(modelMatrix) * objectNormal);", VERT_MAIN);
+  const chase = CAMO_KIND_CODE[style.kind] >= CAMO_KIND_CODE.rgb;
+  vs = insert(vs, "#include <common>", chase ? CHASE_KIND + CHASE_VERTEX_PARS + VERT_PARS : VERT_PARS, true);
+  vs = vs && insert(vs, "vNormalW = normalize(mat3(modelMatrix) * objectNormal);", chase ? CHASE_VERTEX_MAIN + VERT_MAIN : VERT_MAIN);
   let fs: string | null = m.fragmentShader;
-  fs = insert(fs, "void main() {", FRAG_PARS, true);
+  fs = insert(fs, "void main() {", chase ? CHASE_KIND + CHASE_FRAGMENT_PARS + FRAG_PARS : FRAG_PARS, true);
+  if (chase) fs = fs && insert(fs, "  #include <tonemapping_fragment>", "  if (vCamo.x > 0.5) gl_FragColor.rgb = gl_FragColor.rgb * CHASE_BODY + camoGlow;\n", true);
   fs = fs && insert(fs, "  vec3 albedo = vColor;", "\n  vec3 camoAlb = gunCamoAlbedo();\n  if (vCamo.x > 0.5) albedo = camoAlb;");
   if (!vs || !fs) {
     if (!warned) console.warn("gun camo: shader anchors not found, no camo");

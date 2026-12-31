@@ -33,7 +33,7 @@ export const ACHIEVEMENT_GROUPS: { id: string; label: string; lines: LineIds[] }
     lines: [
       n("time_bh_aztec", 25, 15, 12, "10_5"), n("time_bhop_ambience", 32, 25, 21), n("time_bhop_2_easy", 17, 9), ["time_bhop_easyhop_22"], ["time_bhop_16384_20"], n("time_bhop_eazy", 30, 40),
       n("time_bhop_lol_meadow", 16, "14_5"), ["time_bhop_lol_aero_35"], ["time_bhop_lol_updraft_30"], ["time_bhop_lol_aria_30"], ["time_bhop_lol_canyon_22"], ["time_bhop_ambience_xmas_22"],
-      ["time_bhop_adventure_final_75"], ["time_bhop_arcane_v2_900"],
+      ["time_bhop_adventure_final_75"], ["time_bhop_arcane_v2_900"], ["time_bhop_bfur_10_4"],
       ["time_bh_aztec_13_legit"], ["time_bh_aztec_16_scroll"], ["time_bhop_16384_25_wonly"], ["time_bhop_bfur_11_sideways"], ["time_bh_aztec_12_hsw"], ["time_bhop_16384_25_adonly"], ["time_bhop_16384_20_backwards"],
       ["time_bhop_bfur_13_autohop_sideways_hsw"], ["time_bh_aztec_16_autohop_legit_scroll"], ["time_bhop_16384_30_4styles", "time_bhop_16384_25_5styles"],
     ],
