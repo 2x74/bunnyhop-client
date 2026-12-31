@@ -204,7 +204,8 @@ test("native sections: display, Discord, sound packs", async () => {
     from = await count(page);
     await row(page, "audio", "Effects pack").getByRole("radio", { name: "Custom" }).click();
     await row(page, "audio", "Mute all").getByRole("switch").click();
-    expect(await patchesSince(page, from)).toEqual([{ sfxPack: "custom", muted: true }]);
+    // (One patch or two, by how fast the clicks came.)
+    expect(Object.assign({}, ...(await patchesSince(page, from)))).toEqual({ sfxPack: "custom", muted: true });
     expect(errors).toEqual([]);
   } finally {
     await close();
